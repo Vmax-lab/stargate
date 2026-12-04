@@ -8,6 +8,8 @@
 
 团队的任务只能读写自己目录下的数据集、项目和任务输出。调度器和显卡与我们共用。
 
+装了团队档案的服务器归那个团队优先：安装器自动把我们自己的档案标为借用，我们的任务随时给他们让卡。团队页面不显示借用的任务；直接登录服务器用 `nvidia-smi` 仍能看到。
+
 ## 2. VPS 执行桥
 
 团队用自己的密钥连节点，所以要多一个执行桥：复制 `/etc/stargate/vps.json` 为 `/etc/stargate/team-vision.json`，改成新密钥的凭据目录、只列该团队的服务器，socket 换成 `/run/amax-console-executor/team-vision.sock`；再复制 `stargate-direct-node.service`，换名并加 `Environment=STARGATE_VPS_CONFIG=/etc/stargate/team-vision.json`，私有运行目录也换名。状态采集沿用现有的采集器。

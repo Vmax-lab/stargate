@@ -40,6 +40,15 @@ def normalize_job_policy(job):
     return policy
 
 
+def borrowed_policy(policy, job):
+    """On another team's server our work only fills idle cards and leaves at once."""
+    if (job.get('placement') or {}).get('shared'):
+        raise ValueError('借用其他团队的服务器时只能用整卡，不能用共享显卡。')
+    return {**policy, 'priority': 0, 'dispatch_mode': 'queue', 'yield_policy': 'now',
+            'preempt_idle_only': True, 'preempt_opt_in_only': False,
+            'restart_policy': 'never' if job.get('interactive') else 'on-preempt'}
+
+
 def submit_arguments(policy):
     # queue already preempts strictly lower-ranked explicit now/save volunteers.
     # Only voluntary yielding is passed to the scheduler.

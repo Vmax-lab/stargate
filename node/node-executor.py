@@ -38,7 +38,7 @@ def run(argv,timeout=18):
 
 def gpu(*args):return json.loads(run([CONFIG['gpu'],'--json',*args]))
 
-def gpuq_owner(job):return 'portal:'+job['userId']
+def gpuq_owner(job):return ('guest:' if CONFIG.get('guest') else 'portal:')+job['userId']
 
 def workspace(user):return module('local-data').root(CONFIG,'workspacesRoot')
 
@@ -141,9 +141,10 @@ def job_operation(operation,args):
                         atomic_json(terminal_folder/(jid+'.json'),job)
                     if not (terminal_folder/(jid+'.session.json')).exists():atomic_json(terminal_folder/(jid+'.session.json'),{'state':'DETACHED','clientId':None,'leaseExpiresAt':0,'lastInteractionAt':time.time()})
             policy=SCHEDULING.normalize_job_policy(args['job'])
+            if CONFIG.get('guest'):policy=SCHEDULING.borrowed_policy(policy,job)
             resources=module('job-resources').requested_limits(job,False,CONFIG)
             # Scheduler uses the original UUID to prevent repeated submissions.
-            result=gpu('submit',*SCHEDULING.allocation_arguments(job),*SCHEDULING.submit_arguments(policy),
+            result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
                 *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
                 '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
                 '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)

@@ -21,13 +21,31 @@ export async function teamBootstrap(directory){
 const member=(service,id)=>service.store.users.some(user=>user.id===id);
 // Our administrators see which member of which team runs a task.
 export function teamOwnerName(service,owner){
-  const id=/^portal:(.+)$/.exec(owner)?.[1],user=id&&(service.portals||[]).flatMap(portal=>portal.store.users).find(user=>user.id===id);
+  const id=/^(?:portal|guest):(.+)$/.exec(owner)?.[1],user=id&&(service.portals||[]).flatMap(portal=>portal.store.users).find(user=>user.id===id);
   return user?user.name||user.username:null;
 }
 // Teams share the scheduler of a server, nothing else. A team sees only its own
 // members' tasks; home members see everything except other teams' tasks.
 export function otherTeamJob(service,user,job){
-  const id=/^portal:(.+)$/.exec(job?.owner)?.[1];
+  const id=/^(?:portal|guest):(.+)$/.exec(job?.owner)?.[1];
   if(!id||member(service,id))return false;
   return service.team||user?.role!=='admin'&&(service.portals||[]).some(portal=>portal!==service&&member(portal,id));
 }
+// A team's own portal leaves out work that borrows its idle cards: those cards
+// are free to the team. Free cards carry no readings, borrowed or not.
+export function withoutBorrowed(snapshot){
+  return {...snapshot,hosts:snapshot.hosts.map(host=>{
+    const jobs=host.gpuq?.jobs||[],guests=jobs.filter(job=>job.owner?.startsWith('guest:')),ids=new Set(guests.map(job=>job.id));
+    const borrowed=new Set(guests.flatMap(job=>job.assigned_gpu_indices||[]));
+    const gpus=host.gpus.map(gpu=>{
+      const processes=gpu.processes.filter(process=>!ids.has(process.scheduling?.jobId));
+      const available=gpu.processesAvailable===true&&!processes.length&&(borrowed.has(gpu.index)||gpu.memoryUsedMiB!==null&&gpu.memoryUsedMiB<=128);
+      return {...gpu,processes,...(available?{available,memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
+    });
+    const free=gpus.filter(gpu=>gpu.available&&borrowed.has(gpu.index)).map(gpu=>gpu.index);
+    return {...host,gpus,gpuq:{...host.gpuq,jobs:jobs.filter(job=>!ids.has(job.id)),
+      ...(free.length?{schedulableIndices:[...new Set([...(host.gpuq.schedulableIndices||[]),...free])].sort((a,b)=>a-b)}:{})}};
+  })};
+}
+// Servers that belong to another team; our work there makes way at any moment.
+export const borrowedServer=(service,machine)=>!service.team&&(service.portals||[]).some(portal=>portal.team&&portal.machines.some(row=>row.id===machine));

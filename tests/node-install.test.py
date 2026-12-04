@@ -337,6 +337,8 @@ class InstallationTests(unittest.TestCase):
         self.assertIn('--profile team-vision', entry)
         installed = json.loads((self.selected()/'profiles/team-vision/node-config.json').read_text())
         self.assertEqual(installed['datasetsRoot'], team['datasetsRoot'])
+        self.assertNotIn('guest', installed)
+        self.assertTrue(json.loads((self.selected()/'profiles/7IM/node-config.json').read_text())['guest'])
         self.assertEqual(json.loads((Path(team['root'])/'quota/ids.json').read_text())['next'], 10_000_000)
         self.assertFalse((Path(self.config['profiles']['7IM']['root'])/'quota/ids.json').exists())
         self.host.quota_ranges()

@@ -1,5 +1,6 @@
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
+import {borrowedServer} from './teams.mjs';
 
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status});};
 // Admission only: every operation here is read-only. A chosen target is stored
@@ -18,7 +19,8 @@ export async function selectMachine(service,user,request,usage){
     // schedulableIndices is the currently free pool, not healthy total
     // capacity: an empty pool can still accept queued/shared work. Health is
     // the authoritative node fence (including GPU/Xid recovery failures).
-    if(allowed&&!allowed.includes(m.id)||user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||gpus.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
+    if(allowed?!allowed.includes(m.id):borrowedServer(service,m.id))return false;
+    if(user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||gpus.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
     if(request.placement){const selected=request.placement.gpuIndices.map(index=>gpus.find(g=>g.index===index));
       if(selected.some(g=>!g||g.memoryTotalMiB<request.minVramGiB*1024-512)||request.placement.shared&&selected[0].memoryTotalMiB<request.placement.vramMiB)return false;}
     return true;

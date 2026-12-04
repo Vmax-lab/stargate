@@ -7,7 +7,7 @@ import {DemoService,credential} from './dist/service.js';
 import {readGPUQStatus,visibleGPUQStatus} from './gpuq-status.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
-import {otherTeamJob,teamOwnerName} from './teams.mjs';
+import {otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
 import {installWorkshop,workshopCall} from './workshop.mjs';
@@ -516,7 +516,7 @@ export class PortalService extends DemoService{
     // Keep one actual file read in flight, even after the response deadline.
     // A stalled filesystem cannot accumulate unbounded background reads.
     if(!this.gpuqReadWork){
-      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines);this.gpuqReadWork=work;
+      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines).then(snapshot=>this.team?withoutBorrowed(snapshot):snapshot);this.gpuqReadWork=work;
       const release=()=>{if(this.gpuqReadWork===work)this.gpuqReadWork=null;};
       work.then(release,release);
     }

@@ -233,6 +233,9 @@ class Installer:
                          'database': scheduler['db_path'], 'controlRoot': scheduler['control_dir'],
                          'dataMountPoints': mounts}
                 value.pop('jobMemoryGiBPerCard', None)
+                # A server with a team profile belongs to that team; our own work borrows it.
+                if not name.startswith('team-') and any(key.startswith('team-') for key in self.config['profiles']):
+                    value['guest'] = True
                 atomic(staging / profile_manifest(manifest, name)['installedConfig'], encoded(value))
             if self.config.get('hamiLibrary'):
                 source = data_path(self.config['hamiLibrary'], mounts)

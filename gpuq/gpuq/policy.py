@@ -18,6 +18,11 @@ def priority_class_contract(value: Any) -> dict[str, Any]:
     }
 
 
+def is_guest(job: dict[str, Any]) -> bool:
+    """Work borrowing idle cards on a server that belongs to another team."""
+    return str(job.get("owner") or "").startswith("guest:")
+
+
 def is_idle_victim(
     priority: int, yield_policy: str, preempt_idle_only: bool = False
 ) -> bool:
