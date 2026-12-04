@@ -109,6 +109,13 @@ test('a pause on a shared server holds for every team on it',async t=>{
   assert.match(status.text,/服务器维护中/);assert.doesNotMatch(status.text,/home-secret/);
 });
 
+test('project groups accept servers of the own site only',async t=>{
+  const f=await fixture(t),own=f.service.machines.find(machine=>machine.id!==shared).id,save=(site,machine)=>{
+    const ref={machine,project:'demo'};return f.call(site,site.admin,'projects.group.set',{id:crypto.randomUUID(),displayName:'分组',members:[ref],primary:ref});};
+  for(const [site,machine] of [[f.home,own],[f.team,shared]])assert.equal((await save(site,machine)).status,200);
+  assert.equal((await save(f.team,own)).status,400);
+});
+
 test('the guide of a team never mentions the home portal',async t=>{
   const f=await fixture(t);
   for(const chapter of chapters){

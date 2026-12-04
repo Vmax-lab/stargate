@@ -63,12 +63,12 @@ export async function projectCatalogCall(service,principal,user,operation,args,a
   const setting=operation.endsWith('.set');args=selectFields(args,['ownerId','id',...(setting?['displayName','members','primary']:[])]);
   if(typeof args.id!=='string'||!UUID.test(args.id))fail('逻辑项目须使用固定 UUID。');
   const view=()=>{const row=service.db.prepare('SELECT * FROM project_groups_v2 WHERE owner_id=? AND id=?').get(user.id,args.id);if(!row)return {id:args.id,revision:0,members:[],displayName:null,primary:null};
-    const members=service.db.prepare('SELECT machine,project FROM project_group_members_v2 WHERE owner_id=? AND group_id=? ORDER BY machine,project').all(user.id,args.id).map(instance);for(const ref of members)authorize(ref.machine);
+    const members=service.db.prepare('SELECT machine,project FROM project_group_members_v2 WHERE owner_id=? AND group_id=? ORDER BY machine,project').all(user.id,args.id).map(value=>instance(service,value));for(const ref of members)authorize(ref.machine);
     return {id:args.id,revision:row.revision,displayName:row.name,members,primary:row.primary_machine?{machine:row.primary_machine,project:row.primary_project}:null};};
   const previous=view();if(!setting)return previous;
   const text=name(args.displayName);
   if(!Array.isArray(args.members))fail('项目实例须为列表；空成员用于解除归组。');
-  const members=args.members.map(instance),keys=members.map(r=>r.machine+':'+r.project);if(new Set(keys).size!==keys.length)fail('项目实例不能重复。');
+  const members=args.members.map(value=>instance(service,value)),keys=members.map(r=>r.machine+':'+r.project);if(new Set(keys).size!==keys.length)fail('项目实例不能重复。');
   const primary=args.primary==null?null:instance(service,args.primary);if(primary&&!keys.includes(primary.machine+':'+primary.project))fail('主实例必须在本组成员中。');
   for(const ref of members)authorize(ref.machine);check();
   service.db.exec('BEGIN IMMEDIATE');
