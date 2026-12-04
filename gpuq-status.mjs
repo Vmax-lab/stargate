@@ -26,7 +26,7 @@ function gpuStatus(gpu){
     processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
 }
 
-export async function readGPUQStatus(path,now=Date.now(),previous){
+export async function readGPUQStatus(path,now=Date.now(),previous,machines=MACHINES){
   let data={checkedAt:null,hosts:[]},stale=true;
   try{
     if(path&&(await stat(path)).size<=2_000_000){
@@ -36,7 +36,7 @@ export async function readGPUQStatus(path,now=Date.now(),previous){
       }
     }
   }catch{/* Preserve the previous observation, never manufacture a new one. */}
-  return {checkedAt:data.checkedAt||previous?.checkedAt||null,stale,hosts:MACHINES.map(machine=>{
+  return {checkedAt:data.checkedAt||previous?.checkedAt||null,stale,hosts:machines.map(machine=>{
       const host=data.hosts.find(item=>item?.id===machine.id);
       const last=previous?.hosts?.find(item=>item.id===machine.id);
       if((stale||host?.reachable!==true||!Array.isArray(host.gpus)||!host.gpus.length)&&last?.reachable===true&&last.gpus?.length)
@@ -66,10 +66,14 @@ function anonymousHost(machine){
     tasks:gpus.map(gpu=>gpu.processes[0].task),disks:[],gpuq:{connected:true,observeOnly:false,health:'ok',jobs:[]}};
 }
 
-export function visibleGPUQStatus(snapshot,user,context){
-  return {...snapshot,hosts:MACHINES.map(machine=>{
+export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES){
+  return {...snapshot,hosts:machines.map(machine=>{
     if(!canUseMachine(user,machine.id))return anonymousHost(machine);
-    const host=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
+    const source=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
+    // Another team's jobs on a shared server: the card stays in use, without a name.
+    const hidden=new Set(context?.hidden?(source.gpuq?.jobs||[]).filter(context.hidden).map(job=>job.id):[]);
+    const host=hidden.size?{...source,gpuq:{...source.gpuq,jobs:source.gpuq.jobs.filter(job=>!hidden.has(job.id))},
+      gpus:source.gpus.map(gpu=>({...gpu,processes:(gpu.processes||[]).map(process=>hidden.has(process.scheduling?.jobId)?{pid:null,name:'使用中',owner:null,memoryUsedMiB:process.memoryUsedMiB,type:'compute'}:process)}))}:source;
     const base=structuredClone(host),catalog=context?taskCatalog(host,context,true):null;
     // Members with a server grant share its sampled GPU/data-volume facts.
     // No host shell or filesystem read is dispatched for these diagnostics.

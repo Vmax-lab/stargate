@@ -15,7 +15,7 @@ function job(){
 }
 function fixture(row,{shared=true}={}){
  let copied=false;const calls=[];
- const service={store:{jobs:[row],get:()=>user},save(){},enqueue:fn=>Promise.resolve().then(fn),
+ const service={machines:MACHINES,store:{jobs:[row],get:()=>user},save(){},enqueue:fn=>Promise.resolve().then(fn),
   audit(){},db:new DatabaseSync(':memory:'),
   bridge:async(machine,op,args)=>{
    calls.push({machine,op,args});

@@ -18,6 +18,8 @@ import {directUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
+import {loadTeams,teamBootstrap} from './teams.mjs';
+import {dirname,join} from 'node:path';
 
 const files={'/':'index.html','/index.html':'index.html','/styles.css':'styles.css','/workspace.css':'workspace.css','/app.js':'app.js','/model.js':'model.js','/machines.js':'machines.js','/client.js':'client.js','/execution-ui.js':'execution-ui.js','/terminal-ui.js':'terminal-ui.js','/resources-ui.js':'resources-ui.js','/xterm.js':'vendor/xterm.js','/xterm.css':'vendor/xterm.css','/addon-fit.js':'vendor/addon-fit.js'};
 files['/job-progress.js']='job-progress.js';files['/job-progress-ui.js']='job-progress-ui.js';
@@ -49,8 +51,9 @@ files['/cloud-import-ui.js']='cloud-import-ui.js';
 files['/community-ui.js']='community-ui.js';files['/community.css']='community.css';
 files['/chat-content.js']='chat-content.js';files['/chat-compose-ui.js']='chat-compose-ui.js';files['/mention-popup-ui.js']='mention-popup-ui.js';files['/chat-rooms-ui.js']='chat-rooms-ui.js';
 files['/maintenance-ui.js']='maintenance-ui.js';files['/maintenance.css']='maintenance.css';
+files['/auth/login']='login.html';files['/login.css']='login.css';files['/login.js']='login.js';files['/team-accounts-ui.js']='team-accounts-ui.js';
 files['/task-notes-ui.js']='task-notes-ui.js';files['/submission-keys.js']='submission-keys.js';
-export async function createPortalServer({database,bootstrap,origin,secure=true,statusPath,bridgeSocket,fileBridgeSocket,bridge,notificationConfigPath,fileLanEndpoints=process.env.GPUQ_FILE_LAN_ENDPOINTS||'{}',directUploadOrigins=process.env.GPUQ_DIRECT_UPLOAD_ORIGINS||'[]'}){
+export async function createPortalServer({database,bootstrap,origin,secure=true,statusPath,bridgeSocket,fileBridgeSocket,bridge,notificationConfigPath,fileLanEndpoints=process.env.GPUQ_FILE_LAN_ENDPOINTS||'{}',directUploadOrigins=process.env.GPUQ_DIRECT_UPLOAD_ORIGINS||'[]',teams=[],team}){
   const lanEndpoints=validateFileLanEndpoints(fileLanEndpoints);
   const uploadConnect=directUploadConnectSources(directUploadOrigins);
   const url=new URL(origin);const clientInfo=await standaloneClientInfo(url.origin);
@@ -58,16 +61,28 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const executor=bridgeSocket?bridgeClient(bridgeSocket):undefined;
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
-  const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
+  const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config,team?join(dirname(database),'accounts.sqlite'):undefined,team?{machines:team.machines,ownAccounts:true}:undefined);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
   const central=service.accounts.central;
-  const cookieName=central?(secure?'__Host-amax_session':'amax_session'):'team_session';
+  const cookieName=central?(secure?'__Host-amax_session':'amax_session'):team&&secure?'__Host-team_session':'team_session';
   const tokens=req=>requestTokens(req,cookieName);
   const loginHandler=central?centralLogin(service,origin,secure):null;
+  const sites=new Map();service.portals=[service];
+  for(const row of teams){
+    const own=service.machines.filter(machine=>row.machines.includes(machine.id)),directory=join(dirname(database),'teams',row.id);
+    try{
+      // The home bridge would open the home team's data on the node.
+      if(!row.bridge&&!row.bridgeSocket)throw Error('bridgeSocket is missing');
+      const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
+        fileLanEndpoints:'{}',directUploadOrigins:'[]',team:{machines:own}});
+      site.service.portals=service.portals;service.portals.push(site.service);sites.set(new URL(row.origin).host,site.server);
+    }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
+  }
   const server=http.createServer(async(req,res)=>{
+    if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);
     const styleNonce=randomBytes(18).toString('base64');
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${styleNonce}'; img-src 'self' data:; connect-src 'self'${uploadConnect?' '+uploadConnect:''}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`};
     const json=(code,data,extra={})=>{res.writeHead(code,{...headers,'Content-Type':'application/json; charset=utf-8',...extra});res.end(JSON.stringify(data));};
-    const cookie=(token,name=cookieName)=>`${name}=${token}; Path=/; HttpOnly; SameSite=${central?'Lax':'Strict'}; Max-Age=${token?LOGIN_POLICY.cookieSeconds:0}${secure?'; Secure':''}${!central&&process.env.TEAM_SESSION_COOKIE_DOMAIN?'; Domain='+process.env.TEAM_SESSION_COOKIE_DOMAIN:''}`;
+    const cookie=(token,name=cookieName)=>`${name}=${token}; Path=/; HttpOnly; SameSite=${central?'Lax':'Strict'}; Max-Age=${token?LOGIN_POLICY.cookieSeconds:0}${secure?'; Secure':''}${!central&&!team&&process.env.TEAM_SESSION_COOKIE_DOMAIN?'; Domain='+process.env.TEAM_SESSION_COOKIE_DOMAIN:''}`;
     const expiredCookies=()=>[cookie('')];
     let inventoryRequest=false;
     try{
@@ -156,7 +171,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         // A delayed read-only hint from another tab must not clear a newer
         // login cookie. Explicit logout remains the cookie-clearing operation.
         res.writeHead(200,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.js});
-        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};`);
+        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_OWN_ACCOUNTS=${!!team};globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};`);
       }
       if(path==='/gpuctl.mjs'){
         watchClientDownload(res);
@@ -184,7 +199,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       const guide=guideTarget(path);
       if(guide){
         if(guide.redirect){res.writeHead(302,{...headers,Location:guide.redirect});return res.end();}
-        const text=await guidePage(guide.chapter,url.origin);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
+        const text=await guidePage(guide.chapter,url.origin,!!team);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
       }
       const chatImage=/^\/community\/chat-images\/([1-9][0-9]{0,14})$/.exec(path);
       if(chatImage){
@@ -208,6 +223,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       let content=await readFile(new URL(`./dist/${file}`,import.meta.url));
       // Revalidate after I/O so a revoked session cannot receive the catalogue.
       if(inventoryRequest)service.principal(bearer||fromCookie);
+      if(inventoryRequest&&team)content=`export const MACHINES=Object.freeze(${JSON.stringify(service.machines)});\n`;
       if(file==='index.html'){
         // Public HTML contains only the global reason, never host scopes,
         // inventory, timestamps, actors or the maintenance revision.
@@ -228,11 +244,12 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
     }
   });
   server.headersTimeout=10000;server.requestTimeout=45000;server.keepAliveTimeout=5000;server.maxConnections=64;
-  server.on('close',()=>service.close());return {server,service};
+  server.on('close',()=>{for(const portal of service.portals)portal.close();});return {server,service};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   process.umask(0o077);
-  const {server}=await createPortalServer({database:process.env.DATABASE_PATH||'/data/portal.sqlite',bootstrap:process.env.BOOTSTRAP_FILE,origin:process.env.PUBLIC_ORIGIN,statusPath:process.env.GPUQ_STATUS_PATH,bridgeSocket:process.env.EXECUTOR_SOCKET,fileBridgeSocket:process.env.GPUQ_FILE_SOCKET,notificationConfigPath:process.env.GPUQ_NOTIFICATIONS_CONFIG,secure:true});
+  const database=process.env.DATABASE_PATH||'/data/portal.sqlite';
+  const {server}=await createPortalServer({database,teams:await loadTeams(join(dirname(database),'teams.json')),bootstrap:process.env.BOOTSTRAP_FILE,origin:process.env.PUBLIC_ORIGIN,statusPath:process.env.GPUQ_STATUS_PATH,bridgeSocket:process.env.EXECUTOR_SOCKET,fileBridgeSocket:process.env.GPUQ_FILE_SOCKET,notificationConfigPath:process.env.GPUQ_NOTIFICATIONS_CONFIG,secure:true});
   server.listen(Number(process.env.PORT||8080),process.env.LISTEN_HOST||'0.0.0.0',()=>console.log('GPUQ portal ready.'));
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
 }

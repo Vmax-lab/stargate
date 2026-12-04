@@ -68,8 +68,12 @@ export function guideTarget(path){
   const chapter=chapters.find(item=>path==='/guide/'+item.id);
   return chapter?{chapter}:null;
 }
-export async function guidePage(chapter,origin){
-  const sections=parseGuide((await readFile(new URL('./docs/USER_GUIDE.md',import.meta.url),'utf8')).replaceAll('https://gpu.example.com',origin));
+// A portal with its own accounts never mentions the unified portal.
+const ownAccountsGuide=text=>text.replace('在 [www.j4rv1s.xyz](https://www.j4rv1s.xyz) 注册并登录，点击 AMAX 图标直接进入算力页。','用管理员给的邀请码注册，登录后直接进入算力页。')
+  .replace(/\n网页的统一账号入口前往门户个人中心；.*\n/,'\n').replace('启用统一身份后，','').replaceAll('统一门户','本平台');
+export async function guidePage(chapter,origin,ownAccounts=false){
+  const source=(await readFile(new URL('./docs/USER_GUIDE.md',import.meta.url),'utf8')).replaceAll('https://gpu.example.com',origin);
+  const sections=parseGuide(ownAccounts?ownAccountsGuide(source):source);
   const nav=chapters.map((item,index)=>`<a href="/guide/${item.id}"${chapter?.id===item.id?' aria-current="page"':''}><span class="guide-number">${String(index+1).padStart(2,'0')}</span><span>${item.title}</span><span class="guide-arrow" aria-hidden="true">↗</span></a>`).join('');
   const index=chapter?chapters.findIndex(item=>item.id===chapter.id):-1;
   const sibling=(item,label)=>item?`<a href="/guide/${item.id}"><small>${label}</small><span>${item.title} <span aria-hidden="true">→</span></span></a>`:'<span></span>';

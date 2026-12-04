@@ -120,6 +120,13 @@ def unpack(package, destination):
     return programs
 
 
+def profile_manifest(manifest, name):
+    """Teams use the full-service profile under their own fixed name."""
+    if re.fullmatch(r'team-[a-z0-9][a-z0-9-]{0,31}', name):
+        return json.loads(json.dumps(manifest['profiles']['7IM']).replace('7IM', name))
+    return manifest['profiles'][name]
+
+
 class Installer:
     system_units = Path('/etc/systemd/system')
     libexec = Path('/usr/local/libexec/stargate')
@@ -183,11 +190,26 @@ class Installer:
                 temporary.unlink(missing_ok=True)
         sync_directory(self.root)
 
+    def quota_ranges(self):
+        """Data roots on one disk must not hand out the same project IDs."""
+        registries = [Path(root) / 'quota/ids.json' for root in dict.fromkeys(
+            str(Path(profile['root']).resolve()) for profile in self.config['profiles'].values())]
+        used = {json.loads(path.read_text())['next'] // 10_000_000 for path in registries if path.exists()}
+        for path in registries:
+            if path.exists():
+                continue
+            block = next(number for number in range(429) if number not in used)
+            used.add(block)
+            if block:
+                self.directory(path.parent)
+                atomic(path, encoded({'next': block * 10_000_000, 'ids': {}}), owner=self.owner)
+
     def stage(self, package):
         mounts = self.config['dataMountPoints']
         for profile in self.config['profiles'].values():
             for field in ('root', 'workspacesRoot', 'datasetsRoot'):
                 self.directory(data_path(profile[field], mounts))
+        self.quota_ranges()
         self.directory(data_path(self.root, mounts))
         for field in ('root', 'log_dir', 'control_dir'):
             self.directory(data_path(self.config['gpuq'][field], mounts))
@@ -211,7 +233,7 @@ class Installer:
                          'database': scheduler['db_path'], 'controlRoot': scheduler['control_dir'],
                          'dataMountPoints': mounts}
                 value.pop('jobMemoryGiBPerCard', None)
-                atomic(staging / manifest['profiles'][name]['installedConfig'], encoded(value))
+                atomic(staging / profile_manifest(manifest, name)['installedConfig'], encoded(value))
             if self.config.get('hamiLibrary'):
                 source = data_path(self.config['hamiLibrary'], mounts)
                 atomic(staging / 'hami/libvgpu.so', source.read_bytes(), 0o444)
@@ -299,7 +321,7 @@ class Installer:
             seconds = spec.get('seconds')
             command = [str(self.current / 'gpu'), 'daemon'] if spec.get('gpuq') else [
                 str(arg).replace('{release}', str(self.current))
-                for arg in manifest['profiles'][spec['profile']]['serviceCommands'][0]]
+                for arg in profile_manifest(manifest, spec['profile'])['serviceCommands'][0]]
             service = '[Service]\n'
             if scope == 'system':
                 service += 'User=' + self.account.pw_name + '\n'
@@ -357,7 +379,7 @@ class Installer:
                                str(self.current / 'node/node-probe.py')]
                 else:
                     command = [*env, *[arg.replace('{release}', str(self.current))
-                                       for arg in manifest['profiles'][profile]['entryCommand']]]
+                                       for arg in profile_manifest(manifest, profile)['entryCommand']]]
                 forced = shlex.join(command).replace('\\', '\\\\').replace('"', '\\"')
                 lines.append('restrict,command="' + forced + '" ' + entry['publicKey'].strip())
             files[str(path)] = (('\n'.join([*lines, '# END STARGATE']) + '\n').encode(), 0o600, self.owner)

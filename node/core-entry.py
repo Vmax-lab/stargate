@@ -13,7 +13,7 @@ def load(name):
 runtime=load('runtime-profile')
 
 def fixed_arguments(argv):
-    if len(argv)!=3 or argv[1]!='--profile' or argv[2] not in runtime.PROFILES:raise ValueError('安装入口缺少固定profile。')
+    if len(argv)!=3 or argv[1]!='--profile' or not runtime.known(argv[2]):raise ValueError('安装入口缺少固定profile。')
     return argv[2],None
 
 def main():

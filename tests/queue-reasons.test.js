@@ -18,7 +18,7 @@ const target=()=>({id:'pending',userId:'member',machine,state:'PENDING',cards:1,
 function fixture(){
   const job=target(),user={id:'member',role:'member',enabled:true,limits:{[machine]:4},total:4};
   const host={id:machine,reachable:true,gpus:[],gpuq:{connected:true,jobs:[]}};
-  const service={store:{jobs:[job],get:id=>{assert.equal(id,user.id);return user;}},
+  const service={machines:MACHINES,store:{jobs:[job],get:id=>{assert.equal(id,user.id);return user;}},
     gpuq:{stale:false,checkedAt:new Date(now).toISOString(),hosts:[host]},maintenanceFor:()=>null,
     bridge:()=>assert.fail('reason projection must not call a node'),save:()=>assert.fail('reason projection must not write')};
   memoryJobAccess(service);return {service,job,user,host,reason:()=>pendingJobReason(service,job,now)};

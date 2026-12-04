@@ -326,6 +326,22 @@ class InstallationTests(unittest.TestCase):
         self.host.install(self.make_package('second'))
         self.assertEqual(sum(args[-1] == '_init' for _, args in self.host.calls), 1)
 
+    def test_a_team_gets_its_own_key_entry_data_folders_and_project_ids(self):
+        team = {**copy.deepcopy(self.config['profiles']['7IM']),
+                **{field: str(self.base/'data/teams/vision'/field) for field in ('root', 'workspacesRoot', 'datasetsRoot')}}
+        self.config['profiles']['team-vision'] = team
+        self.config['authorizedKeys'].append(dict(publicKey='ssh-ed25519 AAAATEAM team', profile='team-vision'))
+        self.config['services'].append(dict(name='team-vision-storage.service', profile='team-vision', seconds=3600))
+        self.host.install(self.package)
+        entry = next(line for line in (self.home/'.ssh/authorized_keys').read_text().splitlines() if 'AAAATEAM' in line)
+        self.assertIn('--profile team-vision', entry)
+        installed = json.loads((self.selected()/'profiles/team-vision/node-config.json').read_text())
+        self.assertEqual(installed['datasetsRoot'], team['datasetsRoot'])
+        self.assertEqual(json.loads((Path(team['root'])/'quota/ids.json').read_text())['next'], 10_000_000)
+        self.assertFalse((Path(self.config['profiles']['7IM']['root'])/'quota/ids.json').exists())
+        self.host.quota_ranges()
+        self.assertEqual(json.loads((Path(team['root'])/'quota/ids.json').read_text())['next'], 10_000_000)
+
     def test_cli_install_uses_top_level_mounts_and_explicit_profile_without_7im(self):
         self.config['profiles'] = {'FGK': self.config['profiles']['FGK']}
         for key in self.config['authorizedKeys']:

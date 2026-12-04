@@ -1,5 +1,4 @@
 import {selectFields} from './portal-request-validation.mjs';
-import {MACHINES} from './dist/model.js';
 import {canUseMachine} from './machine-access.mjs';
 
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
@@ -18,8 +17,24 @@ const maintenanceError=(machine,value)=>Object.assign(Error(`${machine?'服务�
 function maintenanceState(service){
   const value=JSON.parse(service.db.prepare('SELECT data FROM operational_maintenance_v2 WHERE id=1').get().data);
   if(!Number.isSafeInteger(value.revision)||value.revision<0||!value.machines||typeof value.machines!=='object'||Array.isArray(value.machines))throw Error('维护状态损坏，需管理员核查；未自动解除。');
-  value.machines=Object.fromEntries(Object.entries(value.machines).filter(([id])=>MACHINES.some(machine=>machine.id===id)));
+  value.machines=Object.fromEntries(Object.entries(value.machines).filter(([id])=>service.machines.some(machine=>machine.id===id)));
   for(const entry of [value.global,...Object.values(value.machines)])if(entry!==null&&(!entry||typeof entry.reason!=='string'||!entry.reason.trim()||entry.reason.length>300||typeof entry.since!=='string'))throw Error('维护状态损坏，需管理员核查；未自动解除。');
+  return value;
+}
+// Portals share nodes: a paused server is paused for every team on it, and the
+// home portal's platform-wide pause covers all teams during a release. The
+// written reason stays with the team that wrote it.
+function maintenanceInEffect(service){
+  const value=maintenanceState(service);
+  const paused=entry=>entry&&{reason:'服务器维护中',since:entry.since};
+  for(const portal of service.portals||[])if(portal!==service){
+    const other=maintenanceState(portal);
+    if(!portal.team)value.global||=paused(other.global);
+    for(const {id} of portal.machines){
+      const entry=other.machines[id]||portal.team&&other.global;
+      if(entry&&service.machines.some(machine=>machine.id===id))value.machines[id]||=paused(entry);
+    }
+  }
   return value;
 }
 function operationalCall(service,principal,operation,args){
@@ -28,7 +43,7 @@ function operationalCall(service,principal,operation,args){
   }
   if(principal.role!=='admin')fail('仅管理员可设置或解除维护状态。',403);
   args=selectFields(args,['scope','enabled','reason']);
-  if(args.scope!=='all'&&!MACHINES.some(m=>m.id===args.scope)||typeof args.enabled!=='boolean')fail('维护范围、状态或版本无效。');
+  if(args.scope!=='all'&&!service.machines.some(m=>m.id===args.scope)||typeof args.enabled!=='boolean')fail('维护范围、状态或版本无效。');
   const reason=args.reason;
   if(args.enabled&&(typeof reason!=='string'||!reason.trim())||reason!==undefined&&(typeof reason!=='string'||reason.length>300||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(reason)))fail('维护原因须为 1–300 字的单行文本，不含控制字符。');
   service.db.exec('BEGIN IMMEDIATE');
@@ -50,13 +65,13 @@ export function installMaintenanceState(service){
   service.db.exec('CREATE TABLE IF NOT EXISTS operational_maintenance_v2 (id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL)');
   service.db.prepare('INSERT OR IGNORE INTO operational_maintenance_v2 VALUES(1,?)').run(JSON.stringify({version:1,revision:0,global:null,machines:{}}));
   maintenanceState(service); // Invalid persisted state is never treated as off.
-  service.globalMaintenanceActive=()=>maintenanceState(service).global!==null;
-  service.maintenanceFor=machine=>{const value=maintenanceState(service);return value.global||value.machines[machine]||null;};
+  service.globalMaintenanceActive=()=>maintenanceInEffect(service).global!==null;
+  service.maintenanceFor=machine=>{const value=maintenanceInEffect(service);return value.global||value.machines[machine]||null;};
 }
 export function installMaintenance(service){
   installMaintenanceState(service);
   service.operationalMaintenance=principal=>{
-    const value=maintenanceState(service),user=principal?service.store.get(principal.userId):null;
+    const value=maintenanceInEffect(service),user=principal?service.store.get(principal.userId):null;
     return {...value,machines:Object.fromEntries(Object.entries(value.machines).filter(([machine])=>canUseMachine(user,machine)))};
   };
   service.assertMaintenanceAllowed=(operation,args={},principal)=>{
@@ -65,7 +80,7 @@ export function installMaintenance(service){
     if(READ_OR_STOP.has(operation)||operation==='terminal.exchange'&&(args.input===undefined||args.input===''))return;
     const machines=[args.machine,args.from,args.sourceMachine,args.targetMachine,args.source?.machine,args.job?.machine].filter(id=>typeof id==='string');
     if(args.jobId){const job=service.jobReference(args.jobId);if(job)machines.push(job.machine);}
-    const value=maintenanceState(service);
+    const value=maintenanceInEffect(service);
     if(value.global)throw maintenanceError(null,value.global);
     for(const machine of machines)if(value.machines[machine]){
       throw maintenanceError(machine,value.machines[machine]);

@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createPortalServer} from '../portal-server.mjs';
+import {MACHINES} from '../dist/model.js';
+import {chapters} from '../guide.mjs';
+
+const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2};
+const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
+const gpus=machine=>Array.from({length:machine.cards},(_,index)=>({index,uuid:'GPU-'+index,model:machine.model,memoryTotalMiB:24576,memoryUsedMiB:index?0:9000,utilization:index?0:80,
+  processesAvailable:true,processes:index?[]:[{pid:4242,name:'home-secret-process',owner:'home-os-user',memoryUsedMiB:9000,scheduling:{jobId:'J0123456789ab',priority:2}}]}));
+
+async function fixture(t){
+  const dir=await mkdtemp(join(tmpdir(),'teams-')),bootstrap=join(dir,'bootstrap'),status=join(dir,'status.json'),calls=[];
+  await writeFile(bootstrap,JSON.stringify({username:'admin',password}));
+  const bridge=async(machine,operation,args)=>{calls.push({machine,operation,args});
+    if(operation==='projects.list')return {projects:[{project:'home-secret-project',ownerId:home.member.id}]};
+    if(operation==='datasets.list')return {datasets:[{name:'home-secret-data',ownerId:home.member.id}]};
+    return {};};
+  const teamCalls=[],teamBridge=async(machine,operation,args)=>{teamCalls.push({machine,operation,args});
+    if(operation==='projects.list')return {projects:[{project:'team-project',ownerId:team.member.id}]};
+    if(operation==='datasets.list')return {datasets:[{name:'team-data',ownerId:team.member.id}]};
+    return {items:[]};};
+  const home={host:'home.test'},team={host:'team.test'};
+  const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,
+    teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge}]});
+  const [,teamService]=service.portals;
+  for(const portal of service.portals)clearInterval(portal.executionTimer);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+  const request=(host,path,{method='GET',data,headers={}}={})=>new Promise((resolve,reject)=>{
+    const req=http.request({port:server.address().port,host:'127.0.0.1',method,path,headers:{Host:host,...(data?{'content-type':'application/json'}:{}),...headers}},res=>{
+      let text='';res.on('data',part=>text+=part);res.on('end',()=>resolve({status:res.statusCode,text,headers:res.headers,json:()=>JSON.parse(text)}));});
+    req.on('error',reject);req.end(data&&JSON.stringify(data));});
+  const post=(host,path,data,headers)=>request(host,path,{method:'POST',data:{client,...data},headers});
+  const signIn=async(site,username,secret)=>(await post(site.host,'/api/login',{username,password:secret})).json().token;
+  const call=async(site,token,operation,args={})=>{const reply=await post(site.host,'/api/call',{operation,args},{Authorization:'Bearer '+token});return {status:reply.status,text:reply.text,...reply.json()};};
+  home.admin=await signIn(home,'admin',password);
+  team.password=JSON.parse(await readFile(join(dir,'teams/vision/bootstrap.json'),'utf8')).password;
+  team.admin=await signIn(team,'admin',team.password);
+  for(const [site,username] of [[home,'home-secret-member'],[team,'team-member']]){
+    site.member=(await call(site,site.admin,'users.create',{username,password})).result;
+    await call(site,site.admin,'policy.save',{userId:site.member.id,total:2,limits:{[shared]:2}});
+    site.token=await signIn(site,username,password);
+  }
+  await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),
+    gpuq:{connected:true,health:'ok',observeOnly:false,jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
+  for(const portal of service.portals)await portal.refreshGPUQ();
+  return {dir,service,teamService,calls,teamCalls,home,team,request,post,call,signIn};
+}
+
+test('a team portal shows only its own servers, members and work, to members and admins alike',async t=>{
+  const f=await fixture(t),{team}=f;
+  for(const token of [team.token,team.admin]){
+    const replies=[await f.call(team,token,'state'),await f.call(team,token,'state',{view:'summary'}),await f.call(team,token,'storage.snapshot'),
+      await f.call(team,token,'projects.list',{machine:shared}),await f.call(team,token,'projects.catalog'),await f.call(team,token,'projects.retire.list',{machine:shared}),
+      await f.call(team,token,'datasets.list',{machine:shared}),await f.call(team,token,'maintenance.status'),await f.call(team,token,'community.info')];
+    for(const reply of replies){
+      assert.equal(reply.status,200,reply.text);
+      assert.doesNotMatch(reply.text,/home-secret|home-os-user|J0123456789ab/);
+      for(const id of [private1,private2])assert.ok(!reply.text.includes(id),'other servers do not appear: '+id);
+    }
+    const state=replies[0].state??replies[0].data??replies[0];
+    assert.match(replies[3].text,/team-project/);assert.match(replies[6].text,/team-data/);
+  }
+  const inventory=await f.request(team.host,'/machines.js',{headers:{Authorization:'Bearer '+team.token}});
+  assert.equal(inventory.status,200);assert.ok(inventory.text.includes(shared));assert.ok(!inventory.text.includes(private1));
+});
+
+test('our task on a shared server keeps the card in use for the team without any name',async t=>{
+  const f=await fixture(t),view=f.teamService.state(f.teamService.principal(f.team.token)),gpu=view.gpuq.hosts[0].gpus[0];
+  assert.deepEqual(view.gpuq.hosts.map(host=>host.id),[shared]);
+  assert.equal(gpu.memoryUsedMiB,9000);assert.equal(gpu.processes.length,1);assert.equal(gpu.processes[0].task,undefined);assert.equal(gpu.processes[0].owner,null);
+  const admin=f.service.state(f.service.principal(f.home.admin));
+  assert.match(JSON.stringify(admin.gpuq),/home-secret-task/);
+  const owner='portal:'+f.team.member.id;f.service.gpuq.hosts.find(host=>host.id===shared).gpuq.jobs[0].owner=owner;
+  const named=f.service.state(f.service.principal(f.home.admin)).gpuq.hosts.find(host=>host.id===shared);
+  assert.match(JSON.stringify(named.tasks),/team-member/,'our administrators see who runs a team task');
+  const member=f.service.state(f.service.principal(f.home.token)).gpuq.hosts.find(host=>host.id===shared);
+  assert.doesNotMatch(JSON.stringify(member),/team-member|home-secret-task/,'our members see only that the card is in use');
+});
+
+test('accounts are separate, and a team only ever reaches its own data area on the node',async t=>{
+  const f=await fixture(t),{home,team}=f;
+  assert.equal((await f.post(team.host,'/api/login',{username:'home-secret-member',password})).status,401);
+  assert.equal((await f.post(home.host,'/api/login',{username:'team-member',password})).status,401);
+  assert.equal((await f.call(team,home.token,'state')).status,401,'a home login is not a team login');
+  const before=f.calls.length,own=f.teamCalls.length;
+  await f.call(team,team.token,'projects.status',{machine:shared,ownerId:home.member.id,project:'home-secret-project'});
+  assert.equal(f.calls.length,before,'the home data area is never asked');assert.ok(f.teamCalls.length>own);
+  const calls=f.teamCalls.length,task=await f.call(team,team.admin,'tasks.display.get',{machine:shared,nodeJobId:'J0123456789ab'});
+  assert.equal(task.status,404);assert.equal(f.teamCalls.length,calls,'our task on the shared scheduler cannot be read or renamed');
+  for(const machine of [private1,'no-such-server'])
+    assert.equal((await f.call(team,team.admin,'projects.list',{machine})).error,'请选择列表中的服务器。','a hidden server answers like one that does not exist');
+  assert.equal((await f.request('other.test','/')).status,403);
+});
+
+test('a pause on a shared server holds for every team on it',async t=>{
+  const f=await fixture(t),{home,team}=f;
+  await f.call(team,team.admin,'maintenance.set',{scope:'all',enabled:true,reason:'team repair'});
+  assert.ok(f.service.maintenanceFor(shared));assert.equal(f.service.maintenanceFor(private1),null);
+  await f.call(team,team.admin,'maintenance.set',{scope:'all',enabled:false});
+  await f.call(home,home.admin,'maintenance.set',{scope:'all',enabled:true,reason:'home-secret-release'});
+  assert.ok(f.teamService.globalMaintenanceActive());
+  const status=await f.call(team,team.admin,'maintenance.status');
+  assert.match(status.text,/服务器维护中/);assert.doesNotMatch(status.text,/home-secret/);
+});
+
+test('the guide of a team never mentions the home portal',async t=>{
+  const f=await fixture(t);
+  for(const chapter of chapters){
+    const page=await f.request(f.team.host,'/guide/'+chapter.id);
+    assert.equal(page.status,200);assert.doesNotMatch(page.text,/j4rv1s|统一门户|统一身份|AMAX/,chapter.id);
+  }
+});

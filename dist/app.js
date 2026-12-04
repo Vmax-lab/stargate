@@ -18,6 +18,7 @@ import {copyHelp} from './copy-help-ui.js';
 import {pageForRoute,hashForPage} from './navigation.js';
 import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} from './admin-ui.js';
 import {adminRoomUI} from './admin-room.js';
+import {ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
 const aispace=mountAISpace({store});
@@ -63,8 +64,8 @@ function render(preserve=false){
   $('#current-account').innerHTML=logged?`<span class="current-account-name">${esc(store.principal.username)}</span><span class="current-account-role">${admin?'管理员':'普通用户'}</span>`:'尚未登录';
   $('#profile-name').textContent=logged?u?.name||store.principal.username:'未登录';$('#profile-role').textContent=admin?'管理员':'个人工作空间';
   $('#profile-name').title=$('#profile-name').textContent;
-  $('#edit-profile').hidden=!logged;
-  $('#switch-account').textContent=logged?'退出 AMAX':'登录';$('#refresh-state').disabled=!logged;
+  $('#edit-profile').hidden=!logged||ownAccounts();
+  $('#switch-account').textContent=logged?ownAccounts()?'退出':'退出 AMAX':'登录';$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:['管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
   const eyebrows={resources:MACHINES.length+' 台服务器 · 实时',work:'容器工作区 · /workspace',jobs:'全队共用',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
@@ -110,7 +111,7 @@ document.addEventListener('click',async event=>{
   const action=b.dataset.action||b.id;
   try{switch(action){
     case 'refresh-state':await refresh();toast('已更新');break;
-    case 'switch-account':if(store.principal)await store.logout();pendingRoute=null;location.assign(new URL('/',identityPortal).href);break;
+    case 'switch-account':if(store.principal)await store.logout();pendingRoute=null;location.assign(ownAccounts()?'/auth/login':new URL('/',identityPortal).href);break;
   }}catch(e){report(e);}
 });
 $('#edit-profile').addEventListener('click',()=>location.assign(new URL('/account',identityPortal).href));

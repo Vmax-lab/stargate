@@ -1,6 +1,5 @@
 import {selectFields} from './portal-request-validation.mjs';
 // Presentation only: clients never supply owner, submit key, spec or submitter.
-import {MACHINES} from './dist/model.js';
 import {taskDescription} from './dist/task-metadata.js';
 import {nativeJobSpec,nativeTaskPresentation} from './native-task-metadata.mjs';
 const NODE=/^J[a-f0-9]{12}$/;
@@ -37,10 +36,12 @@ export async function taskDisplayCall(service,token,operation,args){
   }
   const principal=service.principal(token),actor=service.store.get(principal.userId);
   const job=service.jobByNative(args.machine,args.nodeJobId);
+  // Teams share the scheduler, so a task ID alone never reaches another team's task.
+  if(service.team&&!job)fail('任务不存在。',404);
   const check=()=>{
     const current=service.principal(token);
     if(service.closing)fail('服务正在关闭，请稍后查询。',503);
-    if(!MACHINES.some(m=>m.id===args.machine))fail('请选择列表中的服务器。');
+    if(!service.machines.some(m=>m.id===args.machine))fail('请选择列表中的服务器。');
     service.assertMachineStatusVisible(current,args.machine);
     if(setting)service.assertMaintenanceAllowed?.(operation,args,current);
   };

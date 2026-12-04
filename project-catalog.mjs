@@ -1,12 +1,11 @@
 import {installProjectStorageLimits,projectLimitPresentation} from './project-storage-limits.mjs';
 import {UUID,selectFields} from './portal-request-validation.mjs';
 // Owner-scoped presentation only. No filesystem, release or run identities change.
-import {MACHINES} from './dist/model.js';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 const PROJECT=/^[a-z][a-z0-9_-]{0,47}$/;
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 function name(value){if(typeof value!=='string'||/[\p{Cc}\p{Cf}]/u.test(value))fail('名称不能包含控制或不可见字符。');const text=value.normalize('NFC').trim();if([...text].length<1||[...text].length>80)fail('显示名称需为 1–80 个字符。');return text;}
-function instance(value){if(!value||typeof value!=='object'||Array.isArray(value)||!MACHINES.some(m=>m.id===value.machine)||typeof value.project!=='string'||!PROJECT.test(value.project))fail('项目实例须指定服务器和内部项目 ID。');return {machine:value.machine,project:value.project};}
+function instance(service,value){if(!value||typeof value!=='object'||Array.isArray(value)||!service.machines.some(m=>m.id===value.machine)||typeof value.project!=='string'||!PROJECT.test(value.project))fail('项目实例须指定服务器和内部项目 ID。');return {machine:value.machine,project:value.project};}
 export function installProjectCatalog(service){
   installProjectStorageLimits(service);
   service.db.exec(`CREATE TABLE IF NOT EXISTS project_labels_v2(owner_id TEXT NOT NULL,machine TEXT NOT NULL,project TEXT NOT NULL,name TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(owner_id,machine,project));
@@ -29,7 +28,7 @@ export async function projectCatalogCall(service,principal,user,operation,args,a
   if(!['projects.label.get','projects.label.set','projects.shared.set','projects.group.get','projects.group.set','projects.catalog'].includes(operation))return undefined;
   const check=()=>{if(service.closing)fail('服务正在关闭，请稍后查询。',503);};
   if(operation==='projects.shared.set'){
-    args=selectFields(args,['machine','ownerId','project','shared']);const ref=instance(args);authorize(ref.machine);check();
+    args=selectFields(args,['machine','ownerId','project','shared']);const ref=instance(service,args);authorize(ref.machine);check();
     setProjectShared(service,user.id,ref.machine,ref.project,args.shared);
     service.audit(principal.username,operation,ref.machine,JSON.stringify({project:ref.project,ownerId:user.id,shared:args.shared===true}));
     return service.projectPresentation(user.id,ref.machine,{...ref,ownerId:user.id,ownerName:user.name??null});
@@ -37,13 +36,13 @@ export async function projectCatalogCall(service,principal,user,operation,args,a
   if(operation==='projects.catalog'){
     args=selectFields(args,['includeArchived','ownerId']);if(args.includeArchived!==undefined&&typeof args.includeArchived!=='boolean')fail('includeArchived 须为布尔值。');
     const rows=[],errors=[];
-    const actor=service.store.get(principal.userId),machines=availableMachines(actor,MACHINES);
-    if(!machines.length)assertMachineAccess(actor,undefined,MACHINES);
+    const actor=service.store.get(principal.userId),machines=availableMachines(actor,service.machines);
+    if(!machines.length)assertMachineAccess(actor,undefined,service.machines);
     for(const {id:machine} of machines){
       check();try{
         authorize(machine);const result=await service.bridge(machine,'projects.list',{userId:principal.userId,...(args.ownerId?{ownerId:user.id}:{})});check();authorize(machine);
         if(!Array.isArray(result?.projects))throw Error('项目清单无效');
-        for(const row of result.projects){instance({machine,project:row?.project});if(!args.includeArchived&&row.lifecycle?.state==='ARCHIVED')continue;const owner=service.store.users.find(value=>value.id===(row.ownerId??row.userId??user.id));rows.push({machine,...service.projectPresentation(owner?.id??user.id,machine,row),ownerId:owner?.id??row.ownerId??user.id,ownerName:owner?.name??null});}
+        for(const row of result.projects){instance(service,{machine,project:row?.project});if(!args.includeArchived&&row.lifecycle?.state==='ARCHIVED')continue;const owner=service.store.users.find(value=>value.id===(row.ownerId??row.userId??user.id));rows.push({machine,...service.projectPresentation(owner?.id??user.id,machine,row),ownerId:owner?.id??row.ownerId??user.id,ownerName:owner?.name??null});}
       }catch(error){check();errors.push({machine,error:'此节点项目列表暂未读到，请稍后重试。'});}
     }
     const groups=new Map();
@@ -52,7 +51,7 @@ export async function projectCatalogCall(service,principal,user,operation,args,a
   }
   if(operation.startsWith('projects.label.')){
     const setting=operation.endsWith('.set');args=selectFields(args,['machine','ownerId','project',...(setting?['displayName']:[])]);
-    const ref=instance({machine:args.machine,project:args.project});const text=setting?name(args.displayName):null;authorize(ref.machine);check();
+    const ref=instance(service,{machine:args.machine,project:args.project});const text=setting?name(args.displayName):null;authorize(ref.machine);check();
     const view=()=>{const row=service.db.prepare('SELECT name,revision,updated_at FROM project_labels_v2 WHERE owner_id=? AND machine=? AND project=?').get(user.id,ref.machine,ref.project);return {...ref,displayName:row?.name||ref.project,revision:row?.revision||0,updatedAt:row?.updated_at||null};};
     if(!setting)return view();check();service.db.exec('BEGIN IMMEDIATE');
     try{
@@ -70,7 +69,7 @@ export async function projectCatalogCall(service,principal,user,operation,args,a
   const text=name(args.displayName);
   if(!Array.isArray(args.members))fail('项目实例须为列表；空成员用于解除归组。');
   const members=args.members.map(instance),keys=members.map(r=>r.machine+':'+r.project);if(new Set(keys).size!==keys.length)fail('项目实例不能重复。');
-  const primary=args.primary==null?null:instance(args.primary);if(primary&&!keys.includes(primary.machine+':'+primary.project))fail('主实例必须在本组成员中。');
+  const primary=args.primary==null?null:instance(service,args.primary);if(primary&&!keys.includes(primary.machine+':'+primary.project))fail('主实例必须在本组成员中。');
   for(const ref of members)authorize(ref.machine);check();
   service.db.exec('BEGIN IMMEDIATE');
   try{

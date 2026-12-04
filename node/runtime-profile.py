@@ -16,11 +16,17 @@ CORE = Path(__file__).resolve().parent
 RELEASE = CORE.parent
 PROFILE_ENV = 'STARGATE_CORE_PROFILE'
 PROFILES = frozenset({'R6t', 'FGK', '7IM', '1zz', 'fiJU', 'peer'})
+# Each additional team has its own key, profile and data folders on the node.
+TEAM = re.compile(r'team-[a-z0-9][a-z0-9-]{0,31}')
+
+
+def known(value):
+    return value in PROFILES or isinstance(value, str) and TEAM.fullmatch(value) is not None
 
 
 def profile(value=None):
     value = os.environ.get(PROFILE_ENV) if value is None else value
-    if value is not None and value not in PROFILES:
+    if value is not None and not known(value):
         raise ValueError('Invalid fixed node profile')
     return value
 
@@ -46,7 +52,7 @@ def read_private(path):
 
 
 def activate(selected):
-    if selected not in PROFILES:
+    if not known(selected):
         raise ValueError('Fixed node profile required')
     os.environ[PROFILE_ENV] = selected
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -58,7 +64,7 @@ def activate(selected):
 
 
 def check_directories(selected):
-    if selected not in PROFILES:
+    if not known(selected):
         raise ValueError('Fixed node profile required')
     for directory in (RELEASE, CORE, RELEASE/'profiles', RELEASE/'profiles'/selected):
         info = directory.lstat()

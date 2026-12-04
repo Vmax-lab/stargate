@@ -1,0 +1,17 @@
+// Member accounts of a portal that keeps its own instead of using the unified one.
+import {confirmSheet} from './sheet-ui.js';
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const ownAccounts=()=>globalThis.GPUQ_OWN_ACCOUNTS===true;
+export const accountButtons=user=>ownAccounts()?`<button type="button" class="jr-link" data-account="role">${user.role==='admin'?'取消管理员':'设为管理员'}</button>
+  <button type="button" class="jr-link" data-account="reset">重置密码</button> <button type="button" class="jr-link" data-account="enabled">${user.enabled?'停用':'启用'}</button>`:'';
+export const inviteLine=code=>`<p class="jr-hint adm-lede">邀请码：${code?`<span class="mono">${esc(code)}</span>`:'未启用'} <button type="button" class="jr-link" data-invite>${code?'换一个':'生成'}</button></p>`;
+export function accountClick(event,user,{store,ctx,changed}){
+  const action=event.target.closest('[data-account]')?.dataset.account;if(!action)return;
+  const name=user.name||user.username,password=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>'abcdefghjkmnpqrstuvwxyz23456789'[n%31]).join('');
+  const sheet={
+    role:{title:user.role==='admin'?`取消 ${name} 的管理员？`:`把 ${name} 设为管理员？`,body:'管理员可以管理成员、额度和服务器维护。对方需要重新登录。',action:'确认',run:()=>store.call('users.role',{userId:user.id,role:user.role==='admin'?'member':'admin'})},
+    reset:{title:`重置 ${name} 的密码？`,body:`新密码：${password}。确认后生效，请先记下再发给对方。`,action:'重置',run:()=>store.call('users.reset',{userId:user.id,password})},
+    enabled:{title:user.enabled?`停用 ${name}？`:`启用 ${name}？`,body:user.enabled?'停用后不能登录，项目和任务都保留。':'启用后可以重新登录。',action:user.enabled?'停用':'启用',run:()=>store.call('users.enabled',{userId:user.id,enabled:!user.enabled})},
+  }[action];
+  confirmSheet({signal:ctx.signal,...sheet,run:async()=>{await sheet.run();await changed(ctx);}});
+}

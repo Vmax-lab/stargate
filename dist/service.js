@@ -14,7 +14,8 @@ async function hashPassword(password,salt,iterations=210000){
 export async function credential(password,iterations=210000){const salt=crypto.getRandomValues(new Uint8Array(16));return {salt,hash:await hashPassword(password,salt,iterations),iterations};}
 async function matches(password,record){const actual=await hashPassword(password,record.salt,record.iterations||210000);let diff=0;for(let i=0;i<actual.length;i++)diff|=actual[i]^record.hash[i];return diff===0;}
 export class DemoService{
-  constructor(){this.store=new DemoStore();this.store.users.unshift({id:'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0});this.credentials=new Map();this.sessions=new Map();this.failures=new Map();}
+  constructor(machines){this.store=new DemoStore(machines);this.store.users.unshift({id:'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0});this.credentials=new Map();this.sessions=new Map();this.failures=new Map();}
+  get machines(){return this.store.machines;}
   static async create(){
     const service=new DemoService();service.credentials.set('admin',await credential(DEMO_ADMIN.password));
     for(const user of service.store.users.filter(u=>u.username!=='admin'))service.credentials.set(user.username,await credential(DEMO_MEMBER_PASSWORD));

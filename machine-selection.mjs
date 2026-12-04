@@ -1,4 +1,3 @@
-import {MACHINES} from './dist/model.js';
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 
@@ -7,9 +6,9 @@ const fail=(message,status=409)=>{throw Object.assign(Error(message),{status});}
 // with the job before project/data workers may start. Queuing never reselects it.
 export async function selectMachine(service,user,request,usage){
   const check=()=>{if(service.closing||!service.store.get(user.id).enabled)fail('请重新登录。',403);};
-  const machines=availableMachines(user,MACHINES),allowed=request.machineSelection.candidates;
-  if(!machines.length)assertMachineAccess(user,undefined,MACHINES);
-  if(allowed?.length&&!machines.some(machine=>allowed.includes(machine.id)))assertMachineAccess(user,allowed[0],MACHINES);
+  const machines=availableMachines(user,service.machines),allowed=request.machineSelection.candidates;
+  if(!machines.length)assertMachineAccess(user,undefined,service.machines);
+  if(allowed?.length&&!machines.some(machine=>allowed.includes(machine.id)))assertMachineAccess(user,allowed[0],service.machines);
   await service.refreshGPUQ();check();
   if(service.gpuq?.stale!==false)fail('服务器状态暂未读到，请保留原提交编号稍后重试。',503);
   const hosts=service.gpuq.hosts;

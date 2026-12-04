@@ -1,4 +1,3 @@
-import {MACHINES} from '../dist/model.js';
 import {normalizeJobSubmission,createSubmittedJob,personalCardQuotaExempt} from '../job-submission.mjs';
 import {selectMachine} from '../machine-selection.mjs';
 import {nativeJobRequest} from '../native-task-metadata.mjs';
@@ -43,9 +42,9 @@ export async function firstDispatch(service,job,{usage,RANKS,fail}){
     const current=service.job(job.id);
     if(!current||service.closing||current.state!=='SUBMITTING'||current.cancelRequested||service.maintenanceFor?.(current.machine))return null;
     current.queueReason=null;
-    const user=service.store.get(current.userId),capacity=MACHINES.find(m=>m.id===current.machine)?.cards||0;
+    const user=service.store.get(current.userId),capacity=service.machines.find(m=>m.id===current.machine)?.cards||0;
     if(!user.enabled)fail('首次派发前账号授权已改变；未启动训练。',403,'SUBMISSION_AUTH_REVOKED');
-    assertMachineAccess(user,current.machine,MACHINES);
+    assertMachineAccess(user,current.machine,service.machines);
     if(current.cards>capacity||!personalCardQuotaExempt(user)&&(current.cards>user.limits[current.machine]||current.cards>user.total))
       fail('首次派发前账号或机器授权已改变；未启动训练。',403,'SUBMISSION_AUTH_REVOKED');
     if(!personalCardQuotaExempt(user)){
@@ -68,7 +67,7 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   const operation='jobs.submit';
   // Only explicit admission refusals before persistence prove no submission.
   const rejectSubmission=(message,status)=>fail(message,status,status>=500?'TRAINING_ADMISSION_BUSY':'SUBMISSION_REJECTED');
-  const request=normalizeJobSubmission(args,principal);
+  const request=normalizeJobSubmission(args,principal,service.machines);
   const {project,explicit,minVramGiB:min}=request;
   const previous=service.jobByKey(request.key);
   if(previous){
@@ -91,7 +90,7 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   }
   authorizedMachine(request.machine);
   if(request.cards>user.total)rejectSubmission('任务卡数超出跨机器用卡总额度。',409);
-  if(request.cards>MACHINES.find(machine=>machine.id===request.machine).cards)rejectSubmission('申请卡数超过所选服务器的总卡数；未提交任务。',409);
+  if(request.cards>service.machines.find(machine=>machine.id===request.machine).cards)rejectSubmission('申请卡数超过所选服务器的总卡数；未提交任务。',409);
   if(request.cards>user.limits[request.machine])rejectSubmission('任务卡数超出所选机器的用卡额度；不会自动切换服务器。',409);
   await service.refreshGPUQ();
   // Queue admission does not need a successful monitoring sample.
@@ -101,13 +100,13 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   const host=service.gpuq?.hosts.find(h=>h.id===request.machine);
   // Unknown monitoring may queue; a complete physical inventory still proves
   // that no card can ever satisfy this request, regardless of current load.
-  if(host?.gpus?.length===MACHINES.find(machine=>machine.id===request.machine).cards&&
+  if(host?.gpus?.length===service.machines.find(machine=>machine.id===request.machine).cards&&
     host.gpus.every(g=>Number.isFinite(g.memoryTotalMiB)&&g.memoryTotalMiB>0)&&
     host.gpus.filter(g=>g.memoryTotalMiB>=min*1024-512).length<request.cards)
     rejectSubmission('所选机器不满足卡数/显存条件；不会自动切换服务器。',409);
   if(host?.gpuq?.observeOnly===true)rejectSubmission('所选服务器已设为仅观察，不接受训练。',409);
   if(request.placement){
-    if(request.placement.gpuIndices.some(index=>index>=MACHINES.find(machine=>machine.id===request.machine).cards))rejectSubmission('指定显卡编号超过所选服务器的总卡数。',409);
+    if(request.placement.gpuIndices.some(index=>index>=service.machines.find(machine=>machine.id===request.machine).cards))rejectSubmission('指定显卡编号超过所选服务器的总卡数。',409);
     if(!queued){
       const selected=request.placement.gpuIndices.map(index=>host.gpus.find(g=>g.index===index));
       if(selected.some(g=>!g||g.memoryTotalMiB<min*1024-512)||request.placement.shared&&selected[0].memoryTotalMiB<request.placement.vramMiB)rejectSubmission('指定显卡不存在或不满足显存要求。',409);
