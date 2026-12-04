@@ -7,7 +7,7 @@ import {MACHINES} from '../dist/model.js';
 const machine=MACHINES[0].id;
 function fixture(){
   const user={id:'own-member',username:'owner',role:'member',enabled:true,limits:{[machine]:1}},calls=[];
-  const service={store:{get:()=>user},audit(){},bridge:async(m,op,args)=>{calls.push({m,op,args});return {id:args.key};}};
+  const service={machines:MACHINES,store:{get:()=>user},audit(){},bridge:async(m,op,args)=>{calls.push({m,op,args});return {id:args.key};}};
   return {user,calls,service,principal:{userId:user.id,username:user.username,role:user.role}};
 }
 const open=()=>({machine,project:'alpha',key:randomUUID(),clientId:randomUUID(),mode:'new',clientLabel:'gpuctl · laptop'});

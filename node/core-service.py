@@ -18,7 +18,7 @@ def load(name,file):
 def main(argv):
     runtime=load('stargate_service_runtime','runtime-profile.py')
     if (len(argv)!=4 or argv[1]!='--profile'
-            or (argv[2],argv[3]) not in {('FGK','--direct-upload-daemon'),
+            or (argv[2] if not runtime.TEAM.fullmatch(argv[2]) else '7IM',argv[3]) not in {('FGK','--direct-upload-daemon'),
                                        ('1zz','--direct-upload-daemon'),
                                        ('R6t','--container-usage-refresh'),
                                        ('peer','--transfer-peer-daemon'),('7IM','--storage-collect')}):

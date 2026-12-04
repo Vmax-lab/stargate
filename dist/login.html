@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>登录 · STARGATE</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=stargate-2">
+  <link rel="stylesheet" href="/fonts.css" />
+  <link rel="stylesheet" href="/login.css" />
+  <script type="module" src="/login.js"></script>
+</head>
+<body>
+  <main>
+    <h1>STARGATE</h1>
+    <form id="login">
+      <label>用户名<input name="username" autocomplete="username" required autofocus></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <label data-register hidden>姓名<input name="name" autocomplete="name"></label>
+      <label data-register hidden>邀请码<input name="invite" autocomplete="off"></label>
+      <p role="alert" hidden></p>
+      <button>登录</button>
+    </form>
+    <button type="button" id="switch">用邀请码注册</button>
+  </main>
+</body>
+</html>

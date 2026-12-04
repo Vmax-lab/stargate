@@ -9,7 +9,7 @@ export const FILE_PROTOCOL='campus-file';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const denied=(message,status=403)=>{throw Object.assign(Error(message),{status,code:'CAMPUS_FILE_REQUIRED'});};
 function assertOutputVisible(service,principal,args){
-  assertMachineAccess(service.store.get(principal.userId),args.machine,MACHINES);
+  assertMachineAccess(service.store.get(principal.userId),args.machine,service.machines);
   if(args.area!=='output'&&!args.runId)return;
   const job=service.jobReference(args.runId);
   if(job)service.assertMachineStatusVisible(principal,job.machine);

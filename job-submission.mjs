@@ -18,7 +18,7 @@ const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});}
 // counts, not per-job physical capacity, placement, VRAM or dataset leases.
 export const personalCardQuotaExempt=user=>user.enabled===true&&user.role==='admin';
 
-export function normalizeJobSubmission(args,principal){
+export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(!args||typeof args!=='object'||Array.isArray(args))fail('提交参数无效。');
   args=selectFields(args,[...FIELDS,'ownerId']);
   if(args.memoryLimitGiB!==undefined&&(!Number.isSafeInteger(args.memoryLimitGiB)||args.memoryLimitGiB<1||args.memoryLimitGiB>1048576))fail('内存上限须为正整数 GiB。');
@@ -36,15 +36,15 @@ export function normalizeJobSubmission(args,principal){
     if(!selection||typeof selection!=='object'||Array.isArray(selection)||selection.mode!=='auto'||
       Object.hasOwn(args,'machine')&&args.machine!=='auto')fail('自动选机参数无效；不要同时指定固定服务器。');
     const candidates=selection.candidates;
-    if(candidates!==undefined&&(!Array.isArray(candidates)||!candidates.length||candidates.length>MACHINES.length||candidates.some(id=>!MACHINES.some(m=>m.id===id))||new Set(candidates).size!==candidates.length))fail('候选服务器须为不重复的有效机器列表。');
+    if(candidates!==undefined&&(!Array.isArray(candidates)||!candidates.length||candidates.length>machines.length||candidates.some(id=>!machines.some(m=>m.id===id))||new Set(candidates).size!==candidates.length))fail('候选服务器须为不重复的有效机器列表。');
     machineSelection={mode:'auto',...(candidates?{candidates:[...candidates].sort()}: {})};
-  }else if(!Object.hasOwn(args,'machine')||typeof args.machine!=='string'||!MACHINES.some(m=>m.id===args.machine))fail('请选择有效的服务器，或使用 auto 自动选机。');
+  }else if(!Object.hasOwn(args,'machine')||typeof args.machine!=='string'||!machines.some(m=>m.id===args.machine))fail('请选择有效的服务器，或使用 auto 自动选机。');
   const project={...projectReference({project:args.project??'default'},{optional:false}),ownerId:args.ownerId??principal.userId,workspace:true};
-  const sourceMachine=MACHINES.some(machine=>machine.id===args.sourceMachine)?args.sourceMachine:undefined;
+  const sourceMachine=machines.some(machine=>machine.id===args.sourceMachine)?args.sourceMachine:undefined;
   if(args.interactive!==undefined&&(args.interactive!==true||!project.workspace||JSON.stringify(args.argv)!==JSON.stringify(['/bin/bash','--noprofile','--norc','-i'])))fail('GPU 交互终端需要当前项目工作区和交互 shell。');
   if(typeof args.key!=='string'||!UUID.test(args.key))fail('需提供 UUID 提交键，重试必须复用。');
   assertArgv(args.argv);
-  if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...MACHINES.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
   let allocation=null;
   if(args.elastic!==undefined){try{allocation=elasticAllocation(args.elastic,args.cards,explicit);}catch(error){fail(error.message);}}
   let placement=null;

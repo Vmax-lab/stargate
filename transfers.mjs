@@ -1,9 +1,7 @@
 import {UUID,selectFields} from './portal-request-validation.mjs';
-import {MACHINES} from './dist/model.js';
 import {availableMachines,canUseMachine,assertMachineAccess} from './machine-access.mjs';
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const terminal=new Set(['SUCCEEDED','CANCELED']);
-const known=machine=>MACHINES.some(row=>row.id===machine);
 export function installTransfers(service){
   // A new-operation index only. Byte state and offsets belong to the nodes.
   service.db.exec('CREATE TABLE IF NOT EXISTS directory_transfers (id TEXT PRIMARY KEY,data TEXT NOT NULL)');
@@ -33,17 +31,17 @@ export function beginTransferUpload(service,id,key,send){
 export async function transferCall(service,principal,operation,input,check=()=>{}){
   check();if(!service.store.get(principal.userId).enabled)fail('请重新登录。',403);
   const actor={userId:principal.userId,isAdmin:principal.role==='admin'},userId=principal.userId;
-  const authorize=machine=>assertMachineAccess(service.store.get(userId),machine,MACHINES);
+  const authorize=machine=>assertMachineAccess(service.store.get(userId),machine,service.machines);
   const call=async(machine,op,args)=>{check();authorize(machine);const value=await service.bridge(machine,op,{...args,userId,actor});check();authorize(machine);return value;};
   const action=operation.slice('transfers.'.length);
   if(action==='list'){
     const args=selectFields(input,['machine']);if(args.machine!==undefined)authorize(args.machine);
-    const machines=args.machine?[args.machine]:availableMachines(service.store.get(userId),MACHINES).map(row=>row.id);
+    const machines=args.machine?[args.machine]:availableMachines(service.store.get(userId),service.machines).map(row=>row.id);
     if(!machines.length)authorize(undefined);
     const results=await Promise.allSettled(machines.map(machine=>call(machine,'transfers.list',{})));
     if(args.machine!==undefined)authorize(args.machine);
     const user=service.store.get(userId),visible=row=>canUseMachine(user,row.machine)&&canUseMachine(user,row.from);
-    const allServers=MACHINES.every(machine=>canUseMachine(user,machine.id));
+    const allServers=service.machines.every(machine=>canUseMachine(user,machine.id));
     const parents=service.db.prepare('SELECT data FROM directory_transfers ORDER BY rowid DESC LIMIT 1000').all().map(value=>JSON.parse(value.data)).filter(row=>row.kind!=='copy'&&machines.includes(row.machine)&&visible(row));
     const remote=results.flatMap((result,index)=>result.status==='fulfilled'&&Array.isArray(result.value?.transfers)?result.value.transfers.filter(row=>{
       const original=load(service,row.id);return original?visible(original):allServers;
@@ -59,7 +57,7 @@ export async function transferCall(service,principal,operation,input,check=()=>{
   let row=load(service,id),fresh=false;
   if(row){authorize(row.machine);if(row.from!==row.machine)authorize(row.from);}
   else if(action==='create'){authorize(args.machine);if(args.kind==='copy')authorize(args.from);}
-  else if(known(args.machine))authorize(args.machine);
+  else if(service.machines.some(row=>row.id===args.machine))authorize(args.machine);
   service.assertMaintenanceAllowed?.(operation,{...input,...(row?{machine:row.machine,from:row.from}:{})},principal);
   if(action==='create'&&!row){
     if(!['upload','copy','download'].includes(args.kind))fail('请选择上传、下载或服务器间复制。');
@@ -73,8 +71,8 @@ export async function transferCall(service,principal,operation,input,check=()=>{
     // Without the original source reference, a limited grant cannot authorize
     // a copy by its target alone. Keep the original ID queryable as unknown.
     const unknown=()=>({id,key:id,state:'UNKNOWN',message:'传输位置暂未读到，请保留原编号稍后查询。'});
-    const allServers=()=>MACHINES.every(machine=>canUseMachine(service.store.get(userId),machine.id));
-    if(!known(args.machine)||!allServers())return unknown();
+    const allServers=()=>service.machines.every(machine=>canUseMachine(service.store.get(userId),machine.id));
+    if(!service.machines.some(row=>row.id===args.machine)||!allServers())return unknown();
     const result=await call(args.machine,operation,{...args,id});return allServers()?result:unknown();
   }
   const view=value=>({...row,...value,id,key:id});

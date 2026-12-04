@@ -4,6 +4,7 @@
 import {registerAdminSection} from './admin-ui.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {infoHTML} from './workbench-ui.js';
+import {ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
 const roleLabel=u=>!u.enabled?'已暂停':u.role==='admin'?'管理员':pending(u)?'待审批':'成员';
@@ -20,20 +21,20 @@ export function adminRoomUI(store,{machines,refresh}){
 
   // 成员与额度
   registerAdminSection({id:'members',title:'成员与额度',order:10,mount(el,ctx){
-    let filter='all';const sheet=document.createElement('dialog');sheet.className='pr-sheet adm-sheet';sheet.setAttribute('aria-label','服务器额度');document.body.append(sheet);memberSheet=sheet;
+    let filter='all',invite=null;const sheet=document.createElement('dialog');sheet.className='pr-sheet adm-sheet';sheet.setAttribute('aria-label','服务器额度');document.body.append(sheet);memberSheet=sheet;
     el.className='adm-sec';
     function rows(){return [...store.users].filter(u=>filter!=='pending'||pending(u)).sort((a,b)=>Number(pending(b))-Number(pending(a))||a.username.localeCompare(b.username,'zh-CN'));}
     function render(){
       const list=rows(),waiting=store.users.filter(pending).length;
       el.innerHTML=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
-        <p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(portal())}" target="_blank" rel="noopener">统一门户管理</a>。</p>
+        ${ownAccounts()?inviteLine(invite):`<p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(portal())}" target="_blank" rel="noopener">统一门户管理</a>。</p>`}
         <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th></th></tr></thead><tbody>${list.map(u=>{
           const admin=u.role==='admin',limits=Object.entries(u.limits||{}).filter(([,n])=>n>0);
           return `<tr data-adm-user="${esc(u.id)}"><td><div class="adm-name">${esc(u.name||u.username)}</div><div class="adm-sub mono">${esc(u.username)}</div></td><td class="adm-sub">${roleLabel(u)}</td>
             <td>${admin?'<span class="adm-sub">不限（管理员）</span>':`<span class="mono">${u.total} 张</span>`}</td>
             <td class="adm-sub mono">${admin?'全部':limits.length?limits.map(([m,n])=>`${esc(short(m))} ${n}`).join(' · '):'未授权'}</td>
             <td class="mono adm-sub">${store.usage(u.id)} 张</td>
-            <td class="adm-acts">${admin?'':`${pending(u)?'<button type="button" class="jr-btn primary" data-adm-full>批准全部额度</button>':''}<button type="button" class="jr-link" data-adm-edit>编辑</button>`}</td></tr>`;}).join('')||'<tr><td colspan="6" class="adm-sub">暂无待审批成员。</td></tr>'}</tbody></table></div>
+            <td class="adm-acts${ownAccounts()?' adm-own':''}">${admin?'':`${pending(u)?'<button type="button" class="jr-btn primary" data-adm-full>批准全部额度</button>':''}<button type="button" class="jr-link" data-adm-edit>编辑</button>`}${accountButtons(u)}</td></tr>`;}).join('')||'<tr><td colspan="6" class="adm-sub">暂无待审批成员。</td></tr>'}</tbody></table></div>
         <div class="jr-hint">同卡共享算一张，超出额度先在平台排队；管理员不限。${infoHTML('额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。','用卡额度')}</div>`;
     }
     function editLimits(user){
@@ -60,10 +61,14 @@ export function adminRoomUI(store,{machines,refresh}){
     }
     el.addEventListener('click',event=>{
       const f=event.target.closest('[data-adm-filter]');if(f){filter=f.dataset.admFilter;render();return;}
+      if(event.target.closest('[data-invite]')){store.call('invites.rotate',{role:'member'}).then(loadInvite).catch(error=>ctx.toast(error.message));return;}
       const row=event.target.closest('[data-adm-user]');if(!row)return;const user=store.users.find(u=>u.id===row.dataset.admUser);if(!user)return;
       if(event.target.closest('[data-adm-edit]')){editLimits(user);return;}
+      accountClick(event,user,{store,ctx,changed});
       if(event.target.closest('[data-adm-full]'))confirmSheet({signal:ctx.signal,title:`批准 ${user.name||user.username}？`,body:'给这位成员所有服务器的最大额度。之后可以在“编辑”里收紧。',action:'批准',run:async()=>{await store.call('policy.full',{userId:user.id});await changed(ctx);ctx.toast('已批准全部用卡额度');}});
     },{signal:ctx.signal});
+    const loadInvite=async()=>{invite=(await store.call('invites.list')).code;if(!ctx.signal.aborted)render();};
+    if(ownAccounts())loadInvite().catch(error=>ctx.toast(error.message));
     ctx.subscribe(render);
   },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;}});
 

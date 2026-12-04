@@ -4,7 +4,6 @@ export {bridgeClient} from './execution-bridge.mjs';
 import {submitTask,firstDispatch,SUBMISSION_SAFE_WINDOW_MS,submissionError,submissionDelay,priorityCapable,priorityRankCapable} from './tasks/submit.mjs';
 export {SUBMISSION_SAFE_WINDOW_MS,priorityCapable,priorityRankCapable};
 import {setTimeout as readDelay} from 'node:timers/promises';
-import {MACHINES} from './dist/model.js';
 import {taskIdentity,nativeTaskDisplay} from './dist/task-metadata.js';
 import {nativeJobRequest,nativeJobSpec} from './native-task-metadata.mjs';
 import {applyJobFeedback,jobTiming,projectProgress,JOB_TERMINAL} from './dist/job-progress.js';
@@ -142,7 +141,7 @@ export function installExecution(service,bridge){
     // observations. New jobs can enter an active pass; neither a slow other
     // host nor a backlog of old polls consumes their reserved lane. There is
     // never more than one operation per job or two per configured machine.
-    try{if(!service.closing&&!current.error)for(const machine of MACHINES){
+    try{if(!service.closing&&!current.error)for(const machine of service.machines){
       if(current.slots.has(machine.id+':urgent')&&current.slots.has(machine.id+':observe'))continue;
       // Maintenance may read persistent state. Check once per available host,
       // not again for every already-seen job in each queue scan.
@@ -206,7 +205,7 @@ export function pendingJobReason(service,job,now=Date.now()){
   const snapshot=service.gpuq,host=snapshot?.hosts?.find(h=>h.id===job.machine);
   const observed=Date.parse(snapshot?.checkedAt),age=now-observed;
   const fresh=snapshot?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000&&host?.reachable===true&&host.gpuq?.connected===true;
-  const machine=MACHINES.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
+  const machine=service.machines.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
   const shared=job.placement?.shared===true||job.spec?.placement?.shared===true;
   if(fresh&&machine){
     const native=host.gpuq.jobs||[],occupied=new Set(),draining=new Set();
@@ -268,7 +267,7 @@ export async function executionCall(service,principal,operation,args,readContext
   const user=service.store.get(principal.userId);
   if(!user.enabled)fail('请重新登录。',403);
   service.assertMaintenanceAllowed?.(operation,args,principal);
-  const authorizedMachine=machine=>assertMachineAccess(service.store.get(principal.userId),machine,MACHINES);
+  const authorizedMachine=machine=>assertMachineAccess(service.store.get(principal.userId),machine,service.machines);
   const actor={userId:principal.userId,isAdmin:principal.role==='admin'};
   const jobView=job=>({...publicJob(job,service.store.users),queueReason:pendingJobReason(service,job)});
   const bridge=(machine,operation,payload)=>readContext?service.bridge(machine,operation,payload,readContext):service.bridge(machine,operation,payload);

@@ -21,7 +21,7 @@ function queueFixture(){
   const draining=Array.from({length:machine.cards-2},(_,i)=>({id:'canceled-'+i,machine:machine.id,
     state:'UNKNOWN',cancelRequested:true,assignedIndices:[i],schedulerCheckedAt:new Date(now).toISOString(),
     latestAttempt:{id:'attempt-'+i,state:'DRAINING',finishedAt:null}}));
-  const service={store:{jobs:[pending,...draining],get:()=>({id:'owner',role:'admin',enabled:true,limits:{[machine.id]:8}})},
+  const service={machines:MACHINES,store:{jobs:[pending,...draining],get:()=>({id:'owner',role:'admin',enabled:true,limits:{[machine.id]:8}})},
     gpuq:{checkedAt:new Date(now).toISOString(),stale:false,hosts:[{id:machine.id,reachable:true,gpus:[],
       gpuq:{connected:true,jobs:[{id:'running',state:'RUNNING',assigned_gpu_indices:[machine.cards-2,machine.cards-1]}]}}]}};
   return {service,pending,draining,machine,now};

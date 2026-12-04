@@ -45,7 +45,7 @@ test('failed node checks refresh checkedAt without making old GPU samples curren
   schedulerResult(job,{state:'RUNNING',gpuMetrics});
   const schedulerCheckedAt=job.schedulerCheckedAt;
   const bridge=t.mock.fn(async()=>{throw Error('node unavailable');});
-  const service={store:{jobs:[job]},enqueue:async action=>action(),save(){}};
+  const service={machines:MACHINES,store:{jobs:[job]},enqueue:async action=>action(),save(){}};
   memoryJobAccess(service);installExecution(service,bridge);clearInterval(service.executionTimer);
   for(const elapsed of [15000,31000]){
     t.mock.timers.setTime(200000+elapsed);

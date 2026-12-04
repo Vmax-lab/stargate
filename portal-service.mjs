@@ -7,6 +7,7 @@ import {DemoService,credential} from './dist/service.js';
 import {readGPUQStatus,visibleGPUQStatus} from './gpuq-status.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
+import {otherTeamJob,teamOwnerName} from './teams.mjs';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
 import {installWorkshop,workshopCall} from './workshop.mjs';
@@ -77,9 +78,9 @@ export function migratePortalState(service,now=Date.now()){
 // One process owns this database. Serial transactions keep account changes atomic.
 // Reservations are durable before the separate restricted executor dispatches GPUQ.
 export class PortalService extends DemoService{
-  static async open(path,bootstrapPath,statusPath,bridge,notificationConfig,accountsPath=process.env.TEAM_ACCOUNTS_DATABASE||path+'.accounts.sqlite'){
+  static async open(path,bootstrapPath,statusPath,bridge,notificationConfig,accountsPath=process.env.TEAM_ACCOUNTS_DATABASE||path+'.accounts.sqlite',{machines=MACHINES,ownAccounts=false}={}){
     await mkdir(dirname(path),{recursive:true,mode:0o700});
-    const service=new PortalService();service.production=true;service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
+    const service=new PortalService(machines);service.production=true;service.team=ownAccounts;service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
     service.terminalLanes=new Map();service.terminalPending=0;
     service.db=new DatabaseSync(path);await chmod(path,0o600);
     service.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS portal_state_v2 (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL, subject TEXT, outcome TEXT NOT NULL);');
@@ -107,11 +108,11 @@ export class PortalService extends DemoService{
       if(!initial){service.store.users=[];service.store.jobs=[];service.store.sequence=0;}
       else {
       if(initial.username!=='admin'||typeof initial.password!=='string'||initial.password.length<20)throw Error('Bootstrap requires admin and a generated password of at least 20 characters.');
-      service.store.users=[{id:'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0}];service.store.jobs=[];service.store.sequence=0;
+      service.store.users=[{id:initial.id||'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0}];service.store.jobs=[];service.store.sequence=0;
       service.legacyCredentials=new Map([['admin',await credential(initial.password,600000)]]);
       }
     }
-    installTeamAccounts(service,accountsPath);
+    installTeamAccounts(service,accountsPath,{ownAccounts});
     service.store.jobs=service.jobRows.loadLive();
     service.statusPath=statusPath;await service.refreshGPUQ();installExecution(service,bridge);installMaintenance(service);installJobNotifications(service,notificationConfig);
     maintainTaskNotes(service);
@@ -120,8 +121,8 @@ export class PortalService extends DemoService{
     // A restarted Portal sits close to its 512MiB limit; restored snapshots refresh one server at a
     // time starting a minute after start, instead of every server on the first periodic tick.
     const now=Date.now();service.storageQueue=new Map();
-    service.storageDue=new Map(MACHINES.map((machine,index)=>[machine.id,
-      service.storageSnapshots[machine.id]?.scannedAt?Math.max(Date.parse(service.storageSnapshots[machine.id].scannedAt)+STORAGE_REFRESH_MS,now+STORAGE_REUSE_MS+index*STORAGE_REFRESH_MS/MACHINES.length):now+index*STORAGE_REFRESH_MS/MACHINES.length]));
+    service.storageDue=new Map(service.machines.map((machine,index)=>[machine.id,
+      service.storageSnapshots[machine.id]?.scannedAt?Math.max(Date.parse(service.storageSnapshots[machine.id].scannedAt)+STORAGE_REFRESH_MS,now+STORAGE_REUSE_MS+index*STORAGE_REFRESH_MS/service.machines.length):now+index*STORAGE_REFRESH_MS/service.machines.length]));
     return service;
   }
   export(){return {schema:3,users:this.store.users.map(({id,limits,total,policyVersion,approvedBy,approvedAt})=>({id,limits,total,policyVersion,approvedBy,approvedAt})),sequence:this.store.sequence,storage:this.storageSnapshots};}
@@ -158,7 +159,7 @@ export class PortalService extends DemoService{
     }catch(error){this.db.exec('ROLLBACK');throw error;}
   }
   jobHistory(principal,args){
-    const user=this.store.get(principal.userId),machines=MACHINES.filter(m=>canUseMachine(user,m.id)).map(m=>m.id);
+    const user=this.store.get(principal.userId),machines=this.machines.filter(m=>canUseMachine(user,m.id)).map(m=>m.id);
     if(args.machine)this.assertMachineStatusVisible(principal,args.machine);
     const before=args.cursor===undefined?null:Number(args.cursor);
     if(before!==null&&(!Number.isSafeInteger(before)||before<1))throw Object.assign(Error('记录页码无效。'),{status:400});
@@ -168,7 +169,7 @@ export class PortalService extends DemoService{
   storageSnapshot(machine,{stream=false,visible=()=>true}={}){
     const service=this;
     function* rows(){
-      for(const {id} of MACHINES)if((machine===undefined||id===machine)&&visible(id))yield service.storageRow(id);
+      for(const {id} of service.machines)if((machine===undefined||id===machine)&&visible(id))yield service.storageRow(id);
     }
     return {machines:stream?new JSONItems(rows()):[...rows()]};
   }
@@ -351,7 +352,7 @@ export class PortalService extends DemoService{
   terminalPrincipal(token,args){
     if(this.closing)throw Object.assign(Error('服务正在关闭。'),{status:503});
     const {username,role,userId}=this.principal(token);
-    assertMachineAccess(this.store.get(userId),args.machine,MACHINES);
+    assertMachineAccess(this.store.get(userId),args.machine,this.machines);
     return {username,role,userId};
   }
   async terminalExchange(token,args){
@@ -497,7 +498,7 @@ export class PortalService extends DemoService{
     try{
       if(operation==='policy.full'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
-        args={userId:args.userId,limits:Object.fromEntries(MACHINES.map(m=>[m.id,m.cards])),total:MACHINES.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
+        args={userId:args.userId,limits:Object.fromEntries(this.machines.map(m=>[m.id,m.cards])),total:this.machines.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
       }
       if(operation==='policy.save'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -515,7 +516,7 @@ export class PortalService extends DemoService{
     // Keep one actual file read in flight, even after the response deadline.
     // A stalled filesystem cannot accumulate unbounded background reads.
     if(!this.gpuqReadWork){
-      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq);this.gpuqReadWork=work;
+      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines);this.gpuqReadWork=work;
       const release=()=>{if(this.gpuqReadWork===work)this.gpuqReadWork=null;};
       work.then(release,release);
     }
@@ -528,13 +529,13 @@ export class PortalService extends DemoService{
     }finally{clearTimeout(timer);}
   }
   assertMachineStatusVisible(principal,machine){
-    if(machine)assertMachineAccess(this.store.get(principal.userId),machine,MACHINES);
+    if(machine)assertMachineAccess(this.store.get(principal.userId),machine,this.machines);
   }
   stateSummary(principal){
     // Construct only preflight metadata. Calling state() then deleting jobs
     // would still clone and decorate the complete job/process history.
     const users=this.store.users.map(user=>this.store.get(user.id));
-    const machines=MACHINES;
+    const machines=this.machines;
     const checked=Date.parse(this.gpuq?.checkedAt),age=Date.now()-checked;
     const fresh=this.gpuq?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000;
     return {summaryVersion:1,machines:structuredClone(machines),users,demo:false,mode:'persistent',
@@ -544,15 +545,15 @@ export class PortalService extends DemoService{
 };
   }
   state(principal){
-    const state={machines:MACHINES,users:this.store.users.map(user=>this.store.get(user.id))};
+    const state={machines:this.machines,users:this.store.users.map(user=>this.store.get(user.id))};
     const cached=this.gpuq||{checkedAt:null,stale:true,hosts:[]},age=Date.now()-Date.parse(cached.checkedAt);
     const stale=cached.stale!==false||!Number.isFinite(age)||age>180000||age< -30000;
     const snapshot=this.taskDisplaySnapshot({...cached,stale,hosts:stale?cached.hosts.map(host=>({...host,samplingStale:true})):cached.hosts});
     const user=this.store.get(principal.userId);
     const visible=this.store.jobs.filter(job=>liveJob(job)&&(!job.machine||canUseMachine(user,job.machine))).map(j=>this.taskDisplayJob(j));
-    const machines=MACHINES.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
+    const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
     const jobsTotal=visible.length+this.jobRows.historyCount(machines);
-    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users});
+    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.machines);
     const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});

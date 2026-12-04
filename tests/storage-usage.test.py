@@ -307,7 +307,7 @@ class StorageUsage(unittest.TestCase):
     def test_installed_collect_service_calls_the_common_collector(self):
         spec=importlib.util.spec_from_file_location('security_fixture',Path(__file__).with_name('project-security.test.py'))
         security=importlib.util.module_from_spec(spec);spec.loader.exec_module(security);node=security.ProjectContract.node(self)
-        service=f.module('core-service');runtime=SimpleNamespace(activate=Mock(),check_directories=Mock())
+        service=f.module('core-service');runtime=SimpleNamespace(activate=Mock(),check_directories=Mock(),TEAM=f.module('runtime-profile').TEAM)
         transfers=SimpleNamespace(collect=Mock(return_value=[{'kind':'copy-export','state':'COMPLETE'}]))
         with patch.object(service,'load',side_effect=lambda name,file:runtime if file=='runtime-profile.py' else node),patch.object(node,'transfers',return_value=transfers),patch.object(node.os,'setpriority') as nice,patch.object(node.subprocess,'run') as io:
             result=service.main(['core-service.py','--profile','7IM','--storage-collect'])

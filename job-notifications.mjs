@@ -4,7 +4,6 @@ import {constants} from 'node:fs';
 import {isAbsolute} from 'node:path';
 import {JOB_TERMINAL,jobFeedbackText} from './dist/job-progress.js';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
-import {MACHINES} from './dist/model.js';
 
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const CAPACITY=10000,MAX_KEYS=128,RETENTION=7*86400;
@@ -93,7 +92,7 @@ function installNotificationStore(service,config,{clock,timer}){
     const user=service.store.get(principal.userId),job=service.job(args.jobId);
     if(!user.enabled)fail('请重新登录。',403);
     if(!job)fail('任务不存在。',404);
-    if(job.machine)assertMachineAccess(user,job.machine,MACHINES);
+    if(job.machine)assertMachineAccess(user,job.machine,service.machines);
     if(!Object.hasOwn(args,'enabled'))return service.jobNotificationState(job,user.id);
     if(args.enabled&&(!config?.chatByUserId?.[user.id]||JOB_TERMINAL.has(job.state)))fail('请先由管理员配置你的 Telegram 收件人；只能开启待完成任务通知。',409);
     db.exec('BEGIN IMMEDIATE');

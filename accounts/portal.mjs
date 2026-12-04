@@ -2,8 +2,8 @@ import {createDecipheriv} from 'node:crypto';
 import {TeamAccounts} from './index.mjs';
 import {CentralAccounts,identityConfig} from './central.mjs';
 
-export function installTeamAccounts(service,path){
-  const central=identityConfig(path);
+export function installTeamAccounts(service,path,{ownAccounts=false}={}){
+  const central=ownAccounts?null:identityConfig(path);
   const accounts=service.accounts=central?new CentralAccounts(central.projectionDatabase||path,central):new TeamAccounts(path);
   const exists=table=>service.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
   const invite=exists('invites_v2')?service.db.prepare("SELECT * FROM invites_v2 WHERE role='member'").get():null;
