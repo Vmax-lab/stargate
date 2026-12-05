@@ -99,5 +99,38 @@ console.log(JSON.stringify(value.hosts.find(h=>h.id===host.id)));
                          [job['id'] for job, _ in running])
 
 
+class MigProbe(unittest.TestCase):
+    """Monitoring reads a split card and how many instances it has (real sample, UUIDs replaced)."""
+    sample = json.loads((ROOT / 'tests/fixtures/nvidia-smi-mig.json').read_text())
+
+    def probe(self, query, listing):
+        def command(argv, timeout):
+            if argv[1].startswith('--query-gpu=index,'):
+                self.assertIn('mig.mode.current', argv[1])
+                return query
+            if argv[1:] == ['-L']:
+                if isinstance(listing, Exception):
+                    raise listing
+                return listing
+            return self.sample['computeApps'] if argv[1].startswith('--query-compute-apps') else ''
+        with patch.object(probe, 'command', side_effect=command):
+            return probe.probe_gpus()['gpus']
+
+    def test_split_cards_report_mode_and_instance_count(self):
+        gpus = self.probe(self.sample['probeQuery'], self.sample['list'])
+        self.assertEqual([(g['index'], g['mig'], g['utilization'], g['memoryTotalMiB']) for g in gpus],
+                         [(i, {'enabled': True, 'instances': 0}, None, 85651) for i in range(4)])
+        self.assertTrue(all(g['processesAvailable'] for g in gpus))
+        gpus = self.probe(self.sample['probeQuery'], self.sample['listWithInstances'])
+        self.assertEqual([g['mig']['instances'] for g in gpus], [2, 1, 0, 0])
+
+    def test_unknown_instance_count_stays_unknown_and_whole_cards_carry_no_mig_field(self):
+        gpus = self.probe(self.sample['probeQuery'], subprocess.SubprocessError('nvidia-smi -L failed'))
+        self.assertEqual({g['mig']['instances'] for g in gpus}, {None})
+        whole = self.probe('0, GPU-a, NVIDIA RTX 4090, 24564, 3, 0, [N/A]\n1, GPU-b, NVIDIA A100, 81920, 3, 5, Disabled\n',
+                           AssertionError('no -L without a split card'))
+        self.assertEqual([('mig' in g, g['utilization']) for g in whole], [(False, 0), (False, 5)])
+
+
 if __name__ == '__main__':
     unittest.main()

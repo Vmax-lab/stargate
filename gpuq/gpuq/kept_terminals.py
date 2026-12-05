@@ -125,11 +125,13 @@ def reattach(coordinator: Any) -> None:
     if not cards or any(not is_guest(job) for job in coordinator._ready_pending_jobs()):
         return
     leased = {lease["gpu_uuid"] for lease in store.list_leases()}
+    split = coordinator._mig_uuids  # never back onto a card now in MIG mode
     for attempt_id, gpus in cards.items():
         attempt = store.get_attempt(attempt_id)
         uuids = [uuid for uuid, _ in gpus]
         if attempt["state"] != AttemptState.RUNNING.value or any(
             uuid in leased or uuid in coordinator._quarantines or coordinator._external.get(uuid)
+            or uuid in split
             or coordinator._idle_counts.get(uuid, 0) < config.idle_confirmations
             for uuid in uuids
         ):

@@ -64,3 +64,12 @@ export function gpuPlacement(value,cards,elastic,scheduling,priority){
   }else if(value.vramMiB!==undefined||hami||value.smPercent!==undefined)throw Error('显存预算和 HAMi 仅用于共享任务。');
   return placement;
 }
+
+// A card in MIG mode is split into instances and never takes whole-card work.
+// One plain sentence for the resource page and gpuctl; '' for a whole card.
+export function migCardNote(gpu){
+  if(gpu?.mig?.enabled!==true)return '';
+  const count=gpu.mig.instances;
+  if(count===0)return '已开启切分但还没切好，暂时用不了';
+  return Number.isSafeInteger(count)&&count>0?`这张卡已切分成 ${count} 个实例（MIG），暂不参与整卡调度`:'这张卡已切分（MIG），暂不参与整卡调度';
+}

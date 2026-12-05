@@ -68,11 +68,28 @@ def parse_gpus(raw):
                          'utilization': utilization if utilization is None or utilization <= 100 else None,
                          'temperatureC': None, 'powerDrawW': None, 'powerLimitW': None,
                          'processes': [], 'processesAvailable': False})
+            # MIG mode: the card is split into instances; the count comes from -L.
+            if len(row) > 6 and row[6].strip() == 'Enabled':
+                gpus[-1]['mig'] = {'enabled': True, 'instances': None}
         except (ValueError, IndexError):
             malformed = True
         if len(gpus) >= 64:
             break
     return gpus, malformed
+
+
+def mig_instances(raw):
+    """Usable MIG devices per GPU UUID, from the indented MIG lines of `nvidia-smi -L`."""
+    counts, current = {}, None
+    for line in raw.splitlines():
+        found = re.search(r'\(UUID: (GPU-[^)\s]+)\)\s*$', line)
+        if line.startswith('GPU '):
+            current = found.group(1) if found else None
+            if current:
+                counts[current] = 0
+        elif current and line.lstrip().startswith('MIG '):
+            counts[current] += 1
+    return counts
 
 
 def parse_processes(raw):
@@ -123,7 +140,7 @@ def probe_gpus():
     output = {'gpus': []}
     try:
         raw = command(['/usr/bin/nvidia-smi',
-                       '--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu',
+                       '--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu,mig.mode.current',
                        '--format=csv,noheader,nounits'], 4)
         output['gpus'], malformed = parse_gpus(raw)
         if malformed:
@@ -133,6 +150,14 @@ def probe_gpus():
         output['gpuError'] = 'GPU status unavailable'
         return output
     by_uuid = {gpu['uuid']: gpu for gpu in output['gpus'] if gpu['uuid']}
+    if any('mig' in gpu for gpu in output['gpus']):
+        try:
+            counts = mig_instances(command(['/usr/bin/nvidia-smi', '-L'], 2))
+            for gpu in output['gpus']:
+                if 'mig' in gpu:
+                    gpu['mig']['instances'] = counts.get(gpu['uuid'])
+        except (ValueError, OSError, subprocess.SubprocessError):
+            pass  # The instance count stays unknown; the card is still split.
     try:
         raw = command(['/usr/bin/nvidia-smi', '--query-gpu=uuid,temperature.gpu,power.draw,power.limit',
                        '--format=csv,noheader,nounits'], 2)

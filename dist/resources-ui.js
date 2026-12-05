@@ -6,6 +6,7 @@ import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
+import {migCardNote} from './gpu-allocation.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -42,7 +43,7 @@ function queuedTasks(view){
 // counted, and a server under maintenance has no free cards to offer.
 export function resourceTotals(views){
   const seen=views.filter(view=>view.processesComplete),queues=seen.map(queuedTasks);
-  return {free:seen.length?seen.reduce((sum,view)=>sum+(view.maintenance?0:view.count-view.busy),0):null,busy:seen.length?seen.reduce((sum,view)=>sum+view.busy,0):null,
+  return {free:seen.length?seen.reduce((sum,view)=>sum+(view.maintenance?0:view.count-view.busy-view.split),0):null,busy:seen.length?seen.reduce((sum,view)=>sum+view.busy,0):null,
     queued:seen.length&&queues.every(reading=>reading!==null&&!reading.unconfirmed)?queues.reduce((sum,reading)=>sum+reading.waiting.length,0):null};
 }
 const QUEUE_PREVIEW=5;
@@ -75,19 +76,23 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
   const complete=validInventory&&gpus.length===count;
   const processesComplete=fresh&&complete&&gpus.every(gpu=>gpu.processesAvailable===true&&Array.isArray(gpu.processes));
   const busy=processesComplete?gpus.filter(gpu=>gpu.processes.length>0).length:null;
+  // A card in MIG mode takes no whole-card work: never counted as free.
+  const split=processesComplete?gpus.filter(gpu=>gpu.mig?.enabled===true&&!gpu.processes.length).length:null;
   const status=masked?'任务中':!production?'暂无采集':observed&&!fresh?'上次采样 · '+clock(host.checkedAt):snapshot?.stale===true?'采集已过期':!fresh?'无法采集':host.gpuq?.observeOnly===true?'仅观察':host.gpuq?.health==='degraded'?'监控在线 · 调度异常':'监控在线';
-  return {machine,quota,host,observed,fresh,count,gpus,complete,validInventory,processesComplete,busy,status,checkedAt:host?.checkedAt||snapshot?.checkedAt,maintenance:maintenanceFor(maintenance,machine.id)};
+  return {machine,quota,host,observed,fresh,count,gpus,complete,validInventory,processesComplete,busy,split,status,checkedAt:host?.checkedAt||snapshot?.checkedAt,maintenance:maintenanceFor(maintenance,machine.id)};
 }
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
-  const list=Array.isArray(gpu?.processes)?gpu.processes:[];
+  const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=migCardNote(gpu);
   if(gpu?.available)return '空闲';
-  return list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
+  const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
+  return note?(list.length?note+' · '+evidence:note):evidence;
 }
 function cardState(gpu,view,mine){
   if(!view.fresh||!view.validInventory||gpu?.processesAvailable!==true||!Array.isArray(gpu.processes)||!gpu.available&&gpuLevel(gpu)===null)return 'unknown';
   const issue=view.host?.gpuq?.health==='degraded'?view.host.gpuq.healthIssue:null;
   if(issue?.kind==='managed-gpu-missing'&&Array.isArray(issue.indices)&&issue.indices.includes(gpu.index))return 'unknown';
+  if(gpu.mig?.enabled===true)return 'split';
   if(!gpu.processes.length)return 'free';
   return gpu.processes.every(process=>process.task&&mine.has(process.task.id))?'mine':'used';
 }
@@ -100,14 +105,15 @@ function towers(view,mine,{portrait=false,selectedGPU=0,metricMode='memory',draw
   const byIndex=new Map(view.gpus.map(gpu=>[gpu.index,gpu]));
   return `<div class="resource-towers ${portrait?'resource-chassis-bays':''}" data-resource-towers="${esc(view.machine.id)}" data-resource-card-count="${view.count}" role="group" aria-label="${esc(view.machine.id)} 每张显卡的${metricMode==='utilization'?'利用率':'显存'}">${Array.from({length:view.count},(_,index)=>{
     const gpu=byIndex.get(index),memory=gpuLevel(gpu),value=metricMode==='utilization'?(known(gpu?.utilization)&&gpu.utilization<=100?gpu.utilization:null):memory;
-    const state=value===null&&!gpu?.available?'unknown':cardState(gpu,view,mine),chosen=index===selectedGPU;
+    // A MIG card has no whole-card utilization; it still shows as split.
+    const state=value===null&&!gpu?.available&&gpu?.mig?.enabled!==true?'unknown':cardState(gpu,view,mine),chosen=index===selectedGPU;
     // Only colour memory backed by this user's linked process evidence. GPU
     // utilization has no per-process attribution in the monitor response.
     const ownMemory=(gpu?.processes||[]).filter(p=>p.task&&mine.has(p.task.id)).reduce((sum,p)=>sum+(known(p.memoryUsedMiB)?p.memoryUsedMiB:0),0);
     const own=state==='mine'?100:metricMode==='memory'&&known(gpu?.memoryUsedMiB)&&gpu.memoryUsedMiB>0?Math.min(100,ownMemory/gpu.memoryUsedMiB*100):0;
     const tasks=[...new Map((gpu?.processes||[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
     const label=!gpu?'占用未知':gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
-    const inside=`<span class="resource-tower-bar ${state}" role="img" aria-label="GPU ${index} · ${esc(label)}">${value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(view.machine.id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`}<span class="resource-bay-label">${String(index).padStart(2,'0')}</span>${portrait?`<span class="resource-bay-value">${state==='unknown'?'未知':gpu?.available?'空闲':metric(value,'%')}</span>`:''}</span>`;
+    const inside=`<span class="resource-tower-bar ${state}" role="img" aria-label="GPU ${index} · ${esc(label)}">${value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(view.machine.id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`}<span class="resource-bay-label">${String(index).padStart(2,'0')}</span>${portrait?`<span class="resource-bay-value">${state==='unknown'?'未知':gpu?.available?'空闲':state==='split'?'切分':metric(value,'%')}</span>`:''}</span>`;
     return portrait?`<button type="button" class="resource-tower ${chosen?'selected':''}" data-resource-card="${index}" data-resource-server="${esc(view.machine.id)}" ${drawer?'aria-haspopup="dialog"':''} aria-label="查看 GPU ${index} · ${esc(label)}">${inside}</button>`:`<span class="resource-tower">${inside}</span>`;
   }).join('')}</div>`;
 }
@@ -135,12 +141,12 @@ function disksHTML(view){
 }
 function bayLabels(view){
   const byIndex=new Map(view.gpus.map(gpu=>[gpu.index,gpu]));
-  return `<div class="resource-baylabels" data-resource-card-count="${view.count}" aria-hidden="true">${Array.from({length:view.count},(_,index)=>{const gpu=byIndex.get(index);return `<span>${String(index).padStart(2,'0')} <b>${view.fresh&&known(gpu?.utilization)?gpu.utilization+'%':view.fresh&&gpu?.available?'空闲':'—'}</b></span>`;}).join('')}</div>`;
+  return `<div class="resource-baylabels" data-resource-card-count="${view.count}" aria-hidden="true">${Array.from({length:view.count},(_,index)=>{const gpu=byIndex.get(index);return `<span>${String(index).padStart(2,'0')} <b>${view.fresh&&known(gpu?.utilization)?gpu.utilization+'%':view.fresh&&gpu?.available?'空闲':view.fresh&&gpu?.mig?.enabled===true?'切分':'—'}</b></span>`;}).join('')}</div>`;
 }
 function gpuLine(view,mine,index,drawer){
   const {gpu,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
   const reading=state==='unknown'?'读数未知':gpu?.available?gib(gpu.memoryTotalMiB)+' GiB':`${gib(gpu?.memoryUsedMiB)} / ${gib(gpu?.memoryTotalMiB)} GiB`;
-  const who=state==='unknown'?'':state==='free'?'空闲':`${owner.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()} · ${metric(gpu?.utilization,'%')} · ${metric(gpu?.temperatureC,'°C')}`;
+  const who=state==='unknown'?'':state==='free'?'空闲':state==='split'?migCardNote(gpu):`${owner.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()} · ${metric(gpu?.utilization,'%')} · ${metric(gpu?.temperatureC,'°C')}`;
   return `<div class="resource-gpuline"><span><span class="mono">GPU ${index}</span><b>${esc(reading)}</b></span><span class="resource-gpuline-who">${esc(who)}</span><button type="button" class="link" data-resource-card="${index}" data-resource-server="${esc(view.machine.id)}" ${drawer?'aria-haspopup="dialog"':''}>显卡详情 ↓</button></div>`;
 }
 function selectedDetail(view,{admin,mine,production,index,idPrefix=''},jobs){

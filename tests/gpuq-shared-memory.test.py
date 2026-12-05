@@ -40,7 +40,8 @@ class SharedMemory(unittest.TestCase):
     def observe(self,used,memory,owners):
         # Supply an already-attributed hardware observation; no host /proc reads.
         device=SimpleNamespace(index=5,uuid='GPU-5',memory_total_mib=32607,memory_used_mib=used,
-            memory_free_mib=32607-used,utilization_percent=50,compute_pids=tuple(memory),compute_memory_mib=memory)
+            memory_free_mib=32607-used,utilization_percent=50,compute_pids=tuple(memory),compute_memory_mib=memory,
+            mig_enabled=False)
         self.coordinator._snapshot=(device,);self.coordinator._process_owners=dict(owners)
         return device
 
@@ -136,7 +137,7 @@ class ProcessMemorySnapshot(unittest.TestCase):
         calls=[]
         def runner(argv,**kwargs):
             calls.append(argv)
-            raw='5, GPU-5, 32607, 15198, 17409, 70\n' if '--query-gpu=' in argv[1] else 'GPU-5, 51, 15198\n'
+            raw='5, GPU-5, 32607, 15198, 17409, 70, [N/A]\n' if '--query-gpu=' in argv[1] else 'GPU-5, 51, 15198\n'
             return subprocess.CompletedProcess(argv,0,raw,'')
         device=NvidiaSmiProvider(runner=runner).snapshot()[0]
         self.assertEqual(device.compute_pids,(51,));self.assertEqual(device.compute_memory_mib,{51:15198})
@@ -146,7 +147,7 @@ class ProcessMemorySnapshot(unittest.TestCase):
     def test_unavailable_process_memory_stays_unknown_and_does_not_fail_the_snapshot(self):
         for row in ('GPU-5, 51, N/A','GPU-5, 51, [Not Supported]','GPU-5, 51, -1','GPU-5, 51'):
             with self.subTest(row=row):
-                runner=Mock(side_effect=[subprocess.CompletedProcess([],0,'5, GPU-5, 32607, 15198, 17409, 70\n',''),subprocess.CompletedProcess([],0,row+'\n','')])
+                runner=Mock(side_effect=[subprocess.CompletedProcess([],0,'5, GPU-5, 32607, 15198, 17409, 70, [N/A]\n',''),subprocess.CompletedProcess([],0,row+'\n','')])
                 device=NvidiaSmiProvider(runner=runner).snapshot()[0]
                 self.assertEqual(device.compute_pids,(51,));self.assertIsNone(device.compute_memory_mib[51])
 

@@ -312,6 +312,11 @@ class Coordinator:
     # -------------------------------------------------------------- snapshots
 
     @property
+    def _mig_uuids(self) -> frozenset[str]:
+        """Cards in MIG mode: never whole-card capacity on any path."""
+        return frozenset(d.uuid for d in self._snapshot if d.mig_enabled)
+
+    @property
     def health_name(self) -> str:
         with self._lock:
             return self._health
@@ -1070,10 +1075,12 @@ class Coordinator:
         self, by_uuid: dict[str, GpuDevice], leases: list[dict[str, Any]]
     ) -> None:
         leased = {item["gpu_uuid"] for item in leases}
+        split = self._mig_uuids
         for uuid_value in self.config.managed_gpu_uuids:
             device = by_uuid[uuid_value]
             idle = (
                 uuid_value not in leased
+                and uuid_value not in split
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
                 and device.memory_used_mib <= self.config.max_idle_memory_mb
@@ -3722,7 +3729,7 @@ class Coordinator:
         gpu_uuid = job["requested_gpu_uuids"][0]
         snapshot = self._snapshot if devices is None else devices
         device = next((d for d in snapshot if d.uuid == gpu_uuid), None)
-        if device is None or gpu_uuid in self._quarantines:
+        if device is None or gpu_uuid in self._quarantines or gpu_uuid in self._mig_uuids:
             return []
         # Borrowed work never shares a card with the owning team, inside or
         # outside the scheduler.
@@ -3826,6 +3833,7 @@ class Coordinator:
             if (
                 uuid_value not in leased
                 and uuid_value not in reserved
+                and not device.mig_enabled
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
                 and device.memory_used_mib <= self.config.max_idle_memory_mb
@@ -4372,8 +4380,11 @@ class Coordinator:
         holders: dict[str, set[str]] = {}
         for lease in self.store.list_leases():
             holders.setdefault(lease["gpu_uuid"], set()).add(lease["attempt_id"])
+        # A MIG-mode card is no room for the team, so guests never leave for it.
+        split = self._mig_uuids
         usable = {uuid for uuid in self.config.managed_gpu_uuids
-                  if uuid not in self._quarantines and not self._external.get(uuid)}
+                  if uuid not in self._quarantines and uuid not in split
+                  and not self._external.get(uuid)}
         demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"])
         guests, gone, kept = [], set(), kept_terminals.returned(self.store)
         for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
@@ -4466,6 +4477,14 @@ class Coordinator:
         if job.get("state_reason") != reason:
             self.store.update_job(job["id"], state_reason=reason)
 
+    def _mig_waiting_reason(self, job: dict[str, Any], uuids: Iterable[str]) -> bool:
+        named = self._mig_uuids.intersection(uuids)
+        split = sorted(d.index for d in self._snapshot if d.uuid in named)
+        if split:
+            self._waiting_reason(job, "指定的 GPU " + ",".join(map(str, split)) +
+                                 " 已切分（MIG），暂不参与整卡调度；恢复整卡后才会开始，也可以取消后换卡提交")
+        return bool(split)
+
     def _backfill(self, head: dict[str, Any], later: list[dict[str, Any]], free: list[GpuDevice]) -> None:
         batch_key = "queue-backfill:" + head["id"]
         allow_batch = not self.store.get_setting(batch_key, False)
@@ -4487,12 +4506,14 @@ class Coordinator:
                         tx.set_setting(batch_key, True)
                 assigned = {device.uuid for device in selected}
                 free = [device for device in free if device.uuid not in assigned]
-            else:
+            elif not self._mig_waiting_reason(job, job["requested_gpu_uuids"]):
                 self._waiting_reason(job, "等待前序多卡任务凑齐显卡" + ("；本轮不可打断补位已用完" if not allow_batch and not borrowed else ""))
         counts = self._allowed_gpu_counts(head)
         minimum = counts[0] if counts else self._minimum_gpu_count(head)
+        split = len(self._mig_uuids.intersection(self.config.managed_gpu_uuids))
         self._waiting_reason(head, f"需要 {minimum} 张卡，当前可用 {len(free)} 张；等待凑齐" +
-                             ("（已放行一批补位）" if self.store.get_setting(batch_key, False) else ""))
+                             ("（已放行一批补位）" if self.store.get_setting(batch_key, False) else "") +
+                             (f"；另有 {split} 张已切分（MIG），暂不参与整卡调度" if split else ""))
 
     def _schedule(self) -> None:
         pending = [
@@ -4536,6 +4557,7 @@ class Coordinator:
                 selected_uuids = {device.uuid for device in selected}
                 free = [device for device in free if device.uuid not in selected_uuids]
                 continue
+            self._mig_waiting_reason(job, job["requested_gpu_uuids"])
             free_uuids = {device.uuid for device in free}
             required_uuids = (
                 frozenset(job["requested_gpu_uuids"])
@@ -4649,6 +4671,8 @@ class Coordinator:
             selected = self._shared_devices_for_job(job)
             if selected:
                 self._plan_start(job, selected)
+            else:
+                self._mig_waiting_reason(job, job["requested_gpu_uuids"])
 
     def handle_api(self, operation: str, arguments: dict[str, Any]) -> Any:
         with self._lock:
@@ -4914,6 +4938,7 @@ class Coordinator:
                 "managed_indices": managed_indices,
                 "managed_gpus": managed_gpus,
                 "managed_gpu_uuids": list(self.config.managed_gpu_uuids),
+                "mig_gpus": [{"index": d.index, "uuid": d.uuid} for d in self._snapshot if d.mig_enabled],
             },
             "jobs": jobs,
             "external": external,
