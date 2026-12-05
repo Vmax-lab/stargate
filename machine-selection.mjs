@@ -21,8 +21,10 @@ export async function selectMachine(service,user,request,usage){
     // the authoritative node fence (including GPU/Xid recovery failures).
     // Borrowing chooses among other teams' servers only; ordinary work never lands there.
     if(borrowedServer(service,m.id)!==(request.borrow===true)||allowed&&!allowed.includes(m.id))return false;
-    if(user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||gpus.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
-    if(request.placement){const selected=request.placement.gpuIndices.map(index=>gpus.find(g=>g.index===index));
+    // A card in MIG mode takes no whole-card work, so it never counts toward the cards asked for.
+    const whole=gpus.filter(g=>g.mig?.enabled!==true);
+    if(user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||whole.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
+    if(request.placement){const selected=request.placement.gpuIndices.map(index=>whole.find(g=>g.index===index));
       if(selected.some(g=>!g||g.memoryTotalMiB<request.minVramGiB*1024-512)||request.placement.shared&&selected[0].memoryTotalMiB<request.placement.vramMiB)return false;}
     return true;
   });

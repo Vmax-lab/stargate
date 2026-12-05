@@ -147,9 +147,13 @@ class GpuDevice:
     memory_total_mib: int
     memory_used_mib: int
     memory_free_mib: int
-    utilization_percent: int
+    # None only on a card in MIG mode: it reports no whole-card utilization.
+    utilization_percent: int | None
     compute_pids: tuple[int, ...]
     compute_memory_mib: dict[int, int | None] = field(default_factory=dict)
+    # MIG mode splits the card into instances; it is never a whole card to
+    # schedule, whether or not any instance exists yet.
+    mig_enabled: bool = False
 
     # Compatibility aliases retain explicit MiB storage while keeping callers
     # that use the shorter names readable.
@@ -170,7 +174,8 @@ class NvidiaSmiProvider:
     """Strict, fail-closed NVIDIA GPU/process discovery."""
 
     GPU_QUERY = (
-        "index,uuid,memory.total,memory.used,memory.free,utilization.gpu"
+        "index,uuid,memory.total,memory.used,memory.free,utilization.gpu,"
+        "mig.mode.current"
     )
     COMPUTE_QUERY = "gpu_uuid,pid,used_gpu_memory"
 
@@ -238,8 +243,9 @@ class NvidiaSmiProvider:
                 utilization_percent=utilization,
                 compute_pids=tuple(sorted(pids[uuid])),
                 compute_memory_mib=pids[uuid],
+                mig_enabled=mig,
             )
-            for index, uuid, total, used, free, utilization in rows
+            for index, uuid, total, used, free, utilization, mig in rows
         ]
         return tuple(sorted(devices, key=lambda device: device.index))
 
@@ -249,17 +255,20 @@ class NvidiaSmiProvider:
     @staticmethod
     def _parse_gpu_rows(
         text: str,
-    ) -> list[tuple[int, str, int, int, int, int]]:
+    ) -> list[tuple[int, str, int, int, int, int | None, bool]]:
         parsed = _csv_rows(text, empty_allowed=False, operation="GPU query")
-        result: list[tuple[int, str, int, int, int, int]] = []
+        result: list[tuple[int, str, int, int, int, int | None, bool]] = []
         seen_indices: set[int] = set()
         seen_uuids: set[str] = set()
 
         for row_number, row in enumerate(parsed, start=1):
-            if len(row) != 6:
+            if len(row) != 7:
                 raise BackendProtocolError(
-                    f"GPU query row {row_number} has {len(row)} fields, expected 6"
+                    f"GPU query row {row_number} has {len(row)} fields, expected 7"
                 )
+            # "Enabled"/"Disabled"; cards or drivers without MIG answer
+            # "[N/A]" or "[Not Supported]", which means a whole card.
+            mig = row[6].strip() == "Enabled"
             index = _parse_nonnegative_int(row[0], f"GPU row {row_number} index")
             uuid = row[1].strip()
             total = _parse_nonnegative_int(
@@ -271,8 +280,14 @@ class NvidiaSmiProvider:
             free = _parse_nonnegative_int(
                 row[4], f"GPU row {row_number} free memory"
             )
-            utilization = _parse_nonnegative_int(
-                row[5], f"GPU row {row_number} utilization"
+            # A MIG-mode card reports utilization only per instance ("[N/A]"
+            # here).  Every other card keeps the strict reading.
+            utilization = (
+                None
+                if mig and not row[5].strip().isdecimal()
+                else _parse_nonnegative_int(
+                    row[5], f"GPU row {row_number} utilization"
+                )
             )
 
             if not _GPU_UUID_RE.fullmatch(uuid):
@@ -285,14 +300,14 @@ class NvidiaSmiProvider:
                 raise BackendProtocolError(
                     f"GPU query row {row_number} has inconsistent memory values"
                 )
-            if utilization > 100:
+            if utilization is not None and utilization > 100:
                 raise BackendProtocolError(
                     f"GPU query row {row_number} has invalid utilization"
                 )
 
             seen_indices.add(index)
             seen_uuids.add(uuid)
-            result.append((index, uuid, total, used, free, utilization))
+            result.append((index, uuid, total, used, free, utilization, mig))
         return result
 
     @staticmethod

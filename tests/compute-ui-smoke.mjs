@@ -118,6 +118,18 @@ try{
       assert.equal(await page.locator('[data-resource-metric=utilization]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('.resource-disks .resource-disk').count(),1);
       assert.match(await page.locator('.resource-disks').innerText(),/HDD · 工作区与数据集共用/);assert.doesNotMatch(await page.locator('.resource-disks').innerText(),/SSD/);
       await page.screenshot({path:join(shots,`compute-${role}-${width}-single-disk.png`),fullPage:true,animations:'disabled'});
+      // Cards in MIG mode: named in plain words, shown as split rather than free, and no scheduler fault.
+      await page.evaluate(()=>{const sample=structuredClone(window.fixture.gpuq);for(const [index,instances] of [[4,0],[5,2]])Object.assign(sample.hosts[1].gpus[index],{utilization:null,mig:{enabled:true,instances}});window.store.data.gpuq=sample;window.refresh();});
+      assert.deepEqual((await page.locator('.resource-chassis-bays .resource-bay-value').allTextContents()).slice(4),['切分','切分']);
+      assert.doesNotMatch(await page.locator('body').innerText(),/调度异常/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+      await page.locator('.resource-chassis-bays [data-resource-card="4"]').click();await page.locator('#resource-sheet[open]').waitFor();
+      assert.match(await page.locator('#resource-sheet').innerText(),/已开启切分但还没切好，暂时用不了/);
+      await page.locator('[data-resource-gpu-picker]').selectOption('5');assert.match(await page.locator('#resource-sheet').innerText(),/这张卡已切分成 2 个实例（MIG），暂不参与整卡调度/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+      await page.screenshot({path:join(shots,`compute-${role}-${width}-mig.png`),animations:'disabled'});
+      await page.keyboard.press('Escape');await page.locator('#resource-sheet').waitFor({state:'hidden'});
+      await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
       await page.locator('[data-resource-select="fixture-node-unknown"]').click();assert.equal(await page.locator('.resource-chassis-bays .resource-tower-bar.unknown').count(),1);assert.match(await page.locator('.resource-disks').innerText(),/未知/);
       await page.locator('.resource-chassis-bays button').click();await page.locator('#resource-sheet[open]').waitFor();await page.evaluate(()=>window.leave());await page.locator('#resource-sheet').waitFor({state:'hidden'});
       await page.evaluate(()=>window.logout());assert.equal(await page.locator('#machine-grid').textContent(),'');

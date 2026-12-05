@@ -11,8 +11,10 @@ function scheduling(value,admin=true){
   return {priority:value.priority,...(admin?{jobId:text(value.jobId),yieldPolicy:['legacy','never','now','save'].includes(value.yieldPolicy)?value.yieldPolicy:null}:{})};
 }
 function gpuMetrics(gpu){
-  const utilization=number(gpu.utilization);
-  return {index:gpu.index,uuid:text(gpu.uuid),model:text(gpu.model),memoryTotalMiB:number(gpu.memoryTotalMiB),memoryUsedMiB:number(gpu.memoryUsedMiB),utilization:utilization!==null&&utilization<=100?utilization:null,temperatureC:number(gpu.temperatureC),powerDrawW:number(gpu.powerDrawW),powerLimitW:number(gpu.powerLimitW)};
+  const utilization=number(gpu.utilization),instances=gpu.mig?.instances;
+  return {index:gpu.index,uuid:text(gpu.uuid),model:text(gpu.model),memoryTotalMiB:number(gpu.memoryTotalMiB),memoryUsedMiB:number(gpu.memoryUsedMiB),utilization:utilization!==null&&utilization<=100?utilization:null,temperatureC:number(gpu.temperatureC),powerDrawW:number(gpu.powerDrawW),powerLimitW:number(gpu.powerLimitW),
+    // A card in MIG mode is split into instances (count unknown: null) and is not a whole card to schedule.
+    ...(gpu.mig?.enabled===true?{mig:{enabled:true,instances:Number.isSafeInteger(instances)&&instances>=0&&instances<=64?instances:null}}:{})};
 }
 function healthIssue(value,cards=64){
   if(value?.kind==='scheduler-degraded')return {kind:'scheduler-degraded'};

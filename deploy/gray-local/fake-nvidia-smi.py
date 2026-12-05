@@ -27,7 +27,7 @@ values = {'index': lambda g: g['index'], 'uuid': lambda g: g['uuid'], 'name': la
           'pci.bus_id': lambda g: g['pci'],
           'memory.total': lambda g: 8192, 'memory.used': lambda g: 0, 'memory.free': lambda g: 8192,
           'utilization.gpu': lambda g: 0, 'temperature.gpu': lambda g: 30, 'power.draw': lambda g: 10.0,
-          'power.limit': lambda g: 100.0}
+          'power.limit': lambda g: 100.0, 'mig.mode.current': lambda g: '[N/A]'}
 for gpu in GPUS:
     if ids and gpu['uuid'] not in ids and str(gpu['index']) not in ids:
         continue
