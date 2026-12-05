@@ -2,6 +2,7 @@
 // task and one sheet to submit. Every action reuses an existing portal call.
 import {escapeUI as esc,stateWord,trainingReadout,elapsedTraining,missionGPUs,endedJob,usableMachines,noServerText,projectOwnerText,borrowedMachine,BORROWED_NOTE} from './workbench-ui.js';
 import {placementFromForm} from './gpu-allocation-ui.js';
+import {sliceCapable,usableSlices} from './gpu-allocation.js';
 import {downloadBrowserPath} from './file-transfer-ui.js';
 import {diagnosticsHTML,nativeObservationHTML,completionHTML} from './job-diagnostics-ui.js';
 import {deleteJobOutputs,deletableResultJob,ownResultJob,resultPullCommand} from './job-results-ui.js';
@@ -153,7 +154,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       <form data-submit-form>
         <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
         <div class="jr-field"><label for="jr-command">命令</label><input class="jr-input mono" id="jr-command" name="command" required value="python train.py --data /datasets --output /outputs"></div>
-        <div class="jr-grid"><div class="jr-field"><label>卡数</label><div class="jr-stepper"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>1</span><button type="button" data-step="1" aria-label="增加">+</button></div></div>
+        <div class="jr-grid"><div class="jr-field"><label>卡数</label><div class="jr-gpus"><div class="jr-stepper"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>1</span><button type="button" data-step="1" aria-label="增加">+</button></div><button type="button" class="jr-gpu jr-half" data-half aria-pressed="false" hidden title="一个 MIG 切片：显存和算力与另一半互不影响，算 0.5 张额度；多卡、指定 GPU 请用整卡">半张卡</button></div></div>
           <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动：选空闲最多的服务器</option></select></div></div>
         <div class="jr-field" data-gpu-field><label>指定 GPU（可选）</label><div class="jr-gpus" data-gpus></div></div>
         <div class="jr-grid"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
@@ -162,19 +163,26 @@ export function jobsRoom(store,{toast,machines,getPage}){
         <p class="jr-error" data-submit-error hidden></p>
         <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="submit" class="jr-btn primary">提交</button></div>
       </form>`;
-    const form=sheet.querySelector('[data-submit-form]');let cards=1,gpus=new Set();
+    const form=sheet.querySelector('[data-submit-form]');let cards=1,gpus=new Set(),half=false;
     const current=()=>list[Number(form.project.value)];
     // A project on another team's server is borrowed: lowest priority, no choice to make.
     const borrowNote=()=>{const borrow=form.where.value!=='auto'&&borrowedMachine(store,current()?.machine),note=sheet.querySelector('[data-yield-note]');
       if(borrow)form.priority.value='idle';form.priority.disabled=borrow;note.hidden=!borrow&&form.priority.value!=='idle';
       note.textContent=borrow?BORROWED_NOTE:'被打断后自动重排，从头运行；可能覆盖同名输出。';};
     borrowNote();
-    const drawGpus=()=>{const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),auto=form.where.value==='auto';field.hidden=auto||!machine;if(field.hidden)return;
+    // Half a card (one MIG slice) only where a server offers slices; it is one slice, no GPU choice.
+    const offersHalf=()=>{const hosts=store.data?.gpuq?.hosts||[],ids=form.where.value==='auto'?usableMachines(store).map(m=>m.id):[current()?.machine];
+      return hosts.some(h=>ids.includes(h.id)&&sliceCapable(h)&&usableSlices(h).length>0);};
+    const drawHalf=()=>{const button=sheet.querySelector('[data-half]'),offered=offersHalf();if(!offered)half=false;button.hidden=!offered;button.setAttribute('aria-pressed',half);
+      if(half){cards=1;gpus.clear();sheet.querySelector('[data-cards]').textContent='½';}else sheet.querySelector('[data-cards]').textContent=cards;
+      for(const step of sheet.querySelectorAll('[data-step]'))step.disabled=half;};
+    const drawGpus=()=>{drawHalf();const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),auto=form.where.value==='auto';field.hidden=auto||!machine||half;if(field.hidden)return;
       sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>`<button type="button" class="jr-gpu" data-gpu="${i}" aria-pressed="${gpus.has(i)}">${i}</button>`).join('');};
     drawGpus();
     form.addEventListener('change',event=>{if(event.target.name==='project'){gpus.clear();sheet.querySelector('[data-sheet-project]').textContent=current()?.project||'项目';}borrowNote();drawGpus();});
     form.addEventListener('click',event=>{
       const step=event.target.closest('[data-step]');if(step){cards=Math.max(1,Math.min(8,cards+Number(step.dataset.step)));const v=sheet.querySelector('[data-cards]');v.textContent=cards;if(!reducedMotion())v.animate([{transform:'scale(1)'},{transform:'scale(1.35)'},{transform:'scale(1)'}],{duration:350,easing:'cubic-bezier(.34,1.32,.5,1)'});}
+      if(event.target.closest('[data-half]')){half=!half;drawGpus();}
       const gpu=event.target.closest('[data-gpu]');if(gpu){const i=Number(gpu.dataset.gpu);gpus.has(i)?gpus.delete(i):gpus.add(i);gpu.setAttribute('aria-pressed',gpus.has(i));}
       if(event.target.closest('[data-sheet-close]'))close();
     });
@@ -187,7 +195,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       try{placement=gpus.size&&where.machine!=='auto'?placementFromForm({get:key=>key==='gpu-placement'?'fixed':key==='gpu-indices'?[...gpus].sort((a,b)=>a-b).join(','):null},cards,null,null,form.priority.value):null;}
       catch(problem){error.textContent=problem.message;error.hidden=false;return;}
       const borrow=where.machine!=='auto'&&borrowedMachine(store,p.machine);
-      const args={...where,project:p.project,ownerId:p.ownerId,cards,name:form.name.value.trim()||'train',priority:borrow?'idle':form.priority.value,argv:['/bin/bash','-c',form.command.value],key:submitKey,...(placement?{placement}:{}),...(borrow?{borrow:true}:{})};
+      const args={...where,project:p.project,ownerId:p.ownerId,cards:half?1:cards,name:form.name.value.trim()||'train',priority:borrow?'idle':form.priority.value,argv:['/bin/bash','-c',form.command.value],key:submitKey,...(placement&&!half?{placement}:{}),...(half?{slice:true}:{}),...(borrow?{borrow:true}:{})};
       busy=true;form.querySelector('[type=submit]').disabled=true;
       try{const job=await store.call('jobs.submit',args);remember({machine:p.machine,project:p.project,ownerId:p.ownerId});submitKey=crypto.randomUUID();close();await store.refresh().catch(()=>{});render();toast('已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；重新提交会沿用同一个编号，不会重复。';error.hidden=false;}

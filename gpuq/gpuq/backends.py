@@ -30,6 +30,8 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 CgroupReader = Callable[[Path], str]
 
 _GPU_UUID_RE = re.compile(r"^GPU-[A-Za-z0-9][A-Za-z0-9-]*$")
+# A MIG device (slice); old drivers name it MIG-GPU-<card>/<GI>/<CI>.
+_MIG_UUID_RE = re.compile(r"^MIG-[A-Za-z0-9][A-Za-z0-9/-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _UNIT_STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _DESCRIPTION_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
@@ -154,6 +156,8 @@ class GpuDevice:
     # MIG mode splits the card into instances; it is never a whole card to
     # schedule, whether or not any instance exists yet.
     mig_enabled: bool = False
+    # Set only on a MIG slice that gpuq.mig adds to the snapshot: its card's UUID.
+    mig_parent: str | None = None
 
     # Compatibility aliases retain explicit MiB storage while keeping callers
     # that use the shorter names readable.
@@ -191,6 +195,13 @@ class NvidiaSmiProvider:
         self._runner = runner
         self._binary = binary
         self._timeout = _validate_timeout(timeout)
+        # Compute rows that name a MIG slice instead of a card, by MIG UUID.
+        self.mig_processes: dict[str, dict[int, int | None]] = {}
+
+    def read_text(self, arguments: list[str], operation: str) -> str:
+        """One more read-only nvidia-smi call (MIG listing) with the same limits."""
+        return _run_checked(self._runner, [self._binary, *arguments],
+                            timeout=self._timeout, operation=operation).stdout
 
     def snapshot(self) -> tuple[GpuDevice, ...]:
         """Return a complete host snapshot or raise ``NvidiaSmiError``.
@@ -233,6 +244,7 @@ class NvidiaSmiProvider:
         ) as exc:
             raise NvidiaSmiError(f"GPU state is unavailable: {exc}") from exc
 
+        self.mig_processes = {key: value for key, value in pids.items() if key.startswith("MIG-")}
         devices = [
             GpuDevice(
                 index=index,
@@ -333,6 +345,8 @@ class NvidiaSmiProvider:
                     f"{row_number} is missing the GPU UUID or PID"
                 )
             uuid = row[0].strip()
+            if uuid not in result and _MIG_UUID_RE.fullmatch(uuid):
+                result[uuid] = {}
             if uuid not in result:
                 raise BackendProtocolError(
                     f"compute-process row {row_number} references an unknown GPU"

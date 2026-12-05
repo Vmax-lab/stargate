@@ -1,6 +1,7 @@
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 import {borrowedServer} from './teams.mjs';
+import {sliceCapable,usableSlices} from './dist/gpu-allocation.js';
 
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status});};
 // Admission only: every operation here is read-only. A chosen target is stored
@@ -23,6 +24,8 @@ export async function selectMachine(service,user,request,usage){
     if(borrowedServer(service,m.id)!==(request.borrow===true)||allowed&&!allowed.includes(m.id))return false;
     // A card in MIG mode takes no whole-card work, so it never counts toward the cards asked for.
     const whole=gpus.filter(g=>g.mig?.enabled!==true);
+    // Half a card goes only to a node that offers slices big enough.
+    if(request.slice)return user.limits[m.id]>=1&&q?.connected===true&&q.health==='ok'&&q.observeOnly===false&&sliceCapable(h)&&usableSlices(h,request.minVramGiB).length>0;
     if(user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||whole.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
     if(request.placement){const selected=request.placement.gpuIndices.map(index=>whole.find(g=>g.index===index));
       if(selected.some(g=>!g||g.memoryTotalMiB<request.minVramGiB*1024-512)||request.placement.shared&&selected[0].memoryTotalMiB<request.placement.vramMiB)return false;}
@@ -37,7 +40,7 @@ export async function selectMachine(service,user,request,usage){
     const free=new Set((Array.isArray(host.gpuq.schedulableIndices)?host.gpuq.schedulableIndices:[]).filter(index=>Number.isSafeInteger(index)&&
       host.gpus.some(g=>g.index===index&&g.memoryTotalMiB>=request.minVramGiB*1024-512)));
     const selected=request.placement?.gpuIndices;
-    const freeCards=selected?selected.filter(index=>free.has(index)).length:free.size;
+    const freeCards=request.slice?usableSlices(host,request.minVramGiB).filter(slice=>slice.state==='free').length:selected?selected.filter(index=>free.has(index)).length:free.size;
     const minimum=request.allowedGpuCounts?.[0]??request.cards;
     // Submissions prepared since this collector snapshot are not free capacity.
     // This is only a conservative ranking hint, never a second GPU allocator.

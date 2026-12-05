@@ -44,7 +44,9 @@ export function withoutBorrowed(snapshot){
       return {...gpu,processes,...(available?{available,memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
     });
     const free=gpus.filter(gpu=>gpu.available&&borrowed.has(gpu.index)).map(gpu=>gpu.index);
-    return {...host,gpus,gpuq:{...host.gpuq,jobs:jobs.filter(job=>!ids.has(job.id)),
+    // A half card a borrowed job holds is free to the team, like a borrowed whole card.
+    const slices=Array.isArray(host.gpuq?.migSlices)?{migSlices:host.gpuq.migSlices.map(slice=>ids.has(slice.jobId)?{...slice,state:'free',jobId:null,memoryUsedMiB:null}:slice)}:{};
+    return {...host,gpus,gpuq:{...host.gpuq,...slices,jobs:jobs.filter(job=>!ids.has(job.id)),
       ...(free.length?{schedulableIndices:[...new Set([...(host.gpuq.schedulableIndices||[]),...free])].sort((a,b)=>a-b)}:{})}};
   })};
 }

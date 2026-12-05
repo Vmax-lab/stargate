@@ -19,6 +19,7 @@ from .util import validate_env, validate_label
 from .sharing import validate_sharing
 from .hami import validate_hami_request
 from .policy import validate_yield_policy
+from . import mig
 
 
 RESERVED_ENV = {
@@ -42,6 +43,7 @@ RESERVED_ENV = {
     "GPUQ_PER_DEVICE_MICRO_BATCH_SIZE",
     "GPUQ_ALLOWED_GPU_COUNTS",
     "GPUQ_RESUME_CHECKPOINT",
+    *mig.RESERVED_ENV,
 }
 UNSUPPORTED_EXECUTABLES = {
     "docker",
@@ -54,6 +56,7 @@ UNSUPPORTED_EXECUTABLES = {
 }
 SUBMISSION_KEYS = {
     "after",
+    "slice",
     "preempt_idle_only",
     "preempt_opt_in_only",
     "yield_policy",
@@ -82,6 +85,7 @@ SUBMISSION_KEYS = {
 }
 OPTIONAL_SUBMISSION_KEYS = {
     "after",
+    "slice",
     "preempt_idle_only",
     "preempt_opt_in_only",
     "yield_policy",
@@ -182,6 +186,9 @@ def validate_submission(
     )
     if elastic_gpu_count and placement != "any":
         raise ValueError("elastic GPU count requires 'any' placement")
+    slice_request = mig.request(raw.get("slice"))
+    mig.validate_submission(slice_request, gpu_count=gpu_count, elastic=elastic_gpu_count,
+                            share_gpu=share_gpu, placement=placement)
     if not elastic_gpu_count and min_gpu_count != gpu_count:
         raise ValueError(
             "min_gpu_count must equal gpu_count unless elastic_gpu_count is true"
@@ -303,6 +310,7 @@ def validate_submission(
         raise ValueError("env is too large")
     clean = {
         "after": list(dict.fromkeys(item for item in raw.get("after", []) if isinstance(item, str))),
+        **({"slice": slice_request} if slice_request else {}),
         "preempt_idle_only": preempt_idle_only,
         **({"preempt_opt_in_only": True} if preempt_opt_in_only else {}),
         "yield_policy": validate_yield_policy(raw.get("yield_policy", "legacy"), checkpoint_capability, share_gpu),

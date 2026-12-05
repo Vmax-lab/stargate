@@ -816,6 +816,9 @@ def watch_job(
 
 
 def _job_placement(job: dict[str, Any], current_indices: dict[str, str]) -> str:
+    if job.get("slice"):
+        cards = job.get("assigned_gpu_indices") or []
+        return "半卡" + (f"@{cards[0]}" if cards else "")
     if job.get("share_gpu"):
         indices = ",".join(
             current_indices.get(str(u), str(u))
@@ -970,6 +973,9 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
             raise ValueError("--auto-expand requires --restart-policy on-preempt")
         if target_global_batch_size is None:
             raise ValueError("--auto-expand requires --global-batch and --micro-batch")
+    slice_wanted = bool(getattr(args, "slice", False))
+    if slice_wanted and args.gpus is None and fixed_indices is None:
+        args.gpus = 1  # a slice job uses exactly one slice
     if fixed_indices is None:
         if args.gpus is None:
             raise ValueError("provide --gpus or --gpu")
@@ -998,6 +1004,7 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         )
     submission = {
         "after": [job.strip() for value in getattr(args, "after", []) for job in value.split(",") if job.strip()],
+        "slice": {"min_memory_mib": getattr(args, "slice_min_mib", None) or 0} if slice_wanted else None,
         "hami_core": bool(
             getattr(args, "hami", False)
             or getattr(args, "sm_percent", None) is not None
@@ -1127,6 +1134,14 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(
                 f"{item['index']:>3}  {item['memory_used_mb']:>7}/{item['memory_total_mb']:<7}  {item['shared_jobs']:>11}  {item['shared_reserved_mb']}/{item['sharing_headroom_mb']}"
             )
+    for card in daemon.get("mig_cards", []):
+        slices = [row for row in daemon.get("mig_slices", []) if row.get("card") == card.get("index")]
+        mode = "平台往现成切片上派任务" if card.get("mode") == "manual" else "未交给平台，暂不调度"
+        print(f"GPU {card.get('index')}: 已切分（MIG），{mode}" + (f"；{card['problem']}" if card.get("problem") else ""))
+        for row in slices:
+            state = {"busy": "在用 " + str(row.get("job_id")), "free": "空闲", "unusable": "平台不用（规格不符或读不到编号）"}.get(row.get("state"), "暂不可用")
+            memory = row.get("memory_total_mb")
+            print(f"  切片 GI {row.get('gi')} · {row.get('profile')} · {memory if memory is not None else '?'} MiB · {state}")
     external = result.get("external", [])
     if external:
         print("protected external GPU processes:")
@@ -1388,6 +1403,10 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[item.value for item in RestartPolicy],
         default=RestartPolicy.ON_PREEMPT.value,
     )
+    submit.add_argument("--slice", action="store_true",
+                        help="run on one MIG slice (half a card) instead of a whole card; one slice per job")
+    submit.add_argument("--slice-min-mib", type=int, metavar="MIB",
+                        help="with --slice: the slice needs at least this much GPU memory")
     submit.add_argument("--keep-terminal", action="store_true",
                         help="borrowed GPU terminal: stays open when the owning team takes its GPUs back")
     submit.add_argument(
