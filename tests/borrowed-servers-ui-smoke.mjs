@@ -19,7 +19,10 @@ try{
  for(const width of [1440,390,320]){
   const calls=[],errors=[];
   const users=[{id:userId,username:'admin',name:'管理员',role:'admin',enabled:true,approvedAt:checkedAt,total:12,limits:{[own.id]:8,[team.id]:4}}];
-  const state={machines:[own,{...team,borrowed:true}],users,jobs:[],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[host(own),host(team)]}};
+  // A borrowed GPU terminal whose card the team took back; the terminal stays open.
+  const kept={id:'44444444-4444-4444-8444-444444444444',key:'55555555-5555-4555-8555-555555555555',machine:team.id,project:'vision',userId,ownerId:userId,username:'admin',
+    name:'gpu-shell',cards:1,state:'RUNNING',interactive:true,borrow:true,createdAt:checkedAt,schedulerPriority:0,latestAttempt:{id:'A1',ordinal:1,state:'RUNNING',gpusReturned:true}};
+  const state={machines:[own,{...team,borrowed:true}],users,jobs:[kept],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[host(own),host(team)]}};
   const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'管理员',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
   async function rpc(op,args){
    calls.push({op,args});
@@ -35,7 +38,7 @@ try{
    if(op==='transfers.list')return {transfers:[],nextCursor:null};
    if(op==='jobs.submit'){
     const job={...args,id:'33333333-3333-4333-8333-333333333333',userId,username:'admin',state:'PENDING',createdAt:checkedAt,schedulerPriority:0};
-    state.jobs=[job];return job;
+    state.jobs=[job,kept];return job;
    }
    throw Object.assign(Error('Unexpected RPC '+op),{status:404});
   }
@@ -77,7 +80,10 @@ try{
   await page.locator('.jr-sheet.on').waitFor({state:'detached'});
   await page.locator('.jr-foot').filter({hasText:'借用 · 随时让出'}).waitFor();
   assert.equal(await page.locator('.jr-foot [data-priority]').count(),0);
-  if(width===1440)assert.match(await page.locator(`.jr-row[data-job="${state.jobs[0].id}"]`).innerText(),/借用/);
+  if(width===1440){
+   assert.match(await page.locator(`.jr-row[data-job="${state.jobs[0].id}"]`).innerText(),/借用/);
+   assert.match(await page.locator(`.jr-row[data-job="${kept.id}"]`).innerText(),/卡已收回/);
+  }
   await noScroll(page);await shot('jobs');
   assert.deepEqual(errors,[]);
   await context.close();console.log('borrowed '+width+' PASS');

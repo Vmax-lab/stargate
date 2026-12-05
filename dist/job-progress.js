@@ -28,7 +28,9 @@ export function normalizeAttempt(value){
   if(!object(value))return null;
   return {id:clean(value.id,256),ordinal:Number.isSafeInteger(value.ordinal)&&value.ordinal>0?value.ordinal:null,
     state:clean(value.state,40),exitCode:Number.isInteger(value.exit_code)?value.exit_code:null,
-    failureReason:clean(value.failure_reason,512),startedAt:age(value.started_at),finishedAt:age(value.finished_at)};
+    failureReason:clean(value.failure_reason,512),startedAt:age(value.started_at),finishedAt:age(value.finished_at),
+    // A borrowed GPU terminal whose cards the owning team took back; the terminal stays open.
+    ...(value.gpus_returned===true?{gpusReturned:true}:{})};
 }
 
 export function applyJobFeedback(job,result){

@@ -1037,6 +1037,8 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         max_request_bytes=config.max_request_bytes,
         managed_gpu_uuids=tuple(config.managed_gpu_uuids),
     )
+    if getattr(args, "keep_terminal", False):
+        submission["keep_terminal"] = True
     return config, submission
 
 
@@ -1386,6 +1388,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[item.value for item in RestartPolicy],
         default=RestartPolicy.ON_PREEMPT.value,
     )
+    submit.add_argument("--keep-terminal", action="store_true",
+                        help="borrowed GPU terminal: stays open when the owning team takes its GPUs back")
     submit.add_argument(
         "-n",
         "--name",

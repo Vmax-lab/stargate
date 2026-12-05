@@ -47,7 +47,9 @@ def borrowed_policy(policy, job):
     shared = bool((job.get('placement') or {}).get('shared'))
     return {**policy, 'priority': 0, 'dispatch_mode': 'queue', 'yield_policy': 'never' if shared else 'now',
             'preempt_idle_only': True, 'preempt_opt_in_only': False,
-            'restart_policy': 'never' if job.get('interactive') else 'on-preempt'}
+            'restart_policy': 'never' if job.get('interactive') else 'on-preempt',
+            # A GPU terminal stays open; only its GPU programs stop when the cards go back.
+            'keep_terminal': bool(job.get('interactive'))}
 
 
 def submit_arguments(policy):
@@ -61,6 +63,8 @@ def submit_arguments(policy):
         result.append('--checkpointable')
     if policy['preempt_opt_in_only']:
         result.append('--preempt-opt-in-only')
+    if policy.get('keep_terminal'):
+        result.append('--keep-terminal')
     return result
 
 
