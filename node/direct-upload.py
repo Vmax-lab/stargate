@@ -32,6 +32,7 @@ class DirectUploads:
         return self.d.dataset_root(self.n.CONFIG,args['dataset'],create=args.get('action')=='put')
 
     def issue(self,args):
+        if not self.c:raise ValueError('这台服务器还没开直连文件通道，请联系管理员。')
         chunk=args.get('maxChunkBytes',1024**2)
         action=args.get('action','get');key=args.get('uploadId',args.get('key')) if action=='put' else str(uuid.uuid4());root=self.root(args);path=self.d.relative(args['path']);action=args.get('action','get')
         if action not in ('get','put'):raise ValueError('请选择上传或下载。')

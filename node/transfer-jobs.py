@@ -240,7 +240,10 @@ class TransferJobs:
     def peer_client(self,row):
         if row['sourceMachine']==self.config['machine']:
             return LocalPeerClient(self,row['ticket'])
-        return PeerClient(self.config['transferPeers'][row['sourceMachine']],row['ticket'])
+        peers=self.config.get('transferPeers') or {}
+        if row['sourceMachine'] not in peers:
+            raise ValueError(f"{self.config['machine']} 还没配好和 {row['sourceMachine']} 之间的服务器传输，请联系管理员；配好后用原编号续传。")
+        return PeerClient(peers[row['sourceMachine']],row['ticket'])
 
     def complete_copy(self,row,peer=None,*,locked=False,expired_before=None):
         own_peer=peer is None
