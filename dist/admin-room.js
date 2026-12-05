@@ -14,9 +14,11 @@ const when=value=>{const date=new Date(value);return Number.isFinite(date.getTim
 const portal=()=>new URL('/manage',globalThis.GPUQ_CENTRAL_IDENTITY?.portal||'https://www.j4rv1s.xyz').href;
 
 export function adminRoomUI(store,{machines,refresh}){
+  // Another team's server is borrowed by administrators only; members are never granted it.
+  const own=()=>machines.filter(m=>!m.borrowed);
   let memberSheet=null;
   const changed=async ctx=>{await store.call('state',{}, {signal:ctx.signal});if(!ctx.signal.aborted)await refresh();};
-  const capacity=()=>machines.reduce((sum,m)=>sum+(m.cards||0),0);
+  const capacity=()=>own().reduce((sum,m)=>sum+(m.cards||0),0);
   const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
 
   // 成员与额度
@@ -40,7 +42,7 @@ export function adminRoomUI(store,{machines,refresh}){
     function editLimits(user){
       const draft=store.get(user.id);
       sheet.innerHTML=`<div class="pr-sheet-in">${sheetHead('服务器额度',esc(draft.name||draft.username))}
-        <div class="adm-limits">${machines.map(m=>`<label class="adm-limit"><input type="checkbox" data-adm-machine="${esc(m.id)}" ${draft.limits[m.id]?'checked':''}><span class="adm-name">${esc(m.id)}</span><span class="adm-sub">${m.cards} × ${esc(m.model||'')}</span><span class="adm-limit-n">最多 <input class="jr-input adm-num" type="number" min="1" max="${m.cards}" data-adm-limit="${esc(m.id)}" value="${draft.limits[m.id]||1}" ${draft.limits[m.id]?'':'disabled'}> / ${m.cards} 张</span></label>`).join('')}</div>
+        <div class="adm-limits">${own().map(m=>`<label class="adm-limit"><input type="checkbox" data-adm-machine="${esc(m.id)}" ${draft.limits[m.id]?'checked':''}><span class="adm-name">${esc(m.id)}</span><span class="adm-sub">${m.cards} × ${esc(m.model||'')}</span><span class="adm-limit-n">最多 <input class="jr-input adm-num" type="number" min="1" max="${m.cards}" data-adm-limit="${esc(m.id)}" value="${draft.limits[m.id]||1}" ${draft.limits[m.id]?'':'disabled'}> / ${m.cards} 张</span></label>`).join('')}</div>
         <label class="adm-total">同时最多用卡（所有服务器加起来） <input class="jr-input adm-num" type="number" min="0" max="${capacity()}" data-adm-total value="${draft.total}"> / ${capacity()} 张</label>
         <p class="adm-hint">每台上限与同时总上限一起生效。已派发到节点的任务占额度；超出额度的任务留在平台等待，不占额度。</p>
         <p class="jr-error" data-adm-error hidden></p>
@@ -51,7 +53,7 @@ export function adminRoomUI(store,{machines,refresh}){
         if(!event.target.closest('[data-adm-save]'))return;
         const limits={};for(const box of sheet.querySelectorAll('[data-adm-machine]'))if(box.checked)limits[box.dataset.admMachine]=Number(sheet.querySelector(`[data-adm-limit="${CSS.escape(box.dataset.admMachine)}"]`).value);
         const total=Number(sheet.querySelector('[data-adm-total]').value),error=sheet.querySelector('[data-adm-error]');
-        if(!Number.isSafeInteger(total)||total<0||total>capacity()||Object.entries(limits).some(([id,n])=>!Number.isSafeInteger(n)||n<1||n>(machines.find(m=>m.id===id)?.cards||0))){error.textContent='额度要是整数，并且不超过服务器的卡数。';error.hidden=false;return;}
+        if(!Number.isSafeInteger(total)||total<0||total>capacity()||Object.entries(limits).some(([id,n])=>!Number.isSafeInteger(n)||n<1||n>(own().find(m=>m.id===id)?.cards||0))){error.textContent='额度要是整数，并且不超过服务器的卡数。';error.hidden=false;return;}
         const button=event.target.closest('[data-adm-save]');button.disabled=true;
         try{await store.save(user.id,{...draft,limits,total});await changed(ctx);if(ctx.signal.aborted)return;closeSheet(sheet);ctx.toast(pending(user)?'已批准授权':'额度已保存');}
         catch(problem){if(!ctx.signal.aborted){error.textContent=problem.message;error.hidden=false;}}finally{button.disabled=false;}

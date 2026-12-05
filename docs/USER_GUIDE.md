@@ -586,6 +586,17 @@ gpuctl users
 gpuctl grant USERNAME --machine SERVER=2 --total 2
 ```
 
+其他团队的服务器只有管理员能借用，不能开给成员。网页在服务器选择的“其他团队”分组里直接选；命令行：
+
+```sh local
+gpuctl borrow
+gpuctl borrow run SERVER -g 1 -- python train.py
+gpuctl borrow run auto -- python train.py
+gpuctl borrow ssh SERVER
+```
+
+借用任务固定按最低优先级运行：对方要用卡时立即让出、自动重新排队，并通知提交人；借用任务之间可以共用一张卡，不和对方的任务共用。
+
 网页的统一账号入口前往门户个人中心；只有门户所有者能管理全局账号和委派应用负责人，AMAX 管理员不会自动取得这些权限。
 
 ### 登录过期或换账号

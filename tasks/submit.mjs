@@ -3,6 +3,7 @@ import {selectMachine} from '../machine-selection.mjs';
 import {nativeJobRequest} from '../native-task-metadata.mjs';
 import {transferCall} from '../transfers.mjs';
 import {assertMachineAccess} from '../machine-access.mjs';
+import {checkBorrowing} from '../teams.mjs';
 
 export const priorityCapable=host=>host?.reachable===true&&host.gpuq?.connected===true&&Array.isArray(host.gpuq.capabilities)&&host.gpuq.capabilities.includes('priority-policy-v1')&&host.gpuq.capabilities.includes('preempt-idle-only-v1');
 export const priorityRankCapable=host=>priorityCapable(host)&&host.gpuq.capabilities.includes('priority-rank-v1');
@@ -89,6 +90,7 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
     catch(error){error.code=error.status>=500?'TRAINING_ADMISSION_BUSY':'SUBMISSION_REJECTED';throw error;}
   }
   authorizedMachine(request.machine);
+  checkBorrowing(service,user,request.machine,request.borrow,rejectSubmission);
   if(request.cards>user.total)rejectSubmission('任务卡数超出跨机器用卡总额度。',409);
   if(request.cards>service.machines.find(machine=>machine.id===request.machine).cards)rejectSubmission('申请卡数超过所选服务器的总卡数；未提交任务。',409);
   if(request.cards>user.limits[request.machine])rejectSubmission('任务卡数超出所选机器的用卡额度；不会自动切换服务器。',409);

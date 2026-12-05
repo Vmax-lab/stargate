@@ -23,6 +23,16 @@ def is_guest(job: dict[str, Any]) -> bool:
     return str(job.get("owner") or "").startswith("guest:")
 
 
+def borrowed_submission(raw: Any) -> Any:
+    """Borrowed work never outranks the owning team, whatever the caller sent."""
+    if not isinstance(raw, dict) or not is_guest(raw):
+        return raw
+    # A shared card cannot record "now"; borrowed work leaves regardless (see
+    # Coordinator._return_borrowed_cards), and only shares with borrowed work.
+    return {**raw, "priority": 0, "dispatch_mode": "queue", "yield_policy": "never" if raw.get("share_gpu") else "now",
+            "preempt_idle_only": True, "preempt_opt_in_only": False, "auto_scale_up": False}
+
+
 def is_idle_victim(
     priority: int, yield_policy: str, preempt_idle_only: bool = False
 ) -> bool:

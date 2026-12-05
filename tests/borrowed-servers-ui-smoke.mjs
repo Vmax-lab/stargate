@@ -1,0 +1,85 @@
+// Our administrators borrow another team's server just by picking it: it is grouped
+// apart, work there is sent as borrowed at the lowest priority, and it is labelled.
+import assert from 'node:assert/strict';
+import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {resolve,extname,join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {chromium} from 'playwright';
+const origin='https://borrowed-servers.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'borrowed-servers-ui-'));
+const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
+const own={id:'node-5090',cards:8,model:'Fixture 5090',memory:'32 GB'},team={id:'team-6000d',cards:4,model:'Fixture 6000D',memory:'96 GB'};
+const checkedAt='2026-12-05T10:00:00.000Z',userId='admin-a';
+const host=machine=>({id:machine.id,reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:[0]},tasks:[],disks:[],
+  gpus:Array.from({length:machine.cards},(_,index)=>({index,model:machine.model,memoryUsedMiB:0,memoryTotalMiB:32768,utilization:0,processesAvailable:true,processes:[]}))});
+const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
+const until=async(check,label)=>{for(let i=0;i<100&&!check();i++)await new Promise(resolve=>setTimeout(resolve,100));assert.ok(check(),label);};
+const palette=async(page,command)=>{if(!await page.locator('#mission-control[open]').count())await page.keyboard.press('Control+k');await page.locator('#palette-status').filter({hasText:'Enter 打开'}).waitFor();await page.locator('#control-command').fill(command);await page.keyboard.press('Enter');};
+const noScroll=async page=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'no horizontal scroll');
+try{
+ for(const width of [1440,390,320]){
+  const calls=[],errors=[];
+  const users=[{id:userId,username:'admin',name:'管理员',role:'admin',enabled:true,approvedAt:checkedAt,total:12,limits:{[own.id]:8,[team.id]:4}}];
+  const state={machines:[own,{...team,borrowed:true}],users,jobs:[],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[host(own),host(team)]}};
+  const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'管理员',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
+  async function rpc(op,args){
+   calls.push({op,args});
+   if(op==='state')return {principal:{userId,username:'admin',role:'admin'},state};
+   if(op==='projects.list')return {projects:projects(args.machine),environmentModes:['oci']};
+   if(op==='projects.status')return projects(args.machine)[0];
+   if(op==='projects.catalog')return {groups:[]};
+   if(op==='projects.retire.list')return {items:[]};
+   if(op==='datasets.list')return {datasets:[]};
+   if(op==='storage.snapshot')return {machines:[]};
+   if(op==='cloud.info')return {aliyunConnected:false,backend:'aliyun',managedExternally:false,disabled:false,status:'disconnected'};
+   if(op==='cloud.import.list')return {imports:[]};
+   if(op==='transfers.list')return {transfers:[],nextCursor:null};
+   if(op==='jobs.submit'){
+    const job={...args,id:'33333333-3333-4333-8333-333333333333',userId,username:'admin',state:'PENDING',createdAt:checkedAt,schedulerPriority:0};
+    state.jobs=[job];return job;
+   }
+   throw Object.assign(Error('Unexpected RPC '+op),{status:404});
+  }
+  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'}),page=await context.newPage();page.setDefaultTimeout(10000);
+  page.on('pageerror',error=>errors.push(error.stack));
+  await page.route('**/*',async route=>{
+   const request=route.request(),url=new URL(request.url());if(url.origin!==origin)return route.abort();
+   if(url.pathname==='/'){let html=await readFile(join(root,'index.html'),'utf8');html=html.replace('globalThis.GPUQ_LOCAL_API=false;','globalThis.GPUQ_LOCAL_API=true;').replace('<head>','<head><script>window.GPUQ_PRODUCTION=true;window.GPUQ_HAS_SESSION=true;</script>');return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"style-src 'self'"},body:html});}
+   if(url.pathname==='/machines.js')return route.fulfill({contentType:'text/javascript',body:'export const MACHINES='+JSON.stringify([own,team])});
+   if(url.pathname.startsWith('/api/')){const body=request.postDataJSON();try{const result=await rpc(body.operation,body.args||{});return route.fulfill({contentType:'application/json',body:JSON.stringify(body.operation==='state'?result:{ok:true,result})});}catch(error){return route.fulfill({status:error.status||500,contentType:'application/json',body:JSON.stringify({error:error.message})});}}
+   const path=resolve(root,'.'+url.pathname);if(!path.startsWith(root+'/'))return route.abort();
+   try{return route.fulfill({contentType:extname(path)==='.js'?'text/javascript':extname(path)==='.css'?'text/css':extname(path)==='.woff2'?'font/woff2':'application/octet-stream',body:await readFile(path)});}catch{return route.fulfill({status:404,body:''});}
+  });
+  const shot=async(label,fullPage=true)=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,`borrowed-${width}-${label}.png`),fullPage,animations:'disabled',timeout:30000});};
+  await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
+  // 算力: the borrowed server carries its mark; our own server none.
+  await page.locator('.resource-mini').first().waitFor();
+  assert.equal(await page.locator(`[data-resource-machine="${team.id}"] .resource-closed`).first().innerText(),'其他团队 · 借用');
+  assert.equal(await page.locator(`[data-resource-machine="${own.id}"] .resource-closed`).count(),0);
+  await noScroll(page);await shot('compute');
+  // 项目: the server picker keeps it in its own group.
+  await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();
+  await until(()=>new Set(calls.filter(row=>row.op==='projects.list').map(row=>row.args.machine)).size===2,'both servers are listed');
+  assert.deepEqual(await page.locator('[name=workspace-machine] > option').evaluateAll(rows=>rows.map(row=>row.value).filter(Boolean)),[own.id]);
+  assert.deepEqual(await page.locator('[name=workspace-machine] optgroup[label="其他团队（借用）"] option').evaluateAll(rows=>rows.map(row=>row.value)),[team.id]);
+  // 新建任务: picking the project on the borrowed server fixes the priority, no checkbox.
+  await palette(page,'新建任务');await page.locator('.jr-sheet.on #jr-project').waitFor();
+  const labels=await page.locator('#jr-project option').allInnerTexts(),borrowed=labels.findIndex(text=>text.includes('其他团队（借用）'));
+  assert.ok(borrowed>=0,labels.join('|'));assert.equal(labels.filter(text=>text.includes('其他团队')).length,1);
+  await page.locator('#jr-project').selectOption(String(borrowed));
+  assert.equal(await page.locator('#jr-priority').isDisabled(),true);assert.equal(await page.locator('#jr-priority').inputValue(),'idle');
+  assert.match(await page.locator('[data-yield-note]').innerText(),/立即让出/);
+  await noScroll(page);await shot('submit',false);
+  await page.locator('#jr-command').fill('python train.py');await page.locator('.jr-sheet [type=submit]').click();
+  await until(()=>calls.some(row=>row.op==='jobs.submit'),'submitted');
+  const submitted=calls.find(row=>row.op==='jobs.submit').args;
+  assert.deepEqual([submitted.machine,submitted.borrow,submitted.priority],[team.id,true,'idle']);
+  // 任务: the submitted job opens; it says it is borrowed instead of offering priorities.
+  await page.locator('.jr-sheet.on').waitFor({state:'detached'});
+  await page.locator('.jr-foot').filter({hasText:'借用 · 随时让出'}).waitFor();
+  assert.equal(await page.locator('.jr-foot [data-priority]').count(),0);
+  if(width===1440)assert.match(await page.locator(`.jr-row[data-job="${state.jobs[0].id}"]`).innerText(),/借用/);
+  await noScroll(page);await shot('jobs');
+  assert.deepEqual(errors,[]);
+  await context.close();console.log('borrowed '+width+' PASS');
+ }
+}finally{await browser.close();if(!process.env.UI_SCREENSHOTS)await rm(temporary,{recursive:true,force:true});}

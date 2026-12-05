@@ -38,6 +38,7 @@ def run(argv,timeout=18):
 
 def gpu(*args):return json.loads(run([CONFIG['gpu'],'--json',*args]))
 
+NOT_BORROWING='这是其他团队的服务器，只能用借用方式提交（gpuctl borrow，或网页“其他团队”）。'
 def gpuq_owner(job):return ('guest:' if CONFIG.get('guest') else 'portal:')+job['userId']
 
 def workspace(user):return module('local-data').root(CONFIG,'workspacesRoot')
@@ -106,6 +107,8 @@ def job_operation(operation,args):
         else:
             job=supplied
             if operation=='sync':
+                # New work on another team's server must say it is borrowing.
+                if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
                 if job.get('projectCopy'):module('project-store').read_json(module('project-copy').runtime_folder(CONFIG,job['projectCopy'])/'project.json')
                 else:projects().store.admit(job.get('ownerId') or job['userId'],job['project'])
             if operation in ('sync','cancel'):atomic_json(file,job)
@@ -155,6 +158,7 @@ def job_operation(operation,args):
         if (operation=='cancel' or canceled.exists()) and state.get('state') not in ('SUCCEEDED','FAILED','CANCELED'):
             gpu('cancel',node_id);data=gpu('show',node_id);state=data.get('job',data)
         if operation=='priority':
+            if CONFIG.get('guest'):raise ValueError('借用其他团队的服务器时，任务固定按“空闲”运行，不能调整优先级。')
             rank=args['priority']
             if rank not in PRIORITY_RANKS:raise ValueError('请选择有效的任务优先级。')
             gpu('set-rank',node_id,'P'+str(PRIORITY_RANKS[rank]))
@@ -274,6 +278,7 @@ def terminal_op(operation,args):
         session_state=module('project-store').read_json(session) if session.exists() else None
         if opening:
             if not file.exists():
+                if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
                 # User-approved keyring ceiling; serialize different new IDs in a project.
                 projects().store.admit(args.get('ownerId') or args['userId'],args['project'])
                 with module('terminal-lifecycle').Terminals(sys.modules[__name__]).locked(args):
