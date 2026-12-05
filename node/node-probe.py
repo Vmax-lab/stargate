@@ -246,6 +246,22 @@ def mig_slices(rows):
     return result
 
 
+def mig_cards(rows):
+    """Split cards: who switches them and, in plain words, what is wrong."""
+    result = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or type(row.get('index')) is not int or not 0 <= row['index'] < 64:
+            continue
+        problem = row.get('problem')
+        result.append({'card': row['index'],
+                       'mode': row.get('mode') if row.get('mode') in ('manual', 'off', 'auto', 'error') else 'off',
+                       'state': row.get('state') if row.get('state') in ('whole', 'split', 'closing') else None,
+                       'problem': problem[:200] if isinstance(problem, str) else None})
+        if len(result) >= 64:
+            break
+    return result
+
+
 def probe_gpuq():
     output = {'connected': False, 'jobs': []}
     if os.path.isfile(CONFIG['gpu']):
@@ -274,6 +290,8 @@ def probe_gpuq():
                 "observeOnly": daemon.get("observe_only"),
                 "capabilities": [c for c in (daemon.get('capabilities') if isinstance(daemon.get('capabilities'), list) else []) if c in ('priority-policy-v1','preempt-idle-only-v1','priority-rank-v1','preempt-opt-in-only-v1','elastic-batch-v1','gpu-placement-v1','gpu-sharing-v1','mig-slice-v1')],
                 "migSlices": mig_slices(daemon.get("mig_slices")),
+                "migCards": mig_cards(daemon.get("mig_cards")),
+                "migOnDemandMiB": daemon["mig_slice_memory_mb"] if type(daemon.get("mig_slice_memory_mb")) is int and 0 < daemon["mig_slice_memory_mb"] < 2**31 else None,
                 "schedulableIndices": daemon.get("schedulable_gpu_indices", []),
                 "jobs": [{**{key: job.get(key) for key in allowed},
                           **({'display_metadata':display} if (display:=public_task_display(job.get('display_metadata'))) is not None else {})}

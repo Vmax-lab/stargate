@@ -134,8 +134,8 @@ class Config:
             for value in self.managed_gpu_uuids
         ):
             raise ValueError("managed_gpu_uuids contains an invalid UUID")
-        if self.mig is not None and not set(self.mig.manual_gpu_uuids) <= set(self.managed_gpu_uuids):
-            raise ValueError("mig.manual_gpu_uuids must be managed GPUs")
+        if self.mig is not None and not {*self.mig.manual_gpu_uuids, *self.mig.auto_gpu_uuids} <= set(self.managed_gpu_uuids):
+            raise ValueError("mig.manual_gpu_uuids and mig.auto_gpu_uuids must be managed GPUs")
         if isinstance(self.allowed_uid, bool) or not isinstance(self.allowed_uid, int):
             raise ValueError("allowed_uid must be an integer")
         if self.allowed_uid < 1:

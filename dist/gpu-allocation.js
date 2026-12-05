@@ -84,8 +84,15 @@ export function migCardNote(gpu){
 export const sliceCapable=host=>Array.isArray(host?.gpuq?.capabilities)&&host.gpuq.capabilities.includes('mig-slice-v1');
 export const hostSlices=host=>Array.isArray(host?.gpuq?.migSlices)?host.gpuq.migSlices:[];
 export const usableSlices=(host,minVramGiB=0)=>hostSlices(host).filter(slice=>slice.state!=='unusable'&&Number.isFinite(slice.memoryTotalMiB)&&slice.memoryTotalMiB>=minVramGiB*1024-512);
+// A server that splits cards on demand offers half cards before any exists.
+export const onDemandSliceMiB=host=>Number.isSafeInteger(host?.gpuq?.migOnDemandMiB)&&host.gpuq.migOnDemandMiB>0?host.gpuq.migOnDemandMiB:null;
+export const offersSlices=(host,minVramGiB=0)=>sliceCapable(host)&&(usableSlices(host,minVramGiB).length>0||(onDemandSliceMiB(host)??-Infinity)>=minVramGiB*1024-512);
+export const sliceMiB=host=>Math.min(...usableSlices(host).map(slice=>slice.memoryTotalMiB),onDemandSliceMiB(host)??Infinity);
 export function sliceCardNote(gpu,host){
   const slices=hostSlices(host).filter(slice=>slice.card===gpu?.index);
+  const card=(Array.isArray(host?.gpuq?.migCards)?host.gpuq.migCards:[]).find(row=>row?.card===gpu?.index);
+  if(card?.problem)return card.problem;
+  if(card?.state==='closing')return '正在切回整卡';
   if(!slices.length)return '';
   const busy=slices.filter(slice=>slice.state==='busy').length;
   return `切片 ${busy}/${slices.length} 在用（每片约 ${Math.round((slices[0].memoryTotalMiB||0)/1024)} GiB）`;

@@ -12,7 +12,7 @@
     "socket_path": "/run/user/1000/gpuq/gpuq.sock",
     "managed_gpu_uuids": ["GPU-example"],
     "observe_only": false,
-    "mig": {"manual_gpu_uuids": []}
+    "mig": {"manual_gpu_uuids": [], "auto_gpu_uuids": []}
   },
   "profiles": {
     "7IM": {

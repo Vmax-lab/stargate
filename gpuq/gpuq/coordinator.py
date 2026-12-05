@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from . import kept_terminals, mig
+from . import kept_terminals, mig, mig_auto
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -1859,7 +1859,7 @@ class Coordinator:
         requester: dict[str, Any],
         victims: Iterable[VictimCandidate],
     ) -> None:
-        victims = list(victims)
+        victims = mig_auto.expand_victims(self, requester, victims)
         # A borrowed GPU terminal gives its cards back and stays open instead of ending.
         for candidate in list(victims):
             attempt, job = self.store.get_attempt(candidate.attempt_id), self.store.get_job(candidate.job_id)
@@ -4356,7 +4356,7 @@ class Coordinator:
                     and device.memory_used_mib <= self.config.max_idle_memory_mb
                 ):
                     promised.add(uuid_value)
-        return promised
+        return promised | mig_auto.promised(self, requester)
 
     def _has_quarantined_active_preemption_for(self, requester_id: str) -> bool:
         """Keep an ambiguous in-flight victim from widening the blast radius."""
@@ -4609,6 +4609,7 @@ class Coordinator:
             ):
                 candidates = self._running_candidates()
                 candidates.extend(self._save_takeover_candidates(job))
+                candidates.extend(mig_auto.card_candidates(self, job))
                 borrowed = frozenset(candidate.attempt_id for candidate in candidates
                     if self._borrowed_for(self.store.get_job(candidate.job_id),
                                           self.store.get_attempt(candidate.attempt_id)) == job["id"])
@@ -4710,6 +4711,8 @@ class Coordinator:
                 return self._health_payload()
             if operation == "set_observe_only":
                 return self._api_set_observe(arguments)
+            if operation == "mig":
+                return mig_auto.api(self, arguments)
             raise ApiError("NOT_FOUND", f"unknown operation: {operation}")
 
     def _new_job_id(self) -> str:

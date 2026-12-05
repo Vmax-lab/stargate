@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {readGPUQStatus} from '../gpuq-status.mjs';
-import {gpuCardUsage,allocationLabel,sliceCardNote,usableSlices,sliceCapable} from '../dist/gpu-allocation.js';
+import {gpuCardUsage,allocationLabel,sliceCardNote,usableSlices,sliceCapable,offersSlices,sliceMiB} from '../dist/gpu-allocation.js';
 import {resourceCards,resourceServerView,resourceTotals} from '../dist/resources-ui.js';
 import {normalizeJobSubmission} from '../job-submission.mjs';
 import {selectMachine} from '../machine-selection.mjs';
@@ -66,6 +66,25 @@ test('automatic server choice sends half cards only where slices are offered and
   await assert.rejects(pick(host({migSlices:[]}),{slice:true}),/没有已授权/);
   assert.equal(sliceCapable(host()),true);
   assert.deepEqual(usableSlices(host(),41).length,4);
+});
+
+test('a server that splits cards on demand offers half cards before any exists and says what is wrong with a card',async t=>{
+  const onDemand=host({migSlices:[],migOnDemandMiB:42375,migCards:[{card:3,mode:'error',state:'whole',problem:'切分出错，需要管理员看一下：没有权限'},{card:2,mode:'auto',state:'closing',problem:null}]});
+  assert.equal(offersSlices(onDemand),true);
+  assert.equal(offersSlices(onDemand,41),true);
+  assert.equal(offersSlices(onDemand,60),false);
+  assert.equal(offersSlices(host({migSlices:[]})),false);
+  assert.equal(sliceMiB(onDemand),42375);
+  const service={machines:[machine],store:{get:()=>({enabled:true}),jobs:[]},refreshGPUQ:async()=>{},maintenanceFor:()=>null,gpuq:{stale:false,hosts:[onDemand]}};
+  const user={id:'u',role:'member',enabled:true,limits:{[machine.id]:1},total:4};
+  assert.equal((await selectMachine(service,user,{machineSelection:{},minVramGiB:0,cards:1,slice:true},()=>0)).machine,machine.id);
+  assert.equal(sliceCardNote(card(3),onDemand),'切分出错，需要管理员看一下：没有权限');
+  assert.equal(sliceCardNote(card(2),onDemand),'正在切回整卡');
+  const dir=await mkdtemp(join(tmpdir(),'gpu-mig-cards-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'status.json'),now=Date.now();
+  await writeFile(path,JSON.stringify({checkedAt:new Date(now).toISOString(),hosts:[{...onDemand,gpuq:{...onDemand.gpuq,migCards:[...onDemand.gpuq.migCards,{card:9,mode:'auto'},{card:1,mode:'auto',problem:'x'.repeat(300)}]}}]}));
+  const status=await readGPUQStatus(path,now,undefined,[machine]);
+  assert.deepEqual(status.hosts[0].gpuq.migCards.map(row=>[row.card,row.state,row.problem?.length??null]),[[3,'whole',18],[2,'closing',null],[1,null,200]]);
 });
 
 test('status keeps sane slice rows and a team sees its borrowed halves as free',async t=>{

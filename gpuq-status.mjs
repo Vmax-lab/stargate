@@ -50,6 +50,8 @@ export async function readGPUQStatus(path,now=Date.now(),previous,machines=MACHI
         gpuq:{...host.gpuq,connected:host.gpuq?.connected===true,
           healthIssue:host.gpuq?.health==='degraded'?healthIssue(host.gpuq?.healthIssue,machine.cards):undefined,
           migSlices:Array.isArray(host.gpuq?.migSlices)?host.gpuq.migSlices.filter(slice=>Number.isSafeInteger(slice?.card)&&slice.card>=0&&slice.card<machine.cards).slice(0,128):[],
+          migCards:Array.isArray(host.gpuq?.migCards)?host.gpuq.migCards.filter(card=>Number.isSafeInteger(card?.card)&&card.card>=0&&card.card<machine.cards)
+            .map(card=>({card:card.card,mode:card.mode,state:card.state??null,problem:typeof card.problem==='string'?card.problem.slice(0,200):null})).slice(0,64):[],
           jobs:Array.isArray(host.gpuq?.jobs)?host.gpuq.jobs:[]}};
     })};
 }
