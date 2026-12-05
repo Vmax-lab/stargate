@@ -48,6 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
+from . import kept_terminals
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -276,6 +277,8 @@ class Coordinator:
         self._gpu_samples_available = False
         self._statuses: dict[str, Any] = {}
         self._process_owners: dict[int, str | None] = {}
+        # GPU processes of borrowed terminals whose cards went back: pid -> attempt.
+        self._stray_gpu_pids: dict[int, str] = {}
         self._external: dict[str, set[int]] = {}
         self._idle_counts: dict[str, int] = {}
         self._release_counts: dict[str, int] = {}
@@ -364,6 +367,8 @@ class Coordinator:
         list[CollisionFinding],
     ]:
         group_to_attempt = _control_group_owners(statuses)
+        kept: dict[str, Any] | None = None
+        self._stray_gpu_pids = {}
         managed: dict[str, set[int]] = {}
         external: dict[str, set[int]] = {}
         pid_attempt: dict[int, str | None] = {}
@@ -437,6 +442,12 @@ class Coordinator:
                 pids_by_attempt.setdefault(pid_attempt[pid], []).append(pid)
             for actual_attempt, actual_pids in sorted(pids_by_attempt.items()):
                 if any(holder["attempt_id"] == actual_attempt for holder in holders):
+                    continue
+                if kept is None:
+                    kept = kept_terminals.returned(self.store)
+                if actual_attempt in kept:
+                    # A kept terminal without cards: its GPU use is stopped, not a collision.
+                    self._stray_gpu_pids.update(dict.fromkeys(actual_pids, actual_attempt))
                     continue
                 if not holders:
                     collisions.append(
@@ -550,6 +561,8 @@ class Coordinator:
                 )
 
         active_ids = {str(attempt["id"]) for attempt in attempts}
+        # A borrowed terminal keeps running after its cards went back.
+        kept = kept_terminals.returned(self.store)
         for attempt_id, attempt in attempts_by_id.items():
             uuids = attempt.get("gpu_uuids")
             indices = attempt.get("gpu_indices")
@@ -585,7 +598,7 @@ class Coordinator:
                 (str(lease["gpu_uuid"]), int(lease["gpu_index"]))
                 for lease in attempt_leases
             }
-            if expected != actual:
+            if expected != actual and not (attempt_id in kept and not attempt_leases):
                 raise GpuFenceAuditError(
                     f"attempt {attempt_id} has an incomplete or different "
                     "gang lease bundle"
@@ -593,7 +606,7 @@ class Coordinator:
 
         # Every active attempt must be represented above, even if a corrupt
         # database lost its complete lease bundle.
-        missing_active = active_ids - set(leases_by_attempt)
+        missing_active = active_ids - set(leases_by_attempt) - set(kept)
         if missing_active:
             raise GpuFenceAuditError(
                 "active attempt(s) have no GPU lease bundle: "
@@ -1039,6 +1052,8 @@ class Coordinator:
                 self._process_actions()
                 self._dependency_waiting = self._reconcile_dependencies()
                 if not self._observe_only and self._health == "ok":
+                    kept_terminals.settle(self, self._stray_gpu_pids)
+                    kept_terminals.reattach(self)
                     self._schedule_scale_up_restarts()
                     self._schedule()
                     self._schedule_shared()
@@ -1833,6 +1848,15 @@ class Coordinator:
         requester: dict[str, Any],
         victims: Iterable[VictimCandidate],
     ) -> None:
+        victims = list(victims)
+        # A borrowed GPU terminal gives its cards back and stays open instead of ending.
+        for candidate in list(victims):
+            attempt, job = self.store.get_attempt(candidate.attempt_id), self.store.get_job(candidate.job_id)
+            if attempt["state"] == AttemptState.RUNNING.value and kept_terminals.keeps_terminal(self.store, job):
+                kept_terminals.give_back(self, attempt, job)
+                victims.remove(candidate)
+        if not victims:
+            return
         now = self.clock()
         plans: list[dict[str, Any]] = []
         takeover_states = {
@@ -3813,9 +3837,12 @@ class Coordinator:
 
     def _running_candidates(self) -> list[VictimCandidate]:
         result: list[VictimCandidate] = []
+        kept = kept_terminals.returned(self.store)
         for attempt in self.store.list_attempts(
             states=[AttemptState.RUNNING], limit=10_000
         ):
+            if attempt["id"] in kept:
+                continue
             if self._attempt_is_quarantine_affected(
                 attempt
             ) or self._attempt_has_sharing(attempt):
@@ -4348,10 +4375,10 @@ class Coordinator:
         usable = {uuid for uuid in self.config.managed_gpu_uuids
                   if uuid not in self._quarantines and not self._external.get(uuid)}
         demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"])
-        guests, gone = [], set()
+        guests, gone, kept = [], set(), kept_terminals.returned(self.store)
         for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
             job = self.store.get_job(attempt["job_id"])
-            if not is_guest(job):
+            if not is_guest(job) or attempt["id"] in kept:
                 continue
             if attempt["state"] == AttemptState.RUNNING.value:
                 guests.append((attempt, job))
@@ -4694,6 +4721,8 @@ class Coordinator:
                     raise ValueError("shared VRAM budget exceeds this GPU's capacity")
             with self.store.transaction() as tx:
                 job = tx.submit_job(submission)
+                if arguments.get("keep_terminal") is True and is_guest(job):
+                    tx.set_setting(kept_terminals.KEEPS + job["id"], True)
                 tx.append_event(
                     "JOB_SUBMITTED",
                     job_id=job["id"],
@@ -4930,6 +4959,7 @@ class Coordinator:
             raise ApiError("NOT_FOUND", str(exc)) from exc
         plans = self.store.list_scale_up_plans(job_id=job["id"], limit=1000)
         attempts = self.store.list_attempts(job_id=job["id"], limit=1000)
+        kept = kept_terminals.returned(self.store)
         try:
             history = self.store.list_allocation_history(job_id=job["id"],
                 before_id=arguments.get("history_before_id"), limit=history_limit + 1)
@@ -4946,7 +4976,7 @@ class Coordinator:
                     self.store.get_active_scale_up_plan(job["id"])
                 ),
             },
-            "attempts": attempts,
+            "attempts": [{**item, "gpus_returned": True} if item["id"] in kept else item for item in attempts],
             "progress": self._progress_status(attempts[0] if attempts else None),
             "gpuMetrics": gpu_metrics(attempts[0] if attempts else None, self.clock(), available=self._gpu_samples_available),
             "leases": self.store.list_leases(job_id=job["id"]),

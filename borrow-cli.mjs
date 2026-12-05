@@ -5,7 +5,7 @@ export const borrowHelp=`gpuctl borrow （列出其他团队的服务器和空�
 gpuctl borrow run [SERVER|auto] [-g N] [--interactive] [run 的其他选项] -- 命令
 gpuctl borrow ssh SERVER （不占显卡的终端）
 借用只限平台管理员。任务固定按“空闲”运行：对方要用卡时立即让出，自动重新排队并通知提交人；
-借用的任务之间可以共用一张卡，不会和对方的任务共用。`;
+借用的任务之间可以共用一张卡，不会和对方的任务共用；GPU 终端（--interactive）被收卡时不断开，只停用卡的程序，卡空出来后自动接回。`;
 export const BORROW_ACTIONS=['run','ssh','shell'];
 
 // gpuctl borrow run|ssh|shell ... works as run|ssh|shell with the borrow mark.
