@@ -152,7 +152,8 @@ function selectedDetail(view,{admin,mine,production,index,idPrefix=''},jobs){
 export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',drawer=true,usable=[]}={}){
   const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance})),selected=views.find(view=>view.machine.id===selectedMachine)||views[0];
   // Servers outside the member's grants stay visible as anonymous readings, marked as not open to them.
-  const closed=view=>usable.includes(view.machine.id)?'':'<span class="resource-closed">未开通</span>';
+  // Another team's server is shown to our administrators only, marked as borrowed.
+  const closed=view=>view.machine.borrowed===true?'<span class="resource-closed">其他团队 · 借用</span>':usable.includes(view.machine.id)?'':'<span class="resource-closed">未开通</span>';
   if(!selected)return '<div class="monitor-empty">暂无服务器，请联系管理员。<button type="button" class="button" data-resource-contact>去协作区</button></div>';
   const jobsById=new Map(jobs.map(job=>[job.id,job]));
   const mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id)),m=selected.machine,index=Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0;

@@ -19,7 +19,8 @@ export async function selectMachine(service,user,request,usage){
     // schedulableIndices is the currently free pool, not healthy total
     // capacity: an empty pool can still accept queued/shared work. Health is
     // the authoritative node fence (including GPU/Xid recovery failures).
-    if(allowed?!allowed.includes(m.id):borrowedServer(service,m.id))return false;
+    // Borrowing chooses among other teams' servers only; ordinary work never lands there.
+    if(borrowedServer(service,m.id)!==(request.borrow===true)||allowed&&!allowed.includes(m.id))return false;
     if(user.limits[m.id]<request.cards||q?.connected!==true||q.health!=='ok'||q.observeOnly!==false||gpus.filter(g=>g.memoryTotalMiB>=request.minVramGiB*1024-512).length<request.cards)return false;
     if(request.placement){const selected=request.placement.gpuIndices.map(index=>gpus.find(g=>g.index===index));
       if(selected.some(g=>!g||g.memoryTotalMiB<request.minVramGiB*1024-512)||request.placement.shared&&selected[0].memoryTotalMiB<request.placement.vramMiB)return false;}

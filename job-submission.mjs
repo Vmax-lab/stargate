@@ -10,7 +10,7 @@ const FIELDS=new Set([
   'machine','cards','minVramGiB','argv','name','description','key',
   'project','priority','scheduling','elastic','placement',
   'machineSelection','interactive','memoryLimitGiB','sourceMachine',
-  'after',
+  'after','borrow',
 ]);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 
@@ -21,6 +21,7 @@ export const personalCardQuotaExempt=user=>user.enabled===true&&user.role==='adm
 export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(!args||typeof args!=='object'||Array.isArray(args))fail('提交参数无效。');
   args=selectFields(args,[...FIELDS,'ownerId']);
+  if(args.borrow!==undefined&&args.borrow!==true)fail('借用参数无效。');
   if(args.memoryLimitGiB!==undefined&&(!Number.isSafeInteger(args.memoryLimitGiB)||args.memoryLimitGiB<1||args.memoryLimitGiB>1048576))fail('内存上限须为正整数 GiB。');
   if(args.scheduling!==undefined&&args.priority!==undefined)fail('自定义调度不能与旧优先级预设混用。');
   let explicit=null;
@@ -59,7 +60,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
   const request={machine:machineSelection?'auto':args.machine,cards:args.cards,minVramGiB,argv:[...args.argv],name,description,key:args.key,
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
-    ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),
+    ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
     ...(placement?{placement}:{}),
     ...(allocation?{elastic:allocation.elastic,allowedGpuCounts:allocation.allowed}:{})};
   if(args.after?.length)request.after=[...new Set(args.after)];
@@ -74,7 +75,7 @@ export function createSubmittedJob(request,user,prioritySupported,{id=randomUUID
   const spec={id,userId:user.id,username:user.username,cards,argv:[...request.argv],name,minVramGiB,...context,...policy,...(request.memoryLimitGiB!==undefined?{memoryLimitGiB:request.memoryLimitGiB}:{})};
   return {id,key,spec,userId:user.id,username:user.username,submitterName:displayName(user.name??user.username),machine,cards,name,description:request.description,...context,
     ...(request.after?.length?{after:structuredClone(request.after)}:{}),
-    ...(request.sourceMachine?{sourceMachine:request.sourceMachine}:{}),
+    ...(request.sourceMachine?{sourceMachine:request.sourceMachine}:{}),...(request.borrow?{borrow:true}:{}),
     ...(request.machineSelection?{machineSelection:structuredClone(request.machineSelection),
       ...(request.selectionSummary?{selectionSummary:structuredClone(request.selectionSummary)}:{})}:{}),
     ...(request.elastic?{allowedGpuCounts:[...request.allowedGpuCounts]}:{}),

@@ -8,6 +8,9 @@ import {createPortalServer} from '../portal-server.mjs';
 import {MACHINES} from '../dist/model.js';
 import {chapters} from '../guide.mjs';
 import {selectMachine} from '../machine-selection.mjs';
+import {nativeJobRequest} from '../native-task-metadata.mjs';
+import {installJobNotifications} from '../job-notifications.mjs';
+import {randomUUID} from 'node:crypto';
 
 const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2};
 const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
@@ -44,7 +47,8 @@ async function fixture(t){
   team.admin=await signIn(team,'admin',team.password);
   for(const [site,username] of [[home,'home-secret-member'],[team,'team-member']]){
     site.member=(await call(site,site.admin,'users.create',{username,password})).result;
-    await call(site,site.admin,'policy.save',{userId:site.member.id,total:2,limits:{[shared]:2}});
+    // Members of our own site can never be granted another team's server.
+    await call(site,site.admin,'policy.save',{userId:site.member.id,total:2,limits:{[site===home?private1:shared]:2}});
     site.token=await signIn(site,username,password);
   }
   await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),
@@ -81,7 +85,7 @@ test('our task on a shared server keeps the card in use for the team without any
   const named=f.service.state(f.service.principal(f.home.admin)).gpuq.hosts.find(host=>host.id===shared);
   assert.match(JSON.stringify(named.tasks),/team-member/,'our administrators see who runs a team task');
   const member=f.service.state(f.service.principal(f.home.token)).gpuq.hosts.find(host=>host.id===shared);
-  assert.doesNotMatch(JSON.stringify(member),/team-member|home-secret-task/,'our members see only that the card is in use');
+  assert.equal(member,undefined,'our members never see another team\'s server');
 });
 
 test('accounts are separate, and a team only ever reaches its own data area on the node',async t=>{
@@ -110,12 +114,49 @@ test('a pause on a shared server holds for every team on it',async t=>{
   assert.match(status.text,/服务器维护中/);assert.doesNotMatch(status.text,/home-secret/);
 });
 
-test('automatic server choice keeps our work off another team\'s server unless it is named',async t=>{
-  const f=await fixture(t),user=f.service.store.users.find(user=>user.role==='admin'),pick=machineSelection=>
-    selectMachine(f.service,f.service.store.get(user.id),{machineSelection,cards:1,minVramGiB:0},()=>0);
-  assert.notEqual((await pick({})).machine,shared);assert.equal((await pick({candidates:[shared]})).machine,shared);
+test('automatic server choice never lands ordinary work on another team\'s server; borrowing chooses only those',async t=>{
+  const f=await fixture(t),user=f.service.store.users.find(user=>user.role==='admin'),pick=(machineSelection,borrow)=>
+    selectMachine(f.service,f.service.store.get(user.id),{machineSelection,cards:1,minVramGiB:0,...(borrow?{borrow:true}:{})},()=>0);
+  assert.notEqual((await pick({})).machine,shared);await assert.rejects(pick({candidates:[shared]}),/没有已授权/);
+  assert.equal((await pick({},true)).machine,shared);await assert.rejects(pick({candidates:[private1]},true),/没有已授权/);
   f.teamService.gpuq.hosts[0].gpuq.jobs[0].owner='guest:'+f.home.member.id;
   assert.doesNotMatch(JSON.stringify(f.teamService.state(f.teamService.principal(f.team.admin)).gpuq),/home-secret/);
+});
+
+test('our submit form learns which servers are borrowed; the team never does',async t=>{
+  const f=await fixture(t),admin=f.service.principal(f.home.admin),borrowed=state=>state.machines.filter(machine=>machine.borrowed).map(machine=>machine.id);
+  for(const state of [f.service.state(admin),f.service.stateSummary(admin)])assert.deepEqual(borrowed(state),[shared]);
+  const team=f.teamService.principal(f.team.admin);
+  for(const state of [f.teamService.state(team),f.teamService.stateSummary(team)])assert.deepEqual(borrowed(state),[]);
+  assert.equal(f.service.machines.find(machine=>machine.id===shared).borrowed,undefined);
+});
+
+test('only our administrators borrow, only by saying so, and members never get the server',async t=>{
+  const f=await fixture(t),{home}=f,job=extra=>({machine:shared,cards:1,argv:['python','train.py'],key:randomUUID(),...extra});
+  let reply=await f.call(home,home.admin,'jobs.submit',job());
+  assert.equal(reply.status,400);assert.match(reply.error,/gpuctl borrow/);
+  assert.equal((await f.call(home,home.token,'jobs.submit',job({borrow:true}))).status,403);
+  assert.equal((await f.call(home,home.admin,'jobs.submit',job({machine:private1,borrow:true}))).status,400);
+  assert.equal((await f.call(home,home.admin,'jobs.submit',job({borrow:true}))).status,200);
+  const stored=f.service.store.jobs.find(row=>row.machine===shared);
+  assert.equal(stored.borrow,true);assert.equal(nativeJobRequest(f.service,stored).borrow,true);
+  assert.equal(nativeJobRequest(f.service,{...stored,machine:private1,borrow:undefined}).borrow,undefined);
+  const terminal=extra=>({machine:shared,project:'default',key:randomUUID(),mode:'new',clientId:randomUUID(),...extra});
+  reply=await f.call(home,home.admin,'terminal.open',terminal());
+  assert.equal(reply.status,400);assert.match(reply.error,/gpuctl borrow/);
+  await f.call(home,home.admin,'terminal.open',terminal({borrow:true}));
+  assert.equal(f.calls.findLast(call=>call.operation==='terminal.open')?.args.borrow,true);
+  assert.ok(!f.service.state(f.service.principal(home.token)).machines.some(machine=>machine.id===shared));
+  assert.notEqual((await f.call(home,home.admin,'policy.save',{userId:home.member.id,total:1,limits:{[shared]:1}})).status,200);
+  assert.equal((await f.call(home,home.admin,'policy.full',{userId:home.member.id})).status,200);
+  assert.equal(f.service.store.get(home.member.id).limits[shared],undefined);
+  assert.ok(f.service.store.get(home.member.id).limits[private1]>0);
+  // When the team takes the card back, the submitter hears of it without having subscribed.
+  clearInterval(f.service.notificationTimer);
+  installJobNotifications(f.service,{chatByUserId:{[stored.userId]:'fixture-chat'},send:async()=>{}},{timer:false});
+  Object.assign(stored,{state:'PENDING',latestAttempt:{id:'A1',state:'PREEMPTED'}});f.service.captureJobNotifications();f.service.captureJobNotifications();
+  const sent=f.service.db.prepare('SELECT payload FROM job_notification_outbox_v2 WHERE job_id=?').all(stored.id);
+  assert.equal(sent.length,1);assert.match(sent[0].payload,/收回了显卡/);
 });
 
 test('a team sees cards that our tasks borrow as free, like its other idle cards',async t=>{

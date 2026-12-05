@@ -10,7 +10,7 @@ import {elasticFields,elasticFromForm,allocationSummary,placementFields,placemen
 import {taskDescription} from './task-metadata.js';
 import {installTaskLabelEditor,taskLabelEditorHTML} from './task-display-ui.js';
 import {createProjectManagement,projectSelectHTML} from './project-management-ui.js';
-import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
+import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,borrowedMachine,BORROWED_NOTE,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
 import {trainingStorageMessage,trainingSelectionHTML} from './training-storage-ui.js';
 import {revealSheet,dismissSheet,sharedObject} from './motion-ui.js';
 import {openSheet,closeSheet} from './sheet-ui.js';
@@ -134,9 +134,12 @@ export function executionUI(store,refresh,toast){
   const currentToken=()=>JSON.stringify([actor,machine,projectOwner,project,epoch,projectActivity.generation,store.principal?.userId,store.principal?.role,store.authGeneration]),ownJobs=()=>store.jobs;
   const submitSelection=createSubmitSelectionGuard(),submitIdentity=()=>JSON.stringify([currentToken(),store.principal?.userId,store.principal?.role,store.authGeneration,document.body.dataset.room]);
   const automaticTraining=()=>query('[name=training-target]')?.value==='auto';
+  const borrowedTarget=()=>!automaticTraining()&&borrowedMachine(store,machine);
+  // Automatic choice is for our own servers; borrowing is chosen by picking the server.
+  const ownMachines=()=>projectMachines().filter(item=>!borrowedMachine(store,item.id));
   const interactiveTraining=()=>query('[name=interactive]').checked;
   const trainingHosts=()=>{
-    const candidates=String(query('[name=training-candidates]')?.value||'').trim().split(/[\s,，]+/).filter(Boolean),usable=projectMachines().map(m=>m.id);
+    const candidates=String(query('[name=training-candidates]')?.value||'').trim().split(/[\s,，]+/).filter(Boolean),usable=ownMachines().map(m=>m.id);
     return (store.data?.gpuq?.hosts||[]).filter(h=>automaticTraining()?usable.includes(h.id)&&(!candidates.length||candidates.includes(h.id))&&!maintenanceFor(store.data?.operationalMaintenance,h.id):h.id===machine);
   };
   const priorityAvailable=()=>enabled();
@@ -338,14 +341,15 @@ export function executionUI(store,refresh,toast){
     query('#training-target-note').textContent=automatic?'自动选择服务器；使用目标服务器上的项目或默认容器，不自动复制文件。':'在当前服务器自动分配显卡；不搬运项目或切换服务器。';
     const capacity=automatic?Math.max(1,...(store.data?.machines||[]).filter(m=>trainingHosts().some(h=>h.id===m.id)).map(m=>m.cards||1)):(store.data?.machines||[]).find(m=>m.id===machine)?.cards||1;
     query('[name=cards]').max=String(capacity);
+    const borrowed=borrowedTarget();if(borrowed)query('[name=custom-policy]').checked=false;
     const custom=query('[name=custom-policy]'),customOn=custom.checked;
-    custom.disabled=!available||locked;
+    custom.disabled=!available||locked||borrowed;
     for(const name of ['queue-rank','yield-policy','restart-policy','checkpointable','request-mode'])query(`[name=${name}]`).disabled=!available||locked||!customOn;
     query('[name=restart-policy]').disabled||=query('[name=yield-policy]').value==='never';
     query('#custom-policy-note').textContent=customAvailable()?'等级与让位独立。只抢占严格低等级且明确允许让位的任务；保存失败或超时不会强制杀掉保存任务。':'服务器尚未确认训练控制通道，不能提交自定义策略；不会自动降级。';
     const elastic=query('[name=elastic]'),elasticOn=elastic.checked;
     elastic.disabled=!available||locked;
-    for(const name of ['min-cards','global-batch','micro-batch','auto-expand'])query(`[name=${name}]`).disabled=!available||locked||!elasticOn;
+    for(const name of ['min-cards','global-batch','micro-batch','auto-expand'])query(`[name=${name}]`).disabled=!available||locked||!elasticOn||name==='auto-expand'&&borrowed;
     query('#elastic-note').textContent='卡数按 global batch 整除分配；最大卡数计入额度。自动扩卡使用 checkpoint 恢复。';
     const placementMode=query('[name=gpu-placement]'),shared=placementMode.value==='shared',hami=query('[name=hami]');
     placementMode.disabled=!available||locked;
@@ -353,9 +357,9 @@ export function executionUI(store,refresh,toast){
     for(const name of ['vram-mib','hami'])query(`[name=${name}]`).disabled=!available||locked||!shared;
     query('[name=sm-percent]').disabled=!available||locked||!shared||!hami.checked;
     query('#placement-note').textContent='指定 GPU 编号或共享显存预算；HAMi 只限制当前任务。';
-    const priority=query('[name=priority]');priority.disabled=!available||locked||customOn;
+    const priority=query('[name=priority]');if(borrowed)priority.value='idle';priority.disabled=!available||locked||customOn||borrowed;
     for(const option of priority.options){option.disabled=option.value!=='normal'&&!priorityAvailable();if(option.value==='normal')option.textContent=machine&&!priorityAvailable()?'默认（旧策略未确认）':'普通';}
-    query('#priority-note').textContent=(!machine?'选择服务器后确认优先级能力。':!priorityAvailable()?'这台服务器尚未确认支持优先级控制。':'')+' '+(machine&&!priorityAvailable()&&priority.value==='normal'?'暂按服务器原有策略提交。':priorityDescription(priority.value));
+    query('#priority-note').textContent=borrowed?BORROWED_NOTE:(!machine?'选择服务器后确认优先级能力。':!priorityAvailable()?'这台服务器尚未确认支持优先级控制。':'')+' '+(machine&&!priorityAvailable()&&priority.value==='normal'?'暂按服务器原有策略提交。':priorityDescription(priority.value));
     query('#priority-note').classList.toggle('priority-warning',priority.value==='idle'||priority.value!=='normal'&&!priorityAvailable());
     query('[name=task-description]').disabled=locked;
     query('#train-form [type=submit]').disabled=!available||locked||acceptedDraft;
@@ -552,9 +556,9 @@ export function executionUI(store,refresh,toast){
       const scheduling=customOn?schedulingFromForm(form):null;
       const elastic=elasticFromForm(form,Number(form.get('cards')),scheduling);
       if(customOn&&!scheduling)throw Error('请刷新状态自定义调度选项。');
-      const priority=customOn?'normal':trainingPriority(form.get('priority'));
+      const priority=customOn?'normal':borrowedTarget()?'idle':trainingPriority(form.get('priority'));
       const placement=placementFromForm(form,Number(form.get('cards')),elastic,scheduling,priority);
-      const selection=trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),projectMachines());
+      const selection={...trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),ownMachines()),...(borrowedTarget()?{borrow:true}:{})};
       if(selection.machine==='auto'&&placement)throw Error('跨服务器选机请使用自动分卡；固定卡号或共享请使用当前服务器。');
       const interactive=form.get('interactive')==='on';
       await submitRequest({...selection,cards:Number(form.get('cards')),minVramGiB:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
@@ -649,7 +653,8 @@ export function executionUI(store,refresh,toast){
       query('.workspace-context').append(projectManagement.element);notifyContext();
     }
     const machines=projectMachines(),next=JSON.stringify(machines);
-    if(machineIdentity!==next){machineIdentity=next;const options='<option value="">请选择服务器</option>'+machines.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('');for(const name of ['workspace-machine','machine','terminal-machine','file-machine'])query(`[name=${name}]`).innerHTML=options;if(!machines.some(item=>item.id===machine)){machine='';project='';projectOwner='';catalog=[];epoch++;clearFileContext();notifyContext();}
+    if(machineIdentity!==next){machineIdentity=next;const option=item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`,borrowed=machines.filter(item=>borrowedMachine(store,item.id));
+      const options='<option value="">请选择服务器</option>'+machines.filter(item=>!borrowed.includes(item)).map(option).join('')+(borrowed.length?`<optgroup label="其他团队（借用）">${borrowed.map(option).join('')}</optgroup>`:'');for(const name of ['workspace-machine','machine','terminal-machine','file-machine'])query(`[name=${name}]`).innerHTML=options;if(!machines.some(item=>item.id===machine)){machine='';project='';projectOwner='';catalog=[];epoch++;clearFileContext();notifyContext();}
       // A single usable server is the only choice: preselect it as if the member had picked it.
       if(machines.length===1){focusMachine=machines[0].id;if(!machine){machine=focusMachine;catalog=directory.get(machine)?.projects||[];notifyContext();}}
       syncMachineFields();}

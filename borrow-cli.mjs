@@ -1,0 +1,38 @@
+// Borrowing is explicit: our administrators reach another team's idle cards only
+// through `gpuctl borrow`, which marks the request; the Portal and the node
+// refuse unmarked work there, and the scheduler keeps it at the lowest terms.
+export const borrowHelp=`gpuctl borrow （列出其他团队的服务器和空闲卡）
+gpuctl borrow run [SERVER|auto] [-g N] [--interactive] [run 的其他选项] -- 命令
+gpuctl borrow ssh SERVER （不占显卡的终端）
+借用只限平台管理员。任务固定按“空闲”运行：对方要用卡时立即让出，自动重新排队并通知提交人；
+借用的任务之间可以共用一张卡，不会和对方的任务共用。`;
+export const BORROW_ACTIONS=['run','ssh','shell'];
+
+// gpuctl borrow run|ssh|shell ... works as run|ssh|shell with the borrow mark.
+export function borrowCommand(positionals,options,fail){
+  if(positionals[0]!=='borrow')return false;
+  if(['priority','rank','yield'].some(key=>options[key]!==undefined))fail('借用固定按“空闲”运行，不能指定 --priority、--rank 或 --yield。');
+  if(positionals.length===1||positionals[1]==='list'&&positionals.length===2){positionals.splice(1);return false;}
+  if(!BORROW_ACTIONS.includes(positionals[1]))fail('Usage: gpuctl borrow [list] | borrow run [SERVER|auto] -- 命令 | borrow ssh SERVER');
+  positionals.shift();
+  if(positionals.length===1){
+    if(positionals[0]!=='run')fail('请指定其他团队的服务器：gpuctl borrow ssh SERVER（gpuctl borrow 列出可借用的服务器）');
+    positionals.push('auto');
+  }
+  return true;
+}
+
+export function borrowTargets(state){
+  const hosts=new Map((state.gpuq?.hosts||[]).map(host=>[host.id,host]));
+  return (state.machines||[]).filter(machine=>machine.borrowed===true).map(machine=>{
+    const host=hosts.get(machine.id),known=state.gpuq?.stale===false&&host?.reachable===true&&host.gpuq?.connected===true;
+    const idle=known&&Array.isArray(host.gpuq.schedulableIndices)?host.gpuq.schedulableIndices.filter(Number.isSafeInteger):null;
+    return {machine:machine.id,model:machine.model||null,cards:machine.cards,idle};
+  });
+}
+
+export function formatBorrowTargets(rows){
+  if(!rows.length)return '没有可以借用的其他团队服务器（借用只限平台管理员）。';
+  return rows.map(row=>`${row.machine}  ${row.model||''} × ${row.cards}  ${row.idle===null?'空闲情况未知':row.idle.length?`空闲 ${row.idle.length} 张（GPU ${row.idle.join(', ')}）`:'暂无空闲卡'}`).join('\n')+
+    '\n\n提交：gpuctl borrow run SERVER -g N -- 命令（或 auto 自动选空闲的）';
+}

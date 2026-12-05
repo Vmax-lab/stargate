@@ -50,6 +50,8 @@ export async function loadTelegramNotifications(path,{fetchImpl=fetch}={}){
 function notificationEvents(job){
   const events=[],attempt=job.latestAttempt?.id||job.nodeJobId||'unassigned';
   if(JOB_TERMINAL.has(job.state))events.push({key:eventHash(['terminal',job.state]),kind:'任务已完成／结束',terminal:true});
+  // Borrowed work: the other team took its card back and the job waits for another idle card.
+  if(job.borrow&&job.state==='PENDING'&&job.latestAttempt?.state==='PREEMPTED')events.push({key:eventHash(['preempted',attempt]),kind:'对方团队收回了显卡，任务已自动重新排队'});
   const progress=job.progress,s=progress?.snapshot;
   if(!JOB_TERMINAL.has(job.state)&&progress?.reported&&s){
     if(['warning','error'].includes(s.severity))events.push({key:eventHash(['problem',attempt,s.severity,s.phase,s.message]),kind:'训练报告'+(s.severity==='error'?'异常':'警告')});
@@ -107,6 +109,9 @@ function installNotificationStore(service,config,{clock,timer}){
     if(service.globalMaintenanceActive?.())return;
     const now=clock();
     db.prepare('DELETE FROM job_notification_outbox_v2 WHERE created_at<?').run(now-RETENTION);
+    // Borrowed work notifies its submitter without asking; turning it off stays off.
+    for(const job of service.store.jobs)if(job.borrow&&!JOB_TERMINAL.has(job.state)&&config?.chatByUserId?.[job.userId])
+      db.prepare('INSERT OR IGNORE INTO job_notification_subscriptions_v2(job_id,user_id,enabled) VALUES(?,?,1)').run(job.id,job.userId);
     for(const sub of db.prepare('SELECT * FROM job_notification_subscriptions_v2').all()){
       const job=service.job(sub.job_id),user=service.store.users.find(u=>u.id===sub.user_id);
       if(!job||!user?.enabled||!visibleTo(user,job)||!config?.chatByUserId?.[sub.user_id]||!sub.enabled){

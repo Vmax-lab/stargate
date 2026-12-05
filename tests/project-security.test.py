@@ -152,15 +152,30 @@ class ProjectContract(unittest.TestCase):
         terminal=policy.normalize_job_policy({'priority':'idle','preemptIdleOnly':True,'interactive':True})
         self.assertEqual(terminal['yield_policy'],'now');self.assertEqual(terminal['restart_policy'],'never')
 
-    def test_work_on_another_teams_server_always_yields_and_never_shares_a_card(self):
+    def test_work_on_another_teams_server_always_yields_and_shares_only_with_our_work(self):
         policy=f.module('scheduling-policy')
         job={'scheduling':{'rank':'P4','yieldPolicy':'never','restartPolicy':'never','checkpointable':False,'mode':'preempt-now'}}
         result=policy.borrowed_policy(policy.normalize_job_policy(job),job)
         self.assertEqual([result[key] for key in ('priority','yield_policy','restart_policy','dispatch_mode')],[0,'now','on-preempt','queue'])
-        with self.assertRaisesRegex(ValueError,'只能用整卡'):policy.borrowed_policy(result,{'placement':{'shared':True}})
+        shared=policy.borrowed_policy(result,{'placement':{'shared':True}})
+        self.assertEqual([shared[key] for key in ('priority','yield_policy','preempt_idle_only')],[0,'never',True])
         runner,requested=f.module('oci-runner'),{'memory':1024,'cpu':4}
         self.assertNotIn('CPUWeight=1',runner.unit_properties(requested,{}))
         self.assertEqual(runner.unit_properties(requested,{'guest':True})[-2:],['CPUWeight=1','IOWeight=1'])
+
+    def test_new_work_on_another_teams_server_must_say_it_is_borrowing(self):
+        from unittest.mock import Mock
+        self.config['guest']=True;node=self.node();node.projects().store.create('alice','demo')
+        job={'id':self.key(),'userId':'alice','project':'demo','cards':1,'argv':['python','train.py']}
+        node.gpu=Mock(side_effect=lambda *args:{'job_id':'J000000000001'} if args[0]=='submit' else {'job':{'state':'PENDING'},'attempts':[]})
+        with self.assertRaisesRegex(ValueError,'借用方式'):node.job_operation('sync',{'job':job})
+        self.assertFalse((node.ROOT/'jobs'/(job['id']+'.json')).exists());node.gpu.assert_not_called()
+        with patch.object(os,'sched_getaffinity',lambda pid:set(range(8)),create=True):
+            node.job_operation('sync',{'job':job,'borrow':True})
+        submitted=next(call.args for call in node.gpu.call_args_list if call.args[0]=='submit')
+        self.assertIn('guest:alice',submitted);self.assertEqual(submitted[submitted.index('-p')+1],'P0')
+        terminal={'key':self.key(),'mode':'new','userId':'alice','project':'demo','clientId':self.key()}
+        with self.assertRaisesRegex(ValueError,'借用方式'):node.process('terminal.open',terminal)
 
     def test_deleting_project_does_not_probe_or_cancel_active_tasks(self):
         ops=f.module('project-ops').ProjectOperations(SimpleNamespace(CONFIG=self.config,ROOT=Path(self.config['root']),run=lambda *a,**k:None))

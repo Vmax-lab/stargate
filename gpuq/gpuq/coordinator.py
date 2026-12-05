@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from .policy import VictimCandidate, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
+from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
     ProgressProtocolError,
@@ -3700,6 +3700,11 @@ class Coordinator:
         device = next((d for d in snapshot if d.uuid == gpu_uuid), None)
         if device is None or gpu_uuid in self._quarantines:
             return []
+        # Borrowed work never shares a card with the owning team, inside or
+        # outside the scheduler.
+        guest = is_guest(job)
+        if guest and self._external.get(gpu_uuid):
+            return []
         reservations = self.store.list_scale_up_reservations()
         if any(r["gpu_uuid"] == gpu_uuid for r in reservations):
             return []
@@ -3730,6 +3735,8 @@ class Coordinator:
                 continue
             holder = self.store.get_attempt(lease["attempt_id"])
             holder_job = self.store.get_job(lease["job_id"])
+            if is_guest(holder_job) != guest:
+                return []
             if holder["state"] not in {
                 AttemptState.RUNNING.value,
                 AttemptState.PLANNED.value,
@@ -4335,11 +4342,13 @@ class Coordinator:
         """Guests leave at once, as many as the server's own team needs."""
         waiting = [job for job in self._ready_pending_jobs() if not is_guest(job)]
         pinned = {uuid for job in waiting for uuid in job["requested_gpu_uuids"]}
-        leased = {lease["gpu_uuid"] for lease in self.store.list_leases()}
-        free = {uuid for uuid in self.config.managed_gpu_uuids
-                if uuid not in leased and uuid not in self._quarantines and not self._external.get(uuid)}
-        needed = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"]) - len(free - pinned)
-        guests = []
+        holders: dict[str, set[str]] = {}
+        for lease in self.store.list_leases():
+            holders.setdefault(lease["gpu_uuid"], set()).add(lease["attempt_id"])
+        usable = {uuid for uuid in self.config.managed_gpu_uuids
+                  if uuid not in self._quarantines and not self._external.get(uuid)}
+        demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"])
+        guests, gone = [], set()
         for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
             job = self.store.get_job(attempt["job_id"])
             if not is_guest(job):
@@ -4347,14 +4356,30 @@ class Coordinator:
             if attempt["state"] == AttemptState.RUNNING.value:
                 guests.append((attempt, job))
             elif attempt.get("preempt_nonce"):
-                needed -= len(set(attempt["gpu_uuids"]) - pinned)
-        # The latest start loses the least work.
+                gone.add(attempt["id"])
+
+        # Borrowed work may share a card; the card is free only once all of it has left.
+        def emptied(leaving: set[str]) -> set[str]:
+            return {uuid for uuid in usable if holders.get(uuid, set()) <= leaving}
+
+        def must_leave(attempt: dict[str, Any]) -> bool:
+            return any(uuid in pinned or self._external.get(uuid) for uuid in attempt["gpu_uuids"])
+
+        # The latest start loses the least work; prefer work whose leaving frees a card.
+        pending = sorted(guests, key=lambda item: item[0].get("started_at") or 0, reverse=True)
         leaving = 0
-        for attempt, job in sorted(guests, key=lambda item: item[0].get("started_at") or 0, reverse=True):
+        while pending:
+            forced = [item for item in pending if must_leave(item[0])]
+            if forced:
+                attempt, job = forced[0]
+            elif demand > len(emptied(gone) - pinned):
+                frees = [item for item in pending if emptied(gone | {item[0]["id"]}) - emptied(gone)]
+                attempt, job = (frees or pending)[0]
+            else:
+                break
+            pending.remove((attempt, job))
+            gone.add(attempt["id"])
             cards = set(attempt["gpu_uuids"])
-            if needed <= 0 and not cards & pinned and not any(self._external.get(uuid) for uuid in cards):
-                continue
-            needed -= len(cards - pinned)
             self._plan_preemption({**(waiting[0] if waiting else job), "dispatch_mode": DispatchMode.QUEUE.value}, [
                 VictimCandidate(attempt_id=attempt["id"], job_id=job["id"], priority=job["priority"],
                                 gpu_count=len(cards), checkpoint_capability=job["checkpoint_capability"],
@@ -4644,7 +4669,7 @@ class Coordinator:
     def _api_submit(self, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
             submission = validate_submission(
-                arguments,
+                borrowed_submission(arguments),
                 len(self.config.managed_gpu_uuids),
                 max_request_bytes=self.config.max_request_bytes,
                 managed_gpu_uuids=self.config.managed_gpu_uuids,
@@ -5116,6 +5141,8 @@ class Coordinator:
         if not isinstance(arguments["job_id"], str) or not arguments["job_id"]:
             raise ApiError("BAD_REQUEST", "job_id must be a non-empty string")
         try:
+            if is_guest(self.store.get_job(arguments["job_id"])):
+                raise ApiError("CONFLICT", "borrowed work keeps the lowest priority")
             method = self.store.set_pending_priority_rank if rank_only else self.store.set_pending_priority_class
             updated = method(arguments["job_id"], arguments[field])
         except StoreNotFoundError as exc:
