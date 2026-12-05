@@ -255,6 +255,19 @@ test('a team path that our site uses, or that is not one plain segment, is skipp
   assert.equal((await f.request('/vision/')).status,200);
 });
 
+test('our own members may come in by a path of ours, which leads to our site',async t=>{
+  const logs=[];t.mock.method(console,'error',message=>logs.push(message));
+  const f=await pathPortal(t,{teams:[{id:'xz',origin:'http://home.test/xz',home:true},{id:'vision',origin:'http://home.test/vision'},
+    {id:'twin',origin:'http://home.test/xz'},{id:'again',origin:'http://home.test/vision',home:true},{id:'away',origin:'http://other.test/ours',home:true},{id:'guide',origin:'http://home.test/guide',home:true}]});
+  assert.equal(f.service.portals.length,2,'a path of ours starts no portal');
+  for(const [path,location] of [['/xz','/'],['/xz/','/'],['/xz?tab=jobs','/?tab=jobs'],['/xz/guide/start','/guide/start'],['/xz//evil.test/','/evil.test/']]){
+    const moved=await f.request(path);assert.equal(moved.status,302,path);assert.equal(moved.headers.location,location,path);
+  }
+  assert.ok(logs.some(line=>line.startsWith('Team portal twin did not start')));
+  for(const origin of ['http://home.test/vision','http://other.test/ours','http://home.test/guide'])assert.ok(logs.some(line=>line.startsWith(`Our path ${origin} was skipped`)),origin);
+  assert.equal((await f.request('/vision/')).status,200);assert.equal((await f.request('/guide/user')).status,302);assert.equal((await f.request('/xzz')).status,404);
+});
+
 test('a chat picture of a team under a path is fetched below that path',async t=>{
   const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
   const token=(await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password:await f.teamPassword('vision'),client}})).json().token;

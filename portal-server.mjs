@@ -73,15 +73,26 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const cookieName=central?(secure?'__Host-amax_session':'amax_session'):prefix?(secure?'__Host-':'')+'team_session_'+prefix.slice(1):team&&secure?'__Host-team_session':'team_session';
   const tokens=req=>requestTokens(req,cookieName);
   const loginHandler=central?centralLogin(service,origin,secure):null;
-  const sites=new Map();service.portals=[service];
+  const sites=new Map(),homePaths=new Set();service.portals=[service];
   for(const row of teams){
+    if(row.home===true){
+      // Our own members may also come in by a path of ours; it leads to our root.
+      try{
+        const route=new URL(row.origin).host+sitePrefix(row.origin),segment=route.split('/')[1];
+        if(new URL(row.origin).host!==url.host||!segment)throw Error('只能是本站下的一段路径');
+        if(homeSegments.has(segment))throw Error(`路径 /${segment} 已被主站使用，请换一个`);
+        if(sites.has(route)||homePaths.has(route))throw Error(`${row.origin} 已分给另一个团队`);
+        homePaths.add(route);
+      }catch(error){console.error(`Our path ${row.origin} was skipped: ${error.message}`);}
+      continue;
+    }
     const own=service.machines.filter(machine=>row.machines.includes(machine.id)),directory=join(dirname(database),'teams',row.id);
     try{
       // The home bridge would open the home team's data on the node.
       if(!row.bridge&&!row.bridgeSocket)throw Error('bridgeSocket is missing');
       const route=new URL(row.origin).host+sitePrefix(row.origin),segment=route.split('/')[1];
       if(segment&&homeSegments.has(segment))throw Error(`路径 /${segment} 已被主站使用，请换一个`);
-      if(sites.has(route))throw Error(`${row.origin} 已分给另一个团队`);
+      if(sites.has(route)||homePaths.has(route))throw Error(`${row.origin} 已分给另一个团队`);
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
         fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own}});
       site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
@@ -90,6 +101,10 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const server=http.createServer(async(req,res)=>{
     if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);
     const segment=/^\/([a-z0-9][a-z0-9-]{0,31})(?=[/?]|$)/.exec(req.url)?.[1],pathSite=segment&&sites.get(req.headers.host+'/'+segment);
+    if(segment&&homePaths.has(req.headers.host+'/'+segment)){
+      // Temporary, so a later change of the path is not stuck in browsers; never to another host.
+      res.writeHead(302,{Location:'/'+req.url.slice(segment.length+1).replace(/^\/+/,''),'Content-Length':'0'});return res.end();
+    }
     if(pathSite){
       const rest=req.url.slice(segment.length+1);
       // Relative links of the team page resolve only below /vision/.

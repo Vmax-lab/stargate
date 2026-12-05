@@ -50,6 +50,8 @@
 
 团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写完整网址，例如 `gpuctl login NAME --url https://gpu.example.com/vision`。旧版 gpuctl 不认带路径的地址，从团队网址重新安装即可。
 
+我们自己的成员也想要一个路径时，在 `teams.json` 里加一行 `{"id": "ours", "origin": "https://gpu.example.com/ours", "home": true}`：打开 `/ours` 会跳到主站根地址，看到什么仍按账号决定（成员只看到我们的服务器，管理员看到全部）。这一行只能用主站自己的域名，路径规则同上，不能和团队重名。
+
 也可以给团队一个独立域名：`"origin": "https://vision.example.com"`。这个域名要解析到同一台反向代理、配好证书，转给门户；节点的 `allowedOrigins` 和 `portalOrigin` 都写这个域名。
 
 首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
