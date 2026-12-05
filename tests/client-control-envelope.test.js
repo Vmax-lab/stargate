@@ -30,3 +30,20 @@ for(const operation of ['state','community.posts.list','files.direct-ticket','da
     }finally{await finishPlatformControlTransport(transport);}
   });
 }
+
+test('a team portal under a path reaches only its own four API paths through the Windows control channel',async()=>{
+  const headers=[];
+  const transport=createWindowsControlFetch('https://portal.example/vision',{agentFactory:()=>({
+    request:async header=>{headers.push(header.control);return {value:{status:200},raw:Buffer.from('{"ok":true}')};},destroy:async()=>{}
+  })});
+  try{
+    assert.deepEqual(await apiPost('https://portal.example/vision','call',{operation:'state',args:{}},{fetchImpl:transport.fetchImpl}),{ok:true});
+    assert.deepEqual(headers,[{origin:'https://portal.example',path:'/vision/api/call'}]);
+    const send=path=>transport.fetchImpl('https://portal.example'+path,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:'{}'});
+    for(const path of ['/api/call','/other/api/call','/visionx/api/call','/vision/api/files/direct-check','/vision/vision/api/call'])
+      await assert.rejects(send(path),error=>error.code==='INVALID_CONTROL_REQUEST',path);
+    assert.equal(headers.length,1);
+  }finally{await finishPlatformControlTransport(transport);}
+  for(const base of ['https://portal.example/a/b','https://portal.example/Vision','https://portal.example/vision?x=1'])
+    assert.throws(()=>createWindowsControlFetch(base),error=>error.code==='INVALID_CONTROL_ORIGIN',base);
+});

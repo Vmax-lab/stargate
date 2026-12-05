@@ -9,3 +9,8 @@ test('upgrade hint selects official installer and quotes URL safely on both plat
  assert.doesNotMatch(linux,/install.ps1/);assert.doesNotMatch(windows,/install.sh/);
  assert.throws(()=>clientUpgradeMessage('https://user:password@portal.example'));
 });
+test('a team under a path points to its own installer',()=>{
+ assert.match(clientUpgradeMessage('https://gpu.example.com/vision','linux'),/'https:\/\/gpu\.example\.com\/vision\/install\.sh'/);
+ assert.match(clientUpgradeMessage('https://gpu.example.com/vision/','win32'),/'https:\/\/gpu\.example\.com\/vision\/install\.ps1'/);
+ assert.throws(()=>clientUpgradeMessage('https://gpu.example.com/a/b'));
+});

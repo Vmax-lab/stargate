@@ -171,7 +171,7 @@ export function createWorkshopRuntime({store, root, navigate, toast, exitInterfa
     const status = document.createElement('p'); status.className = 'form-error'; status.setAttribute('role', 'status'); status.textContent = '正在加载组件…';
     const frame = document.createElement('iframe');
     frame.title = entry.package.name; frame.sandbox = 'allow-scripts'; frame.referrerPolicy = 'no-referrer';
-    frame.src = `/workshop/frame/${encodeURIComponent(entry.item.id)}/${encodeURIComponent(entry.item.version)}`;
+    frame.src = `workshop/frame/${encodeURIComponent(entry.item.id)}/${encodeURIComponent(entry.item.version)}`;
     const instance = {key: `${entry.item.id}:${entry.item.version}`, wholeInterface, name: entry.package.name, stamp, card, status, frame, permissions: new Set(entry.package.permissions || []), port: null, lastId: 0};
     instance.timer = setTimeout(() => { if (current(instance) && !instance.port) fail(instance, '组件未能连接。请检查登录状态或重新安装。'); }, 10000);
     let loaded = false;
