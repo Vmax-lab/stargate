@@ -185,6 +185,15 @@ class Monitoring(unittest.TestCase):
             {'card': 3, 'memoryTotalMiB': None, 'memoryUsedMiB': None, 'jobId': None, 'state': 'other'}])
         self.assertEqual(probe.mig_slices(None), [])
 
+    def test_split_cards_pass_through_with_their_problem_in_plain_words(self):
+        rows = [{'index': 3, 'mode': 'error', 'state': 'whole', 'problem': '切分出错，需要管理员看一下：没有权限'},
+                {'index': 2, 'mode': 'auto', 'state': 'split'}, {'index': 99, 'mode': 'auto'}, {'index': 1, 'mode': 'odd', 'state': 'odd'}, 'x']
+        self.assertEqual(probe.mig_cards(rows), [
+            {'card': 3, 'mode': 'error', 'state': 'whole', 'problem': '切分出错，需要管理员看一下：没有权限'},
+            {'card': 2, 'mode': 'auto', 'state': 'split', 'problem': None},
+            {'card': 1, 'mode': 'off', 'state': None, 'problem': None}])
+        self.assertEqual(probe.mig_cards(None), [])
+
 
 class GraySimulation(unittest.TestCase):
     """The gray stack's fake nvidia-smi shows slices the scheduler can read."""
