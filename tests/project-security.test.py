@@ -158,6 +158,9 @@ class ProjectContract(unittest.TestCase):
         result=policy.borrowed_policy(policy.normalize_job_policy(job),job)
         self.assertEqual([result[key] for key in ('priority','yield_policy','restart_policy','dispatch_mode')],[0,'now','on-preempt','queue'])
         with self.assertRaisesRegex(ValueError,'只能用整卡'):policy.borrowed_policy(result,{'placement':{'shared':True}})
+        runner,requested=f.module('oci-runner'),{'memory':1024,'cpu':4}
+        self.assertNotIn('CPUWeight=1',runner.unit_properties(requested,{}))
+        self.assertEqual(runner.unit_properties(requested,{'guest':True})[-2:],['CPUWeight=1','IOWeight=1'])
 
     def test_deleting_project_does_not_probe_or_cancel_active_tasks(self):
         ops=f.module('project-ops').ProjectOperations(SimpleNamespace(CONFIG=self.config,ROOT=Path(self.config['root']),run=lambda *a,**k:None))
