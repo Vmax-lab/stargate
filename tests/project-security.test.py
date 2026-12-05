@@ -152,6 +152,16 @@ class ProjectContract(unittest.TestCase):
         terminal=policy.normalize_job_policy({'priority':'idle','preemptIdleOnly':True,'interactive':True})
         self.assertEqual(terminal['yield_policy'],'now');self.assertEqual(terminal['restart_policy'],'never')
 
+    def test_work_on_another_teams_server_always_yields_and_never_shares_a_card(self):
+        policy=f.module('scheduling-policy')
+        job={'scheduling':{'rank':'P4','yieldPolicy':'never','restartPolicy':'never','checkpointable':False,'mode':'preempt-now'}}
+        result=policy.borrowed_policy(policy.normalize_job_policy(job),job)
+        self.assertEqual([result[key] for key in ('priority','yield_policy','restart_policy','dispatch_mode')],[0,'now','on-preempt','queue'])
+        with self.assertRaisesRegex(ValueError,'只能用整卡'):policy.borrowed_policy(result,{'placement':{'shared':True}})
+        runner,requested=f.module('oci-runner'),{'memory':1024,'cpu':4}
+        self.assertNotIn('CPUWeight=1',runner.unit_properties(requested,{}))
+        self.assertEqual(runner.unit_properties(requested,{'guest':True})[-2:],['CPUWeight=1','IOWeight=1'])
+
     def test_deleting_project_does_not_probe_or_cancel_active_tasks(self):
         ops=f.module('project-ops').ProjectOperations(SimpleNamespace(CONFIG=self.config,ROOT=Path(self.config['root']),run=lambda *a,**k:None))
         ops.store.create('alice','demo');row=ops.process('projects.retire',{'userId':'bob','ownerId':'alice','project':'demo','key':self.key(),'actor':{'userId':'bob'}})

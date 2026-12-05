@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from .policy import VictimCandidate, victim_in_scope, preemption_mode, select_scale_target, select_victims
+from .policy import VictimCandidate, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
     ProgressProtocolError,
@@ -1043,6 +1043,9 @@ class Coordinator:
                     self._schedule()
                     self._schedule_shared()
                     self._schedule_scale_ups()
+                    # Stop guests in this same pass; actions go out four at a time.
+                    for _ in range(0, self._return_borrowed_cards(), 4):
+                        self._process_actions()
             except Exception as exc:
                 LOGGER.exception("scheduler tick failed")
                 self._invalidate_observation_history()
@@ -2136,6 +2139,8 @@ class Coordinator:
         return candidates
 
     def _preemption_is_still_needed(self, attempt: dict[str, Any]) -> bool:
+        if is_guest(self.store.get_job(attempt["job_id"])):
+            return True
         if self._attempt_is_quarantine_affected(attempt) or self._attempt_has_sharing(
             attempt
         ):
@@ -2820,6 +2825,10 @@ class Coordinator:
                 return False
         count = self._release_counts.get(attempt["id"], 0) + 1
         self._release_counts[attempt["id"]] = count
+        if attempt.get("preempt_nonce") and is_guest(self.store.get_job(attempt["job_id"])):
+            # The unit is gone and the card is empty: the owning team can start now.
+            self._idle_counts.update(dict.fromkeys(attempt["gpu_uuids"], self.config.idle_confirmations))
+            return True
         return count >= self.config.release_confirmations
 
     def _finalize_draining_attempts(self) -> None:
@@ -3582,8 +3591,10 @@ class Coordinator:
             and read_cgroup_tree_processes(status.control_group)
         ):
             return {"already_exited": True}
-        method = self.systemd.kill if kill else self.systemd.terminate
-        signal_name = "KILL" if kill else "TERM"
+        # Borrowed cards go back without a grace period.
+        hard = kill or is_guest(victim_job) and victim_job["state"] == JobState.PREEMPTING.value
+        method = self.systemd.kill if hard else self.systemd.terminate
+        signal_name = "KILL" if hard else "TERM"
         # Commit the delivery intent immediately before the external side
         # effect.  If the daemon dies after systemd receives the signal but
         # before the outbox completion is recorded, recovery conservatively
@@ -4315,8 +4326,41 @@ class Coordinator:
         return False
 
     def _ready_pending_jobs(self) -> list[dict[str, Any]]:
-        return [job for job in self.store.list_jobs(states=[JobState.PENDING], limit=10_000)
-                if job["id"] not in self._dependency_waiting]
+        ready = [job for job in self.store.list_jobs(states=[JobState.PENDING], limit=10_000)
+                 if job["id"] not in self._dependency_waiting]
+        # Borrowed cards are only for when the server's own team has nothing waiting.
+        return [job for job in ready if not is_guest(job)] or ready
+
+    def _return_borrowed_cards(self) -> int:
+        """Guests leave at once, as many as the server's own team needs."""
+        waiting = [job for job in self._ready_pending_jobs() if not is_guest(job)]
+        pinned = {uuid for job in waiting for uuid in job["requested_gpu_uuids"]}
+        leased = {lease["gpu_uuid"] for lease in self.store.list_leases()}
+        free = {uuid for uuid in self.config.managed_gpu_uuids
+                if uuid not in leased and uuid not in self._quarantines and not self._external.get(uuid)}
+        needed = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"]) - len(free - pinned)
+        guests = []
+        for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
+            job = self.store.get_job(attempt["job_id"])
+            if not is_guest(job):
+                continue
+            if attempt["state"] == AttemptState.RUNNING.value:
+                guests.append((attempt, job))
+            elif attempt.get("preempt_nonce"):
+                needed -= len(set(attempt["gpu_uuids"]) - pinned)
+        # The latest start loses the least work.
+        leaving = 0
+        for attempt, job in sorted(guests, key=lambda item: item[0].get("started_at") or 0, reverse=True):
+            cards = set(attempt["gpu_uuids"])
+            if needed <= 0 and not cards & pinned and not any(self._external.get(uuid) for uuid in cards):
+                continue
+            needed -= len(cards - pinned)
+            self._plan_preemption({**(waiting[0] if waiting else job), "dispatch_mode": DispatchMode.QUEUE.value}, [
+                VictimCandidate(attempt_id=attempt["id"], job_id=job["id"], priority=job["priority"],
+                                gpu_count=len(cards), checkpoint_capability=job["checkpoint_capability"],
+                                yield_policy="now")])
+            leaving += 1
+        return leaving
 
     def _reconcile_dependencies(self) -> set[str]:
         waiting = set()
@@ -4355,6 +4399,8 @@ class Coordinator:
         return None
 
     def _victim_in_scope(self, requester: dict[str, Any], victim: dict[str, Any], attempt: dict[str, Any]) -> bool:
+        if is_guest(victim):
+            return True
         # A loan may be reclaimed by its own earlier queue entry, including
         # equal priority. Ordinary jobs still obey the unchanged victim policy.
         if (self._borrowed_for(victim, attempt) == requester["id"]

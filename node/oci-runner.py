@@ -84,6 +84,12 @@ def main():
         if capture.runtimefd is not None:os.close(capture.runtimefd)
 
 
+def unit_properties(requested,cfg):
+    """On another team's server our work takes CPU and disk time only when that team leaves it unused."""
+    return [f'MemoryMax={requested["memory"]}',*(['MemorySwapMax=0'] if cfg.get('memoryPool') else []),
+            f'CPUQuota={requested["cpu"]*100}%','TasksMax=2048',*(['CPUWeight=1','IOWeight=1'] if cfg.get('guest') else [])]
+
+
 def run_job(capture,*,resource_module):
     jid=sys.argv[1]
     if not re.fullmatch(r'[a-f0-9-]{36}',jid):raise ValueError('Invalid job ID')
@@ -113,7 +119,9 @@ def run_job(capture,*,resource_module):
     resources=local_module('gpuq_job_resources',resource_module)
     requested=resources.requested_limits(spec if terminal else runtime_spec,terminal,cfg)
     resources.verify_memory_pool(group,cfg)
-    subprocess.run(['/usr/bin/systemctl','--user','set-property','--runtime',unit,f'MemoryMax={requested["memory"]}',*(['MemorySwapMax=0'] if cfg.get('memoryPool') else []),f'CPUQuota={requested["cpu"]*100}%','TasksMax=2048'],env=env,check=True)
+    subprocess.run(['/usr/bin/systemctl','--user','set-property','--runtime',unit,*unit_properties(requested,cfg)],env=env,check=True)
+    # When memory runs out, the kernel ends borrowed work first; the container inherits this.
+    if cfg.get('guest'):Path('/proc/self/oom_score_adj').write_text('1000')
     # The same job UUID addresses the scheduler, controls and output directory.
     budget=resources.read_budget({**(spec if terminal else runtime_spec),'id':jid},group,uuids,terminal,config=cfg)
     cgroupfd=os.open(resources.cgroup_path(group),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)

@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {createPortalServer} from '../portal-server.mjs';
 import {MACHINES} from '../dist/model.js';
 import {chapters} from '../guide.mjs';
+import {selectMachine} from '../machine-selection.mjs';
 
 const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2};
 const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
@@ -47,7 +48,7 @@ async function fixture(t){
     site.token=await signIn(site,username,password);
   }
   await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),
-    gpuq:{connected:true,health:'ok',observeOnly:false,jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
+    gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:machine.id===shared?[1]:[],jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
   for(const portal of service.portals)await portal.refreshGPUQ();
   return {dir,service,teamService,calls,teamCalls,home,team,request,post,call,signIn};
 }
@@ -107,6 +108,30 @@ test('a pause on a shared server holds for every team on it',async t=>{
   assert.ok(f.teamService.globalMaintenanceActive());
   const status=await f.call(team,team.admin,'maintenance.status');
   assert.match(status.text,/服务器维护中/);assert.doesNotMatch(status.text,/home-secret/);
+});
+
+test('automatic server choice keeps our work off another team\'s server unless it is named',async t=>{
+  const f=await fixture(t),user=f.service.store.users.find(user=>user.role==='admin'),pick=machineSelection=>
+    selectMachine(f.service,f.service.store.get(user.id),{machineSelection,cards:1,minVramGiB:0},()=>0);
+  assert.notEqual((await pick({})).machine,shared);assert.equal((await pick({candidates:[shared]})).machine,shared);
+  f.teamService.gpuq.hosts[0].gpuq.jobs[0].owner='guest:'+f.home.member.id;
+  assert.doesNotMatch(JSON.stringify(f.teamService.state(f.teamService.principal(f.team.admin)).gpuq),/home-secret/);
+});
+
+test('a team sees cards that our tasks borrow as free, like its other idle cards',async t=>{
+  const f=await fixture(t),path=join(f.dir,'status.json'),data=JSON.parse(await readFile(path,'utf8'));
+  const host=data.hosts.find(row=>row.id===shared),job=host.gpuq.jobs[0];job.owner='guest:'+f.home.member.id;
+  for(const gpu of host.gpus)Object.assign(gpu,{processesAvailable:true,processes:[],memoryUsedMiB:0});
+  const busy=host.gpus[job.assigned_gpu_indices[0]];
+  Object.assign(busy,{utilization:97,memoryUsedMiB:20000,processes:[{pid:7,name:'python',owner:'x',memoryUsedMiB:20000,scheduling:{priority:0,jobId:job.id}}]});
+  await writeFile(path,JSON.stringify(data));for(const portal of f.service.portals)await portal.refreshGPUQ();
+  const view=service=>service.state(service.principal(service===f.service?f.home.admin:f.team.admin)).gpuq.hosts.find(row=>row.id===shared);
+  const team=view(f.teamService),cards=team.gpus.map(({index,uuid,...gpu})=>gpu);
+  for(const card of cards)assert.deepEqual(card,cards[0]);
+  assert.equal(cards[0].available,true);assert.equal(cards[0].utilization,null);
+  assert.deepEqual([team.gpuq.jobs,team.tasks],[[],[]]);
+  assert.ok(f.teamService.gpuq.hosts.find(row=>row.id===shared).gpuq.schedulableIndices.includes(busy.index));
+  assert.equal(view(f.service).gpus[busy.index].utilization,97,'we still see our own use');
 });
 
 test('project groups accept servers of the own site only',async t=>{
