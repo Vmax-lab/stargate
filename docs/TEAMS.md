@@ -2,6 +2,17 @@
 
 每个团队有自己的网址、账号、额度和数据，只看到分给它的服务器；我们仍像用普通服务器一样使用这些服务器。平台运维按下面的步骤开通，一共改三处配置。示例团队名 `vision`，服务器 `gpu-9`。
 
+## 0. 服务器还没接入平台时
+
+先照现有节点准备好数据盘、平台账号和容器工具，再把服务器加入 VPS 所在的 tailscale 网络：执行桥、采集器和发布通道都只能直连节点，不经跳板。然后：
+
+- 节点上装发布接收入口和 sudoers 规则，写私有安装配置，加上发布公钥；
+- VPS 的 `nodes.json`、`node-ssh.conf` 和对应的 `known_hosts` 加上这台；
+- GitHub production 的 `DEPLOY_MACHINES` 加上机器 ID；
+- 门户的私有 `machines.js` 加上这台，我们的执行桥和采集器的机器清单也加上。
+
+下一次带节点改动的自动上线会给它装节点程序。调度器第一次启动时只观察不派任务，核对无误后在节点上用 `gpu set-mode --active` 打开。
+
 ## 1. 节点（每台分给该团队的服务器）
 
 安装配置里加一个 `team-vision` 档案：复制 `7IM` 那份，把 `root`、`workspacesRoot`、`datasetsRoot` 换成团队自己的目录，`directUpload`、`transferPeer`、`transferPeers` 设为 `null`。在 `authorizedKeys` 加一把新密钥（`"profile": "team-vision"`），再加一个 `storage-collect` 服务（`"profile": "team-vision"`）。然后重新安装节点。磁盘配额编号由安装器自动错开。
@@ -19,8 +30,10 @@
 在门户数据目录（`/data`）写 `teams.json`，重启门户：
 
 ```json
-[{"id": "vision", "origin": "https://vision.example.com", "machines": ["gpu-9"], "bridgeSocket": "/run/amax-console-executor/team-vision.sock"}]
+[{"id": "vision", "origin": "https://vision.example.com", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock"}]
 ```
+
+`bridgeSocket` 写门户容器里看到的路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
 
 `origin` 的域名要解析到同一台反向代理，转给门户。首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
 
