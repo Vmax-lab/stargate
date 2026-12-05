@@ -1,4 +1,5 @@
-// Sign-in page of a portal that keeps its own accounts.
+// Sign-in page of a portal that keeps its own accounts. It sits at <site>/auth/login,
+// and a team site may live under a path, so every address here is relative.
 const form=document.querySelector('#login'),toggle=document.querySelector('#switch'),submit=form.querySelector('button'),problem=form.querySelector('[role=alert]');
 const extra=[...form.querySelectorAll('[data-register]')];let registering=false;
 toggle.addEventListener('click',()=>{
@@ -8,7 +9,7 @@ toggle.addEventListener('click',()=>{
   submit.textContent=registering?'注册并登录':'登录';toggle.textContent=registering?'已有账号，去登录':'用邀请码注册';
 });
 async function post(path,data){
-  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const response=await fetch('../api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const reply=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(reply.error||'服务暂时不可用，请稍后重试。');
 }
@@ -18,6 +19,6 @@ form.addEventListener('submit',async event=>{
   try{
     if(registering){await post('register',{username,password,name,invite});toggle.click();}
     await post('login',{username,password,client:'browser'});
-    location.replace('/');
+    location.replace('../');
   }catch(error){problem.textContent=error.message;problem.hidden=false;submit.disabled=false;}
 });

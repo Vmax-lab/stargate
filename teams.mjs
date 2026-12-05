@@ -9,6 +9,13 @@ export async function loadTeams(path){
   try{return JSON.parse(await readFile(path,'utf8'));}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
 }
+// A team either has its own host (https://vision.example.com) or one path
+// segment on our host (https://gpu.example.com/vision). Returns '' or '/vision'.
+export function sitePrefix(origin){
+  const match=/^\/(?:([a-z0-9][a-z0-9-]{0,31})\/?)?$/.exec(new URL(origin).pathname);
+  if(!match)throw Error('origin 只能带一段路径，由小写字母、数字和 - 组成，例如 https://gpu.example.com/vision');
+  return match[1]?'/'+match[1]:'';
+}
 // The platform operator signs in with this first account, then creates the
 // team's own administrators. Its random ID keeps node folders distinct.
 export async function teamBootstrap(directory){

@@ -20,11 +20,11 @@ class DirectRequests(unittest.TestCase):
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
             '-addext','subjectAltName=IP:127.0.0.1','-keyout',str(private),'-out',str(certificate)],check=True,capture_output=True)
         context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(certificate,private)
-        self.checks=0;case=self
+        self.checks=0;self.paths=[];case=self
         class Portal(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_POST(self):
-                self.rfile.read(int(self.headers['Content-Length']));case.checks+=1
+                self.rfile.read(int(self.headers['Content-Length']));case.checks+=1;case.paths.append(self.path)
                 time.sleep(getattr(case,'portal_delay',0))
                 body=b'{"allowed":true}';self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
         self.portal=ThreadingHTTPServer(('127.0.0.1',0),Portal);self.portal.socket=context.wrap_socket(self.portal.socket,server_side=True)
@@ -72,6 +72,12 @@ class DirectRequests(unittest.TestCase):
         self.lane.checked.update({('other-'+str(i),'t'):time.time()+30 for i in range(1100)})
         row.update(ticket='bounded-ticket',expiresAt=time.time()+300);self.lane.s.atomic_json(self.lane.folder/(self.key+'.json'),row)
         self.lane.authorize(self.key,'bounded-ticket');self.assertLessEqual(len(self.lane.checked),1024)
+
+    def test_team_portal_under_a_path_checks_logins_under_that_path(self):
+        files=self.config['directUpload']['personalFiles'];base='https://127.0.0.1:'+str(self.portal.server_port)
+        for origin in (base,base+'/vision',base+'/vision/'):
+            files['portalOrigin']=origin;self.lane.control_check('ticket')
+        self.assertEqual(self.paths,['/api/files/direct-check']+['/vision/api/files/direct-check']*2)
 
     def test_16mib_body_syncs_data_and_updates_offset_once_without_base64(self):
         self.start(17*1024**2);raw=b'x'*(16*1024**2)

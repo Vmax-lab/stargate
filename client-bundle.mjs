@@ -10,8 +10,9 @@ export const CLIENT_DOWNLOAD_IDLE_MS=120000;
 
 // Only public artifact downloads may be excluded from business draining.
 // Authenticated GETs (including file bytes) remain business requests.
+// A team under a path of our host serves it as /vision/gpuctl.mjs.
 export function isClientDownload(req){
-  return ['GET','HEAD'].includes(req.method)&&req.url.split('?')[0]==='/gpuctl.mjs';
+  return ['GET','HEAD'].includes(req.method)&&/^(?:\/[a-z0-9][a-z0-9-]{0,31})?\/gpuctl\.mjs$/.test(req.url.split('?')[0]);
 }
 
 export function watchClientDownload(res,{idleTimeout=CLIENT_DOWNLOAD_IDLE_MS,onIdle=()=>{}}={}){

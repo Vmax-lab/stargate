@@ -240,6 +240,35 @@ func TestControlOriginChangeAndLimits(t *testing.T) {
 		}
 	}
 }
+func TestControlTeamPathKeepsOnePrefix(t *testing.T) {
+	b := []byte(`{}`)
+	for _, other := range []string{"/other/api/call", "/api/call"} {
+		var calls atomic.Int64
+		s := controlFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Path != "/vision/api/call" {
+				t.Errorf("team path changed: %s", r.URL.Path)
+			}
+			io.Copy(io.Discard, r.Body)
+			io.WriteString(w, `{}`)
+		})
+		f := controlFrame("/vision/api/call", b)
+		if validate(f) != nil {
+			t.Fatal("team path rejected")
+		}
+		if o, _ := s.request(f, b); !o.OK {
+			t.Fatal(o.Code)
+		}
+		if o, _ := s.request(controlFrame(other, b), b); o.Code != "CONTROL_ORIGIN_CHANGED" || calls.Load() != 1 {
+			t.Fatalf("%s reached another site: %+v", other, o)
+		}
+	}
+	for _, path := range []string{"/vision/api/files/direct-check", "/a/b/api/call", "/Vision/api/call", "/vision/api/call/", "//api/call", "/-x/api/call", "/vision/../api/call"} {
+		if validate(controlFrame(path, b)) == nil {
+			t.Fatal("accepted path " + path)
+		}
+	}
+}
 func TestControlResponseOverflow(t *testing.T) {
 	var calls atomic.Int64
 	s := controlFixture(t, func(w http.ResponseWriter, r *http.Request) {

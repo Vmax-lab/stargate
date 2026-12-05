@@ -28,13 +28,13 @@ async function fixture(t){
   const call=(user,op,args={})=>service.invoke(token(user),'community.'+op,args).then(reply=>reply.result);
   const send=(user,fields)=>call(user,'chat.send',{key:randomUUID(),...fields});
   const mentions=async user=>(await service.invoke(token(user),'state')).state.chatMentions;
-  const fetchImage=(url,user)=>fetch(origin+url,{headers:user?{Authorization:'Bearer '+token(user)}:{}});
+  const fetchImage=(url,user)=>fetch(new URL(url,origin+'/'),{headers:user?{Authorization:'Bearer '+token(user)}:{}});
   return {service,alice,bob,lin,call,send,mentions,fetchImage};
 }
 
 test('a picture-only message is listed with its size and served once, cacheable, to logged-in members',async t=>{
   const f=await fixture(t),{message}=await f.send(f.alice,{image:image()});
-  assert.equal(message.body,'');assert.deepEqual(message.image,{url:'/community/chat-images/'+message.id,width:320,height:200});
+  assert.equal(message.body,'');assert.deepEqual(message.image,{url:'community/chat-images/'+message.id,width:320,height:200});
   const listed=(await f.call(f.bob,'chat.list')).messages.at(-1);assert.deepEqual(listed.image,message.image);
   const reply=await f.fetchImage(message.image.url,f.bob);
   assert.equal(reply.status,200);assert.equal(reply.headers.get('content-type'),'image/webp');

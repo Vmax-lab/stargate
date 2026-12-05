@@ -18,7 +18,7 @@ import {directUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
-import {loadTeams,teamBootstrap} from './teams.mjs';
+import {loadTeams,teamBootstrap,sitePrefix} from './teams.mjs';
 import {dirname,join} from 'node:path';
 
 const files={'/':'index.html','/index.html':'index.html','/styles.css':'styles.css','/workspace.css':'workspace.css','/app.js':'app.js','/model.js':'model.js','/machines.js':'machines.js','/client.js':'client.js','/execution-ui.js':'execution-ui.js','/terminal-ui.js':'terminal-ui.js','/resources-ui.js':'resources-ui.js','/xterm.js':'vendor/xterm.js','/xterm.css':'vendor/xterm.css','/addon-fit.js':'vendor/addon-fit.js'};
@@ -53,17 +53,24 @@ files['/chat-content.js']='chat-content.js';files['/chat-compose-ui.js']='chat-c
 files['/maintenance-ui.js']='maintenance-ui.js';files['/maintenance.css']='maintenance.css';
 files['/auth/login']='login.html';files['/login.css']='login.css';files['/login.js']='login.js';files['/team-accounts-ui.js']='team-accounts-ui.js';
 files['/task-notes-ui.js']='task-notes-ui.js';files['/submission-keys.js']='submission-keys.js';
+// A team under a path of our host cannot take a first segment our own site uses.
+const homeSegments=new Set(['api','auth','guide','workshop','community','healthz',...Object.keys(files).map(path=>path.split('/')[1])]);
+// Pages of a site under a path link to its own root-relative files.
+const underPrefix=(html,prefix)=>prefix?String(html).replace(/(\s(?:href|src)=")\/(?!\/)/g,`$1${prefix}/`):html;
 export async function createPortalServer({database,bootstrap,origin,secure=true,statusPath,bridgeSocket,fileBridgeSocket,bridge,notificationConfigPath,fileLanEndpoints=process.env.GPUQ_FILE_LAN_ENDPOINTS||'{}',directUploadOrigins=process.env.GPUQ_DIRECT_UPLOAD_ORIGINS||'[]',teams=[],team}){
   const lanEndpoints=validateFileLanEndpoints(fileLanEndpoints);
   const uploadConnect=directUploadConnectSources(directUploadOrigins);
-  const url=new URL(origin);const clientInfo=await standaloneClientInfo(url.origin);
+  // A team under a path keeps that path in every address it hands out; the
+  // browser Origin header and the workshop frame still use the bare origin.
+  const url=new URL(origin),prefix=team?sitePrefix(origin):'',publicOrigin=url.origin+prefix;const clientInfo=await standaloneClientInfo(publicOrigin);
   const config=await loadTelegramNotifications(notificationConfigPath);
   const executor=bridgeSocket?bridgeClient(bridgeSocket):undefined;
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
   const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config,team?join(dirname(database),'accounts.sqlite'):undefined,team?{machines:team.machines,ownAccounts:true}:undefined);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
   const central=service.accounts.central;
-  const cookieName=central?(secure?'__Host-amax_session':'amax_session'):team&&secure?'__Host-team_session':'team_session';
+  // Teams on one host need their own cookie names; a host team keeps the old name.
+  const cookieName=central?(secure?'__Host-amax_session':'amax_session'):prefix?(secure?'__Host-':'')+'team_session_'+prefix.slice(1):team&&secure?'__Host-team_session':'team_session';
   const tokens=req=>requestTokens(req,cookieName);
   const loginHandler=central?centralLogin(service,origin,secure):null;
   const sites=new Map();service.portals=[service];
@@ -72,13 +79,23 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
     try{
       // The home bridge would open the home team's data on the node.
       if(!row.bridge&&!row.bridgeSocket)throw Error('bridgeSocket is missing');
+      const route=new URL(row.origin).host+sitePrefix(row.origin),segment=route.split('/')[1];
+      if(segment&&homeSegments.has(segment))throw Error(`路径 /${segment} 已被主站使用，请换一个`);
+      if(sites.has(route))throw Error(`${row.origin} 已分给另一个团队`);
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
         fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own}});
-      site.service.portals=service.portals;service.portals.push(site.service);sites.set(new URL(row.origin).host,site.server);
+      site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
   }
   const server=http.createServer(async(req,res)=>{
     if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);
+    const segment=/^\/([a-z0-9][a-z0-9-]{0,31})(?=[/?]|$)/.exec(req.url)?.[1],pathSite=segment&&sites.get(req.headers.host+'/'+segment);
+    if(pathSite){
+      const rest=req.url.slice(segment.length+1);
+      // Relative links of the team page resolve only below /vision/.
+      if(!rest.startsWith('/')){res.writeHead(308,{Location:`/${segment}/${rest}`,'Content-Length':'0'});return res.end();}
+      req.url=rest;return pathSite.emit('request',req,res);
+    }
     const styleNonce=randomBytes(18).toString('base64');
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':`default-src 'self'; script-src 'self'; style-src 'self' 'nonce-${styleNonce}'; img-src 'self' data:; connect-src 'self'${uploadConnect?' '+uploadConnect:''}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`};
     const json=(code,data,extra={})=>{res.writeHead(code,{...headers,'Content-Type':'application/json; charset=utf-8',...extra});res.end(JSON.stringify(data));};
@@ -121,7 +138,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         let raw='';for await(const part of req){raw+=part;if(Buffer.byteLength(raw)>(kind==='file-control'?8192:1500000))return json(413,{error:'Request too large'});}
         let data;try{data=JSON.parse(raw);}catch{return json(400,{error:'Invalid JSON'});}
         if(!data||typeof data!=='object'||Array.isArray(data))return json(400,{error:'Invalid JSON object'});
-        if(path!=='/api/files/direct-check'&&!req.headers.origin&&!(data.client?.name==='gpuctl'&&data.client.protocol===2))return json(426,{error:clientUpgradeMessage(url.origin,data.client?.platform),code:'CLIENT_UPGRADE_REQUIRED'});
+        if(path!=='/api/files/direct-check'&&!req.headers.origin&&!(data.client?.name==='gpuctl'&&data.client.protocol===2))return json(426,{error:clientUpgradeMessage(publicOrigin,data.client?.platform),code:'CLIENT_UPGRADE_REQUIRED'});
         if(path==='/api/files/direct-check')return json(200,service.checkFileTicket(data));
         if(path==='/api/register'){
           if(central)return json(409,{error:'请在统一门户注册团队账号。',url:new URL('/register',service.accounts.config.portalOrigin).href});
@@ -183,23 +200,23 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
           if(!range){res.writeHead(416,{...downloadHeaders,'Content-Length':'0','Content-Range':'bytes */'+clientInfo.bytes});return res.end();}
           res.writeHead(206,{...downloadHeaders,'Content-Length':range.end-range.start+1,'Content-Range':`bytes ${range.start}-${range.end}/${clientInfo.bytes}`});
           if(req.method==='HEAD')return res.end();
-          return await pipeline(standaloneClientRangeStream(url.origin,range),res);
+          return await pipeline(standaloneClientRangeStream(publicOrigin,range),res);
         }
         res.writeHead(200,downloadHeaders);
         if(req.method==='HEAD')return res.end();
-        return await pipeline(standaloneClientStream(url.origin),res);
+        return await pipeline(standaloneClientStream(publicOrigin),res);
       }
       if(path==='/install.sh'||path==='/install.ps1'){
         const template=path==='/install.sh'?'install-client.sh':'install-client.ps1';
-        const installer=(await readFile(new URL(`./deploy/${template}`,import.meta.url),'utf8')).replaceAll('__GPUQ_PUBLIC_ORIGIN__',url.origin);
+        const installer=(await readFile(new URL(`./deploy/${template}`,import.meta.url),'utf8')).replaceAll('__GPUQ_PUBLIC_ORIGIN__',publicOrigin);
         res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:installer);
       }
       // Only the beginner-facing guide is public. Operations manuals and raw
       // repository documentation are never served, even to logged-in admins.
       const guide=guideTarget(path);
       if(guide){
-        if(guide.redirect){res.writeHead(302,{...headers,Location:guide.redirect});return res.end();}
-        const text=await guidePage(guide.chapter,url.origin,!!team);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
+        if(guide.redirect){res.writeHead(302,{...headers,Location:prefix+guide.redirect});return res.end();}
+        const text=underPrefix(await guidePage(guide.chapter,publicOrigin,!!team),prefix);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
       }
       const chatImage=/^\/community\/chat-images\/([1-9][0-9]{0,14})$/.exec(path);
       if(chatImage){
@@ -231,8 +248,9 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         if(entry)content=content.toString().replaceAll('<p class="auth-maintenance" data-public-maintenance hidden role="status"></p>',`<p class="auth-maintenance" data-public-maintenance role="status">${escapeHTML(entry.reason)}</p>`);
       }
       if(file==='index.html')content=content.toString().replace('</head>',`<meta name="gpuq-style-nonce" content="${styleNonce}"><link rel="stylesheet" href="/xterm.css"><script src="/xterm.js" defer></script><script src="/addon-fit.js" defer></script></head>`);
-      if(file==='index.html')content=content.toString().replace('<script>globalThis.GPUQ_LOCAL_API=false;</script>','<script src="/runtime.js"></script>').replace(/<details class="demo-credentials">[\s\S]*?<\/details>/,'').replaceAll('独立演示环境','账号管理已上线').replaceAll('GPUQ 管理入口 · Demo','GPUQ 管理入口').replaceAll('管理员视角（演示）','管理员工作空间').replaceAll('列表中的用户均为演示账号。','账号与授权保存于服务器。').replaceAll('这里只用测试密码。','').replaceAll('仅演示账号和授权流程 · 尚未接入真实 GPUQ','账号与权限已持久化 · GPUQ 执行尚未接入').replace('本地 API 版的网页和 CLI 共用同一个服务与状态。当前线上静态预览不提供远程 CLI 接口。','网页和 CLI 共用此 VPS 后台；CLI 使用同一账号登录。下载客户端后指定本站地址。').replace('npm start&#10;',`curl -fsS ${url.origin}/gpuctl.mjs -o gpuctl.mjs&#10;export GPUQ_URL=${url.origin}&#10;`).replaceAll('node cli.mjs','node gpuctl.mjs');
+      if(file==='index.html')content=content.toString().replace('<script>globalThis.GPUQ_LOCAL_API=false;</script>','<script src="/runtime.js"></script>').replace(/<details class="demo-credentials">[\s\S]*?<\/details>/,'').replaceAll('独立演示环境','账号管理已上线').replaceAll('GPUQ 管理入口 · Demo','GPUQ 管理入口').replaceAll('管理员视角（演示）','管理员工作空间').replaceAll('列表中的用户均为演示账号。','账号与授权保存于服务器。').replaceAll('这里只用测试密码。','').replaceAll('仅演示账号和授权流程 · 尚未接入真实 GPUQ','账号与权限已持久化 · GPUQ 执行尚未接入').replace('本地 API 版的网页和 CLI 共用同一个服务与状态。当前线上静态预览不提供远程 CLI 接口。','网页和 CLI 共用此 VPS 后台；CLI 使用同一账号登录。下载客户端后指定本站地址。').replace('npm start&#10;',`curl -fsS ${publicOrigin}/gpuctl.mjs -o gpuctl.mjs&#10;export GPUQ_URL=${publicOrigin}&#10;`).replaceAll('node cli.mjs','node gpuctl.mjs');
       if(file==='index.html')content=content.toString().replace('账号与权限已持久化 · GPUQ 执行尚未接入','账号、终端与 GPUQ 训练已接入');
+      if(file.endsWith('.html'))content=underPrefix(content,prefix);
       res.writeHead(200,{...headers,'Content-Type':mime[file.split('.').pop()]});res.end(req.method==='HEAD'?undefined:content);
     }catch(e){
       if(res.headersSent||res.destroyed){if(!res.destroyed)res.destroy();return;}
