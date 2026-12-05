@@ -73,7 +73,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       // The home bridge would open the home team's data on the node.
       if(!row.bridge&&!row.bridgeSocket)throw Error('bridgeSocket is missing');
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
-        fileLanEndpoints:'{}',directUploadOrigins:'[]',team:{machines:own}});
+        fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own}});
       site.service.portals=service.portals;service.portals.push(site.service);sites.set(new URL(row.origin).host,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
   }

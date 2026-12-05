@@ -4,7 +4,7 @@
 
 ## 0. 服务器还没接入平台时
 
-先照现有节点准备好数据盘、平台账号和容器工具，再把服务器加入 VPS 所在的 tailscale 网络：执行桥、采集器和发布通道都只能直连节点，不经跳板。然后：
+先照现有节点准备好数据盘、平台账号和容器工具，再把服务器加入 VPS 所在的 tailscale 网络：执行桥、采集器和发布通道都只能直连节点，不经跳板。我们自己往这台传文件，也照现有节点配好我们的直连文件通道和服务器间传输；不配的话项目文件只能经 VPS，数据集传不进去。然后：
 
 - 节点上装发布接收入口和 sudoers 规则，写私有安装配置，加上发布公钥；
 - VPS 的 `nodes.json`、`node-ssh.conf` 和对应的 `known_hosts` 加上这台；
@@ -15,7 +15,17 @@
 
 ## 1. 节点（每台分给该团队的服务器）
 
-安装配置里加一个 `team-vision` 档案：复制 `7IM` 那份，把 `root`、`workspacesRoot`、`datasetsRoot` 换成团队自己的目录，`directUpload`、`transferPeer`、`transferPeers` 设为 `null`。在 `authorizedKeys` 加一把新密钥（`"profile": "team-vision"`），再加一个 `storage-collect` 服务（`"profile": "team-vision"`）。然后重新安装节点。磁盘配额编号由安装器自动错开。
+安装配置里加一个 `team-vision` 档案：复制 `7IM` 那份，把 `root`、`workspacesRoot`、`datasetsRoot` 换成团队自己的目录，`transferPeer`、`transferPeers` 设为 `null`。在 `authorizedKeys` 加一把新密钥（`"profile": "team-vision"`），再加一个 `storage-collect` 服务（`"profile": "team-vision"`）。然后重新安装节点。磁盘配额编号由安装器自动错开。
+
+团队成员上传下载项目文件、数据集和任务输出，走团队自己的直连文件通道。档案的 `directUpload` 写：
+
+- `bind`、`port`：监听地址和端口，端口不能和这台上我们的文件通道重复；
+- `endpoint`：团队成员电脑能直连的 `https://` 地址，带端口；
+- `certificate`、`privateKey`：这个地址的证书和私钥，证书要浏览器认；
+- `allowedOrigins`：`["https://vision.example.com"]`，即团队网址；
+- `personalFiles`：`{"portalOrigin": "https://vision.example.com"}`，通道凭这个网址核对登录。
+
+再加一个服务 `{"name": "team-vision-files.service", "profile": "team-vision", "action": "--direct-upload-daemon"}`。没配 `directUpload` 时，团队网站的上传下载会提示“这台服务器还没开直连文件通道”。
 
 团队的任务只能读写自己目录下的数据集、项目和任务输出。调度器和显卡与我们共用。
 
@@ -30,10 +40,11 @@
 在门户数据目录（`/data`）写 `teams.json`，重启门户：
 
 ```json
-[{"id": "vision", "origin": "https://vision.example.com", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock"}]
+[{"id": "vision", "origin": "https://vision.example.com", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
+  "directUploadOrigins": ["https://gpu-9.vision.example.com:8443"]}]
 ```
 
-`bridgeSocket` 写门户容器里看到的路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
+`directUploadOrigins` 列出该团队各服务器文件通道的 `endpoint`，团队网站只允许浏览器连这些地址。`bridgeSocket` 写门户容器里看到的路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
 
 `origin` 的域名要解析到同一台反向代理，转给门户。首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
 

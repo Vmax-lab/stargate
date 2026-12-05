@@ -347,6 +347,17 @@ class DirectoryContract(unittest.TestCase):
             self.assertEqual((Path(self.config['datasetsRoot'])/dataset/'train/data.bin').read_bytes(),raw)
             self.assertTrue((Path(self.config['datasetsRoot'])/dataset/'empty').is_dir())
 
+    def test_a_copy_from_a_server_this_one_has_no_link_to_pauses_and_says_so(self):
+        self.upload('train/data.bin',b'data')
+        transfers=module('transfer-jobs');jobs=transfers.TransferJobs(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:None))
+        ticket=jobs.prepare({'key':self.key(),'source':{'dataset':'shared'}})
+        for peers in (None,{}):
+            self.config['transferPeers']=peers;key=self.key()
+            jobs.start({'key':key,'sourceMachine':'amax-elsewhere','ticket':ticket,'source':{'dataset':'shared'},'target':{'dataset':'copy'}})
+            self.assertEqual(jobs.worker(key),1)
+            status=jobs.status({'key':key})
+            self.assertEqual(status['state'],'PAUSED');self.assertIn('还没配好和 amax-elsewhere 之间的服务器传输',status['error'])
+
     def test_cross_node_directory_copy_resumes_uuid_and_keeps_empty_directories(self):
         raw=b'a'*(1024**2)+b'end';self.upload('train/data.bin',raw)
         (Path(self.config['datasetsRoot'])/'shared/empty').mkdir()

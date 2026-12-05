@@ -9,7 +9,7 @@ import {MACHINES} from '../dist/model.js';
 import {chapters} from '../guide.mjs';
 import {selectMachine} from '../machine-selection.mjs';
 
-const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2};
+const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2},lane='https://lane.team.test:8443';
 const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
 const gpus=machine=>Array.from({length:machine.cards},(_,index)=>({index,uuid:'GPU-'+index,model:machine.model,memoryTotalMiB:24576,memoryUsedMiB:index?0:9000,utilization:index?0:80,
   processesAvailable:true,processes:index?[]:[{pid:4242,name:'home-secret-process',owner:'home-os-user',memoryUsedMiB:9000,scheduling:{jobId:'J0123456789ab',priority:2}}]}));
@@ -27,7 +27,7 @@ async function fixture(t){
     return {items:[]};};
   const home={host:'home.test'},team={host:'team.test'};
   const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,
-    teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge}]});
+    teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge,directUploadOrigins:[lane]}]});
   const [,teamService]=service.portals;
   for(const portal of service.portals)clearInterval(portal.executionTimer);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -139,6 +139,16 @@ test('project groups accept servers of the own site only',async t=>{
     const ref={machine,project:'demo'};return f.call(site,site.admin,'projects.group.set',{id:crypto.randomUUID(),displayName:'分组',members:[ref],primary:ref});};
   for(const [site,machine] of [[f.home,own],[f.team,shared]])assert.equal((await save(site,machine)).status,200);
   assert.equal((await save(f.team,own)).status,400);
+});
+
+test('a team moves files through its own file lane on its own server',async t=>{
+  const f=await fixture(t),{home,team}=f;
+  assert.match((await f.request(team.host,'/')).headers['content-security-policy'],/connect-src[^;]*https:\/\/lane\.team\.test:8443/);
+  assert.doesNotMatch((await f.request(home.host,'/')).headers['content-security-policy'],/lane\.team\.test/);
+  const before=f.calls.length;
+  await f.call(team,team.token,'files.direct-ticket',{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:'11111111-1111-4111-8111-111111111111',totalSize:1});
+  assert.equal(f.calls.length,before,'never through our own bridge');
+  assert.equal(f.teamCalls.at(-1).operation,'files.direct.prepare');
 });
 
 test('the guide of a team never mentions the home portal',async t=>{

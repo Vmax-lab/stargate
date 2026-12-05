@@ -17,11 +17,14 @@ def load(name,file):
 
 def main(argv):
     runtime=load('stargate_service_runtime','runtime-profile.py')
+    team=len(argv)==4 and runtime.TEAM.fullmatch(argv[2]) is not None
     if (len(argv)!=4 or argv[1]!='--profile'
-            or (argv[2] if not runtime.TEAM.fullmatch(argv[2]) else '7IM',argv[3]) not in {('FGK','--direct-upload-daemon'),
+            or (argv[2] if not team else '7IM',argv[3]) not in {('FGK','--direct-upload-daemon'),
                                        ('1zz','--direct-upload-daemon'),
                                        ('R6t','--container-usage-refresh'),
-                                       ('peer','--transfer-peer-daemon'),('7IM','--storage-collect')}):
+                                       ('peer','--transfer-peer-daemon'),('7IM','--storage-collect')}
+            # A team's members move files through the team's own file lane.
+            and not (team and argv[3]=='--direct-upload-daemon')):
         raise ValueError('Fixed reviewed service profile required')
     runtime.activate(argv[2]);runtime.check_directories(argv[2])
     node=load('stargate_personal_http_node','node-executor.py')
