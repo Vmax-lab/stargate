@@ -41,6 +41,8 @@ def cdi_hooks(request, engine, folder):
     if source is None:
         yield engine;return
     spec=json.loads(Path(source).read_text())
+    # A MIG slice's own entry, built by the runner from the card's trusted entry.
+    spec['devices']=[*spec.get('devices',[]),*request.get('cdiDevices',[])]
     lock=Path(request['workspaceLock']).with_suffix('.cdi.lock')
     for edits in [spec.get('containerEdits',{}),*[device.get('containerEdits',{}) for device in spec.get('devices',[])]]:
         for hook in edits.get('hooks',[]):

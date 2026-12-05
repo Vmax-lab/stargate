@@ -6,7 +6,7 @@ import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
-import {migCardNote} from './gpu-allocation.js';
+import {migCardNote,sliceCardNote,hostSlices} from './gpu-allocation.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -43,7 +43,10 @@ function queuedTasks(view){
 // counted, and a server under maintenance has no free cards to offer.
 export function resourceTotals(views){
   const seen=views.filter(view=>view.processesComplete),queues=seen.map(queuedTasks);
+  // Free half cards (MIG slices) are counted apart, never as a fraction of a card.
+  const slices=seen.reduce((sum,view)=>sum+(view.maintenance?0:hostSlices(view.host).filter(slice=>slice.state==='free').length),0);
   return {free:seen.length?seen.reduce((sum,view)=>sum+(view.maintenance?0:view.count-view.busy-view.split),0):null,busy:seen.length?seen.reduce((sum,view)=>sum+view.busy,0):null,
+    ...(slices?{slices}:{}),
     queued:seen.length&&queues.every(reading=>reading!==null&&!reading.unconfirmed)?queues.reduce((sum,reading)=>sum+reading.waiting.length,0):null};
 }
 const QUEUE_PREVIEW=5;
@@ -83,7 +86,7 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
 }
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
-  const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=migCardNote(gpu);
+  const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=sliceCardNote(gpu,view.host)||migCardNote(gpu);
   if(gpu?.available)return '空闲';
   const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
   return note?(list.length?note+' · '+evidence:note):evidence;
@@ -146,7 +149,7 @@ function bayLabels(view){
 function gpuLine(view,mine,index,drawer){
   const {gpu,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
   const reading=state==='unknown'?'读数未知':gpu?.available?gib(gpu.memoryTotalMiB)+' GiB':`${gib(gpu?.memoryUsedMiB)} / ${gib(gpu?.memoryTotalMiB)} GiB`;
-  const who=state==='unknown'?'':state==='free'?'空闲':state==='split'?migCardNote(gpu):`${owner.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()} · ${metric(gpu?.utilization,'%')} · ${metric(gpu?.temperatureC,'°C')}`;
+  const who=state==='unknown'?'':state==='free'?'空闲':state==='split'?sliceCardNote(gpu,view.host)||migCardNote(gpu):`${owner.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()} · ${metric(gpu?.utilization,'%')} · ${metric(gpu?.temperatureC,'°C')}`;
   return `<div class="resource-gpuline"><span><span class="mono">GPU ${index}</span><b>${esc(reading)}</b></span><span class="resource-gpuline-who">${esc(who)}</span><button type="button" class="link" data-resource-card="${index}" data-resource-server="${esc(view.machine.id)}" ${drawer?'aria-haspopup="dialog"':''}>显卡详情 ↓</button></div>`;
 }
 function selectedDetail(view,{admin,mine,production,index,idPrefix=''},jobs){
@@ -240,7 +243,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   const updateOrbit=resourceOrbits(orbit,()=>!!store.principal&&getPage()==='resources');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
   const summary=document.createElement('dl');summary.className='resource-summary';summary.hidden=true;summary.setAttribute('aria-label','平台显卡与排队任务');
-  summary.innerHTML=[['free','空闲','张'],['busy','使用中','张'],['queued','排队任务','个']].map(([key,label,unit])=>`<div><dt>${label}</dt><dd><span data-summary="${key}">未知</span> <small>${unit}</small></dd></div>`).join('');
+  summary.innerHTML=[['free','空闲','张'],['busy','使用中','张'],['queued','排队任务','个']].map(([key,label,unit])=>`<div><dt>${label}</dt><dd><span data-summary="${key}">未知</span> <small>${unit}</small>${key==='free'?'<small data-summary-slices hidden></small>':''}</dd></div>`).join('');
   document.querySelector('.heading-actions').append(summary);
   const sheet=document.createElement('dialog');sheet.className='work-sheet resource-sheet';sheet.id='resource-sheet';sheet.setAttribute('aria-labelledby','resource-sheet-title');
   sheet.innerHTML='<header class="sheet-header glass"><h2 id="resource-sheet-title">服务器详情</h2><select data-resource-gpu-picker aria-label="选择显卡"></select><button type="button" class="button quiet" data-resource-back>返回算力</button></header><div class="sheet-scroll"></div>';
@@ -301,7 +304,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     updateOrbit();
     if(sheet.open){const detail=grid.querySelector('.resource-detail');if(detail)sheet.querySelector('.sheet-scroll').replaceChildren(detail);sheet.querySelector('#resource-sheet-title').textContent=selected;sheet.querySelector('#resource-sheet-title').title=selected;}
     summary.hidden=!store.principal||getPage()!=='resources';
-    const totals=resourceTotals(views);for(const number of summary.querySelectorAll('[data-summary]')){const value=totals[number.dataset.summary];rollNumber(number,value);number.classList.toggle('hatch',value===null);}
+    const totals=resourceTotals(views),halves=summary.querySelector('[data-summary-slices]');halves.hidden=!totals.slices;halves.textContent=totals.slices?` · 另有半卡 ${totals.slices} 个`:'';for(const number of summary.querySelectorAll('[data-summary]')){const value=totals[number.dataset.summary];rollNumber(number,value);number.classList.toggle('hatch',value===null);}
     const picker=sheet.querySelector('[data-resource-gpu-picker]');picker.innerHTML=Array.from({length:view?.count||0},(_,number)=>`<option value="${number}">GPU ${number}</option>`).join('');picker.value=String(index);
     for(const root of [grid,sheet])for(const detail of root.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);if(focusDetail&&focusDetail===detail.dataset.resourceDetail||focusInfo&&focusInfo===detail.dataset.resourceInfo)detail.querySelector('summary')?.focus({preventScroll:true});}
     for(const root of [grid,sheet])for(const region of root.querySelectorAll('.gpu-table-scroll,.process-content')){

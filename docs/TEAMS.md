@@ -11,7 +11,7 @@
 - GitHub production 的 `DEPLOY_MACHINES` 加上机器 ID；
 - 门户的私有 `machines.js` 加上这台，我们的执行桥和采集器的机器清单也加上。
 
-显卡要开常驻模式（`nvidia-persistenced --persistence-mode`，开机自启）：平台每隔几秒读一次显卡，不开常驻模式时显卡会反复初始化，读数变慢，新一代显卡还可能掉卡。不要随手开 MIG（`nvidia-smi -mig 1`）：开了的卡平台暂不调度整卡，也还不能按切片派任务。
+显卡要开常驻模式（`nvidia-persistenced --persistence-mode`，开机自启）：平台每隔几秒读一次显卡，不开常驻模式时显卡会反复初始化，读数变慢，新一代显卡还可能掉卡。不要随手开 MIG（`nvidia-smi -mig 1`）：开了的卡平台不调度整卡。要提供「半张卡」，管理员先用 root 把卡切好（6000D：`nvidia-smi mig -i 卡号 -cgi 9,9 -C`，切成两个 `1g.42gb`），再在节点安装配置的 `gpuq` 里加 `"mig": {"manual_gpu_uuids": ["GPU-…"]}` 列出这些卡并重新安装；平台只往现成的切片上派任务，不建、不删、不切换。没列出的切分卡照旧不调度。
 
 下一次带节点改动的自动上线会给它装节点程序。调度器第一次启动时只观察不派任务，核对无误后在节点上用 `gpu set-mode --active` 打开。
 

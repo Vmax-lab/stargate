@@ -128,6 +128,14 @@ try{
       await page.locator('[data-resource-gpu-picker]').selectOption('5');assert.match(await page.locator('#resource-sheet').innerText(),/这张卡已切分成 2 个实例（MIG），暂不参与整卡调度/);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
       await page.screenshot({path:join(shots,`compute-${role}-${width}-mig.png`),animations:'disabled'});
+      // Card 5 handed to the platform as two half cards, one in use: the card and the totals say so.
+      await page.evaluate(()=>{const sample=structuredClone(window.store.data.gpuq);sample.hosts[1].gpuq={...sample.hosts[1].gpuq,capabilities:['mig-slice-v1'],
+        migSlices:[{card:5,memoryTotalMiB:42375,memoryUsedMiB:900,jobId:'own-job',state:'busy'},{card:5,memoryTotalMiB:42375,memoryUsedMiB:0,jobId:null,state:'free'}]};
+        for(const host of sample.hosts)for(const gpu of host.gpus)gpu.processesAvailable=true;window.store.data.gpuq=sample;window.refresh();});
+      assert.match(await page.locator('#resource-sheet').innerText(),/切片 1\/2 在用（每片约 41 GiB）/);
+      const halves=page.locator('[data-summary-slices]');assert.equal(await halves.getAttribute('hidden'),null);assert.match(await halves.textContent(),/另有半卡 1 个/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+      await page.screenshot({path:join(shots,`compute-${role}-${width}-slices.png`),animations:'disabled'});
       await page.keyboard.press('Escape');await page.locator('#resource-sheet').waitFor({state:'hidden'});
       await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
       await page.locator('[data-resource-select="fixture-node-unknown"]').click();assert.equal(await page.locator('.resource-chassis-bays .resource-tower-bar.unknown').count(),1);assert.match(await page.locator('.resource-disks').innerText(),/未知/);

@@ -110,9 +110,15 @@ def run_job(capture,*,resource_module):
     if terminal:indices=[];uuids=[]
     else:runtime_spec=local_module('gpuq_allocation','scheduling-policy.py').allocated_spec(spec,indices,uuids,cfg,os.environ)
     if not terminal:
-        devices=local_module('gpuq_gpu_devices','gpu-devices.py').device_paths(uuids)
-        memory=subprocess.check_output(['/usr/bin/nvidia-smi','--id',','.join(uuids),'--query-gpu=memory.total','--format=csv,noheader,nounits'],text=True)
-        sizes=[int(line.strip()) for line in memory.splitlines()]
+        gpu_devices=local_module('gpuq_gpu_devices','gpu-devices.py')
+        if spec.get('slice') is True:
+            # A MIG slice has no --query-gpu row: check its nodes, take its size from the scheduler.
+            gpu_devices.slice_paths(os.environ.get('GPUQ_MIG_PARENT_UUID',''),os.environ.get('GPUQ_MIG_GI',''),os.environ.get('GPUQ_MIG_CI',''))
+            sizes=[int(os.environ.get('GPUQ_MIG_MEMORY_MIB') or 0)]
+        else:
+            devices=gpu_devices.device_paths(uuids)
+            memory=subprocess.check_output(['/usr/bin/nvidia-smi','--id',','.join(uuids),'--query-gpu=memory.total','--format=csv,noheader,nounits'],text=True)
+            sizes=[int(line.strip()) for line in memory.splitlines()]
         if len(sizes)!=len(indices) or any(size<spec.get('minVramGiB',0)*1024-512 for size in sizes):raise ValueError('Allocated GPU memory does not meet request')
     # Apply limits BEFORE any untrusted code runs, inside the original GPUQ unit.
     capture.phase='RESOURCE_BUDGET'

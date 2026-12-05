@@ -94,6 +94,9 @@
 .sb .jr-gpu{width:40px;height:40px;border-radius:10px;border:1px solid var(--line-2);background:none;color:var(--ink-3);font:13px var(--mono);cursor:pointer;transition:background .2s,color .2s,border-color .2s,transform .18s var(--jr-spring)}
 .sb .jr-gpu:active{transform:scale(.92)}
 .sb .jr-gpu[aria-pressed="true"]{background:#F2F2EF;color:#0A0B0D;border-color:#F2F2EF}
+.sb .jr-gpu.jr-half{width:auto;padding:0 12px;font-family:inherit}
+.sb .jr-gpu[hidden]{display:none}
+.sb .jr-stepper button:disabled{opacity:.35;cursor:default}
 .sb .jr-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:26px}
 .sb .jr-error{color:var(--err);font-size:13px;margin:14px 0 0;line-height:1.5}
 
