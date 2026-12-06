@@ -14,8 +14,8 @@ const settled=async predicate=>{for(let i=0;i<200&&!predicate();i++)await wait(1
 
 test('public GET/HEAD client downloads are static; authenticated reads and writes stay business',()=>{
   assert.equal(CLIENT_DOWNLOAD_IDLE_MS,120000);
-  for(const method of ['GET','HEAD'])for(const url of ['/gpuctl.mjs','/gpuctl.mjs?download=1'])assert.equal(isClientDownload({method,url}),true);
-  for(const [method,url] of [['POST','/gpuctl.mjs'],['GET','/api/call'],['GET','/v1/files/example/get'],['GET','/machines.js'],['GET','/runtime.js'],['GET','/nested/gpuctl.mjs']])assert.equal(isClientDownload({method,url}),false);
+  for(const method of ['GET','HEAD'])for(const url of ['/gpuctl.mjs','/gpuctl.mjs?download=1','/vision/gpuctl.mjs'])assert.equal(isClientDownload({method,url}),true);
+  for(const [method,url] of [['POST','/gpuctl.mjs'],['GET','/api/call'],['GET','/v1/files/example/get'],['GET','/machines.js'],['GET','/runtime.js'],['GET','/a/b/gpuctl.mjs'],['GET','/Vision/gpuctl.mjs']])assert.equal(isClientDownload({method,url}),false);
 });
 
 test('static response idle watchdog closes no-progress responses and does not survive a completed response',async()=>{

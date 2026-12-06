@@ -12,12 +12,24 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const controlRequestLimit = chunkLimit
 const controlResponseLimit = 64 * chunkLimit
+
+// A team portal may sit under one path segment of its host; only its own
+// four API paths pass, e.g. /vision/api/call.
+var controlPathRE = regexp.MustCompile(`^(/[a-z0-9][a-z0-9-]{0,31})?/api/(?:call|login|logout|register)$`)
+
+func controlPrefix(path string) string {
+	if m := controlPathRE.FindStringSubmatch(path); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 type controlSpec struct {
 	Origin string `json:"origin"`
@@ -26,6 +38,7 @@ type controlSpec struct {
 }
 type controlSession struct {
 	origin *url.URL
+	prefix string
 	dialFn func(context.Context, string, string) (net.Conn, error)
 	roots  *x509.CertPool
 	conn   *tls.Conn
@@ -41,7 +54,7 @@ func validateControl(f frame) error {
 	if e != nil || (u.Port() != "" && u.Port() != "443") {
 		return errors.New("INVALID_CONTROL_ORIGIN")
 	}
-	if c.Path != "/api/call" && c.Path != "/api/login" && c.Path != "/api/logout" && c.Path != "/api/register" {
+	if !controlPathRE.MatchString(c.Path) {
 		return errors.New("INVALID_CONTROL_PATH")
 	}
 	if len(c.Token) > 8192 || (c.Token != "" && !ticketRE.MatchString(c.Token)) {
@@ -95,8 +108,8 @@ func (s *session) controlRequest(f frame, body []byte) (out reply, raw []byte) {
 	}
 	if s.control == nil {
 		u, _ := origin(f.Control.Origin)
-		s.control = &controlSession{origin: u, dialFn: s.controlDialFn, roots: s.roots}
-	} else if s.control.origin.String() != f.Control.Origin {
+		s.control = &controlSession{origin: u, prefix: controlPrefix(f.Control.Path), dialFn: s.controlDialFn, roots: s.roots}
+	} else if s.control.origin.String() != f.Control.Origin || s.control.prefix != controlPrefix(f.Control.Path) {
 		return fail(errors.New("CONTROL_ORIGIN_CHANGED"))
 	}
 	c := s.control

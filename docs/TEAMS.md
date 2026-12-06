@@ -1,6 +1,6 @@
 # 新增团队
 
-每个团队有自己的网址、账号、额度和数据，只看到分给它的服务器；我们仍像用普通服务器一样使用这些服务器。平台运维按下面的步骤开通，一共改三处配置。示例团队名 `vision`，服务器 `gpu-9`。
+每个团队有自己的网址、账号、额度和数据，只看到分给它的服务器；我们仍像用普通服务器一样使用这些服务器。平台运维按下面的步骤开通，一共改三处配置。示例团队名 `vision`，服务器 `gpu-9`，我们的主站是 `https://gpu.example.com`，团队网址是主站下的 `https://gpu.example.com/vision`。
 
 ## 0. 服务器还没接入平台时
 
@@ -22,8 +22,8 @@
 - `bind`、`port`：监听地址和端口，端口不能和这台上我们的文件通道重复；
 - `endpoint`：团队成员电脑能直连的 `https://` 地址，带端口；
 - `certificate`、`privateKey`：这个地址的证书和私钥，证书要浏览器认；
-- `allowedOrigins`：`["https://vision.example.com"]`，即团队网址；
-- `personalFiles`：`{"portalOrigin": "https://vision.example.com"}`，通道凭这个网址核对登录。
+- `allowedOrigins`：`["https://gpu.example.com"]`，即主站地址，不带路径：浏览器只发协议、域名和端口；
+- `personalFiles`：`{"portalOrigin": "https://gpu.example.com/vision"}`，即带路径的团队网址，通道凭它核对登录。
 
 再加一个服务 `{"name": "team-vision-files.service", "profile": "team-vision", "action": "--direct-upload-daemon"}`。没配 `directUpload` 时，团队网站的上传下载会提示“这台服务器还没开直连文件通道”。
 
@@ -40,12 +40,20 @@
 在门户数据目录（`/data`）写 `teams.json`，重启门户：
 
 ```json
-[{"id": "vision", "origin": "https://vision.example.com", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
+[{"id": "vision", "origin": "https://gpu.example.com/vision", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
   "directUploadOrigins": ["https://gpu-9.vision.example.com:8443"]}]
 ```
 
+`origin` 写主站地址加一段路径，团队就挂在主站下面，不用新域名、DNS 和证书。路径只能是一段，由小写字母、数字和 `-` 组成，最长 32 个字符；不能和主站已用的路径重名（`api`、`auth`、`guide`、`workshop`、`community`、`healthz`、`vendor`、`themes` 等）。打开 `https://gpu.example.com/vision` 会跳到 `/vision/`。同一域名下的各团队和主站各用各的登录，互不通用。
+
 `directUploadOrigins` 列出该团队各服务器文件通道的 `endpoint`，团队网站只允许浏览器连这些地址。`bridgeSocket` 写门户容器里看到的路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
 
-`origin` 的域名要解析到同一台反向代理，转给门户。首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
+团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写完整网址，例如 `gpuctl login NAME --url https://gpu.example.com/vision`。旧版 gpuctl 不认带路径的地址，从团队网址重新安装即可。
 
-团队门户启动失败（例如缺少 `bridgeSocket`）只写日志，不影响我们的门户。数据在 `/data/teams/vision/`，备份时一并备份。
+我们自己的成员也想要一个路径时，在 `teams.json` 里加一行 `{"id": "ours", "origin": "https://gpu.example.com/ours", "home": true}`：打开 `/ours` 会跳到主站根地址，看到什么仍按账号决定（成员只看到我们的服务器，管理员看到全部）。这一行只能用主站自己的域名，路径规则同上，不能和团队重名。
+
+也可以给团队一个独立域名：`"origin": "https://vision.example.com"`。这个域名要解析到同一台反向代理、配好证书，转给门户；节点的 `allowedOrigins` 和 `portalOrigin` 都写这个域名。
+
+首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
+
+团队门户启动失败（例如缺少 `bridgeSocket`、路径重名或格式不对）只写日志，不影响我们的门户。数据在 `/data/teams/vision/`，备份时一并备份。

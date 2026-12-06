@@ -7,11 +7,12 @@ function Resolve-GpuqOrigin {
     $parsed = $null
     if (-not [Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$parsed) -or
         $parsed.Scheme -cne 'https' -or -not $parsed.Host -or $parsed.UserInfo -or
-        $parsed.AbsolutePath -ne '/' -or $parsed.Query -or $parsed.Fragment -or
+        $parsed.AbsolutePath -cnotmatch '^/([a-z0-9][a-z0-9-]{0,31}/?)?$' -or $parsed.Query -or $parsed.Fragment -or
         $Value -match '[\s\x00-\x1f\x7f]') {
         throw 'Download this installer from your HTTPS GPUQ portal; its origin is invalid.'
     }
-    return $parsed.GetLeftPart([UriPartial]::Authority)
+    # A team portal may sit under one path segment, e.g. https://gpu.example.com/vision.
+    return $parsed.GetLeftPart([UriPartial]::Authority) + $parsed.AbsolutePath.TrimEnd('/')
 }
 
 function Assert-GpuqNodeVersion {
