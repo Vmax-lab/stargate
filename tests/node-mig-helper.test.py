@@ -90,6 +90,11 @@ class Helper(unittest.TestCase):
         self.assertEqual(helper.run(['destroy', CARD, '1']), {'destroyed': 1})
         self.assertEqual(helper.run(['enable', CARD]), {'current': 'Enabled', 'pending': 'Enabled'})
 
+    def test_status_lists_each_cards_gpu_instances(self):
+        self.assertEqual(helper.run(['status'])['cards'][0]['gis'], [])
+        helper.run(['create', CARD, '9'])
+        self.assertEqual(helper.run(['status'])['cards'][0]['gis'], [1])
+
     def test_a_create_cut_short_leaves_no_instance_behind(self):
         self.smi.ci_fails = True
         with self.assertRaisesRegex(helper.Refused, '没有空位'):

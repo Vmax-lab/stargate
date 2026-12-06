@@ -21,7 +21,6 @@ nothing is deleted, its slices are offered as on administrator-split cards.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 from typing import Any, Iterable
 
@@ -39,7 +38,6 @@ CREATE_SECONDS = 120
 MAX_FAILURES = 3
 HELPER_TIMEOUT_SECONDS = 40
 MODES = ("auto", "manual", "off")
-_LGI = re.compile(r"^\|\s*\d+\s+MIG\s+\S+\s+\d+\s+(\d+)\s", re.M)
 
 
 # ------------------------------------------------------------------ records
@@ -237,11 +235,14 @@ def _clean_orphans(coordinator: Any, records: dict[str, dict[str, Any]], by_uuid
             continue
         orphans: set[int] = set()
         if device.mig_enabled:
-            try:
-                text = coordinator.gpu_provider.read_text(["mig", "-lgi", "-i", str(device.index)], "nvidia-smi MIG instances")
-                orphans = {int(found) for found in _LGI.findall(text)} - set(record["gis"])
-            except Exception:  # noqa: BLE001 - none listed (nvidia-smi exits non-zero) or unreadable
-                orphans = set()
+            # Listing GPU instances needs root, so the helper lists them.
+            listed = _helper(coordinator, "status")
+            if "error" in listed:
+                record["creating"] = now  # unreadable now; look again in a while
+                save(coordinator, uuid, record)
+                continue
+            card = next((row for row in listed.get("cards", []) if isinstance(row, dict) and row.get("uuid") == uuid), {})
+            orphans = {gi for gi in card.get("gis", []) if isinstance(gi, int)} - set(record["gis"])
         record.pop("creating", None)
         for gi in sorted(orphans):
             result = _helper(coordinator, "destroy", uuid, str(gi))

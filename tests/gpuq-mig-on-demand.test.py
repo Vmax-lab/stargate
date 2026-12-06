@@ -50,23 +50,17 @@ class Cards:
                 gpus += f'<gpu id="0"><uuid>GPU-{card}</uuid><mig_devices>{rows}</mig_devices><processes></processes></gpu>'
             return f'<?xml version="1.0" ?>\n<nvidia_smi_log>{gpus}</nvidia_smi_log>'
         if arguments[:2] == ['mig', '-lgi']:
-            card = int(arguments[3])
-            gis = sorted(set(self.instances[card]) | self.orphans[card])
-            if not gis:
-                raise RuntimeError('No GPU instances found: Not Found')
-            rows = ''.join(f'|   {card}  MIG 1g.42gb          9        {gi}          {0 if gi == 1 else 6}:6     |\n' for gi in gis)
-            return ('+-------------------------------------------------------+\n'
-                    '| GPU instances:                                        |\n'
-                    '| GPU   Name             Profile  Instance   Placement  |\n'
-                    '|                          ID       ID       Start:Size |\n'
-                    '|=======================================================|\n' + rows +
-                    '+-------------------------------------------------------+\n')
+            # Like the real driver: the scheduler account may not list GPU instances.
+            raise RuntimeError('Failed to display GPU instances: Insufficient Permissions')
         raise AssertionError(arguments)
 
     def helper(self, argv):
         self.calls.append(argv)
         if self.fail:
             return {'error': self.fail}
+        if argv == ['status']:
+            return {'cards': [{'uuid': f'GPU-{card}', 'current': 'Enabled' if self.mig[card] else 'Disabled',
+                               'gis': sorted(set(self.instances[card]) | self.orphans[card])} for card in (2, 3)]}
         operation, card = argv[0], int(argv[1].split('-')[1])
         if operation == 'enable':
             if self.pending_only:
@@ -355,8 +349,22 @@ class OnDemand(unittest.TestCase):
         self.tick(30)
         self.assertEqual(self.cards.calls, [])
         self.tick(121)
-        self.assertEqual(self.cards.calls, [['destroy', 'GPU-3', '2']])
+        self.assertEqual(self.cards.calls, [['status'], ['destroy', 'GPU-3', '2']])
         self.assertEqual((self.cards.orphans[3], self.record(3)['gis']), (set(), [1]))
+
+    def test_an_unreadable_instance_list_is_looked_at_again_later(self):
+        self.cards.mig[3] = True
+        self.cards.orphans[3].add(1)
+        mig_auto.save(self.coordinator, 'GPU-3', {'mode': 'auto', 'gis': [], 'creating': self.now})
+        self.cards.fail = '切分小助手没有响应，稍后会再试'
+        self.tick(121)
+        self.assertEqual(self.cards.calls, [['status']])
+        self.cards.fail = None
+        self.tick(60)
+        self.assertEqual(self.cards.calls, [['status']])
+        self.tick(61)
+        self.assertEqual(self.cards.calls[1:], [['status'], ['destroy', 'GPU-3', '1']])
+        self.assertEqual(self.cards.orphans[3], set())
 
     def test_a_record_for_a_vanished_instance_is_dropped_and_a_restart_only_reconciles(self):
         self.split(3)
