@@ -43,6 +43,10 @@ class Host(INSTALL.Installer):
         self.policy = base / 'etc/containers/policy.json'
         self.system_units = base / 'etc/systemd/system'
         self.libexec = base / 'usr/local/libexec/stargate'
+        self.mig_program = base / 'usr/local/sbin/stargate-mig'
+        self.mig_cards = base / 'etc/stargate/mig-cards.json'
+        self.mig_sudoers = base / 'etc/sudoers.d/stargate-mig'
+        self.visudo_refuses = False
         self.states, self.calls = {}, []
         self.fail_start = self.fail_stop = None
         self.gpu_only_release = None
@@ -54,6 +58,9 @@ class Host(INSTALL.Installer):
         if argv[0] == '/usr/bin/nvidia-smi':
             code = int(self.gpu_only_release is not None and self.current.resolve() != self.gpu_only_release)
             output = '' if code else 'GPU-fixture\n'
+        elif argv[0] == self.visudo:
+            code = int(self.visudo_refuses)
+            output = Path(argv[-1]).read_text()
         elif argv[-1] == '_init':
             Path(self.config['gpuq']['db_path']).write_bytes(b'existing jobs, attempts and settings')
         result = subprocess.CompletedProcess(argv, code, output, '')
@@ -129,7 +136,7 @@ class InstallationTests(unittest.TestCase):
     def make_package(self, label):
         package = self.base / label
         (package/'node').mkdir(parents=True)
-        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py'):
+        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py', 'mig-helper.py'):
             (package/'node'/name).write_bytes((ROOT/'node'/name).read_bytes())
         with zipfile.ZipFile(package/'gpuq.pyz', 'w') as archive:
             archive.writestr('__main__.py', 'print("READY", flush=True)\ninput()\nimport late\nprint(late.VALUE)\n')
@@ -173,6 +180,34 @@ class InstallationTests(unittest.TestCase):
         self.host.config['quota']={'projectFilesEnabled':True,'projectFilesDefaultBytes':50_000_000_000}
         files,_=self.host.quota_limits();service=files[str(self.host.system_units/'stargate-quota-limits.service')][0].decode()
         self.assertIn('"--enabled"',service);self.assertIn('"50000000000"',service)
+
+    def test_mig_helper_is_root_owned_and_sudo_is_granted_only_when_cards_are_listed(self):
+        self.host.install(self.package)
+        self.assertEqual(self.host.mig_program.read_bytes(), (ROOT/'node/mig-helper.py').read_bytes())
+        self.assertEqual(stat.S_IMODE(self.host.mig_program.stat().st_mode), 0o755)
+        self.assertEqual(json.loads(self.host.mig_cards.read_text()), {'cards': []})
+        self.assertFalse(self.host.mig_sudoers.exists())
+        self.assertFalse((self.host.libexec/'mig-helper.py').exists())
+        self.config['gpuq']['mig'] = {'auto_gpu_uuids': ['GPU-fixture']}
+        self.host.install(self.make_package('on-demand'))
+        rule = self.host.mig_sudoers.read_text()
+        self.assertEqual(rule, f'nodeops ALL=(root) NOPASSWD: {self.host.mig_program}\n')
+        self.assertEqual(stat.S_IMODE(self.host.mig_sudoers.stat().st_mode), 0o440)
+        self.assertEqual(json.loads(self.host.mig_cards.read_text()), {'cards': ['GPU-fixture']})
+        checked = [argv for _, argv in self.host.calls if argv[0] == self.host.visudo]
+        self.assertEqual([argv[:2] for argv in checked], [[self.host.visudo, '-cqf']])
+        # A rule visudo refuses is never written; the installed release stays.
+        before = self.selected()
+        self.host.visudo_refuses = True
+        with self.assertRaisesRegex(ValueError, 'visudo'):
+            self.host.install(self.make_package('refused'))
+        self.assertEqual((self.selected(), self.host.mig_sudoers.read_text()), (before, rule))
+        # Turning it off leaves no grant behind.
+        self.host.visudo_refuses = False
+        self.config['gpuq']['mig'] = {'auto_gpu_uuids': []}
+        self.host.install(self.make_package('off'))
+        self.assertEqual(self.host.mig_sudoers.read_text(), '# STARGATE MIG helper: off\n')
+        self.assertEqual(json.loads(self.host.mig_cards.read_text()), {'cards': []})
 
     def test_rollback_to_pre_limits_release_keeps_clear_but_restores_other_root_helpers(self):
         for name in ('quota-sample.py','quota-ids.py'):

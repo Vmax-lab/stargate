@@ -15,6 +15,7 @@ class DescendantAttribution(unittest.TestCase):
         coordinator = object.__new__(Coordinator)
         coordinator.store = Mock()
         coordinator.store.get_job.return_value = {"share_gpu": False}
+        coordinator.store.list_settings.return_value = {}
         root = "/user.slice/app.slice/gpuq-a.service"
         other = "/user.slice/app.slice/gpuq-b.service"
         statuses = {"A": SimpleNamespace(control_group=root),

@@ -12,7 +12,7 @@ import {watchJob} from './job-watch.mjs';
 import {progressText,jobTimingText,backfillText} from './dist/job-progress.js';
 import {diskLabel} from './dist/disk-media.js';
 import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
-import {elasticAllocation,allocationLabel,gpuPlacement} from './dist/gpu-allocation.js';
+import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
 import {commandPost,portalPrefix} from './client-http.mjs';
@@ -74,6 +74,7 @@ gpuctl run --machine auto --after JOB_ID[,JOB_ID] [--after JOB_ID] -g 1 -- pytho
 --after 等全部依赖成功后在同一台机器排队；依赖失败或取消则不运行。已派发的依赖作业占额度；额度不足的后继先在平台等待，前驱结束后再派发。
 gpuctl run -g 1 --interactive / ssh --job JOB_ID
 gpuctl run --gpu 0 -g 1 --memory-limit-gib 60 -- python train.py
+gpuctl run SERVER --slice [--min-vram 40] -- python train.py （半张卡：一个 MIG 切片，算 0.5 张额度；一个任务只用一个切片）
 工作区 /workspace 放代码和小文件；批量数据存 /datasets，直接读取，不复制进工作区；任务输出 /outputs。
 未选项目使用默认 OCI 容器。Ctrl+] 只断开终端；exit 结束，GPU 终端结束后释放卡。
 gpuctl logs JOB / watch JOB / diagnostics JOB / cancel JOB
@@ -137,7 +138,7 @@ function fail9(message) {
   throw Error(message);
 }
 var CLI_OPTIONS = new Map([
-  ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','off','hami','recursive','interactive','pin','sync'].map(key=>[key,'flag']),
+  ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','slice','off','hami','recursive','interactive','pin','sync'].map(key=>[key,'flag']),
   ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output'].map(key=>[key,'value']),
   ['machine','machines'], ['after','after']
 ]);
@@ -436,7 +437,7 @@ async function main() {
       if (positionals.length !== 1 || training.length || options.machines.length > 1 || Object.keys(options).some((k) => !["machines", "url", "session-file", "json"].includes(k))) fail9("Usage: queue [--machine SERVER]");
       const selected = options.machines.length ? machineName(options.machines[0]) : null;
       if (selected && !state.machines.some((m) => m.id === selected)) fail9("这台机器未授权或不存在");
-      result = { stale: state.gpuq?.stale !== false, hosts: (state.gpuq?.hosts || []).filter((h) => !selected || h.id === selected).map((h) => ({ machine: h.id, reachable: h.reachable, checkedAt: state.gpuq.checkedAt, tasks: (h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId) })) };
+      result = { stale: state.gpuq?.stale !== false, hosts: (state.gpuq?.hosts || []).filter((h) => !selected || h.id === selected).map((h) => ({ machine: h.id, reachable: h.reachable, checkedAt: state.gpuq.checkedAt, tasks: (h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId), migGpus: (h.gpus||[]).filter((g) => g.mig?.enabled === true).map((g) => ({ index: g.index, instances: g.mig.instances ?? null, note: sliceCardNote(g, h) || migCardNote(g) })) })) };
     } else if (command === "task-label") {
       const action = positionals[1], setting = action === "set", allowed = ["machines", "url", "session-file", "json", ...setting ? ["name", "description"] : []];
       if (!["get", "set"].includes(action) || positionals.length !== 4 || training.length || options.machines.length || Object.keys(options).some((k) => !allowed.includes(k))) fail9("Usage: task-label get|set SERVER NODE_JOB_ID [--name TEXT --description TEXT]");
@@ -663,8 +664,10 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       process.stderr.write(`Submission key: ${key}
 `);
       const indices = options.gpu?.split(",").map((n) => /^\d+$/.test(n) ? Number(n) : NaN), cards = Number(options.cards || indices?.length || 1);
+      if (options.slice && (cards !== 1 || [...elasticKeys, ...placementKeys].some((k) => Object.hasOwn(options, k)))) fail9("--slice 只能用一个切片，不能和 -g 大于 1、弹性参数、--gpu、--share 一起用；要多卡请用整卡");
       const elastic = elasticKeys.some((k) => Object.hasOwn(options, k)) ? elasticAllocation({ minCards: Number(options["min-cards"]), globalBatch: Number(options["global-batch"]), microBatch: Number(options["micro-batch"]), autoExpand: options["auto-expand"] === true }, cards, scheduling).elastic : null;
       const placement = placementKeys.some((k) => Object.hasOwn(options, k)) ? gpuPlacement({ gpuIndices: indices, shared: options.share === true, ...options["vram-mib"] ? { vramMiB: Number(options["vram-mib"]) } : {}, hami: options.hami === true, ...options["sm-percent"] ? { smPercent: Number(options["sm-percent"]) } : {} }, cards, elastic, scheduling, options.priority) : null;
+      if (options.slice) context.slice = true;
       if(options.sync){if(!context.project)fail9('run --sync 请先用 project create/use 选择项目。');await uploadCodeFiles(call,{machine:syncMachine,context,local:options['sync-dir']||process.cwd(),remote:'.',key,stateDirectory:sessionFile+'.uploads',via:options.via});}
       process.stderr.write('工作区：'+(context.project||'默认 OCI 项目')+' · 数据集 /datasets\n');
       if (options.interactive) context.interactive = true;
@@ -781,6 +784,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     if (result.stale) console.log("监控已过期；以下是平台记录与上次核对状态，不代表空闲。");
     for (const h of result.hosts) {
       console.log(`${h.machine} · ${h.reachable ? "可采集" : "监控不可用"} · ${h.checkedAt || "暂无采集时间"}`);
+      for (const card of h.migGpus || []) console.log(`  GPU ${card.index}：${card.note}`);
       for (const t of h.tasks) console.log(`  ${t.id} · ${t.state} · ${t.name}
   提交者：${t.submitter?.name || "未知"}${t.submitter?.username && t.submitter.username !== t.submitter.name ? "（" + t.submitter.username + "）" : ""}
   描述：${t.description || "未填写描述"}
@@ -877,7 +881,7 @@ ${n.body}
       if(result.nextCursor)console.log('下一页：gpuctl jobs trash --cursor '+result.nextCursor+(options.machines.length?' --machine '+options.machines[0]:''));
       return;
     }
-    console.log(result.length ? [...result].slice(-50).reverse().map((j) => `${j.id}  ${j.state}${j.historyExpired?"（明细已清理，输出保留）":j.preempted ? "（让位中断，不会自动重跑）" : ""}
+    console.log(result.length ? [...result].slice(-50).reverse().map((j) => `${j.id}  ${j.state}${j.historyExpired?"（明细已清理，输出保留）":j.preempted ? "（让位中断，不会自动重跑）" : j.latestAttempt?.gpusReturned ? "（显卡已被对方团队收回，终端保留，空出来后自动接回）" : ""}
   ${j.machine} · ${allocationLabel(j)} · ${j.name || "train"} · 优先级 ${Number.isInteger(j.schedulerPriority) ? 'P'+j.schedulerPriority : ["idle", "normal", "high"].includes(j.priority) ? j.priority : "未提供"}${j.schedulerState ? " · 调度 " + j.schedulerState : ""}${j.queueReason ? "\n  排队原因：" + j.queueReason : ""}${backfillText(j)?"\n  "+backfillText(j):""}
   ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(j.error||j.reason?' · '+(j.error||j.reason):'')+'\n  ':''}${progressText(j.progress)}${jobTimingText(j) ? "\n  " + jobTimingText(j) : ""}\n  ${gpuMetricsText(j.gpuMetrics)}`).join("\n") : options.key?"当前平台记录中未找到此 key；提交结果仍未知，请保留原 key 继续查询。":"暂无任务。");
     if (result.length > 50) console.log("显示最近 50 条；完整记录：gpuctl jobs --json");

@@ -11,8 +11,10 @@ function scheduling(value,admin=true){
   return {priority:value.priority,...(admin?{jobId:text(value.jobId),yieldPolicy:['legacy','never','now','save'].includes(value.yieldPolicy)?value.yieldPolicy:null}:{})};
 }
 function gpuMetrics(gpu){
-  const utilization=number(gpu.utilization);
-  return {index:gpu.index,uuid:text(gpu.uuid),model:text(gpu.model),memoryTotalMiB:number(gpu.memoryTotalMiB),memoryUsedMiB:number(gpu.memoryUsedMiB),utilization:utilization!==null&&utilization<=100?utilization:null,temperatureC:number(gpu.temperatureC),powerDrawW:number(gpu.powerDrawW),powerLimitW:number(gpu.powerLimitW)};
+  const utilization=number(gpu.utilization),instances=gpu.mig?.instances;
+  return {index:gpu.index,uuid:text(gpu.uuid),model:text(gpu.model),memoryTotalMiB:number(gpu.memoryTotalMiB),memoryUsedMiB:number(gpu.memoryUsedMiB),utilization:utilization!==null&&utilization<=100?utilization:null,temperatureC:number(gpu.temperatureC),powerDrawW:number(gpu.powerDrawW),powerLimitW:number(gpu.powerLimitW),
+    // A card in MIG mode is split into instances (count unknown: null) and is not a whole card to schedule.
+    ...(gpu.mig?.enabled===true?{mig:{enabled:true,instances:Number.isSafeInteger(instances)&&instances>=0&&instances<=64?instances:null}}:{})};
 }
 function healthIssue(value,cards=64){
   if(value?.kind==='scheduler-degraded')return {kind:'scheduler-degraded'};
@@ -47,6 +49,9 @@ export async function readGPUQStatus(path,now=Date.now(),previous,machines=MACHI
         gpus:Array.isArray(host.gpus)?host.gpus.filter(g=>g&&Number.isInteger(g.index)&&g.index>=0).slice(0,machine.cards).map(gpuStatus):[],
         gpuq:{...host.gpuq,connected:host.gpuq?.connected===true,
           healthIssue:host.gpuq?.health==='degraded'?healthIssue(host.gpuq?.healthIssue,machine.cards):undefined,
+          migSlices:Array.isArray(host.gpuq?.migSlices)?host.gpuq.migSlices.filter(slice=>Number.isSafeInteger(slice?.card)&&slice.card>=0&&slice.card<machine.cards).slice(0,128):[],
+          migCards:Array.isArray(host.gpuq?.migCards)?host.gpuq.migCards.filter(card=>Number.isSafeInteger(card?.card)&&card.card>=0&&card.card<machine.cards)
+            .map(card=>({card:card.card,mode:card.mode,state:card.state??null,problem:typeof card.problem==='string'?card.problem.slice(0,200):null})).slice(0,64):[],
           jobs:Array.isArray(host.gpuq?.jobs)?host.gpuq.jobs:[]}};
     })};
 }
@@ -72,7 +77,8 @@ export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES){
     const source=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
     // Another team's jobs on a shared server: the card stays in use, without a name.
     const hidden=new Set(context?.hidden?(source.gpuq?.jobs||[]).filter(context.hidden).map(job=>job.id):[]);
-    const host=hidden.size?{...source,gpuq:{...source.gpuq,jobs:source.gpuq.jobs.filter(job=>!hidden.has(job.id))},
+    const host=hidden.size?{...source,gpuq:{...source.gpuq,jobs:source.gpuq.jobs.filter(job=>!hidden.has(job.id)),
+      ...(Array.isArray(source.gpuq.migSlices)?{migSlices:source.gpuq.migSlices.map(slice=>hidden.has(slice.jobId)?{...slice,jobId:null}:slice)}:{})},
       gpus:source.gpus.map(gpu=>({...gpu,processes:(gpu.processes||[]).map(process=>hidden.has(process.scheduling?.jobId)?{pid:null,name:'使用中',owner:null,memoryUsedMiB:process.memoryUsedMiB,type:'compute'}:process)}))}:source;
     const base=structuredClone(host),catalog=context?taskCatalog(host,context,true):null;
     // Members with a server grant share its sampled GPU/data-volume facts.

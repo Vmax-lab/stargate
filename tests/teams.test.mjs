@@ -13,6 +13,7 @@ import {fileURLToPath} from 'node:url';
 import {apiPost} from '../client-http.mjs';
 import {nativeJobRequest} from '../native-task-metadata.mjs';
 import {installJobNotifications} from '../job-notifications.mjs';
+import {normalizeAttempt} from '../dist/job-progress.js';
 import {randomUUID} from 'node:crypto';
 
 const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2},lane='https://lane.team.test:8443';
@@ -160,6 +161,11 @@ test('only our administrators borrow, only by saying so, and members never get t
   Object.assign(stored,{state:'PENDING',latestAttempt:{id:'A1',state:'PREEMPTED'}});f.service.captureJobNotifications();f.service.captureJobNotifications();
   const sent=f.service.db.prepare('SELECT payload FROM job_notification_outbox_v2 WHERE job_id=?').all(stored.id);
   assert.equal(sent.length,1);assert.match(sent[0].payload,/收回了显卡/);
+});
+
+test('a borrowed terminal whose cards went back says so; other attempts carry no mark',()=>{
+  assert.equal(normalizeAttempt({id:'A1',state:'RUNNING',gpus_returned:true}).gpusReturned,true);
+  assert.equal(Object.hasOwn(normalizeAttempt({id:'A1',state:'RUNNING'}),'gpusReturned'),false);
 });
 
 test('a team sees cards that our tasks borrow as free, like its other idle cards',async t=>{

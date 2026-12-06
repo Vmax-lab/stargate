@@ -84,6 +84,9 @@ previous 和已停止的 rejected 容器。镜像保留所有容器仍引用的�
 - 公钥放到各节点管理块之外，绑定
   `restrict,command="sudo -n /usr/local/sbin/stargate-node-receive"`；
   sudoers 只允许这个接收命令，不提供宿主 shell。
+- 按需切分半张卡的 root 小助手 `/usr/local/sbin/stargate-mig` 和它的 sudoers 规则不用手工接线：
+  私有安装配置列了 `gpuq.mig.auto_gpu_uuids` 时，节点安装器随发布一起装（见
+  [节点发布包](../../docs/NODE_RELEASE_BUILD.md)），规则只允许平台账号运行这个小助手。
 - `/opt/stargate-release/nodes.json` 提供机器 ID 与 SSH 目标别名，例如：
 
   ```json

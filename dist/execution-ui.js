@@ -8,6 +8,7 @@ import {createJobResultAccess,resultFilesHTML,resultPullCommand,deletableResultJ
 import {schedulingFields,schedulingFromForm,schedulingSummary} from './scheduling-ui.js';
 import {elasticFields,elasticFromForm,allocationSummary,placementFields,placementFromForm,placementSummary} from './gpu-allocation-ui.js';
 import {taskDescription} from './task-metadata.js';
+import {offersSlices,sliceMiB} from './gpu-allocation.js';
 import {installTaskLabelEditor,taskLabelEditorHTML} from './task-display-ui.js';
 import {createProjectManagement,projectSelectHTML} from './project-management-ui.js';
 import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,borrowedMachine,BORROWED_NOTE,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
@@ -302,7 +303,7 @@ export function executionUI(store,refresh,toast){
     query('#submit-summary').textContent=submitReceipt?.actor===receiptActor()&&submitReceipt.status==='rejected'?'未提交':entry?'维护中，暂停提交':unavailable?'等待调度':submitReceipt?.actor===receiptActor()&&['pending','unknown'].includes(submitReceipt.status)?(submitReceipt.status==='pending'?'正在提交':'提交结果待确认'):acceptedDraft&&submitReceipt?.job?'已提交 · '+submitReceipt.job.machine+' · '+submitReceipt.job.id.slice(0,8):automatic?'自动选机 · 排队':'提交到 '+machine;
     const prefill=query('#submit-prefill');prefill.hidden=!parsedTarget;if(parsedTarget)prefill.innerHTML=`<span>已预填 · ${escape(parsedTarget.machine)} / ${escape(parsedTarget.project||'选择项目')}</span>${infoHTML('识别只预填配置，不会提交训练。目标改变后，需明确改用当前目标。','预填说明')}<button type="button" class="button quiet" id="clear-training-prefill">改用当前目标</button>`;
     const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'",get=name=>query(`[name=${name}]`).value;
-    const args=['gpuctl run',...(automatic?['--machine auto']:[quote(machine||'SERVER')]),'-g',get('cards'),'--min-vram',get('memory'),'--name',quote(get('name'))];
+    const args=['gpuctl run',...(automatic?['--machine auto']:[quote(machine||'SERVER')]),...(query('[name=slice]').checked?['--slice']:['-g',get('cards')]),'--min-vram',get('memory'),'--name',quote(get('name'))];
     if(automatic&&get('training-candidates').trim())args.push('--candidates',quote(get('training-candidates').trim().split(/[\s,，]+/).join(',')));
     if(project)args.push('--project',quote(project));if(get('task-description').trim())args.push('--description',quote(get('task-description')));
     if(query('[name=custom-policy]').checked){args.push('--rank',get('queue-rank'),'--yield',get('yield-policy'));const restart=query('[name=restart-policy]');if(!restart.disabled&&restart.value)args.push('--restart-policy',restart.value);if(query('[name=checkpointable]').checked)args.push('--checkpointable');if(get('request-mode'))args.push('--mode',get('request-mode'));}else if(priorityAvailable())args.push('--priority',get('priority'));
@@ -357,6 +358,14 @@ export function executionUI(store,refresh,toast){
     for(const name of ['vram-mib','hami'])query(`[name=${name}]`).disabled=!available||locked||!shared;
     query('[name=sm-percent]').disabled=!available||locked||!shared||!hami.checked;
     query('#placement-note').textContent='指定 GPU 编号或共享显存预算；HAMi 只限制当前任务。';
+    // Half a card only where the server offers MIG slices; it is one slice and nothing else.
+    const sliceHosts=trainingHosts().filter(host=>offersSlices(host)),slice=query('[name=slice]');
+    const sliceOff=!sliceHosts.length||borrowed&&interactiveTraining();
+    query('#slice-field').hidden=!sliceHosts.length;if(sliceOff)slice.checked=false;slice.disabled=!available||locked||sliceOff;
+    if(sliceHosts.length)query('#slice-label').textContent=`半张卡（约 ${Math.floor(Math.min(...sliceHosts.map(sliceMiB))/1024)} GiB）`;
+    if(slice.checked){query('[name=cards]').value='1';elastic.checked=false;placementMode.value='any';
+      for(const name of ['cards','elastic','min-cards','global-batch','micro-batch','auto-expand','gpu-placement','gpu-indices','vram-mib','hami','sm-percent'])query(`[name=${name}]`).disabled=true;}
+    else query('[name=cards]').disabled=false;
     const priority=query('[name=priority]');if(borrowed)priority.value='idle';priority.disabled=!available||locked||customOn||borrowed;
     for(const option of priority.options){option.disabled=option.value!=='normal'&&!priorityAvailable();if(option.value==='normal')option.textContent=machine&&!priorityAvailable()?'默认（旧策略未确认）':'普通';}
     query('#priority-note').textContent=borrowed?BORROWED_NOTE:(!machine?'选择服务器后确认优先级能力。':!priorityAvailable()?'这台服务器尚未确认支持优先级控制。':'')+' '+(machine&&!priorityAvailable()&&priority.value==='normal'?'暂按服务器原有策略提交。':priorityDescription(priority.value));
@@ -554,14 +563,15 @@ export function executionUI(store,refresh,toast){
     guarded(event.target.querySelector('[type=submit]'),async()=>{if(acceptedDraft)throw Error('此配置已提交，请先选择再次使用配置。');const target=assertContext();
       const customOn=query('[name=custom-policy]').checked;
       const scheduling=customOn?schedulingFromForm(form):null;
-      const elastic=elasticFromForm(form,Number(form.get('cards')),scheduling);
+      const slice=form.get('slice')==='on',cards=slice?1:Number(form.get('cards'));
+      const elastic=slice?null:elasticFromForm(form,cards,scheduling);
       if(customOn&&!scheduling)throw Error('请刷新状态自定义调度选项。');
       const priority=customOn?'normal':borrowedTarget()?'idle':trainingPriority(form.get('priority'));
-      const placement=placementFromForm(form,Number(form.get('cards')),elastic,scheduling,priority);
+      const placement=slice?null:placementFromForm(form,cards,elastic,scheduling,priority);
       const selection={...trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),ownMachines()),...(borrowedTarget()?{borrow:true}:{})};
       if(selection.machine==='auto'&&placement)throw Error('跨服务器选机请使用自动分卡；固定卡号或共享请使用当前服务器。');
       const interactive=form.get('interactive')==='on';
-      await submitRequest({...selection,cards:Number(form.get('cards')),minVramGiB:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
+      await submitRequest({...selection,cards,...(slice?{slice:true}:{}),minVramGiB:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
     });
   });
   document.addEventListener('change',event=>{
@@ -574,7 +584,7 @@ export function executionUI(store,refresh,toast){
     if(name==='workspace-project')selectProject(event.target.value);
         if(['priority','interactive'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
     if(['training-target','training-candidates','gpu-placement'].includes(name)){submitSelection.invalidate();parsedTarget=null;submitKey=crypto.randomUUID();updateControls();}
-    if(['custom-policy','queue-rank','yield-policy','restart-policy','checkpointable','request-mode','elastic','auto-expand'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
+    if(['custom-policy','queue-rank','yield-policy','restart-policy','checkpointable','request-mode','elastic','auto-expand','slice'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
     if(name==='file-area'){stopFileRead();query('[name=file-path]').value='.';query('[name=file-run-id]').value='';query('[name=file-run]').value='';query('#workspace-result').textContent='已切换文件区域。';updateControls();}
     if(name==='file-run'){stopFileRead();query('[name=file-run-id]').value=event.target.value;updateControls();}
     updatePreflight();
@@ -639,6 +649,7 @@ export function executionUI(store,refresh,toast){
         <select name="machine" hidden aria-label="训练服务器"></select>
         <label>训练位置<select name="training-target"><option value="current">当前服务器 · 自动分卡</option><option value="auto">自动选择</option></select></label>
         <p id="training-target-note" class="muted"></p><label id="training-candidates-field" hidden>候选服务器（可选）<input name="training-candidates" placeholder="留空使用全部授权机器；多个完整名称以逗号分隔" spellcheck="false"><small>自编 CUDA 扩展不一定兼容其他显卡型号；不确定时只填写已验证的服务器。</small></label>
+        <label id="slice-field" hidden><input type="checkbox" name="slice"><span id="slice-label">半张卡</span> ${infoHTML('一张卡按 MIG 硬件切成两半，显存和算力互不影响；一个任务只用一个切片，算 0.5 张额度。多卡、弹性、指定显卡请用整卡。','半张卡')}</label>
         <div class="train-grid"><label>卡数<input name="cards" type="number" min="1" max="1" value="1" required></label><label>每卡显存下限（GiB）<input name="memory" type="number" min="0" max="128" value="0" step="0.5"></label><label>任务名称<input name="name" maxlength="64" value="train" required></label></div>
         <label>任务描述 ${infoHTML('同一服务器获授权的成员可以看到描述。请勿填写口令或令牌。','描述可见范围')}<textarea name="task-description" rows="3" maxlength="2000" placeholder="例如：验证新数据集上的 baseline，预计运行约两小时。不要填写密码或令牌。"></textarea></label>
         <div class="priority-choice"><label>任务优先级<select name="priority" aria-describedby="priority-note">${priorityOptions()}</select></label><p id="priority-note" class="priority-note"></p></div>

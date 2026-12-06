@@ -6,7 +6,9 @@ import unittest
 loader = importlib.util.spec_from_file_location('guest_fixture', Path(__file__).with_name('gpuq-priority.test.py'))
 F = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(F)
-from gpuq.constants import ActionType, AttemptState
+from unittest import mock
+from gpuq import kept_terminals
+from gpuq.constants import ACTIVE_ATTEMPT_STATES, ActionType, AttemptState
 
 
 class Guests(unittest.TestCase):
@@ -93,6 +95,90 @@ class Guests(unittest.TestCase):
         self.submit(owner='portal:team')
         self.tick()
         self.assertEqual((self.states(shared), self.state(alone[0])), (['RUNNING', 'RUNNING'], 'PREEMPTING'))
+
+    def terminal(self, index=0):
+        """A borrowed GPU terminal; its shell runs GPU program 1000+index."""
+        job, attempt = self.guest(index)
+        self.store.set_setting(kept_terminals.KEEPS + job['id'], True)
+        self.coordinator._statuses[attempt['id']] = F.SimpleNamespace(control_group='/' + attempt['id'], main_pid=1,
+                                                                      is_cleanup_ready=False)
+        self.coordinator.cgroup_for_pid = lambda pid: '/' + attempt['id'] if pid == 1000 + index else None
+        return job, attempt
+
+    def scan(self):
+        coordinator = self.coordinator
+        statuses, devices = coordinator._statuses, coordinator._snapshot
+        attempts = self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000)
+        leases, reservations = self.store.list_leases(), self.store.list_scale_up_reservations()
+        coordinator._audit_gpu_fences(attempts, leases, reservations, devices, statuses)
+        return coordinator._classify_processes(devices, statuses, leases, reservations, process_owners=coordinator._process_owners)
+
+    def test_a_borrowed_terminal_stays_open_when_the_team_takes_its_card(self):
+        job, attempt = self.terminal(0)
+        self.running((1, 2, 3), owner='portal:team')
+        self.snapshot(occupied=range(4))
+        self.coordinator._process_owners = {1000: attempt['id']}
+        stopped, told = [], []
+        with mock.patch.object(kept_terminals, 'stop', lambda c, attempt_id, pids: stopped.append((attempt_id, list(pids)))), \
+                mock.patch.object(kept_terminals, 'tell', lambda pids, text: told.append(text)):
+            team = self.submit(owner='portal:team')
+            self.tick()
+            self.assertEqual((self.state(job), self.store.list_leases(job_id=job['id'])), ('RUNNING', []))
+            self.assertEqual((stopped, told), ([(attempt['id'], [1000])], [kept_terminals.RETURNED_NOTE]))
+            self.assertIs(self.coordinator._api_show({'job_id': job['id']})['attempts'][0]['gpus_returned'], True)
+            # Its GPU program on the returned card is stopped again, never a collision that blocks the card.
+            _, _, collisions = self.scan()
+            self.assertEqual(([c for c in collisions if c.gpu_uuid == 'GPU-0'], self.coordinator._stray_gpu_pids), ([], {1000: attempt['id']}))
+            kept_terminals.settle(self.coordinator, self.coordinator._stray_gpu_pids)
+            self.assertEqual(stopped[-1], (attempt['id'], [1000]))
+            # The same cards come back once the team leaves them idle.
+            kept_terminals.reattach(self.coordinator)
+            self.assertEqual(self.store.list_leases(job_id=job['id']), [])
+            self.coordinator._api_cancel({'job_id': team['id']})
+            self.snapshot(occupied=(1, 2, 3))
+            kept_terminals.reattach(self.coordinator)
+        self.assertEqual([lease['gpu_uuid'] for lease in self.store.list_leases(job_id=job['id'])], ['GPU-0'])
+        self.assertEqual((kept_terminals.returned(self.store), told[-1]), ({}, kept_terminals.BACK_NOTE))
+        self.assertNotIn('gpus_returned', self.coordinator._api_show({'job_id': job['id']})['attempts'][0])
+        self.scan()
+
+    def test_a_kept_terminal_is_forgotten_once_it_ends(self):
+        job, attempt = self.terminal(0)
+        with mock.patch.object(kept_terminals, 'stop'), mock.patch.object(kept_terminals, 'tell'):
+            kept_terminals.give_back(self.coordinator, attempt, job)
+            self.store.update_attempt(attempt['id'], state=AttemptState.EXITED_SUCCESS, exit_code=0)
+            kept_terminals.settle(self.coordinator, {})
+        self.assertEqual(kept_terminals.returned(self.store), {})
+
+    def test_only_the_terminals_own_gpu_programs_are_stopped(self):
+        import subprocess
+        mine, other = (subprocess.Popen(['sleep', '60']) for _ in range(2))
+        self.addCleanup(other.kill)
+        self.coordinator._statuses['A1'] = F.SimpleNamespace(control_group='/unit/a1', main_pid=1, is_cleanup_ready=False)
+        self.coordinator.cgroup_for_pid = {mine.pid: '/unit/a1/container', other.pid: '/unit/a10'}.get
+        kept_terminals.stop(self.coordinator, 'A1', [mine.pid, other.pid])
+        self.assertEqual((mine.wait(timeout=5), other.poll()), (-9, None))
+
+    @unittest.skipUnless(Path('/proc/self/fd/0').exists(), 'Linux /proc')
+    def test_the_terminal_is_told_once(self):
+        import os, subprocess
+        leader, follower = os.openpty()
+        shell = subprocess.Popen(['sleep', '60'], stdin=follower, stdout=follower, stderr=follower)
+        self.addCleanup(shell.kill)
+        kept_terminals.tell([shell.pid, shell.pid], kept_terminals.RETURNED_NOTE)
+        self.assertEqual(os.read(leader, 4096).decode().count('[STARGATE]'), 1)
+
+    def test_only_borrowed_terminals_are_kept(self):
+        sent = {'submit_key': str(F.uuid.uuid4()), 'name': 'x', 'owner': 'guest:ours', 'priority': 0,
+                'dispatch_mode': 'queue', 'yield_policy': 'now', 'checkpoint_capability': 'none',
+                'restart_policy': 'never', 'gpu_count': 1, 'placement': 'any', 'requested_gpu_uuids': [],
+                'argv': [F.sys.executable, '-c', 'pass'], 'cwd': str(self.root), 'env': {}, 'keep_terminal': True}
+        ours = self.store.get_job(self.coordinator._api_submit(sent)['job_id'])
+        team = self.store.get_job(self.coordinator._api_submit({**sent, 'submit_key': str(F.uuid.uuid4()), 'owner': 'portal:team'})['job_id'])
+        plain = self.store.get_job(self.coordinator._api_submit({**sent, 'submit_key': str(F.uuid.uuid4()), 'keep_terminal': False})['job_id'])
+        self.assertEqual([kept_terminals.keeps_terminal(self.store, job) for job in (ours, team, plain)], [True, False, False])
+        from gpuq.cli import build_parser
+        self.assertTrue(build_parser().parse_args(['submit', '-g', '1', '--keep-terminal', '--', '/bin/bash']).keep_terminal)
 
     def test_guests_start_only_when_the_owning_team_has_nothing_waiting(self):
         self.running((0, 1, 2))
