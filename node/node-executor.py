@@ -82,7 +82,7 @@ def validate_job(job):
     if type(job.get('cards')) is not int or not 1<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
     if not isinstance(job.get('argv'),list) or not job['argv'] or any(not isinstance(a,str) or '\0' in a for a in job['argv']):raise ValueError('命令参数无效。')
     if sum(len(a.encode())+1 for a in job['argv'])>1024**2:raise ValueError('命令参数不能超过1MiB。')
-    SCHEDULING.elastic_allocation(job);SCHEDULING.gpu_placement(job)
+    SCHEDULING.elastic_allocation(job);SCHEDULING.gpu_placement(job);SCHEDULING.slice_request(job,CONFIG.get('guest'))
     return SCHEDULING.normalize_job_policy(job)
 
 def native(job):
@@ -91,7 +91,7 @@ def native(job):
     return row[0] if row else None
 
 def job_operation(operation,args):
-    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after'}
+    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice'}
     supplied={k:v for k,v in args['job'].items() if k in fields}
     for k,keys in {'scheduling':{'rank','yieldPolicy','restartPolicy','checkpointable','mode'},'placement':{'gpuIndices','shared','vramMiB','smPercent','hami'},'elastic':{'minCards','globalBatch','microBatch','autoExpand'}}.items():
         if isinstance(supplied.get(k),dict):supplied[k]={n:v for n,v in supplied[k].items() if n in keys}

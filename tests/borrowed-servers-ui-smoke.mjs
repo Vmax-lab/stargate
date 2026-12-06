@@ -22,7 +22,10 @@ try{
   // A borrowed GPU terminal whose card the team took back; the terminal stays open.
   const kept={id:'44444444-4444-4444-8444-444444444444',key:'55555555-5555-4555-8555-555555555555',machine:team.id,project:'vision',userId,ownerId:userId,username:'admin',
     name:'gpu-shell',cards:1,state:'RUNNING',interactive:true,borrow:true,createdAt:checkedAt,schedulerPriority:0,latestAttempt:{id:'A1',ordinal:1,state:'RUNNING',gpusReturned:true}};
-  const state={machines:[own,{...team,borrowed:true}],users,jobs:[kept],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[host(own),host(team)]}};
+  // GPU 3 of the team's server is handed to the platform as two half cards (MIG slices).
+  const split=host(team);split.gpus[3].mig={enabled:true,instances:2};
+  split.gpuq={...split.gpuq,capabilities:['mig-slice-v1'],migSlices:[3,3].map(card=>({card,memoryTotalMiB:42375,memoryUsedMiB:0,jobId:null,state:'free'}))};
+  const state={machines:[own,{...team,borrowed:true}],users,jobs:[kept],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[host(own),split]}};
   const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'管理员',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
   async function rpc(op,args){
    calls.push({op,args});
@@ -68,14 +71,20 @@ try{
   await palette(page,'新建任务');await page.locator('.jr-sheet.on #jr-project').waitFor();
   const labels=await page.locator('#jr-project option').allInnerTexts(),borrowed=labels.findIndex(text=>text.includes('其他团队（借用）'));
   assert.ok(borrowed>=0,labels.join('|'));assert.equal(labels.filter(text=>text.includes('其他团队')).length,1);
+  // Half a card is offered only where the server has slices.
+  const half=page.locator('.jr-sheet [data-half]');
+  await page.locator('#jr-project').selectOption(String(labels.findIndex(text=>!text.includes('其他团队'))));assert.equal(await half.isVisible(),false);
   await page.locator('#jr-project').selectOption(String(borrowed));
+  assert.equal(await half.isVisible(),true);await half.click();
+  assert.deepEqual([await half.getAttribute('aria-pressed'),await page.locator('.jr-sheet [data-cards]').innerText(),await page.locator('.jr-sheet [data-gpu-field]').isVisible()],['true','½',false]);
+  assert.equal(await page.locator('.jr-sheet [data-step="1"]').isDisabled(),true);
   assert.equal(await page.locator('#jr-priority').isDisabled(),true);assert.equal(await page.locator('#jr-priority').inputValue(),'idle');
   assert.match(await page.locator('[data-yield-note]').innerText(),/立即让出/);
   await noScroll(page);await shot('submit',false);
   await page.locator('#jr-command').fill('python train.py');await page.locator('.jr-sheet [type=submit]').click();
   await until(()=>calls.some(row=>row.op==='jobs.submit'),'submitted');
   const submitted=calls.find(row=>row.op==='jobs.submit').args;
-  assert.deepEqual([submitted.machine,submitted.borrow,submitted.priority],[team.id,true,'idle']);
+  assert.deepEqual([submitted.machine,submitted.borrow,submitted.priority,submitted.slice,submitted.cards,submitted.placement],[team.id,true,'idle',true,1,undefined]);
   // 任务: the submitted job opens; it says it is borrowed instead of offering priorities.
   await page.locator('.jr-sheet.on').waitFor({state:'detached'});
   await page.locator('.jr-foot').filter({hasText:'借用 · 随时让出'}).waitFor();

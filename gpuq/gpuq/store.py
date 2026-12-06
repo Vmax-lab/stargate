@@ -53,6 +53,7 @@ from .progress import (
 from .sharing import validate_sharing
 from .hami import validate_hami_request
 from .policy import priority_class_contract, validate_yield_policy
+from . import mig
 
 
 APPLICATION_ID = 0x47505131  # SQLite metadata for operator diagnostics.
@@ -1351,6 +1352,9 @@ class Store:
         after = self.get_setting("job-after:" + result["id"], [])
         if after:
             result["after"] = after
+        slice_request = self.get_setting(mig.REQUEST_KEY + result["id"])
+        if slice_request:
+            result["slice"] = slice_request
         result["display_metadata"] = _json_load(result.pop("display_json"))
         result["argv"] = _json_load(result.pop("argv_json"))
         result["env"] = _json_load(result.pop("env_json"))
@@ -1409,6 +1413,7 @@ class Store:
             "cwd",
             "env",
             "after",
+            "slice",
         }
         values = {key: value for key, value in values.items() if key in allowed}
         if "id" in values and "job_id" in values:
@@ -1558,6 +1563,7 @@ class Store:
             raise ValueError("env must map strings to strings")
         env_json = _json_dump(dict(env))
         after = list(dict.fromkeys(item for item in values.get("after", []) if isinstance(item, str)))
+        slice_request = mig.request(values.get("slice"))
         hami_core, sm_percent = validate_hami_request(
             values.get("hami_core", False), values.get("sm_percent"), share_gpu, env
         )
@@ -1661,6 +1667,8 @@ class Store:
                 )
                 if after:
                     self.set_setting("job-after:" + job_id, after)
+                if slice_request:
+                    self.set_setting(mig.REQUEST_KEY + job_id, slice_request)
                 row = connection.execute(
                     "SELECT * FROM jobs WHERE id=?", (job_id,)
                 ).fetchone()
@@ -1672,7 +1680,8 @@ class Store:
                     "SELECT * FROM jobs WHERE submit_key=?", (submit_key,)
                 ).fetchone()
                 if row is not None:
-                    if (row["submit_digest"], self.get_setting("job-after:" + row["id"], [])) == (digest, after):
+                    if (row["submit_digest"], self.get_setting("job-after:" + row["id"], []),
+                            self.get_setting(mig.REQUEST_KEY + row["id"])) == (digest, after, slice_request):
                         return self._job(row)
                     raise StoreConflictError(
                         "submit_key was already used for a different submission"

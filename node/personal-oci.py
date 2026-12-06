@@ -68,10 +68,26 @@ def translate_control(arguments, sources=None):
             raise ValueError('Unsupported OCI training-control mount operation')
     return result
 
-def cdi_selection(config,uuids):
+def slice_cdi(config,uuids,environ=os.environ):
+    """A MIG slice is not in the installed CDI spec: each slice has a new UUID.
+    This task's own entry copies its card's trusted entry (driver mounts, hooks)
+    and adds the slice's two access nodes; the name stays the slice UUID."""
+    if not any(gpu.startswith('MIG-') for gpu in uuids):return []
+    if len(uuids)!=1:raise ValueError('切片任务只能用一个切片。')
+    path=Path(config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
+    parent=environ.get('GPUQ_MIG_PARENT_UUID','')
+    card=next((d for d in json.loads(path.read_text()).get('devices',[]) if d.get('name')==parent),None)
+    if card is None:raise ValueError('所选GPU的CDI尚未配置，请联系安装者。')
+    nodes=module('gpu-devices').slice_paths(parent,environ.get('GPUQ_MIG_GI',''),environ.get('GPUQ_MIG_CI',''))
+    edits=json.loads(json.dumps(card.get('containerEdits',{})))
+    edits['deviceNodes']=[*edits.get('deviceNodes',[]),*({'path':node} for node in nodes[1:])]
+    return [{'name':uuids[0],'containerEdits':edits}]
+
+
+def cdi_selection(config,uuids,extra=()):
     path=Path(config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
     value=json.loads(path.read_text())
-    selected=[d for d in value.get('devices',[]) if d.get('name') in uuids]
+    selected=[d for d in [*value.get('devices',[]),*extra] if d.get('name') in uuids]
     if any(gpu not in {d.get('name') for d in selected} for gpu in uuids):raise ValueError('所选GPU的CDI尚未配置，请联系安装者。')
     # The installer generates this trusted NVIDIA CDI from the installed driver.
     # Let the engine apply its read-only driver mounts; select only allocated GPUs.
@@ -307,7 +323,9 @@ print(json.dumps(result))
                 '--env=GPUQ_MACHINE='+self.config.get('machine', ''),
                 '--env=GPUQ_CONSOLE_JOB_ID='+spec.get('id', ''), '--env=NCCL_CUMEM_HOST_ENABLE=0',
                 '--env=LANG=C.UTF-8', '--env=PYTHONUNBUFFERED=1',
-                '--env=NVIDIA_VISIBLE_DEVICES=void', '--unsetenv=CUDA_VISIBLE_DEVICES']
+                '--env=NVIDIA_VISIBLE_DEVICES=void',
+                # A slice is named by its UUID so programs and nvidia-smi agree; a card needs nothing.
+                *(['--env=CUDA_VISIBLE_DEVICES='+uuids[0]] if uuids and uuids[0].startswith('MIG-') else ['--unsetenv=CUDA_VISIBLE_DEVICES'])]
         args += ['--unsetenv=GPUQ_PROJECT_RELEASE']
         for fd, target, readonly in mounts:
             need(type(fd) is int and fd >= 0 and isinstance(target, str) and target.startswith('/')
@@ -317,7 +335,8 @@ print(json.dumps(result))
         if terminal:
             args += ['--interactive', '--tty', '--env=TERM=xterm-256color']
         if uuids:
-            for device in cdi_selection(self.config,uuids):args += ['--device',device]
+            self.cdi_devices=slice_cdi(self.config,uuids)
+            for device in cdi_selection(self.config,uuids,self.cdi_devices):args += ['--device',device]
         if not terminal and spec.get('interactive'):args+=['--interactive','--tty','--env=TERM=xterm-256color']
         args += translate_control(list(control), getattr(self, '_mount_sources', {}))
         return args
@@ -437,6 +456,7 @@ print(json.dumps(result))
                                {'argv':self.command('rm','--force','--ignore',request['execution']),'env':registry_env})
         if '--device' in flags:
             request['cdiSpec']=str(self.policy.get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
+            if getattr(self,'cdi_devices',None):request['cdiDevices']=self.cdi_devices
         if spec.get('interactive'):
             request['terminalSocket']=str(self.root/'terminals'/(spec['id']+'.sock'))
         path=self.folder/'tmp'/('live-'+uuid.uuid4().hex+'.json')
