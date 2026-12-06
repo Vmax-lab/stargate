@@ -32,6 +32,7 @@ class DirectUploads:
         return self.d.dataset_root(self.n.CONFIG,args['dataset'],create=args.get('action')=='put')
 
     def issue(self,args):
+        if not self.c:raise ValueError('这台服务器还没开直连文件通道，请联系管理员。')
         chunk=args.get('maxChunkBytes',1024**2)
         action=args.get('action','get');key=args.get('uploadId',args.get('key')) if action=='put' else str(uuid.uuid4());root=self.root(args);path=self.d.relative(args['path']);action=args.get('action','get')
         if action not in ('get','put'):raise ValueError('请选择上传或下载。')
@@ -73,7 +74,8 @@ class DirectUploads:
         try:
             connection.connect()
             if pin and not hmac.compare_digest(hashlib.sha256(connection.sock.getpeercert(binary_form=True)).hexdigest(),pin):raise PermissionError('登录服务TLS证书验证失败，请联系安装者。')
-            body=json.dumps({'ticket':token}).encode();connection.request('POST','/api/files/direct-check',body,{'Content-Type':'application/json'})
+            # A team portal may sit under a path of the host: https://gpu.example.com/vision.
+            body=json.dumps({'ticket':token}).encode();connection.request('POST',origin.path.rstrip('/')+'/api/files/direct-check',body,{'Content-Type':'application/json'})
             response=connection.getresponse();raw=response.read(4097)
             if response.status>=500:raise TimeoutError('登录服务暂未响应，请沿原编号续传。')
             if response.status!=200 or len(raw)>4096 or json.loads(raw).get('allowed') is not True:raise PermissionError('登录已失效，请重新登录。')

@@ -15,6 +15,13 @@ const close=server=>new Promise(resolve=>server.close(resolve));
 async function until(check){for(let i=0;i<200;i++){if(check())return;await new Promise(resolve=>setTimeout(resolve,5));}assert.ok(check(),'request did not reach the fixture');}
 const request=(url,operation,args={})=>fetch(url+'/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,args})}).then(async res=>({status:res.status,body:await res.json()}));
 
+test('handoff classifies a team call under a path like our own',{timeout:5000},async()=>{
+  const old=http.createServer(async(req,res)=>{for await(const chunk of req){};res.write('waiting');});
+  const oldURL=await listen(old),r=createRolloutServer({upstream:oldURL,startActive:()=>oldURL}),url=await listen(r.server);
+  const pending=request(url+'/vision','terminal.exchange',{key:randomUUID()}).catch(()=>null);
+  try{await until(()=>r.state().inFlightByType.terminal===1);}
+  finally{old.closeAllConnections();const closing=close(old);await pending;await closing;await r.close();}
+});
 test('handoff classifies terminal, logs, poll, reads and writes without exposing request arguments',{timeout:5000},async()=>{
   const old=http.createServer(async(req,res)=>{for await(const chunk of req){};res.write('waiting');});
   const oldURL=await listen(old),r=createRolloutServer({upstream:oldURL,startActive:()=>oldURL}),url=await listen(r.server);

@@ -37,7 +37,8 @@ export function createRolloutServer({upstream,startActive,queueTimeout=90000,max
     });
     const record={type:staticDownload?'static':['GET','HEAD'].includes(req.method)?'read':'write'};
     inFlight.set(next,record);
-    if(req.url.split('?')[0]==='/api/call'){
+    // Our /api/call, or a team's under a path of our host: /vision/api/call.
+    if(/^(?:\/[a-z0-9][a-z0-9-]{0,31})?\/api\/call$/.test(req.url.split('?')[0])){
       // Observe only a bounded prefix for handoff counts. Bytes still stream
       // unchanged to Portal; this does not parse, authorize or replay a call.
       let prefix='';

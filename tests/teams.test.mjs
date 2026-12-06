@@ -8,12 +8,15 @@ import {createPortalServer} from '../portal-server.mjs';
 import {MACHINES} from '../dist/model.js';
 import {chapters} from '../guide.mjs';
 import {selectMachine} from '../machine-selection.mjs';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {apiPost} from '../client-http.mjs';
 import {nativeJobRequest} from '../native-task-metadata.mjs';
 import {installJobNotifications} from '../job-notifications.mjs';
 import {normalizeAttempt} from '../dist/job-progress.js';
 import {randomUUID} from 'node:crypto';
 
-const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2};
+const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2},lane='https://lane.team.test:8443';
 const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
 const gpus=machine=>Array.from({length:machine.cards},(_,index)=>({index,uuid:'GPU-'+index,model:machine.model,memoryTotalMiB:24576,memoryUsedMiB:index?0:9000,utilization:index?0:80,
   processesAvailable:true,processes:index?[]:[{pid:4242,name:'home-secret-process',owner:'home-os-user',memoryUsedMiB:9000,scheduling:{jobId:'J0123456789ab',priority:2}}]}));
@@ -31,7 +34,7 @@ async function fixture(t){
     return {items:[]};};
   const home={host:'home.test'},team={host:'team.test'};
   const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,
-    teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge}]});
+    teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge,directUploadOrigins:[lane]}]});
   const [,teamService]=service.portals;
   for(const portal of service.portals)clearInterval(portal.executionTimer);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -188,10 +191,168 @@ test('project groups accept servers of the own site only',async t=>{
   assert.equal((await save(f.team,own)).status,400);
 });
 
+test('a team moves files through its own file lane on its own server',async t=>{
+  const f=await fixture(t),{home,team}=f;
+  assert.match((await f.request(team.host,'/')).headers['content-security-policy'],/connect-src[^;]*https:\/\/lane\.team\.test:8443/);
+  assert.doesNotMatch((await f.request(home.host,'/')).headers['content-security-policy'],/lane\.team\.test/);
+  const before=f.calls.length;
+  await f.call(team,team.token,'files.direct-ticket',{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:'11111111-1111-4111-8111-111111111111',totalSize:1});
+  assert.equal(f.calls.length,before,'never through our own bridge');
+  assert.equal(f.teamCalls.at(-1).operation,'files.direct.prepare');
+});
+
 test('the guide of a team never mentions the home portal',async t=>{
   const f=await fixture(t);
   for(const chapter of chapters){
     const page=await f.request(f.team.host,'/guide/'+chapter.id);
     assert.equal(page.status,200);assert.doesNotMatch(page.text,/j4rv1s|统一门户|统一身份|AMAX/,chapter.id);
   }
+});
+
+// Teams under a path of our host: https://gpu.example.com/vision.
+async function pathPortal(t,{origin='http://home.test',secure=false,port=0,teams}){
+  const dir=await mkdtemp(join(tmpdir(),'team-paths-')),bootstrap=join(dir,'bootstrap'),status=join(dir,'status.json'),teamCalls=[];
+  await writeFile(bootstrap,JSON.stringify({username:'admin',password}));
+  await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:[],jobs:[]}}))}));
+  const teamBridge=async(machine,operation,args)=>{teamCalls.push({machine,operation,args});return {items:[]};};
+  const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin,secure,statusPath:status,bridge:async()=>({}),
+    teams:teams.map(row=>({machines:[shared],bridge:teamBridge,directUploadOrigins:[lane],...row}))});
+  for(const portal of service.portals)clearInterval(portal.executionTimer);
+  await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+  const host=new URL(origin).host;
+  const request=(path,{method='GET',data,headers={},site=host}={})=>new Promise((resolve,reject)=>{
+    const req=http.request({port:server.address().port,host:'127.0.0.1',method,path,headers:{Host:site,...(data?{'content-type':'application/json'}:{}),...headers}},res=>{
+      let text='';res.on('data',part=>text+=part);res.on('end',()=>resolve({status:res.statusCode,text,headers:res.headers,json:()=>JSON.parse(text)}));});
+    req.on('error',reject);req.end(data&&JSON.stringify(data));});
+  const teamPassword=async id=>JSON.parse(await readFile(join(dir,'teams',id,'bootstrap.json'),'utf8')).password;
+  const browserLogin=async(prefix,username,secret,site=host)=>request(prefix+'/api/login',{method:'POST',site,data:{username,password:secret,client:'browser'},headers:{Origin:new URL(origin).protocol+'//'+site}});
+  return {dir,service,teamCalls,request,teamPassword,browserLogin};
+}
+const rootLinks=prefix=>new RegExp(`\\s(?:href|src)="/(?!/|${prefix.slice(1)}/)`);
+
+test('a team under a path of our host gets its own pages, links and addresses below that path',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
+  for(const [path,location] of [['/vision','/vision/'],['/vision?tab=jobs','/vision/?tab=jobs']]){
+    const moved=await f.request(path);assert.equal(moved.status,308);assert.equal(moved.headers.location,location);
+  }
+  const page=await f.request('/vision/');
+  assert.equal(page.status,200);assert.doesNotMatch(page.text,rootLinks('/vision'),'every root link carries the team path');
+  for(const link of ['href="/vision/guide"','href="/vision/favicon.svg?v=stargate-2"','href="/vision/xterm.css"','src="/vision/xterm.js"','src="/vision/runtime.js"','href="./styles.css"'])
+    assert.ok(page.text.includes(link),link);
+  assert.doesNotMatch(page.text,/<base\b/);
+  const login=await f.request('/vision/auth/login');
+  assert.equal(login.status,200);assert.ok(login.text.includes('src="/vision/login.js"'));assert.doesNotMatch(login.text,rootLinks('/vision'));
+  const guide=await f.request('/vision/guide/start');
+  assert.equal(guide.status,200);assert.ok(guide.text.includes('href="/vision/guide/development"'));assert.doesNotMatch(guide.text,rootLinks('/vision'));
+  assert.ok(guide.text.includes('http://home.test/vision/install.sh'),'the guide installs from the team');
+  const alias=await f.request('/vision/guide/user');assert.equal(alias.status,302);assert.equal(alias.headers.location,'/vision/guide/start');
+  assert.match((await f.request('/vision/install.sh')).text,/origin='http:\/\/home\.test\/vision'/);
+  const gpuctl=await f.request('/vision/gpuctl.mjs');
+  assert.equal(gpuctl.status,200);assert.ok(gpuctl.text.includes('"http://home.test/vision"'),'the team client carries the team address');
+  assert.equal(Buffer.byteLength(gpuctl.text),Number(gpuctl.headers['content-length']));
+  const old=await f.request('/vision/api/call',{method:'POST',data:{operation:'state',args:{}}});
+  assert.equal(old.status,426);assert.match(old.json().error,/'http:\/\/home\.test\/vision\/install\.sh'/);
+  for(const asset of ['/vision/runtime.js','/vision/app.js','/vision/login.js','/vision/vendor/fonts/Geist-Variable.woff2'])assert.equal((await f.request(asset)).status,200,asset);
+  assert.match((await f.request('/vision/runtime.js')).text,/GPUQ_OWN_ACCOUNTS=true/);
+});
+
+test('our own site is unchanged next to a team under a path',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
+  const page=await f.request('/');
+  assert.equal(page.status,200);assert.ok(page.text.includes('href="/guide"'));assert.ok(page.text.includes('src="/runtime.js"'));assert.doesNotMatch(page.text,/\/vision\//);
+  assert.match((await f.request('/runtime.js')).text,/GPUQ_OWN_ACCOUNTS=false/);
+  assert.equal((await f.request('/guide/user')).headers.location,'/guide/start');
+  assert.match((await f.request('/install.sh')).text,/origin='http:\/\/home\.test'\n/);
+  assert.equal((await f.request('/auth/login')).status,200);assert.equal((await f.request('/visionary')).status,404);
+  const reply=await f.request('/api/login',{method:'POST',data:{username:'admin',password,client}});
+  assert.equal(reply.status,200);assert.equal((await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password,client}})).status,401,'our admin is not a team account');
+});
+
+test('teams on one host keep their logins apart, from each other and from our site',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'},{id:'audio',origin:'http://home.test/audio'}]});
+  const signedIn=await f.browserLogin('/vision','admin',await f.teamPassword('vision'));
+  assert.equal(signedIn.status,200,signedIn.text);
+  const [cookie]=signedIn.headers['set-cookie'],token=/^team_session_vision=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Strict/.exec(cookie)?.[1];
+  assert.ok(token,cookie);
+  const call=(prefix,cookies)=>f.request(prefix+'/api/call',{method:'POST',data:{operation:'state',args:{}},headers:{Origin:'http://home.test',Cookie:cookies}});
+  assert.equal((await call('/vision',`team_session_vision=${token}`)).status,200);
+  for(const [prefix,name] of [['/audio','team_session_vision'],['/audio','team_session_audio'],['','team_session_vision'],['','team_session']])
+    assert.equal((await call(prefix,`${name}=${token}`)).status,401,`${prefix||'our site'} rejects ${name}`);
+  const out=await f.request('/vision/api/call',{method:'POST',data:{operation:'logout',args:{}},headers:{Origin:'http://home.test',Cookie:`team_session_vision=${token}`}});
+  assert.match(out.headers['set-cookie'][0],/^team_session_vision=; Path=\/;.*Max-Age=0/);
+});
+
+test('over HTTPS a team under a path gets its own __Host- cookie; a team with its own host keeps the old name',async t=>{
+  const f=await pathPortal(t,{origin:'https://home.test',secure:true,teams:[{id:'vision',origin:'https://home.test/vision'},{id:'audio',origin:'https://audio.test'}]});
+  const path=await f.browserLogin('/vision','admin',await f.teamPassword('vision'));
+  assert.match(path.headers['set-cookie'][0],/^__Host-team_session_vision=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+  const own=await f.browserLogin('','admin',await f.teamPassword('audio'),'audio.test');
+  assert.match(own.headers['set-cookie'][0],/^__Host-team_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+});
+
+test('a team path that our site uses, or that is not one plain segment, is skipped with a log line',async t=>{
+  const logs=[];t.mock.method(console,'error',message=>logs.push(message));
+  const f=await pathPortal(t,{teams:[{id:'api',origin:'http://home.test/api'},{id:'vendor',origin:'http://home.test/vendor'},{id:'deep',origin:'http://home.test/a/b'},
+    {id:'upper',origin:'http://home.test/Vision'},{id:'vision',origin:'http://home.test/vision'},{id:'twin',origin:'http://home.test/vision/'}]});
+  assert.equal(f.service.portals.length,2,'only the valid team starts');
+  for(const id of ['api','vendor','deep','upper','twin'])assert.ok(logs.some(line=>line.startsWith(`Team portal ${id} did not start`)),id);
+  assert.equal((await f.request('/api/login',{method:'POST',data:{username:'admin',password,client}})).status,200,'our API stays ours');
+  assert.equal((await f.request('/vendor/fonts/Geist-Variable.woff2')).status,200);
+  assert.equal((await f.request('/vision/')).status,200);
+});
+
+test('our own members may come in by a path of ours, which leads to our site',async t=>{
+  const logs=[];t.mock.method(console,'error',message=>logs.push(message));
+  const f=await pathPortal(t,{teams:[{id:'xz',origin:'http://home.test/xz',home:true},{id:'vision',origin:'http://home.test/vision'},
+    {id:'twin',origin:'http://home.test/xz'},{id:'again',origin:'http://home.test/vision',home:true},{id:'away',origin:'http://other.test/ours',home:true},{id:'guide',origin:'http://home.test/guide',home:true}]});
+  assert.equal(f.service.portals.length,2,'a path of ours starts no portal');
+  for(const [path,location] of [['/xz','/'],['/xz/','/'],['/xz?tab=jobs','/?tab=jobs'],['/xz/guide/start','/guide/start'],['/xz//evil.test/','/evil.test/']]){
+    const moved=await f.request(path);assert.equal(moved.status,302,path);assert.equal(moved.headers.location,location,path);
+  }
+  assert.ok(logs.some(line=>line.startsWith('Team portal twin did not start')));
+  for(const origin of ['http://home.test/vision','http://other.test/ours','http://home.test/guide'])assert.ok(logs.some(line=>line.startsWith(`Our path ${origin} was skipped`)),origin);
+  assert.equal((await f.request('/vision/')).status,200);assert.equal((await f.request('/guide/user')).status,302);assert.equal((await f.request('/xzz')).status,404);
+});
+
+test('a chat picture of a team under a path is fetched below that path',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
+  const token=(await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password:await f.teamPassword('vision'),client}})).json().token;
+  const picture=Buffer.concat([Buffer.from('RIFF'),Buffer.alloc(4),Buffer.from('WEBPVP8 '),Buffer.alloc(32,7)]);
+  const sent=await f.request('/vision/api/call',{method:'POST',headers:{Authorization:'Bearer '+token},
+    data:{client,operation:'community.chat.send',args:{key:crypto.randomUUID(),image:{type:'image/webp',data:picture.toString('base64'),width:320,height:200}}}});
+  assert.equal(sent.status,200,sent.text);
+  const url=new URL(sent.json().result.message.image.url,'http://home.test/vision/');
+  assert.equal(url.pathname,'/vision/community/chat-images/'+sent.json().result.message.id);
+  assert.equal((await f.request(url.pathname,{headers:{Authorization:'Bearer '+token}})).status,200);
+});
+
+test('a team under a path keeps its content policy and its own file lane',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
+  const team=(await f.request('/vision/')).headers['content-security-policy'],home=(await f.request('/')).headers['content-security-policy'];
+  assert.match(team,/connect-src 'self' https:\/\/lane\.team\.test:8443;/);assert.match(team,/base-uri 'none'/);
+  assert.equal(team.replace(/'nonce-[^']+'/,'').replace(' https://lane.team.test:8443',''),home.replace(/'nonce-[^']+'/,''));
+  const token=(await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password:await f.teamPassword('vision'),client}})).json().token;
+  const ticket=await f.request('/vision/api/call',{method:'POST',data:{client,operation:'files.direct-ticket',args:{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:'11111111-1111-4111-8111-111111111111',totalSize:1}},headers:{Authorization:'Bearer '+token}});
+  assert.notEqual(ticket.status,404,ticket.text);assert.equal(f.teamCalls.at(-1).operation,'files.direct.prepare');
+});
+
+test('gpuctl sends a team path address to that team and keeps the path as its portal address',async t=>{
+  const sent=[];await apiPost('https://gpu.example.com/vision/','call',{operation:'state'},{fetchImpl:async url=>{sent.push(String(url));return Response.json({ok:true});}});
+  assert.deepEqual(sent,['https://gpu.example.com/vision/api/call']);
+  const reserved=http.createServer();await new Promise(resolve=>reserved.listen(0,'127.0.0.1',resolve));
+  const port=reserved.address().port;await new Promise(resolve=>reserved.close(resolve));
+  const home='http://127.0.0.1:'+port,f=await pathPortal(t,{origin:home,port,teams:[{id:'vision',origin:home+'/vision'}]}),session=join(f.dir,'session.json');
+  const cli=(args,input='')=>new Promise((resolve,reject)=>{
+    const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'--session-file',session,...args],{env:{...process.env,GPUQ_URL:''}});
+    let out='',err='';child.stdout.on('data',part=>out+=part);child.stderr.on('data',part=>err+=part);child.on('error',reject);child.on('close',code=>resolve({code,out,err}));child.stdin.end(input);});
+  const login=await cli(['login','admin','--url',home+'/vision/','--password-stdin'],await f.teamPassword('vision')+'\n');
+  assert.equal(login.code,0,login.err);assert.equal(JSON.parse(await readFile(session,'utf8')).url,home+'/vision');
+  const state=await cli(['state','--json']);
+  assert.equal(state.code,0,state.err);assert.ok(state.out.includes(shared));assert.ok(!state.out.includes(private1),'only the team servers');
+  for(const url of [home+'/a/b',home+'/Vision',home+'/vision?x=1','http://user:secret@127.0.0.1:'+port+'/vision']){
+    const wrong=await cli(['state','--url',url]);assert.equal(wrong.code,1,url);assert.match(wrong.err,/最多带一段路径/);
+  }
+  const elsewhere=await cli(['state','--url',home]);
+  assert.equal(elsewhere.code,1);assert.match(elsewhere.err,/请先登录/,'the team login is not used for our site');
 });

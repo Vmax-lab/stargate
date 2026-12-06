@@ -352,6 +352,9 @@ class Installer:
             command = [str(self.current / 'gpu'), 'daemon'] if spec.get('gpuq') else [
                 str(arg).replace('{release}', str(self.current))
                 for arg in profile_manifest(manifest, spec['profile'])['serviceCommands'][0]]
+            if spec.get('action'):
+                # A team profile also runs its own file lane: same command, other action.
+                command[-1] = spec['action']
             service = '[Service]\n'
             if scope == 'system':
                 service += 'User=' + self.account.pw_name + '\n'

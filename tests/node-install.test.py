@@ -367,7 +367,12 @@ class InstallationTests(unittest.TestCase):
         self.config['profiles']['team-vision'] = team
         self.config['authorizedKeys'].append(dict(publicKey='ssh-ed25519 AAAATEAM team', profile='team-vision'))
         self.config['services'].append(dict(name='team-vision-storage.service', profile='team-vision', seconds=3600))
+        self.config['services'].append(dict(name='team-vision-files.service', profile='team-vision', action='--direct-upload-daemon'))
         self.host.install(self.package)
+        units = self.home/'.config/systemd/user'
+        self.assertIn('"--profile" "team-vision" "--storage-collect"', (units/'team-vision-storage.service').read_text())
+        lane = (units/'team-vision-files.service').read_text()
+        self.assertIn('"--profile" "team-vision" "--direct-upload-daemon"', lane);self.assertIn('Restart=on-failure', lane)
         entry = next(line for line in (self.home/'.ssh/authorized_keys').read_text().splitlines() if 'AAAATEAM' in line)
         self.assertIn('--profile team-vision', entry)
         installed = json.loads((self.selected()/'profiles/team-vision/node-config.json').read_text())

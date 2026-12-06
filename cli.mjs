@@ -15,7 +15,7 @@ import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
 import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
-import {commandPost} from './client-http.mjs';
+import {commandPost,portalPrefix} from './client-http.mjs';
 import {readCLIState,submitJobWithReceipt} from './client-state.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 import {defaultPlatformControlTransport,finishPlatformControlTransport} from './client-windows-control.mjs';
@@ -270,10 +270,12 @@ async function main() {
   const bundled = "__GPUQ_PUBLIC_ORIGIN__";
   const target = options.url || process.env.GPUQ_URL || (bundled.startsWith("https://") ? bundled : session?.url);
   if (!target) fail9("首次运行源码客户端请指定 --url https://你的服务域名，或从门户安装客户端。");
-  const base = new URL(target);
-  if (base.username || base.password || base.pathname !== "/" || base.search || base.hash) fail9("Use a base URL without credentials, path or query.");
+  const base = new URL(target), prefix = portalPrefix(base);
+  if (prefix === null) fail9("门户地址最多带一段路径（例如 https://gpu.example.com/vision），不能带账号、查询参数或 #。");
+  // A team portal may sit under a path of the host; that path is part of its address.
+  const portal = base.origin + prefix;
   if (base.protocol !== "https:" && !(base.protocol === "http:" && base.hostname === "127.0.0.1")) fail9("Remote APIs require HTTPS.");
-  if (session && session.url !== base.origin) session = void 0;
+  if (session && session.url !== portal) session = void 0;
   const controlTransport = await defaultPlatformControlTransport(base);
   try {
   // Transfers and attached sessions intentionally outlive a one-shot query.
@@ -317,7 +319,7 @@ async function main() {
     mode = { demo: login.state.demo, gpuqConnected: login.state.gpuqConnected === true };
     await mkdir4(dirname2(sessionFile), { recursive: true, mode: 448 });
     const previous = session?.principal?.userId === login.principal.userId ? session : null;
-    await writeFile2(sessionFile, JSON.stringify({ url: base.origin, token: login.token, principal: login.principal, ...previous?.machine ? { machine: previous.machine } : {}, ...previous?.projectsByMachine ? { projectsByMachine: previous.projectsByMachine } : {} }), { mode: 384 });
+    await writeFile2(sessionFile, JSON.stringify({ url: portal, token: login.token, principal: login.principal, ...previous?.machine ? { machine: previous.machine } : {}, ...previous?.projectsByMachine ? { projectsByMachine: previous.projectsByMachine } : {} }), { mode: 384 });
     await chmod(sessionFile, 384);
     result = { loggedIn: true, principal: login.principal };
   } else {
@@ -398,7 +400,7 @@ async function main() {
       } else if (action === "download" || action === "copy") {
         if (positionals.length !== (action === "download" ? 4 : 3)) fail9("Usage: transfer download DATASET NEW_DIR | transfer copy DATASET --from SOURCE --to TARGET --name NAME");
         const dataset=positionals[2];dataPath(dataset);
-        if (action === "download") result = await downloadTransfer(call, { machine: defaultMachine(), dataset, origin:base.origin,userId:session.principal.userId,via:options.via,destination: positionals[3], key: options.key, progress });
+        if (action === "download") result = await downloadTransfer(call, { machine: defaultMachine(), dataset, origin:portal,userId:session.principal.userId,via:options.via,destination: positionals[3], key: options.key, progress });
         else {
           if (options.machines.length || !options.from || !options.to) fail9("copy requires --from and --to; no auto placement");
           const key = options.key || randomUUID7();
@@ -524,8 +526,8 @@ async function main() {
       const scopeOwner=ownerUsername||state.users?.find(user=>user.id===context.ownerId)?.username;
       if(scopeOwner)scope.push('--owner',scopeOwner);
       const commandText = (parts) => parts.map((value) => /^[A-Za-z0-9_.:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'").join(" ");
-      const statusCommand = commandText(["gpuctl", "terminal", "status", id2, "--machine", machine, ...scope,"--url",base.origin,"--session-file",sessionFile]);
-      const closeCommand = commandText(["gpuctl", "terminal", "close", id2, "--machine", machine, ...scope,"--url",base.origin,"--session-file",sessionFile]);
+      const statusCommand = commandText(["gpuctl", "terminal", "status", id2, "--machine", machine, ...scope,"--url",portal,"--session-file",sessionFile]);
+      const closeCommand = commandText(["gpuctl", "terminal", "close", id2, "--machine", machine, ...scope,"--url",portal,"--session-file",sessionFile]);
       const reconnectCommand = commandText([
         "gpuctl",
         "ssh",
@@ -533,7 +535,7 @@ async function main() {
         machine,
         ...scope,
         "--reconnect",
-        id2,"--url",base.origin,"--session-file",sessionFile
+        id2,"--url",portal,"--session-file",sessionFile
       ]);
       const terminal = { id: id2, machine, project: context.project || null, ownerId:context.ownerId||targetOwnerId||session.principal.userId, mode: openMode, state: "UNKNOWN", statusCommand,reconnectCommand,closeCommand };
       const unconfirmed = (error2) => Object.assign(Error(`${terminal.state==='REJECTED'?'':error2.message}
@@ -542,7 +544,7 @@ ${terminal.state==='REJECTED'?`终端未创建：${terminal.reason||error2.messa
         try{
           const observed=(await call('terminal.status',{machine,id:id2,...context},AbortSignal.timeout(10000))).result;
           if(['ALIVE','STOPPED'].includes(observed.state)){terminal.state=observed.state;if(typeof observed.writerLeaseExpired==='boolean')terminal.writerLeaseExpired=observed.writerLeaseExpired;}
-          if(observed.state==='NOT_FOUND'&&observed.canCreate===true){terminal.state='NOT_FOUND';terminal.newCommand=commandText(['gpuctl','ssh','--machine',machine,...scope,'--url',base.origin,'--session-file',sessionFile]);}
+          if(observed.state==='NOT_FOUND'&&observed.canCreate===true){terminal.state='NOT_FOUND';terminal.newCommand=commandText(['gpuctl','ssh','--machine',machine,...scope,'--url',portal,'--session-file',sessionFile]);}
           if(observed.state==='REJECTED'&&observed.created===false&&typeof observed.reason==='string'){terminal.state='REJECTED';terminal.reason=observed.reason;}
         }catch{/* A read cannot acquire a writer or replay the original input. */}
       };
@@ -552,7 +554,7 @@ ${terminal.state==='REJECTED'?`终端未创建：${terminal.reason||error2.messa
         openDispatched=true;
         opened = (await call("terminal.open", { machine, key, clientId, mode: openMode, ...options.reconnect ? { id: id2, takeover: options.takeover === true } : {}, ...borrowing && openMode === "new" ? { borrow: true } : {}, ...context })).result;
         openResponded=true;
-        if(opened?.state==='NOT_FOUND'&&opened.canCreate===true){terminal.state='NOT_FOUND';terminal.newCommand=commandText(['gpuctl','ssh','--machine',machine,...scope,'--url',base.origin,'--session-file',sessionFile]);fail9(opened.error||'原终端未创建，请重新新建终端。');}
+        if(opened?.state==='NOT_FOUND'&&opened.canCreate===true){terminal.state='NOT_FOUND';terminal.newCommand=commandText(['gpuctl','ssh','--machine',machine,...scope,'--url',portal,'--session-file',sessionFile]);fail9(opened.error||'原终端未创建，请重新新建终端。');}
         if(!opened?.id||!opened.writerToken)fail9('终端连接结果未知，未发送输入；请按原编号查询：'+id2);
       } catch (error2) {
         if(error2.status===400&&error2.code==='TERMINAL_OPEN_REJECTED'){terminal.state='REJECTED';terminal.reason=error2.message;}
@@ -641,8 +643,8 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       else if(action==='delete'){if(!dataset)fail9('Usage: data delete DATASET [--key UUID]');const key=options.key||randomUUID7();process.stderr.write('删除编号：'+key+'；重试沿用 --key '+key+'\n');result=(await call('datasets.delete',{machine,dataset,key})).result;}
       else if(action==='put'){if(positionals.length<4||positionals.length>5)fail9('Usage: data put LOCAL_FILE DATASET [REMOTE_FILE]');result=await uploadLocalFile(call,{machine,context:{area:'dataset',dataset:positionals[3]},path:positionals[4]||basename2(positionals[2]),local:positionals[2],key:options.key,stateDirectory:sessionFile+'.uploads',via:options.via||'auto',progress:row=>progress('UPLOADING',row)});}
       else if(action==='upload'){if(!dataset||!options.name)fail9('Usage: data upload LOCAL_DIR --name DATASET [--key UUID]');result=await uploadTransfer(call,{machine,name:options.name,directory:positionals[2],key:options.key,via:options.via||'auto',stateDirectory:sessionFile+'.uploads',progress});}
-      else if(action==='get'){if(positionals.length!==5)fail9('Usage: data get DATASET REMOTE_FILE LOCAL_FILE');result=await downloadResultFile(call,{machine,context:{area:'dataset',dataset},path:positionals[3],destination:positionals[4],origin:base.origin,userId:session.principal.userId,via:options.via});}
-      else if(action==='download'){if(positionals.length!==4)fail9('Usage: data download DATASET LOCAL_DIR');result=await downloadTransfer(call,{machine,dataset,destination:positionals[3],key:options.key,origin:base.origin,userId:session.principal.userId,via:options.via,progress});}
+      else if(action==='get'){if(positionals.length!==5)fail9('Usage: data get DATASET REMOTE_FILE LOCAL_FILE');result=await downloadResultFile(call,{machine,context:{area:'dataset',dataset},path:positionals[3],destination:positionals[4],origin:portal,userId:session.principal.userId,via:options.via});}
+      else if(action==='download'){if(positionals.length!==4)fail9('Usage: data download DATASET LOCAL_DIR');result=await downloadTransfer(call,{machine,dataset,destination:positionals[3],key:options.key,origin:portal,userId:session.principal.userId,via:options.via,progress});}
       else fail9('Usage: data list|files|put|upload|get|download|delete|import|imports|import-status|import-resume|import-cancel|import-discard|cloud');
     } else if (command === "run" && positionals.length === 2) {
       const automatic = positionals[1] === "auto";
@@ -719,7 +721,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     } else if (command === "note-delete" && positionals.length === 2) {
       result = (await call("community.notes.delete", { id: positionals[1] })).result;
     } else if(command==='logs'&&positionals.length===2&&options.output!==undefined)
-      result=await downloadJobLog(call,{jobId:positionals[1],destination:options.output,origin:base.origin,userId:session.principal.userId});
+      result=await downloadJobLog(call,{jobId:positionals[1],destination:options.output,origin:portal,userId:session.principal.userId});
     else if (["logs", "cancel"].includes(command) && positionals.length === 2) result = (await call(command === "logs" ? "jobs.logs" : "jobs.cancel", { jobId: positionals[1] })).result;
     else if(outputDelete){
       const key=options.key||randomUUID7();
@@ -736,7 +738,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       result = await uploadCodeFiles(call, { machine, context, local: positionals[2], remote: positionals[3] || basename2(positionals[2]), inspectOnly: command === "upload-status",key:options.key,stateDirectory:sessionFile+".uploads",via:options.via });
     } else if (command === "download" && positionals.length === 4) {
       const context = fileArgs(positionals[1]);
-      result = await downloadResultFile(call, { machine: positionals[1], context, path: positionals[2], destination: positionals[3], origin: base.origin, userId: session.principal.userId,sessionFile,via:options.via });
+      result = await downloadResultFile(call, { machine: positionals[1], context, path: positionals[2], destination: positionals[3], origin: portal, userId: session.principal.userId,sessionFile,via:options.via });
     } else if (command === "grant" && positionals.length === 2) {
       const userId = find(positionals[1]);
       if (options.full) {
