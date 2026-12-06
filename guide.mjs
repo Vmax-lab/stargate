@@ -70,7 +70,9 @@ export function guideTarget(path){
 }
 // A portal with its own accounts never mentions the unified portal.
 const ownAccountsGuide=text=>text.replace('在 [www.j4rv1s.xyz](https://www.j4rv1s.xyz) 注册并登录，点击 AMAX 图标直接进入算力页。','用管理员给的邀请码注册，登录后直接进入算力页。')
-  .replace(/\n网页的统一账号入口前往门户个人中心；.*\n/,'\n').replace('启用统一身份后，','').replaceAll('统一门户','本平台');
+  .replace(/\n网页的统一账号入口前往门户个人中心；.*\n/,'\n').replace('启用统一身份后，','').replaceAll('统一门户','本平台')
+  // Borrowing other teams' cards is only for the home platform's administrators.
+  .replace(/\n其他团队的服务器只有管理员能借用[\s\S]*?显卡空出来后自动接回。\n/,'\n').replace(/借用其他团队的服务器时也可以用 `gpuctl borrow run \.\.\. --slice`[^。]*只用整卡。/,'');
 export async function guidePage(chapter,origin,ownAccounts=false){
   const source=(await readFile(new URL('./docs/USER_GUIDE.md',import.meta.url),'utf8')).replaceAll('https://gpu.example.com',origin);
   const sections=parseGuide(ownAccounts?ownAccountsGuide(source):source);
