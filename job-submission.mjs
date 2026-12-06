@@ -10,7 +10,7 @@ const FIELDS=new Set([
   'machine','cards','minVramGiB','argv','name','description','key',
   'project','priority','scheduling','elastic','placement',
   'machineSelection','interactive','memoryLimitGiB','sourceMachine',
-  'after','borrow',
+  'after','borrow','slice',
 ]);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 
@@ -46,6 +46,10 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(typeof args.key!=='string'||!UUID.test(args.key))fail('需提供 UUID 提交键，重试必须复用。');
   assertArgv(args.argv);
   if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  if(args.slice!==undefined&&args.slice!==true)fail('半张卡参数无效。');
+  if(args.slice&&(args.cards!==1||args.elastic!==undefined||args.placement!==undefined))fail('切片任务只能用一个切片；要多卡、弹性或指定显卡请用整卡。');
+  // A borrowed GPU terminal keeps whole cards, so the owning team can take them back without closing it.
+  if(args.slice&&args.borrow&&args.interactive)fail('借用的带显卡终端只能用整卡，不能用半张卡。');
   let allocation=null;
   if(args.elastic!==undefined){try{allocation=elasticAllocation(args.elastic,args.cards,explicit);}catch(error){fail(error.message);}}
   let placement=null;
@@ -61,7 +65,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
     ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
-    ...(placement?{placement}:{}),
+    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),
     ...(allocation?{elastic:allocation.elastic,allowedGpuCounts:allocation.allowed}:{})};
   if(args.after?.length)request.after=[...new Set(args.after)];
   if(args.memoryLimitGiB!==undefined)request.memoryLimitGiB=args.memoryLimitGiB;
@@ -70,7 +74,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
 
 export function createSubmittedJob(request,user,prioritySupported,{id=randomUUID(),now=new Date().toISOString()}={}){
   const {machine,cards,minVramGiB,name,key,project,priority,explicit}=request;
-  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{})};
+  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{})};
   const policy=explicit?{scheduling:structuredClone(explicit)}:prioritySupported?{priority,preemptIdleOnly:true}:{};
   const spec={id,userId:user.id,username:user.username,cards,argv:[...request.argv],name,minVramGiB,...context,...policy,...(request.memoryLimitGiB!==undefined?{memoryLimitGiB:request.memoryLimitGiB}:{})};
   return {id,key,spec,userId:user.id,username:user.username,submitterName:displayName(user.name??user.username),machine,cards,name,description:request.description,...context,

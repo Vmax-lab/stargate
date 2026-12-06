@@ -159,6 +159,10 @@ class ProjectContract(unittest.TestCase):
         self.assertEqual([result[key] for key in ('priority','yield_policy','restart_policy','dispatch_mode')],[0,'now','on-preempt','queue'])
         shared=policy.borrowed_policy(result,{'placement':{'shared':True}})
         self.assertEqual([shared[key] for key in ('priority','yield_policy','preempt_idle_only')],[0,'never',True])
+        # A borrowed GPU terminal stays open when the cards go back; other borrowed work requeues.
+        self.assertNotIn('--keep-terminal',policy.submit_arguments(result))
+        terminal=policy.borrowed_policy(result,{'interactive':True})
+        self.assertEqual(terminal['restart_policy'],'never');self.assertIn('--keep-terminal',policy.submit_arguments(terminal))
         runner,requested=f.module('oci-runner'),{'memory':1024,'cpu':4}
         self.assertNotIn('CPUWeight=1',runner.unit_properties(requested,{}))
         self.assertEqual(runner.unit_properties(requested,{'guest':True})[-2:],['CPUWeight=1','IOWeight=1'])

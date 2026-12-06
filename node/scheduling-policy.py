@@ -47,7 +47,9 @@ def borrowed_policy(policy, job):
     shared = bool((job.get('placement') or {}).get('shared'))
     return {**policy, 'priority': 0, 'dispatch_mode': 'queue', 'yield_policy': 'never' if shared else 'now',
             'preempt_idle_only': True, 'preempt_opt_in_only': False,
-            'restart_policy': 'never' if job.get('interactive') else 'on-preempt'}
+            'restart_policy': 'never' if job.get('interactive') else 'on-preempt',
+            # A GPU terminal stays open; only its GPU programs stop when the cards go back.
+            'keep_terminal': bool(job.get('interactive'))}
 
 
 def submit_arguments(policy):
@@ -61,6 +63,8 @@ def submit_arguments(policy):
         result.append('--checkpointable')
     if policy['preempt_opt_in_only']:
         result.append('--preempt-opt-in-only')
+    if policy.get('keep_terminal'):
+        result.append('--keep-terminal')
     return result
 
 
@@ -77,8 +81,23 @@ def elastic_allocation(job):
     return allowed
 
 
+def slice_request(job,guest=False):
+    """Half a card: one MIG slice, never with more cards, elastic or fixed cards.
+    Returns the slice memory needed in MiB (the same 512 MiB slack as whole cards)."""
+    if 'slice' not in job:return None
+    if job['slice'] is not True:raise ValueError('Invalid slice request')
+    if job.get('cards')!=1 or 'elastic' in job or 'placement' in job:raise ValueError('切片任务只能用一个切片；要多卡请用整卡。')
+    # A borrowed GPU terminal keeps whole cards, so taking cards back never strands it.
+    if guest and job.get('interactive'):raise ValueError('借用的带显卡终端只能用整卡，不能用半张卡。')
+    minimum=job.get('minVramGiB',0)
+    if isinstance(minimum,bool) or not isinstance(minimum,(int,float)) or not 0<=minimum<=128:raise ValueError('Invalid minimum VRAM')
+    return max(0,int(minimum*1024)-512)
+
+
 def allocation_arguments(job):
     placement=gpu_placement(job)
+    if job.get('slice') is True:
+        return ['-g','1','--slice','--slice-min-mib',str(slice_request(job))]
     result=['--gpu',','.join(map(str,placement['gpuIndices']))] if placement else ['-g',str(job['cards'])]
     if placement and placement['shared']:
         # The public budget is exact MiB; n/1024 is exactly representable and
@@ -95,7 +114,7 @@ def allocation_arguments(job):
 def allocated_spec(job,indices,uuids,config=None,environment=None):
     """A runtime copy only: stored cards remains the maximum quota reservation."""
     allowed=elastic_allocation(job) or [job['cards']]
-    if len(indices) not in allowed or len(uuids)!=len(indices) or len(set(indices))!=len(indices) or len(set(uuids))!=len(uuids) or any(not re.fullmatch('[0-9]+',i) for i in indices) or any(not u.startswith('GPU-') for u in uuids):
+    if len(indices) not in allowed or len(uuids)!=len(indices) or len(set(indices))!=len(indices) or len(set(uuids))!=len(uuids) or any(not re.fullmatch('[0-9]+',i) for i in indices) or any(not (u.startswith('GPU-') or job.get('slice') is True and len(uuids)==1 and u.startswith('MIG-')) for u in uuids):
         raise ValueError('Missing or incompatible GPUQ allocation')
     return {**job,'cards':len(indices)}
 

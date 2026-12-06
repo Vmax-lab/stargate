@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .mig import MigSettings, parse_settings
+
 
 _GPU_UUID_RE = re.compile(r"^GPU-[A-Za-z0-9][A-Za-z0-9-]*$")
 
@@ -34,6 +36,8 @@ class Config:
     max_request_bytes: int = 262_144
     observe_only: bool = True
     archive_path: Path = Path("/data1/gpu-scheduler/current/gpuq.pyz")
+    # MIG slices ("半张卡"); None keeps every card whole-card only.
+    mig: MigSettings | None = None
 
     @classmethod
     def from_json(cls, path: str | Path) -> "Config":
@@ -62,6 +66,7 @@ class Config:
             "max_request_bytes",
             "observe_only",
             "archive_path",
+            "mig",
         }
         required = {
             "root",
@@ -94,6 +99,8 @@ class Config:
         ):
             raise ValueError("managed_gpu_uuids must be an array of strings")
         values["managed_gpu_uuids"] = tuple(raw_uuids)
+        if "mig" in values:
+            values["mig"] = parse_settings(values["mig"])
         try:
             config = cls(**values)
         except TypeError as exc:
@@ -127,6 +134,8 @@ class Config:
             for value in self.managed_gpu_uuids
         ):
             raise ValueError("managed_gpu_uuids contains an invalid UUID")
+        if self.mig is not None and not {*self.mig.manual_gpu_uuids, *self.mig.auto_gpu_uuids} <= set(self.managed_gpu_uuids):
+            raise ValueError("mig.manual_gpu_uuids and mig.auto_gpu_uuids must be managed GPUs")
         if isinstance(self.allowed_uid, bool) or not isinstance(self.allowed_uid, int):
             raise ValueError("allowed_uid must be an integer")
         if self.allowed_uid < 1:

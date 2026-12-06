@@ -28,6 +28,8 @@ manifest 记录源码提交与 dirty 状态、node 文件路径和大小、pyz �
 
 继承目录之间改名时编号不同会得到 EXDEV，所以根目录、`workspacesRoot`、`workspacesRoot/<owner>`、`.oci`、各 `.trash`、`root/outputs`、`.copies`、`.copy-exports`、`datasetsRoot`、数据盘挂载点和容器层目录本身都不设继承标志。
 
+按需切分（`gpuq.mig.auto_gpu_uuids`）：安装器把 `node/mig-helper.py` 装为 root 所有的 `/usr/local/sbin/stargate-mig`（0755），把列出的卡写进 `/etc/stargate/mig-cards.json`（root，0644）；列了卡时再写 `/etc/sudoers.d/stargate-mig`（0440，只有一行：服务账户免密以 root 运行这个小助手），写入前用 `visudo -cqf` 检查，不通过就不安装。不列卡时不写规则，已有的规则改成一行注释。三个文件和其他文件一起纳入安装失败恢复与回滚。小助手只认 `status`、`enable`、`disable`、`create`、`destroy` 五种操作和清单里的卡，参数只能是数字，不经 shell 调 `nvidia-smi`；调度器以服务账户经 `sudo -n` 调用它。
+
 安装器把 `node/quota-sample.py` 与 `node/quota-ids.py` 复制为 root 所有的 `/usr/local/libexec/stargate/` 下的副本，并写系统级 `stargate-quota-sample.service`/`.timer`（开机 30 秒后、之后每 60 秒，Nice=19、idle I/O，以 root 只读运行）。它对每块数据盘（同一设备的多个挂载点只算一次）用 `quotactl(Q_GETNEXTQUOTA, PRJQUOTA)` 读出各编号的字节与 inode，原子写入 `<root>/samples/quota.json`（0600，属主为服务账户）。该单元与其他单元一起纳入安装、停止、健康和回退流程，健康判断不变。
 
 ### 项目文件上限（STOR-002b，2026-11-08 所有者批准）

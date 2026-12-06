@@ -73,7 +73,7 @@ def data_path(path, mounts):
     return target
 
 
-ROOT_PROGRAMS = ('node/quota-sample.py', 'node/quota-ids.py', 'node/quota-limits.py')
+ROOT_PROGRAMS = ('node/quota-sample.py', 'node/quota-ids.py', 'node/quota-limits.py', 'node/mig-helper.py')
 
 
 def unpack(package, destination):
@@ -131,6 +131,10 @@ class Installer:
     system_units = Path('/etc/systemd/system')
     libexec = Path('/usr/local/libexec/stargate')
     policy = Path('/etc/containers/policy.json')
+    mig_program = Path('/usr/local/sbin/stargate-mig')
+    mig_cards = Path('/etc/stargate/mig-cards.json')
+    mig_sudoers = Path('/etc/sudoers.d/stargate-mig')
+    visudo = '/usr/sbin/visudo'
     health_attempts = 30
     health_delay = 1
 
@@ -267,7 +271,7 @@ class Installer:
         release; quota-ids.py sits beside it for the maintenance migration.
         """
         files = {str(self.libexec/name): (data, 0o644, (0, 0))
-                 for name, data in self.quota_programs.items()}
+                 for name, data in self.quota_programs.items() if name != 'mig-helper.py'}
         roots = list(dict.fromkeys(str(Path(profile['root']).resolve(strict=True)) for profile in self.config['profiles'].values()))
         command = ['/usr/bin/python3', '-I', '-B', str(self.libexec/'quota-sample.py'), '--account', self.account.pw_name,
                    *[word for root in roots for word in ('--root', root)], *self.config['dataMountPoints']]
@@ -302,6 +306,29 @@ class Installer:
         files = {str(self.system_units/'stargate-quota-limits.service'): (service.encode(), 0o644, (0, 0)),
                  str(self.system_units/'stargate-quota-limits.timer'): (timer.encode(), 0o644, (0, 0))}
         return files, dict(scope='system', name='stargate-quota-limits.timer', service='stargate-quota-limits.service')
+
+    def mig_helper(self):
+        """On-demand half cards: the root helper, the root-owned list of cards it
+        may switch, and one sudoers rule letting the scheduler account run it.
+        Off (no rule) unless gpuq.mig.auto_gpu_uuids lists cards."""
+        cards = list((self.config['gpuq'].get('mig') or {}).get('auto_gpu_uuids') or [])
+        files = {str(self.mig_program): (self.quota_programs['mig-helper.py'], 0o755, (0, 0)),
+                 str(self.mig_cards): (encoded({'cards': cards}), 0o644, (0, 0))}
+        if cards:
+            rule = f'{self.account.pw_name} ALL=(root) NOPASSWD: {self.mig_program}\n'.encode()
+            with tempfile.NamedTemporaryFile(prefix='stargate-mig-sudoers-') as candidate:
+                candidate.write(rule)
+                candidate.flush()
+                try:
+                    checked = self.run([self.visudo, '-cqf', candidate.name], check=False)
+                except OSError:
+                    checked = None
+            if checked is None or checked.returncode:
+                raise ValueError('切分小助手的 sudoers 规则没有通过 visudo 检查，未安装；请联系管理员。')
+            files[str(self.mig_sudoers)] = (rule, 0o440, (0, 0))
+        elif self.mig_sudoers.exists():
+            files[str(self.mig_sudoers)] = (b'# STARGATE MIG helper: off\n', 0o440, (0, 0))
+        return files
 
     def bindings(self, manifest, release=None):
         delegation = self.system_units / f'user@{self.owner[0]}.service.d/50-stargate-cpuset.conf'
@@ -358,6 +385,7 @@ class Installer:
         limits, unit = self.quota_limits()
         files.update(limits)
         units.append(unit)
+        files.update(self.mig_helper())
         gpu_command = Path(self.config.get('gpuCommand', self.home / 'bin/gpu'))
         files[str(gpu_command)] = (('#!/bin/sh\nexec ' + shlex.quote(str(self.current / 'gpu')) + ' "$@"\n').encode(), 0o700, self.owner)
         if 'authorizedKeys' in self.config:
