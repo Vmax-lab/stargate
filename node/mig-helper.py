@@ -6,7 +6,7 @@ Installed by deploy/node/install.py as /usr/local/sbin/stargate-mig (root,
 the release entry is reached. It never runs a shell and only knows these
 operations, each on one card from the root-owned list the installer writes:
 
-  status
+  status                      each card's MIG mode and GPU instance IDs
   enable  CARD-UUID           nvidia-smi -i N -mig 1
   disable CARD-UUID           nvidia-smi -i N -mig 0
   create  CARD-UUID PROFILE   nvidia-smi mig -i N -cgi PROFILE -C
@@ -140,7 +140,9 @@ def run(argv):
         result = []
         for uuid in cards:
             try:
-                result.append({'uuid': uuid, **modes(card_index(uuid))})
+                index = card_index(uuid)
+                # Only root may list GPU instances once a card has any.
+                result.append({'uuid': uuid, **modes(index), 'gis': sorted(instances(index))})
             except Refused as error:
                 result.append({'uuid': uuid, 'error': str(error)})
         return {'cards': result}
