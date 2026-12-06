@@ -10,6 +10,9 @@ and is shown as its card's index everywhere outside the scheduler.
 Slice jobs never preempt whole-card work: they only wait for, or preempt, other
 slices.  Guests (borrowed work) on a slice leave when the server's own team
 waits for a slice.
+
+Cards under ``mig.auto_gpu_uuids`` are split and made whole again on demand by
+gpuq.mig_auto; their platform-made slices are offered here the same way.
 """
 from __future__ import annotations
 
@@ -29,6 +32,8 @@ DEFAULT_PROFILE = "1g.42gb"
 # 41.38 GiB: the 6000D 1g.42gb size from `nvidia-smi mig -lgip`. Used only when
 # nvidia-smi does not report a slice's memory.
 DEFAULT_SLICE_MEMORY_MIB = 42373
+# `nvidia-smi mig -lgip`: profile ID 9 is 1g.42gb on the 6000D, two per card.
+DEFAULT_PROFILE_ID = 9
 RESERVED_ENV = ("GPUQ_MIG_PARENT_UUID", "GPUQ_MIG_GI", "GPUQ_MIG_CI", "GPUQ_MIG_MEMORY_MIB")
 _GPU_UUID = re.compile(r"^GPU-[A-Za-z0-9][A-Za-z0-9-]*$")
 _GPU_LINE = re.compile(r"^GPU\s+(\d+):.*\(UUID:\s*(GPU-[^)\s]+)\)\s*$")
@@ -43,10 +48,14 @@ class MigSettings:
     manual_gpu_uuids: tuple[str, ...] = ()
     profile: str = DEFAULT_PROFILE
     slice_memory_mib: int = DEFAULT_SLICE_MEMORY_MIB
+    # On-demand splitting (gpuq.mig_auto): off unless cards are listed.
+    auto_gpu_uuids: tuple[str, ...] = ()
+    profile_id: int = DEFAULT_PROFILE_ID
+    slices_per_card: int = 2
 
     @property
     def enabled(self) -> bool:
-        return bool(self.manual_gpu_uuids)
+        return bool(self.manual_gpu_uuids or self.auto_gpu_uuids)
 
 
 def parse_settings(raw: Any) -> MigSettings | None:
@@ -54,18 +63,30 @@ def parse_settings(raw: Any) -> MigSettings | None:
         return None
     if not isinstance(raw, dict):
         raise ValueError("mig must be an object")
-    manual = raw.get("manual_gpu_uuids", [])
-    if not isinstance(manual, list) or any(
-        not isinstance(item, str) or not _GPU_UUID.fullmatch(item) for item in manual
-    ) or len(set(manual)) != len(manual):
-        raise ValueError("mig.manual_gpu_uuids must be distinct GPU UUIDs")
+    lists = {}
+    for name in ("manual_gpu_uuids", "auto_gpu_uuids"):
+        value = raw.get(name, [])
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or not _GPU_UUID.fullmatch(item) for item in value
+        ) or len(set(value)) != len(value):
+            raise ValueError(f"mig.{name} must be distinct GPU UUIDs")
+        lists[name] = tuple(value)
+    if set(lists["manual_gpu_uuids"]) & set(lists["auto_gpu_uuids"]):
+        raise ValueError("a card is either split by hand (manual) or on demand (auto), not both")
+    numbers = {}
+    for name, default, top in (("profile_id", DEFAULT_PROFILE_ID, 99), ("slices_per_card", 2, 7)):
+        value = raw.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= top:
+            raise ValueError(f"mig.{name} must be an integer from 0 to {top}")
+        numbers[name] = value
     profile = raw.get("profile", DEFAULT_PROFILE)
     if not isinstance(profile, str) or not re.fullmatch(r"[0-9]+g\.[0-9]+gb", profile):
         raise ValueError("mig.profile must look like 1g.42gb")
     memory = raw.get("slice_memory_mib", DEFAULT_SLICE_MEMORY_MIB)
     if isinstance(memory, bool) or not isinstance(memory, int) or not 0 < memory < 2**31:
         raise ValueError("mig.slice_memory_mib must be a positive integer")
-    return MigSettings(tuple(manual), profile, memory)
+    return MigSettings(lists["manual_gpu_uuids"], profile, memory, lists["auto_gpu_uuids"],
+                       numbers["profile_id"], max(1, numbers["slices_per_card"]))
 
 
 def request(value: Any) -> dict[str, int] | None:
@@ -135,6 +156,11 @@ class _State:
     slices: dict[str, Slice] = field(default_factory=dict)
     last: dict[str, GpuDevice] = field(default_factory=dict)
     problems: dict[str, str] = field(default_factory=dict)
+    # On-demand bookkeeping for this tick (gpuq.mig_auto).
+    gone: set[str] = field(default_factory=set)
+    growing: bool = False
+    auto_reason: str | None = None
+    reconciled: bool = False
 
 
 def _state(coordinator: Any) -> _State:
@@ -150,6 +176,20 @@ def settings(coordinator: Any) -> MigSettings:
 
 def manual_cards(coordinator: Any) -> set[str]:
     return set(settings(coordinator).manual_gpu_uuids) & set(coordinator.config.managed_gpu_uuids)
+
+
+def read_cards(coordinator: Any) -> set[str]:
+    """Cards whose instances are read each tick: split by hand or on demand."""
+    return manual_cards(coordinator) | set(getattr(settings(coordinator), "auto_gpu_uuids", ())) & set(
+        coordinator.config.managed_gpu_uuids)
+
+
+def _offered(coordinator: Any, card: str, gi: int | None) -> bool:
+    if card in manual_cards(coordinator):
+        return True
+    from . import mig_auto
+
+    return mig_auto.offers(coordinator, card, gi)
 
 
 def parse_list(text: str) -> dict[str, list[tuple[int, str, str, int | None, int | None]]]:
@@ -215,7 +255,6 @@ def _read(coordinator: Any, cards: list[GpuDevice]) -> tuple[dict[str, Slice], d
     """Every instance on these cards; pids by (card, GI, CI); per-card problems."""
     provider = coordinator.gpu_provider
     config = settings(coordinator)
-    manual = manual_cards(coordinator)
     problems: dict[str, str] = {}
     try:
         listing = parse_list(provider.read_text(["-L"], "nvidia-smi MIG list"))
@@ -250,7 +289,7 @@ def _read(coordinator: Any, cards: list[GpuDevice]) -> tuple[dict[str, Slice], d
             slices[uuid_value] = Slice(
                 uuid=uuid_value, card_uuid=card.uuid, card_index=card.index, profile=profile,
                 gi=gi, ci=ci, memory_total_mib=total, memory_used_mib=used,
-                usable=card.uuid in manual and known and profile == config.profile and total is not None,
+                usable=known and profile == config.profile and total is not None and _offered(coordinator, card.uuid, gi),
             )
     return slices, pids, problems
 
@@ -265,7 +304,8 @@ def expand(coordinator: Any, devices: tuple[GpuDevice, ...], statuses: dict[str,
     leases = coordinator.store.list_leases() if leases is None else leases
     leased = {str(lease["gpu_uuid"]): lease for lease in leases if str(lease["gpu_uuid"]).startswith("MIG-")}
     managed = set(coordinator.config.managed_gpu_uuids)
-    manual = manual_cards(coordinator)
+    manual = read_cards(coordinator)
+    state.gone = set()
     cards = [device for device in devices if getattr(device, "mig_enabled", False) and device.uuid in managed
              and (device.uuid in manual or any(state.last.get(uuid_value, device).mig_parent == device.uuid
                                                for uuid_value in leased))]
@@ -368,12 +408,19 @@ def _owner_lookup(coordinator: Any, statuses: dict[str, Any] | None) -> Any:
 def free_slices(coordinator: Any) -> list[GpuDevice]:
     state = _state(coordinator)
     leased = {lease["gpu_uuid"] for lease in coordinator.store.list_leases()}
+    closing: set[str] = set()
+    if settings(coordinator).auto_gpu_uuids:
+        from . import mig_auto
+
+        closing = mig_auto.closing_cards(coordinator)
     result = []
     for device in coordinator._snapshot:
         item = state.slices.get(device.uuid)
         if (
             device.mig_parent
             and item is not None and item.usable
+            and device.uuid not in state.gone
+            and device.mig_parent not in closing
             and device.uuid not in leased
             and device.uuid not in coordinator._quarantines
             and not coordinator._external.get(device.uuid)
@@ -433,18 +480,33 @@ def _leaving_for(coordinator: Any, job: dict[str, Any]) -> bool:
 
 def schedule(coordinator: Any) -> None:
     """Start waiting slice jobs on free slices, in queue order; or make room by
-    preempting a lower-priority slice under the existing rules."""
+    splitting an idle card (on-demand cards) or preempting a lower-priority
+    slice under the existing rules."""
+    state = _state(coordinator)
+    state.auto_reason = None
+    on_demand = bool(getattr(settings(coordinator), "auto_gpu_uuids", ()))
+    if on_demand:
+        from . import mig_auto
+
+        mig_auto.step(coordinator)
     jobs = [job for job in coordinator._ready_pending_jobs() if job.get("slice")]
     if not jobs:
         return
     free = free_slices(coordinator)
-    known = [item for item in _state(coordinator).slices.values() if item.usable]
+    known = [item for item in state.slices.values() if item.usable]
+    pending = coordinator._ready_pending_jobs()
     for job in jobs:
         need = int(job["slice"].get("min_memory_mib") or 0)
         device = _best(free, need)
         if device is not None:
-            coordinator._plan_start(job, [device])
-            free.remove(device)
+            started = mig_auto.fill(coordinator, job, device, pending) if on_demand else None
+            if started is None:
+                coordinator._plan_start(job, [device])
+            if started is not False:
+                free.remove(device)
+            continue
+        if state.growing or (on_demand and not known):
+            coordinator._waiting_reason(job, state.auto_reason or "正在切出半张卡，稍后开始")
             continue
         if not known:
             coordinator._waiting_reason(job, "这台服务器现在没有可用的半张卡；等管理员切好后自动开始")
@@ -474,9 +536,15 @@ def return_borrowed(coordinator: Any) -> int:
     from .constants import ACTIVE_ATTEMPT_STATES, AttemptState, DispatchMode
     from . import kept_terminals
 
+    whole = 0
+    if settings(coordinator).auto_gpu_uuids:
+        from . import mig_auto
+
+        # Whole-card demand first: a split card held only by guests is emptied.
+        whole = mig_auto.return_borrowed(coordinator)
     waiting = [job for job in coordinator._ready_pending_jobs() if job.get("slice") and not is_guest(job)]
     if not waiting:
-        return 0
+        return whole
     guests, leaving = [], 0
     kept = kept_terminals.returned(coordinator.store)
     for attempt in coordinator.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
@@ -498,7 +566,7 @@ def return_borrowed(coordinator: Any) -> int:
                             gpu_count=1, checkpoint_capability=job["checkpoint_capability"],
                             yield_policy="now")])
         count += 1
-    return count
+    return whole + count
 
 
 def check_submission(coordinator: Any, submission: dict[str, Any], arguments: dict[str, Any]) -> None:
@@ -559,11 +627,18 @@ def slice_rows(coordinator: Any) -> list[dict[str, Any]]:
 def card_rows(coordinator: Any) -> list[dict[str, Any]]:
     state = _state(coordinator)
     manual = manual_cards(coordinator)
-    return [
+    auto = set(getattr(settings(coordinator), "auto_gpu_uuids", ()))
+    rows = [
         {"index": device.index, "mode": "manual" if device.uuid in manual else "off",
          **({"problem": state.problems[device.uuid]} if device.uuid in state.problems else {})}
-        for device in coordinator._snapshot if device.mig_enabled
+        for device in coordinator._snapshot if device.mig_enabled and not device.mig_parent and device.uuid not in auto
     ]
+    if auto:
+        from . import mig_auto
+
+        rows += [{**row, **({"problem": state.problems[uuid]} if uuid in state.problems else {})}
+                 for uuid, row in mig_auto.card_rows(coordinator)]
+    return sorted(rows, key=lambda row: row["index"])
 
 
 def _public(value: Any) -> Any:
@@ -591,6 +666,9 @@ def public_status(coordinator: Any, payload: dict[str, Any]) -> dict[str, Any]:
         daemon["capabilities"] = [*daemon.get("capabilities", []), CAPABILITY]
     daemon["mig_cards"] = card_rows(coordinator)
     daemon["mig_slices"] = slice_rows(coordinator)
+    if settings(coordinator).auto_gpu_uuids:
+        # Slices this server can make on demand, before any exists.
+        daemon["mig_slice_memory_mb"] = settings(coordinator).slice_memory_mib
     return payload
 
 

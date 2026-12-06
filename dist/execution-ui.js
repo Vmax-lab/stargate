@@ -8,7 +8,7 @@ import {createJobResultAccess,resultFilesHTML,resultPullCommand,deletableResultJ
 import {schedulingFields,schedulingFromForm,schedulingSummary} from './scheduling-ui.js';
 import {elasticFields,elasticFromForm,allocationSummary,placementFields,placementFromForm,placementSummary} from './gpu-allocation-ui.js';
 import {taskDescription} from './task-metadata.js';
-import {sliceCapable,usableSlices} from './gpu-allocation.js';
+import {offersSlices,sliceMiB} from './gpu-allocation.js';
 import {installTaskLabelEditor,taskLabelEditorHTML} from './task-display-ui.js';
 import {createProjectManagement,projectSelectHTML} from './project-management-ui.js';
 import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,borrowedMachine,BORROWED_NOTE,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
@@ -359,10 +359,10 @@ export function executionUI(store,refresh,toast){
     query('[name=sm-percent]').disabled=!available||locked||!shared||!hami.checked;
     query('#placement-note').textContent='指定 GPU 编号或共享显存预算；HAMi 只限制当前任务。';
     // Half a card only where the server offers MIG slices; it is one slice and nothing else.
-    const sliceHosts=trainingHosts().filter(host=>sliceCapable(host)&&usableSlices(host).length),slice=query('[name=slice]');
+    const sliceHosts=trainingHosts().filter(host=>offersSlices(host)),slice=query('[name=slice]');
     const sliceOff=!sliceHosts.length||borrowed&&interactiveTraining();
     query('#slice-field').hidden=!sliceHosts.length;if(sliceOff)slice.checked=false;slice.disabled=!available||locked||sliceOff;
-    if(sliceHosts.length)query('#slice-label').textContent=`半张卡（约 ${Math.floor(Math.min(...sliceHosts.flatMap(host=>usableSlices(host).map(item=>item.memoryTotalMiB)))/1024)} GiB）`;
+    if(sliceHosts.length)query('#slice-label').textContent=`半张卡（约 ${Math.floor(Math.min(...sliceHosts.map(sliceMiB))/1024)} GiB）`;
     if(slice.checked){query('[name=cards]').value='1';elastic.checked=false;placementMode.value='any';
       for(const name of ['cards','elastic','min-cards','global-batch','micro-batch','auto-expand','gpu-placement','gpu-indices','vram-mib','hami','sm-percent'])query(`[name=${name}]`).disabled=true;}
     else query('[name=cards]').disabled=false;

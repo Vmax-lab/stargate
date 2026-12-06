@@ -1134,14 +1134,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(
                 f"{item['index']:>3}  {item['memory_used_mb']:>7}/{item['memory_total_mb']:<7}  {item['shared_jobs']:>11}  {item['shared_reserved_mb']}/{item['sharing_headroom_mb']}"
             )
-    for card in daemon.get("mig_cards", []):
-        slices = [row for row in daemon.get("mig_slices", []) if row.get("card") == card.get("index")]
-        mode = "平台往现成切片上派任务" if card.get("mode") == "manual" else "未交给平台，暂不调度"
-        print(f"GPU {card.get('index')}: 已切分（MIG），{mode}" + (f"；{card['problem']}" if card.get("problem") else ""))
-        for row in slices:
-            state = {"busy": "在用 " + str(row.get("job_id")), "free": "空闲", "unusable": "平台不用（规格不符或读不到编号）"}.get(row.get("state"), "暂不可用")
-            memory = row.get("memory_total_mb")
-            print(f"  切片 GI {row.get('gi')} · {row.get('profile')} · {memory if memory is not None else '?'} MiB · {state}")
+    print_mig(daemon)
     external = result.get("external", [])
     if external:
         print("protected external GPU processes:")
@@ -1232,6 +1225,41 @@ def cmd_watch(args: argparse.Namespace) -> int:
             "gpu watch is an interactive stream and cannot be combined with --json"
         )
     return watch_job(get_client(args), args.job_id)
+
+
+MIG_WORDS = {"manual": "手工切分，平台往现成切片上派任务", "off": "已切分（MIG），未交给平台，暂不调度",
+             "auto": "按需切分（平台管理）", "error": "切分出错"}
+MIG_STATES = {"whole": "现在是整卡", "split": "现在已切分", "closing": "正在切回整卡"}
+
+
+def print_mig(daemon: dict[str, Any]) -> None:
+    for card in daemon.get("mig_cards", []):
+        slices = [row for row in daemon.get("mig_slices", []) if row.get("card") == card.get("index")]
+        words = [MIG_WORDS.get(card.get("mode"), "已切分（MIG）"), MIG_STATES.get(card.get("state"), "")]
+        print(f"GPU {card.get('index')}: " + "，".join(word for word in words if word)
+              + (f"；{card['problem']}" if card.get("problem") else ""))
+        for row in slices:
+            state = {"busy": "在用 " + str(row.get("job_id")), "free": "空闲", "unusable": "平台不用（规格不符或读不到编号）"}.get(row.get("state"), "暂不可用")
+            memory = row.get("memory_total_mb")
+            print(f"  切片 GI {row.get('gi')} · {row.get('profile')} · {memory if memory is not None else '?'} MiB · {state}")
+
+
+def cmd_mig(args: argparse.Namespace) -> int:
+    """Administrator: hand an on-demand card to the platform or keep it by hand."""
+    client = get_client(args)
+    if args.mig_action == "status":
+        daemon = client.call("status").get("daemon", {})
+        if args.json:
+            print_result({"cards": daemon.get("mig_cards", []), "slices": daemon.get("mig_slices", [])}, True)
+        elif daemon.get("mig_cards"):
+            print_mig(daemon)
+        else:
+            print("这台服务器没有切分卡，也没有开放按需切分。")
+        return 0
+    if args.card is None:
+        raise ValueError(f"用法：gpu mig {args.mig_action} 卡号")
+    print_result(client.call("mig", {"index": args.card, "mode": args.mig_action}), args.json)
+    return 0
 
 
 def cmd_health(args: argparse.Namespace) -> int:
@@ -1524,6 +1552,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--observe-only", dest="observe_only", action="store_true")
     group.add_argument("--active", dest="observe_only", action="store_false")
     mode.set_defaults(func=cmd_set_mode)
+
+    split = subparsers.add_parser("mig", help="administrator: MIG half cards (status | auto | manual | off CARD)")
+    split.add_argument("mig_action", choices=["status", "auto", "manual", "off"])
+    split.add_argument("card", nargs="?", type=int)
+    split.set_defaults(func=cmd_mig)
 
     initialize = subparsers.add_parser("_init", help=argparse.SUPPRESS)
     initialize.set_defaults(func=cmd_init)

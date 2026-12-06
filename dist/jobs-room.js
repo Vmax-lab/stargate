@@ -2,7 +2,7 @@
 // task and one sheet to submit. Every action reuses an existing portal call.
 import {escapeUI as esc,stateWord,trainingReadout,elapsedTraining,missionGPUs,endedJob,usableMachines,noServerText,projectOwnerText,borrowedMachine,BORROWED_NOTE} from './workbench-ui.js';
 import {placementFromForm} from './gpu-allocation-ui.js';
-import {sliceCapable,usableSlices} from './gpu-allocation.js';
+import {offersSlices} from './gpu-allocation.js';
 import {downloadBrowserPath} from './file-transfer-ui.js';
 import {diagnosticsHTML,nativeObservationHTML,completionHTML} from './job-diagnostics-ui.js';
 import {deleteJobOutputs,deletableResultJob,ownResultJob,resultPullCommand} from './job-results-ui.js';
@@ -172,7 +172,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     borrowNote();
     // Half a card (one MIG slice) only where a server offers slices; it is one slice, no GPU choice.
     const offersHalf=()=>{const hosts=store.data?.gpuq?.hosts||[],ids=form.where.value==='auto'?usableMachines(store).map(m=>m.id):[current()?.machine];
-      return hosts.some(h=>ids.includes(h.id)&&sliceCapable(h)&&usableSlices(h).length>0);};
+      return hosts.some(h=>ids.includes(h.id)&&offersSlices(h));};
     const drawHalf=()=>{const button=sheet.querySelector('[data-half]'),offered=offersHalf();if(!offered)half=false;button.hidden=!offered;button.setAttribute('aria-pressed',half);
       if(half){cards=1;gpus.clear();sheet.querySelector('[data-cards]').textContent='½';}else sheet.querySelector('[data-cards]').textContent=cards;
       for(const step of sheet.querySelectorAll('[data-step]'))step.disabled=half;};
