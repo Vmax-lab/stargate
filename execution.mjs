@@ -11,6 +11,7 @@ import {maintainTaskNotes} from './community.mjs';
 import {projectCall,projectReference,validateProjectFile,UUID} from './projects.mjs';
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
+import {checkBorrowing} from './teams.mjs';
 import {gpuCardUsage as usage,drainingResources} from './dist/gpu-allocation.js';
 import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion} from './job-observation.mjs';
 import {beginTransferUpload} from './transfers.mjs';
@@ -354,7 +355,7 @@ export async function executionCall(service,principal,operation,args,readContext
   if(['terminal.open','terminal.exchange','terminal.close','terminal.detach','terminal.status'].includes(operation)){
     authorizedMachine(args.machine);
     const opening=operation==='terminal.open',status=operation==='terminal.status',stoppedClose=operation==='terminal.close'&&args.writerToken===undefined,mode=args.mode||'new';
-    const allowed=['machine','id','project',...(!status?['clientId','writerToken']:[]),...(opening?['key','mode','takeover','clientLabel']:operation==='terminal.exchange'?['input','offset','rows','cols']:[])];
+    const allowed=['machine','id','project',...(!status?['clientId','writerToken']:[]),...(opening?['key','mode','takeover','clientLabel','borrow']:operation==='terminal.exchange'?['input','offset','rows','cols']:[])];
     args=selectFields(args,[...allowed,'ownerId']);
     if(!status&&!stoppedClose&&(typeof args.clientId!=='string'||!uuid.test(args.clientId)))fail('请升级客户端或刷新网页：终端需要独立会话和单写租约。');
     if(args.clientId!==undefined&&(typeof args.clientId!=='string'||!uuid.test(args.clientId)))fail('终端客户端 ID 无效。');
@@ -363,7 +364,8 @@ export async function executionCall(service,principal,operation,args,readContext
       if(args.clientLabel!==undefined&&(typeof args.clientLabel!=='string'||![...args.clientLabel].length||[...args.clientLabel].length>128||/[\p{Cc}\p{Cf}]/u.test(args.clientLabel)))fail('终端来源名称无效。');
       if(!['new','reconnect'].includes(mode)||typeof args.key!=='string'||!uuid.test(args.key))fail('需明确新建或重连，并提供 UUID 连接键。');
       if(args.takeover!==undefined&&typeof args.takeover!=='boolean'||args.takeover&&mode!=='reconnect')fail('仅显式重连可确认接管。');
-      if(mode==='new'){delete args.id;delete args.writerToken;}
+      if(mode==='new'){delete args.id;delete args.writerToken;checkBorrowing(service,user,args.machine,args.borrow,fail);}
+      else delete args.borrow;
     }
     if((!opening||mode==='reconnect')&&(typeof args.id!=='string'||!uuid.test(args.id)))fail('需指定完整终端会话 ID。');
     if(args.writerToken!==undefined&&(typeof args.writerToken!=='string'||!args.writerToken||args.writerToken.length>4096))fail('终端写入凭据无效。');

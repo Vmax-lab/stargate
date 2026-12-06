@@ -7,6 +7,7 @@ import {uploadTransfer,downloadTransfer,transferText,uploadLocalFile,uploadLocal
 import {runCloudImport} from './client-cloud-import.mjs';
 import {runCloudFiles} from './client-cloud-files.mjs';
 import {runCommunityCommand,formatCommunityResult,communityJSON,showCLIAnnouncements,communityHelp} from './community-cli.mjs';
+import {borrowHelp,borrowCommand,borrowTargets,formatBorrowTargets} from './borrow-cli.mjs';
 import {watchJob} from './job-watch.mjs';
 import {progressText,jobTimingText,backfillText} from './dist/job-progress.js';
 import {diskLabel} from './dist/disk-media.js';
@@ -111,7 +112,7 @@ gpuctl project trash purge KEY --kind project|dataset|output
 清空回收站不可恢复，只允许管理员；团队项目、任务与数据供所有登录成员协作。`;
 function cliHelp(topic = "daily") {
   if (topic === "daily") return daily;
-  if (topic === "admin") return admin;
+  if (topic === "admin") return admin + "\n\n" + borrowHelp;
   if (topic === "community") return `STARGATE / GPUQ — 协作
 
 ${communityHelp}`;
@@ -207,6 +208,7 @@ async function main() {
     return;
   }
   ({ options, positionals, training } = parseCLIOptions(args));
+  const borrowing=borrowCommand(positionals,options,fail9);
   if(options.output!==undefined&&positionals[0]!=='logs')fail9('--output 只用于 logs JOB --output 本机文件。');
   if(options.after.length&&positionals[0]!=='run')fail9('--after 只用于 run。');
   if(!options.after.length)delete options.after;
@@ -427,7 +429,8 @@ async function main() {
           } while (true);
         } else result = (await call("transfers." + action, { id: positionals[2] })).result;
       }
-    } else if (command === "community") {
+    } else if (command === "borrow") result = borrowTargets(state);
+    else if (command === "community") {
       result = await runCommunityCommand({ positionals, options, training, call });
     } else if (command === "queue") {
       if (positionals.length !== 1 || training.length || options.machines.length > 1 || Object.keys(options).some((k) => !["machines", "url", "session-file", "json"].includes(k))) fail9("Usage: queue [--machine SERVER]");
@@ -548,7 +551,7 @@ ${terminal.state==='REJECTED'?`终端未创建：${terminal.reason||error2.messa
       let opened,openDispatched=false,openResponded=false;
       try {
         openDispatched=true;
-        opened = (await call("terminal.open", { machine, key, clientId, mode: openMode, ...options.reconnect ? { id: id2, takeover: options.takeover === true } : {}, ...context })).result;
+        opened = (await call("terminal.open", { machine, key, clientId, mode: openMode, ...options.reconnect ? { id: id2, takeover: options.takeover === true } : {}, ...borrowing && openMode === "new" ? { borrow: true } : {}, ...context })).result;
         openResponded=true;
         if(opened?.state==='NOT_FOUND'&&opened.canCreate===true){terminal.state='NOT_FOUND';terminal.newCommand=commandText(['gpuctl','ssh','--machine',machine,...scope,'--url',portal,'--session-file',sessionFile]);fail9(opened.error||'原终端未创建，请重新新建终端。');}
         if(!opened?.id||!opened.writerToken)fail9('终端连接结果未知，未发送输入；请按原编号查询：'+id2);
@@ -665,6 +668,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       if(options.sync){if(!context.project)fail9('run --sync 请先用 project create/use 选择项目。');await uploadCodeFiles(call,{machine:syncMachine,context,local:options['sync-dir']||process.cwd(),remote:'.',key,stateDirectory:sessionFile+'.uploads',via:options.via});}
       process.stderr.write('工作区：'+(context.project||'默认 OCI 项目')+' · 数据集 /datasets\n');
       if (options.interactive) context.interactive = true;
+      if (borrowing) context.borrow = true;
       if(automatic)context.sourceMachine=developmentMachine;
       if(after?.length)context.after=[...new Set(after)];
       if (memoryLimitGiB !== void 0) context.memoryLimitGiB = memoryLimitGiB;
@@ -839,6 +843,10 @@ ${n.body}
   }
   if (command === "notify") {
     console.log(`Telegram：${result.configured ? "收件人已配置" : "收件人尚未配置"} · ${result.degraded ? "通知存储暂不可用" : result.enabled ? "通知已开启" : "通知关闭"} · 待发 ${result.pending ?? "未知"} · 失败 ${result.failed ?? "未知"}`);
+    return;
+  }
+  if (command === "borrow") {
+    console.log(formatBorrowTargets(result));
     return;
   }
   if (command === "logs") {

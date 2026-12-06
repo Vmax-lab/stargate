@@ -27,6 +27,73 @@ class Guests(unittest.TestCase):
     def states(self, guests):
         return [self.state(job) for job, _ in guests]
 
+    def test_borrowed_work_keeps_the_lowest_terms_whatever_was_sent(self):
+        from gpuq.rpc import ApiError
+        sent = {'submit_key': str(F.uuid.uuid4()), 'name': 'x', 'owner': 'guest:ours', 'priority': 4,
+                'dispatch_mode': 'queue', 'yield_policy': 'never', 'checkpoint_capability': 'none',
+                'restart_policy': 'on-preempt', 'gpu_count': 1, 'placement': 'any', 'requested_gpu_uuids': [],
+                'argv': [F.sys.executable, '-c', 'pass'], 'cwd': str(self.root), 'env': {}}
+        job = self.store.get_job(self.coordinator._api_submit(sent)['job_id'])
+        self.assertEqual((job['priority'], job['yield_policy'], job['preempt_idle_only']), (0, 'now', True))
+        shared = self.store.get_job(self.coordinator._api_submit({**sent, 'submit_key': str(F.uuid.uuid4()), 'share_gpu': True,
+                                     'vram_mb': 1024, 'placement': 'pinned', 'requested_gpu_uuids': ['GPU-0']})['job_id'])
+        self.assertEqual((shared['priority'], shared['preempt_idle_only'], shared['share_gpu']), (0, True, True))
+        for operation, field, value in (('set_priority', 'priority_class', 'high'), ('set_priority_rank', 'priority', 4)):
+            with self.assertRaises(ApiError):
+                self.coordinator.handle_api(operation, {'job_id': job['id'], field: value})
+        self.assertEqual(self.store.get_job(job['id'])['priority'], 0)
+
+    def shared(self, owner, index=0):
+        job = self.submit(owner=owner, share_gpu=True, vram_mb=4000, placement='pinned', requested_gpu_uuids=[f'GPU-{index}'],
+                          **({'priority': 0, 'restart_policy': 'on-preempt'} if owner.startswith('guest:') else {}))
+        attempt_id = 'A' + F.uuid.uuid4().hex
+        control, log = self.coordinator._create_attempt_paths(job['id'], attempt_id)
+        attempt = self.store.create_attempt(
+            job['id'], attempt_id=attempt_id, state=AttemptState.RUNNING, gpu_uuids=[f'GPU-{index}'], gpu_indices=[index],
+            unit_name='gpuq-' + attempt_id.lower(), unit_token='attempt:' + attempt_id, boot_id='test-boot',
+            invocation_id='a' * 32, control_dir=str(control), log_path=str(log))
+        self.store.acquire_leases(job['id'], attempt['id'], {f'GPU-{index}': index}, memory_capacity_mb=23000)
+        self.store.update_job(job['id'], state=F.JobState.RUNNING)
+        self.coordinator._statuses[attempt['id']] = F.SimpleNamespace(control_group='/' + attempt['id'], main_pid=1,
+                                                                      is_cleanup_ready=False)
+        return self.store.get_job(job['id']), self.store.get_attempt(attempt['id'])
+
+    def place(self, owner, index=0):
+        job = self.submit(owner=owner, share_gpu=True, vram_mb=4000, placement='pinned', requested_gpu_uuids=[f'GPU-{index}'],
+                          **({'priority': 0} if owner.startswith('guest:') else {}))
+        return [device.uuid for device in self.coordinator._shared_devices_for_job(job)]
+
+    def test_borrowed_work_shares_a_card_only_with_borrowed_work(self):
+        self.shared('guest:ours', 0)
+        self.shared('portal:team', 1)
+        self.assertEqual(self.place('guest:other', 0), ['GPU-0'])
+        self.assertEqual(self.place('portal:team', 0), [])
+        self.assertEqual(self.place('guest:ours', 1), [])
+        self.coordinator._external = {'GPU-2': {4242}}
+        self.assertEqual(self.place('guest:ours', 2), [])
+        self.assertEqual(self.place('portal:team', 2), ['GPU-2'])
+
+    def test_a_shared_card_is_returned_with_all_borrowed_work_on_it(self):
+        guests = [self.shared('guest:a', 0), self.shared('guest:b', 0)]
+        self.running((1, 2, 3), owner='portal:team')
+        self.snapshot(occupied=range(4))
+        self.submit(owner='portal:team')
+        self.tick()
+        self.tick()
+        self.assertEqual(self.states(guests), ['PREEMPTING', 'PREEMPTING'])
+
+    def test_work_whose_leaving_frees_a_card_goes_first(self):
+        alone = self.guest(1)
+        shared = [self.shared('guest:a', 0), self.shared('guest:b', 0)]
+        with F.sqlite3.connect(self.config.db_path) as db:  # the shared work started last
+            for order, (_, attempt) in enumerate([alone, *shared]):
+                db.execute('UPDATE attempts SET started_at=? WHERE id=?', (1000 + order, attempt['id']))
+        self.running((2, 3), owner='portal:team')
+        self.snapshot(occupied=range(4))
+        self.submit(owner='portal:team')
+        self.tick()
+        self.assertEqual((self.states(shared), self.state(alone[0])), (['RUNNING', 'RUNNING'], 'PREEMPTING'))
+
     def test_guests_start_only_when_the_owning_team_has_nothing_waiting(self):
         self.running((0, 1, 2))
         head = self.submit(gpu_count=2, owner='portal:team')

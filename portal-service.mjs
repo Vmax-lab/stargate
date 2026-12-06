@@ -7,7 +7,7 @@ import {DemoService,credential} from './dist/service.js';
 import {readGPUQStatus,visibleGPUQStatus} from './gpuq-status.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
-import {otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
+import {borrowedServer,otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
 import {installWorkshop,workshopCall} from './workshop.mjs';
@@ -80,7 +80,7 @@ export function migratePortalState(service,now=Date.now()){
 export class PortalService extends DemoService{
   static async open(path,bootstrapPath,statusPath,bridge,notificationConfig,accountsPath=process.env.TEAM_ACCOUNTS_DATABASE||path+'.accounts.sqlite',{machines=MACHINES,ownAccounts=false}={}){
     await mkdir(dirname(path),{recursive:true,mode:0o700});
-    const service=new PortalService(machines);service.production=true;service.team=ownAccounts;service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
+    const service=new PortalService(machines);service.production=true;service.team=ownAccounts;service.store.restricted=id=>borrowedServer(service,id);service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
     service.terminalLanes=new Map();service.terminalPending=0;
     service.db=new DatabaseSync(path);await chmod(path,0o600);
     service.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS portal_state_v2 (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL, subject TEXT, outcome TEXT NOT NULL);');
@@ -498,7 +498,8 @@ export class PortalService extends DemoService{
     try{
       if(operation==='policy.full'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
-        args={userId:args.userId,limits:Object.fromEntries(this.machines.map(m=>[m.id,m.cards])),total:this.machines.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
+        const own=this.machines.filter(m=>!this.store.restricted?.(m.id));
+        args={userId:args.userId,limits:Object.fromEntries(own.map(m=>[m.id,m.cards])),total:own.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
       }
       if(operation==='policy.save'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -531,11 +532,13 @@ export class PortalService extends DemoService{
   assertMachineStatusVisible(principal,machine){
     if(machine)assertMachineAccess(this.store.get(principal.userId),machine,this.machines);
   }
+  // Another team's server is listed, marked, to our administrators only.
+  visibleMachines(user){return this.machines.flatMap(machine=>!borrowedServer(this,machine.id)?[machine]:user?.role==='admin'?[{...machine,borrowed:true}]:[]);}
   stateSummary(principal){
     // Construct only preflight metadata. Calling state() then deleting jobs
     // would still clone and decorate the complete job/process history.
     const users=this.store.users.map(user=>this.store.get(user.id));
-    const machines=this.machines;
+    const machines=this.visibleMachines(this.store.get(principal.userId));
     const checked=Date.parse(this.gpuq?.checkedAt),age=Date.now()-checked;
     const fresh=this.gpuq?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000;
     return {summaryVersion:1,machines:structuredClone(machines),users,demo:false,mode:'persistent',
@@ -545,7 +548,7 @@ export class PortalService extends DemoService{
 };
   }
   state(principal){
-    const state={machines:this.machines,users:this.store.users.map(user=>this.store.get(user.id))};
+    const state={machines:this.visibleMachines(this.store.get(principal.userId)),users:this.store.users.map(user=>this.store.get(user.id))};
     const cached=this.gpuq||{checkedAt:null,stale:true,hosts:[]},age=Date.now()-Date.parse(cached.checkedAt);
     const stale=cached.stale!==false||!Number.isFinite(age)||age>180000||age< -30000;
     const snapshot=this.taskDisplaySnapshot({...cached,stale,hosts:stale?cached.hosts.map(host=>({...host,samplingStale:true})):cached.hosts});
@@ -553,7 +556,7 @@ export class PortalService extends DemoService{
     const visible=this.store.jobs.filter(job=>liveJob(job)&&(!job.machine||canUseMachine(user,job.machine))).map(j=>this.taskDisplayJob(j));
     const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
     const jobsTotal=visible.length+this.jobRows.historyCount(machines);
-    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.machines);
+    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user));
     const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});
