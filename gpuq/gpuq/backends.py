@@ -645,6 +645,11 @@ class UserSystemdBackend:
             )
         except UnitNotFoundError:
             return status
+        # systemd may keep a stopped unit loaded while something still refers
+        # to it.  It runs nothing and each attempt has its own unit name, so a
+        # stopped unit with no main process counts as cleaned up.
+        if remaining.active_state == "inactive" and remaining.main_pid == 0:
+            return status
         raise UnitNotReadyError(
             f"systemd unit {unit} remained loaded after cleanup "
             f"({remaining.active_state}/{remaining.sub_state})"
