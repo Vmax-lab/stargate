@@ -140,6 +140,9 @@ export function usableMachines(store,machines=store.data?.machines||[]){
   const principal=store.principal,user=store.users.find(row=>row.id===principal?.userId);
   return principal?machines.filter(machine=>principal.role==='admin'||user?.enabled===true&&user.limits?.[machine.id]>0):[];
 }
+// Another team's server: only our administrators see it, and work there is borrowed.
+export const borrowedMachine=(store,id)=>(store.data?.machines||[]).some(machine=>machine.id===id&&machine.borrowed===true);
+export const BORROWED_NOTE='其他团队的服务器：固定按“空闲”运行，对方要用卡时立即让出，自动重新排队并通知你；只和我们自己的借用任务共用卡。';
 export function quotaLedgerHTML(store,machine=''){
   const user=store.users.find(row=>row.id===store.principal?.userId);if(!user)return '';
   const jobs=store.jobs.filter(job=>job.userId===user.id&&(!endedJob(job)||occupiesGpu(job))&&(!machine||job.machine===machine));

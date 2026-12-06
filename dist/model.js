@@ -17,7 +17,8 @@ export class DemoStore {
     ];this.jobs=[];this.sequence=0;
   }
   snapshot(){return clone({machines:this.machines,users:this.users.map(u=>this.get(u.id)),jobs:this.jobs,demo:true});}
-  get(id){const u=this.users.find(u=>u.id===id);if(!u)throw Error('找不到这个演示用户。');return clone(u.role==='admin'?{...u,limits:Object.fromEntries(this.machines.map(m=>[m.id,m.cards])),total:this.machines.reduce((n,m)=>n+m.cards,0)}:{...u,role:'member'});}
+  // restricted(id): another team's server, which members can never be granted.
+  get(id){const u=this.users.find(u=>u.id===id);if(!u)throw Error('找不到这个演示用户。');return clone(u.role==='admin'?{...u,limits:Object.fromEntries(this.machines.map(m=>[m.id,m.cards])),total:this.machines.reduce((n,m)=>n+m.cards,0)}:{...u,role:'member',limits:Object.fromEntries(Object.entries(u.limits||{}).filter(([key])=>!this.restricted?.(key)))});}
   setRole(id,role){this.get(id);if(!['admin','member'].includes(role))throw Error('角色须为 admin 或 member。');this.users.find(u=>u.id===id).role=role;return this.get(id);}
   create(name,username){
     name=displayName(name);username=String(username).trim();
@@ -34,6 +35,7 @@ export class DemoStore {
     const clean={};let sum=0;
     for(const [key,value] of Object.entries(limits)){
       const m=this.machines.find(m=>m.id===key);if(!m)throw Error('存在未知机器。');
+      if(this.restricted?.(key))throw Error(`${key} 是其他团队的服务器，只有平台管理员可以借用，不能开给成员。`);
       if(!Number.isInteger(value)||value<1||value>m.cards)throw Error(`${key} 的卡数须为 1–${m.cards} 的整数。`);
       clean[key]=value;sum+=value;
     }

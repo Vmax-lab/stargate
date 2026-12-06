@@ -49,3 +49,13 @@ export function withoutBorrowed(snapshot){
 }
 // Servers that belong to another team; our work there makes way at any moment.
 export const borrowedServer=(service,machine)=>!service.team&&(service.portals||[]).some(portal=>portal.team&&portal.machines.some(row=>row.id===machine));
+// Only our administrators borrow, and only by saying so: new work on another
+// team's server needs borrow:true, and borrow:true needs another team's server.
+export function checkBorrowing(service,user,machine,borrow,fail){
+  if(borrow!==undefined&&borrow!==true)fail('借用参数无效。',400);
+  const borrowed=borrowedServer(service,machine);
+  if(!borrowed&&borrow)fail('借用只用于其他团队的服务器。',400);
+  if(borrowed&&user?.role!=='admin')fail('只有平台管理员可以借用其他团队的服务器。',403);
+  if(borrowed&&!borrow)fail(`${machine} 是其他团队的服务器，请用 gpuctl borrow，或在网页的“其他团队”里选择它。`,400);
+  return borrowed;
+}

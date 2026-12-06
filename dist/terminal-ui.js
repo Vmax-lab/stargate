@@ -1,6 +1,6 @@
 import {maintenanceFor} from './maintenance-state.js';
 import {copyHelp} from './copy-help-ui.js';
-import {serverIdHTML,escapeUI,usableMachines} from './workbench-ui.js';
+import {serverIdHTML,escapeUI,usableMachines,borrowedMachine} from './workbench-ui.js';
 
 export function terminalRequestContext(value){
   const {machine,project,ownerId}=value;
@@ -164,7 +164,7 @@ export function terminalUI(store,toast){
   }
   function schedule(delay){clearTimeout(timer);inputScheduled=false;timer=setTimeout(()=>{timer=null;inputScheduled=false;exchange();},delay);}
   function sendSoon(){if(session?.connectionState==='connected'&&!busy&&!inputScheduled){schedule(20);inputScheduled=true;}}
-  function openRequest(target,mode,id){return {...terminalRequestContext(target),key:crypto.randomUUID(),clientId:crypto.randomUUID(),mode,...(mode==='reconnect'?{id}:{})};}
+  function openRequest(target,mode,id){return {...terminalRequestContext(target),key:crypto.randomUUID(),clientId:crypto.randomUUID(),mode,...(mode==='reconnect'?{id}:borrowedMachine(store,target.machine)?{borrow:true}:{})};}
   function connection(result,target,request,startedAt){
     const missing=terminalMissingMessage(result,request.mode==='new'?request.key:request.id);
     if(missing)throw Object.assign(Error(missing),{code:'TERMINAL_NOT_FOUND',id:result.id});
