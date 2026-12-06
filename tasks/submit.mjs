@@ -4,6 +4,7 @@ import {nativeJobRequest} from '../native-task-metadata.mjs';
 import {transferCall} from '../transfers.mjs';
 import {assertMachineAccess} from '../machine-access.mjs';
 import {checkBorrowing} from '../teams.mjs';
+import {sliceCapable} from '../dist/gpu-allocation.js';
 
 export const priorityCapable=host=>host?.reachable===true&&host.gpuq?.connected===true&&Array.isArray(host.gpuq.capabilities)&&host.gpuq.capabilities.includes('priority-policy-v1')&&host.gpuq.capabilities.includes('preempt-idle-only-v1');
 export const priorityRankCapable=host=>priorityCapable(host)&&host.gpuq.capabilities.includes('priority-rank-v1');
@@ -53,6 +54,11 @@ export async function firstDispatch(service,job,{usage,RANKS,fail}){
       if(local>user.limits[current.machine]||total>user.total){
         current.error=null;service.save(current);return null;
       }
+    }
+    // An older node would ignore the slice and run a whole card: wait until it says it supports slices.
+    if(current.slice&&!sliceCapable(service.gpuq?.hosts?.find(h=>h.id===current.machine))){
+      if(current.queueReason!=='等待服务器确认支持半张卡'){current.queueReason='等待服务器确认支持半张卡';service.save(current);}
+      return null;
     }
     current.dispatchPending=false;current.dispatchStartedAt=new Date().toISOString();delete current.dispatchFinishedAt;
     try{service.save(current);}catch(error){current.dispatchPending=true;throw error;}
@@ -107,6 +113,7 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
     host.gpus.filter(g=>g.memoryTotalMiB>=min*1024-512).length<request.cards)
     rejectSubmission('所选机器不满足卡数/显存条件；不会自动切换服务器。',409);
   if(host?.gpuq?.observeOnly===true)rejectSubmission('所选服务器已设为仅观察，不接受训练。',409);
+  if(request.slice&&!sliceCapable(host))rejectSubmission('这台服务器没有开放半张卡（或状态暂未读到）；请改用整卡或换一台服务器。',409);
   if(request.placement){
     if(request.placement.gpuIndices.some(index=>index>=service.machines.find(machine=>machine.id===request.machine).cards))rejectSubmission('指定显卡编号超过所选服务器的总卡数。',409);
     if(!queued){

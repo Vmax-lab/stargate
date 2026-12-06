@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from . import kept_terminals
+from . import kept_terminals, mig, mig_auto
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -505,7 +505,7 @@ class Coordinator:
         _control_group_owners(statuses)
 
         by_uuid = {device.uuid: device for device in devices}
-        managed = set(self.config.managed_gpu_uuids)
+        managed = set(self.config.managed_gpu_uuids) | mig.slice_uuids(devices)
         attempts_by_id = {str(attempt["id"]): attempt for attempt in attempts}
         leases_by_attempt: dict[str, list[dict[str, Any]]] = {}
         for lease in leases:
@@ -1012,6 +1012,8 @@ class Coordinator:
                 leases = self.store.list_leases()
                 reservations = self.store.list_scale_up_reservations()
                 statuses, status_problems = self._collect_statuses(attempts)
+                devices = mig.expand(self, devices, statuses, leases)
+                by_uuid = {device.uuid: device for device in devices}
                 self._snapshot = devices
                 self._statuses = statuses
                 self._process_owners.clear()
@@ -1062,9 +1064,10 @@ class Coordinator:
                     self._schedule_scale_up_restarts()
                     self._schedule()
                     self._schedule_shared()
+                    mig.schedule(self)
                     self._schedule_scale_ups()
                     # Stop guests in this same pass; actions go out four at a time.
-                    for _ in range(0, self._return_borrowed_cards(), 4):
+                    for _ in range(0, self._return_borrowed_cards() + mig.return_borrowed(self), 4):
                         self._process_actions()
             except Exception as exc:
                 LOGGER.exception("scheduler tick failed")
@@ -1076,7 +1079,7 @@ class Coordinator:
     ) -> None:
         leased = {item["gpu_uuid"] for item in leases}
         split = self._mig_uuids
-        for uuid_value in self.config.managed_gpu_uuids:
+        for uuid_value in (*self.config.managed_gpu_uuids, *mig.slice_uuids(by_uuid.values())):
             device = by_uuid[uuid_value]
             idle = (
                 uuid_value not in leased
@@ -1153,6 +1156,7 @@ class Coordinator:
                 "GPUQ_PREVIOUS_WORLD_SIZE": str(previous_gpu_count),
             }
         )
+        environment.update(mig.slice_environment(attempt, self._snapshot))
         target_global_batch_size = job.get("target_global_batch_size")
         per_device_micro_batch_size = job.get("per_device_micro_batch_size")
         if (
@@ -1855,7 +1859,7 @@ class Coordinator:
         requester: dict[str, Any],
         victims: Iterable[VictimCandidate],
     ) -> None:
-        victims = list(victims)
+        victims = mig_auto.expand_victims(self, requester, victims)
         # A borrowed GPU terminal gives its cards back and stays open instead of ending.
         for candidate in list(victims):
             attempt, job = self.store.get_attempt(candidate.attempt_id), self.store.get_job(candidate.job_id)
@@ -3318,7 +3322,7 @@ class Coordinator:
     ) -> dict[str, GpuDevice]:
         if len(expected_uuids) != len(expected_indices):
             raise GpuIndexDriftError("reserved GPU UUID/index vectors differ")
-        devices = tuple(self.gpu_provider.snapshot())
+        devices = mig.expand(self, tuple(self.gpu_provider.snapshot()))
         by_uuid = {item.uuid: item for item in devices}
         for uuid_value, expected_index in zip(expected_uuids, expected_indices):
             device = by_uuid.get(uuid_value)
@@ -3853,7 +3857,7 @@ class Coordinator:
                 continue
             if self._attempt_is_quarantine_affected(
                 attempt
-            ) or self._attempt_has_sharing(attempt):
+            ) or self._attempt_has_sharing(attempt) or mig.holds_slice(attempt):
                 continue
             job = self.store.get_job(attempt["job_id"])
             result.append(
@@ -4352,7 +4356,7 @@ class Coordinator:
                     and device.memory_used_mib <= self.config.max_idle_memory_mb
                 ):
                     promised.add(uuid_value)
-        return promised
+        return promised | mig_auto.promised(self, requester)
 
     def _has_quarantined_active_preemption_for(self, requester_id: str) -> bool:
         """Keep an ambiguous in-flight victim from widening the blast radius."""
@@ -4385,11 +4389,11 @@ class Coordinator:
         usable = {uuid for uuid in self.config.managed_gpu_uuids
                   if uuid not in self._quarantines and uuid not in split
                   and not self._external.get(uuid)}
-        demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"])
+        demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"] and not job.get("slice"))
         guests, gone, kept = [], set(), kept_terminals.returned(self.store)
         for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
             job = self.store.get_job(attempt["job_id"])
-            if not is_guest(job) or attempt["id"] in kept:
+            if not is_guest(job) or attempt["id"] in kept or mig.holds_slice(attempt):
                 continue
             if attempt["state"] == AttemptState.RUNNING.value:
                 guests.append((attempt, job))
@@ -4519,7 +4523,7 @@ class Coordinator:
         pending = [
             job
             for job in self._ready_pending_jobs()
-            if not job.get("share_gpu")
+            if not job.get("share_gpu") and not job.get("slice")
         ]
         fallback_plans = {
             job["id"]: self._pending_scale_fallback_plan(job) for job in pending
@@ -4605,6 +4609,7 @@ class Coordinator:
             ):
                 candidates = self._running_candidates()
                 candidates.extend(self._save_takeover_candidates(job))
+                candidates.extend(mig_auto.card_candidates(self, job))
                 borrowed = frozenset(candidate.attempt_id for candidate in candidates
                     if self._borrowed_for(self.store.get_job(candidate.job_id),
                                           self.store.get_attempt(candidate.attempt_id)) == job["id"])
@@ -4706,6 +4711,8 @@ class Coordinator:
                 return self._health_payload()
             if operation == "set_observe_only":
                 return self._api_set_observe(arguments)
+            if operation == "mig":
+                return mig_auto.api(self, arguments)
             raise ApiError("NOT_FOUND", f"unknown operation: {operation}")
 
     def _new_job_id(self) -> str:
@@ -4725,6 +4732,7 @@ class Coordinator:
                 max_request_bytes=self.config.max_request_bytes,
                 managed_gpu_uuids=self.config.managed_gpu_uuids,
             )
+            mig.check_submission(self, submission, arguments)
             submission["id"] = self._new_job_id()
             if submission.get("hami_core"):
                 runtime_library(self.config.archive_path)
@@ -4843,6 +4851,7 @@ class Coordinator:
             "per_device_micro_batch_size",
             "placement",
             "requested_gpu_uuids",
+            "slice",
             "state",
             "state_reason",
             "created_at",
@@ -4930,7 +4939,7 @@ class Coordinator:
                         "managed_pool": device.uuid in self.config.managed_gpu_uuids,
                     }
                 )
-        return {
+        return mig.public_status(self, {
             "daemon": {
                 **self._health_payload(),
                 "capabilities": ["job-display-v1", "priority-policy-v1", "preempt-idle-only-v1", "priority-rank-v1", "preempt-opt-in-only-v1", "elastic-batch-v1", "gpu-placement-v1", "gpu-sharing-v1"],
@@ -4943,7 +4952,7 @@ class Coordinator:
             "jobs": jobs,
             "external": external,
             "gpu_usage": self._gpu_usage(),
-        }
+        })
 
     def _gpu_usage(self) -> list[dict[str, Any]]:
         leases = self.store.list_leases()
@@ -4992,7 +5001,7 @@ class Coordinator:
             raise ApiError("BAD_REQUEST", str(exc)) from exc
         more_history = len(history) > history_limit
         history = history[:history_limit]
-        return {
+        return mig.public_show({
             "job": {
                 **job,
                 "backfill_for": self._borrowed_for(job, attempts[0] if attempts else None),
@@ -5013,7 +5022,7 @@ class Coordinator:
             "scale_up_reservations": self.store.list_scale_up_reservations(
                 job_id=job["id"]
             ),
-        }
+        })
 
     def _progress_status(self, attempt: dict[str, Any] | None) -> dict[str, Any] | None:
         if attempt is None:

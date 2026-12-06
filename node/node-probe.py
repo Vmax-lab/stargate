@@ -78,8 +78,9 @@ def parse_gpus(raw):
     return gpus, malformed
 
 
-def mig_instances(raw):
-    """Usable MIG devices per GPU UUID, from the indented MIG lines of `nvidia-smi -L`."""
+def mig_instances(raw, parents=None):
+    """Usable MIG devices per GPU UUID, from the indented MIG lines of `nvidia-smi -L`.
+    `parents` (optional dict) receives each MIG UUID's card UUID."""
     counts, current = {}, None
     for line in raw.splitlines():
         found = re.search(r'\(UUID: (GPU-[^)\s]+)\)\s*$', line)
@@ -89,6 +90,9 @@ def mig_instances(raw):
                 counts[current] = 0
         elif current and line.lstrip().startswith('MIG '):
             counts[current] += 1
+            device = re.search(r'\(UUID: (MIG-[^)\s]+)\)\s*$', line)
+            if device and parents is not None:
+                parents[device.group(1)] = current
     return counts
 
 
@@ -101,7 +105,8 @@ def parse_processes(raw):
             truncated = True
             break
         try:
-            if len(row) < 4 or not row[0].strip().startswith('GPU-'):
+            # A process on a MIG slice may be reported by the slice's UUID.
+            if len(row) < 4 or not row[0].strip().startswith(('GPU-', 'MIG-')):
                 raise ValueError('bad row')
             pid = int(row[1].strip())
             if not 0 < pid <= 2_147_483_647:
@@ -150,9 +155,10 @@ def probe_gpus():
         output['gpuError'] = 'GPU status unavailable'
         return output
     by_uuid = {gpu['uuid']: gpu for gpu in output['gpus'] if gpu['uuid']}
+    parents = {}
     if any('mig' in gpu for gpu in output['gpus']):
         try:
-            counts = mig_instances(command(['/usr/bin/nvidia-smi', '-L'], 2))
+            counts = mig_instances(command(['/usr/bin/nvidia-smi', '-L'], 2), parents)
             for gpu in output['gpus']:
                 if 'mig' in gpu:
                     gpu['mig']['instances'] = counts.get(gpu['uuid'])
@@ -188,7 +194,8 @@ def probe_gpus():
             elif metadata_error:
                 gpu['processesError'] = 'Process owner metadata unavailable'
         for process in processes:
-            gpu = by_uuid.get(process.pop('uuid'))
+            uuid = process.pop('uuid')
+            gpu = by_uuid.get(uuid) or by_uuid.get(parents.get(uuid))
             if gpu is None:
                 continue
             if len(gpu['processes']) >= MAX_GPU_PROCESSES:
@@ -221,6 +228,40 @@ def public_task_display(value):
             'submitter':{'name':actor.get('name',''),'username':actor.get('username','')}}
 
 
+def mig_slices(rows):
+    """Half cards as the scheduler sees them; only plain numbers and states."""
+    def count(value):
+        return value if type(value) is int and 0 <= value < 2**31 else None
+    result = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or count(row.get('card')) is None or count(row.get('card')) >= 64:
+            continue
+        job = row.get('job_id')
+        result.append({'card': row['card'], 'memoryTotalMiB': count(row.get('memory_total_mb')),
+                       'memoryUsedMiB': count(row.get('memory_used_mb')),
+                       'jobId': job if isinstance(job, str) and len(job) <= 64 else None,
+                       'state': row.get('state') if row.get('state') in ('free', 'busy', 'unusable', 'other') else 'other'})
+        if len(result) >= 128:
+            break
+    return result
+
+
+def mig_cards(rows):
+    """Split cards: who switches them and, in plain words, what is wrong."""
+    result = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or type(row.get('index')) is not int or not 0 <= row['index'] < 64:
+            continue
+        problem = row.get('problem')
+        result.append({'card': row['index'],
+                       'mode': row.get('mode') if row.get('mode') in ('manual', 'off', 'auto', 'error') else 'off',
+                       'state': row.get('state') if row.get('state') in ('whole', 'split', 'closing') else None,
+                       'problem': problem[:200] if isinstance(problem, str) else None})
+        if len(result) >= 64:
+            break
+    return result
+
+
 def probe_gpuq():
     output = {'connected': False, 'jobs': []}
     if os.path.isfile(CONFIG['gpu']):
@@ -243,11 +284,14 @@ def probe_gpuq():
                 sampled.append(job)
             allowed = ("id", "name", "owner", "state", "gpu_count", "assigned_gpu_count",
                        "assigned_gpu_indices", "active_attempt_id", "priority", "priority_name", "share_gpu", "created_at",
-                       "yield_policy", "dispatch_mode", "restart_policy", "state_reason", "preempt_idle_only")
+                       "yield_policy", "dispatch_mode", "restart_policy", "state_reason", "preempt_idle_only", "slice")
             output = {
                 "connected": True, "health": daemon.get("health", "unknown"),
                 "observeOnly": daemon.get("observe_only"),
-                "capabilities": [c for c in (daemon.get('capabilities') if isinstance(daemon.get('capabilities'), list) else []) if c in ('priority-policy-v1','preempt-idle-only-v1','priority-rank-v1','preempt-opt-in-only-v1','elastic-batch-v1','gpu-placement-v1','gpu-sharing-v1')],
+                "capabilities": [c for c in (daemon.get('capabilities') if isinstance(daemon.get('capabilities'), list) else []) if c in ('priority-policy-v1','preempt-idle-only-v1','priority-rank-v1','preempt-opt-in-only-v1','elastic-batch-v1','gpu-placement-v1','gpu-sharing-v1','mig-slice-v1')],
+                "migSlices": mig_slices(daemon.get("mig_slices")),
+                "migCards": mig_cards(daemon.get("mig_cards")),
+                "migOnDemandMiB": daemon["mig_slice_memory_mb"] if type(daemon.get("mig_slice_memory_mb")) is int and 0 < daemon["mig_slice_memory_mb"] < 2**31 else None,
                 "schedulableIndices": daemon.get("schedulable_gpu_indices", []),
                 "jobs": [{**{key: job.get(key) for key in allowed},
                           **({'display_metadata':display} if (display:=public_task_display(job.get('display_metadata'))) is not None else {})}
