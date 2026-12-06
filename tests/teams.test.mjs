@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPortalServer} from '../portal-server.mjs';
 import {MACHINES} from '../dist/model.js';
-import {chapters} from '../guide.mjs';
+import {teamChapters} from '../guide.mjs';
 import {selectMachine} from '../machine-selection.mjs';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -203,10 +203,11 @@ test('a team moves files through its own file lane on its own server',async t=>{
 
 test('the guide of a team never mentions the home portal',async t=>{
   const f=await fixture(t);
-  for(const chapter of chapters){
+  for(const chapter of teamChapters){
     const page=await f.request(f.team.host,'/guide/'+chapter.id);
-    assert.equal(page.status,200);assert.doesNotMatch(page.text,/j4rv1s|统一门户|统一身份|AMAX/,chapter.id);
+    assert.equal(page.status,200);assert.doesNotMatch(page.text,/j4rv1s|统一门户|统一身份|AMAX|其他团队/,chapter.id);
   }
+  assert.equal((await f.request(f.team.host,'/guide/queue')).headers.location,'/guide');
 });
 
 // Teams under a path of our host: https://gpu.example.com/vision.

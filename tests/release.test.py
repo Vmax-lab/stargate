@@ -134,7 +134,7 @@ class ReleaseTests(unittest.TestCase):
                          dict(deploy=False, nodesChanged=False, portalChanged=False))
 
     def test_public_guide_and_mixed_documentation_runtime_changes_deploy_portal(self):
-        for paths in [['docs/USER_GUIDE.md'],['README.md','portal-service.mjs'],
+        for paths in [['docs/USER_GUIDE.md'],['docs/TEAM_GUIDE.md'],['README.md','portal-service.mjs'],
                       ['docs/USER_GUIDE.md','tests/release.test.py']]:
             self.assertEqual(scope.release_scope(paths),dict(deploy=True,nodesChanged=False,portalChanged=True))
 

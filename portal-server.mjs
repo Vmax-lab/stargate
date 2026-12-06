@@ -228,7 +228,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       }
       // Only the beginner-facing guide is public. Operations manuals and raw
       // repository documentation are never served, even to logged-in admins.
-      const guide=guideTarget(path);
+      const guide=guideTarget(path,!!team);
       if(guide){
         if(guide.redirect){res.writeHead(302,{...headers,Location:prefix+guide.redirect});return res.end();}
         const text=underPrefix(await guidePage(guide.chapter,publicOrigin,!!team),prefix);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);

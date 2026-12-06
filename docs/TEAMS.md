@@ -58,6 +58,8 @@
 
 也可以给团队一个独立域名：`"origin": "https://vision.example.com"`。这个域名要解析到同一台反向代理、配好证书，转给门户；节点的 `allowedOrigins` 和 `portalOrigin` 都写这个域名。
 
+团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法。
+
 首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；用它登录，创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
 
 团队门户启动失败（例如缺少 `bridgeSocket`、路径重名或格式不对）只写日志，不影响我们的门户。数据在 `/data/teams/vision/`，备份时一并备份。
