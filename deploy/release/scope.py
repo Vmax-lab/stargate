@@ -9,7 +9,7 @@ def release_scope(paths):
     nodes = portal = False
     for name in paths:
         path = PurePosixPath(name)
-        if name == 'docs/USER_GUIDE.md':
+        if name in ('docs/USER_GUIDE.md', 'docs/TEAM_GUIDE.md'):
             portal = True
             continue
         if name.startswith(('docs/', 'tests/')) or path.suffix == '.md' or name.endswith('_test.go'):

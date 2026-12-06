@@ -10,6 +10,11 @@ export const chapters=[
   {id:'workshop',title:'创意工坊',description:'预览和安装主题、小组件，发布共享作品或恢复默认。'},
   {id:'troubleshooting',title:'常见问题',description:'容器网络诊断、排查故障与反馈问题。'},
 ];
+// Team websites get a short guide of their own, without our portal, borrowing or admin tools.
+export const teamChapters=[
+  {id:'start',title:'开始使用'},{id:'development',title:'项目与代码'},{id:'training',title:'提交训练'},
+  {id:'data',title:'数据集'},{id:'results',title:'日志与结果'},{id:'troubleshooting',title:'常见问题'},
+];
 const aliases={'/guide/':'/guide','/guide/user':'/guide/start','/guide/projects':'/guide/development','/guide/datasets':'/guide/data','/guide/community':'/guide/queue','/guide/terminal-sessions':'/guide/development','/guide/diagnostics':'/guide/results','/guide/ray-resources':'/guide/troubleshooting','/guide/project-network':'/guide/troubleshooting'};
 const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
@@ -52,36 +57,35 @@ export function renderMarkdown(source,{headings=[],condense=false}={}){
   }
   flush();explain();return output;
 }
-export function parseGuide(source){
+export function parseGuide(source,list=chapters){
   const sections=new Map();let id=null,body=[];
   const flush=()=>{if(id){if(sections.has(id))throw Error('Duplicate guide chapter');sections.set(id,body.join('\n').trim());}};
   for(const line of source.split('\n')){
     const match=/^## .+ \{#([a-z-]+)\}\s*$/.exec(line);
     if(match){flush();id=match[1];body=[];}else if(id)body.push(line);
   }
-  flush();if(sections.size!==chapters.length||chapters.some(chapter=>!sections.get(chapter.id)))throw Error('Incomplete user guide');
+  flush();if(sections.size!==list.length||list.some(chapter=>!sections.get(chapter.id)))throw Error('Incomplete user guide');
   return sections;
 }
-export function guideTarget(path){
-  if(Object.hasOwn(aliases,path))return {redirect:aliases[path]};
+export function guideTarget(path,team=false){
+  const list=team?teamChapters:chapters;
+  if(Object.hasOwn(aliases,path))return {redirect:list.some(item=>aliases[path]==='/guide/'+item.id)?aliases[path]:'/guide'};
   if(path==='/guide')return {chapter:null};
-  const chapter=chapters.find(item=>path==='/guide/'+item.id);
+  const chapter=list.find(item=>path==='/guide/'+item.id);
+  // Help links in the shared web pages may point at chapters a team guide leaves out.
+  if(!chapter&&chapters.some(item=>path==='/guide/'+item.id))return {redirect:'/guide'};
   return chapter?{chapter}:null;
 }
-// A portal with its own accounts never mentions the unified portal.
-const ownAccountsGuide=text=>text.replace('在 [www.j4rv1s.xyz](https://www.j4rv1s.xyz) 注册并登录，点击 AMAX 图标直接进入算力页。','用管理员给的邀请码注册，登录后直接进入算力页。')
-  .replace(/\n网页的统一账号入口前往门户个人中心；.*\n/,'\n').replace('启用统一身份后，','').replaceAll('统一门户','本平台')
-  // Borrowing other teams' cards is only for the home platform's administrators.
-  .replace(/\n其他团队的服务器只有管理员能借用[\s\S]*?显卡空出来后自动接回。\n/,'\n').replace(/借用其他团队的服务器时也可以用 `gpuctl borrow run \.\.\. --slice`[^。]*只用整卡。/,'');
 export async function guidePage(chapter,origin,ownAccounts=false){
-  const source=(await readFile(new URL('./docs/USER_GUIDE.md',import.meta.url),'utf8')).replaceAll('https://gpu.example.com',origin);
-  const sections=parseGuide(ownAccounts?ownAccountsGuide(source):source);
-  const nav=chapters.map((item,index)=>`<a href="/guide/${item.id}"${chapter?.id===item.id?' aria-current="page"':''}><span class="guide-number">${String(index+1).padStart(2,'0')}</span><span>${item.title}</span><span class="guide-arrow" aria-hidden="true">↗</span></a>`).join('');
-  const index=chapter?chapters.findIndex(item=>item.id===chapter.id):-1;
+  const list=ownAccounts?teamChapters:chapters;
+  const source=(await readFile(new URL(ownAccounts?'./docs/TEAM_GUIDE.md':'./docs/USER_GUIDE.md',import.meta.url),'utf8')).replaceAll('https://gpu.example.com',origin);
+  const sections=parseGuide(source,list);
+  const nav=list.map((item,index)=>`<a href="/guide/${item.id}"${chapter?.id===item.id?' aria-current="page"':''}><span class="guide-number">${String(index+1).padStart(2,'0')}</span><span>${item.title}</span><span class="guide-arrow" aria-hidden="true">↗</span></a>`).join('');
+  const index=chapter?list.findIndex(item=>item.id===chapter.id):-1;
   const sibling=(item,label)=>item?`<a href="/guide/${item.id}"><small>${label}</small><span>${item.title} <span aria-hidden="true">→</span></span></a>`:'<span></span>';
   const headings=[],prose=chapter?renderMarkdown(sections.get(chapter.id),{headings,condense:true}):'';
   const toc=chapter?`<details class="guide-toc"><summary>本章内容</summary><nav aria-label="本章内容">${headings.map(item=>`<a href="#${item.id}">${escape(item.title)}</a>`).join('')}</nav></details>`:'';
-  const content=chapter?`<div class="guide-layout"><aside class="guide-sidebar"><a class="guide-overview" href="/guide">全部内容</a><nav aria-label="指南章节">${nav}</nav></aside><article class="guide-article"><header><p class="guide-eyebrow">使用指南 / ${String(index+1).padStart(2,'0')}</p><h1>${chapter.title}</h1></header>${toc}<div class="guide-prose">${prose}</div><nav class="guide-pagination" aria-label="相邻章节">${sibling(chapters[index-1],'上一章')}${sibling(chapters[index+1],'下一章')}</nav></article></div>`:
-    `<section class="guide-hero"><div><p class="guide-eyebrow">STARGATE / 使用指南</p><h1>用命令行，<br>跑完一次训练。</h1><a class="guide-start" href="/guide/start">安装并登录 <span aria-hidden="true">↗</span></a></div></section><section class="guide-topics" aria-labelledby="topics-title"><div class="guide-section-heading"><h2 id="topics-title">按功能查阅</h2></div><div class="guide-cards">${chapters.map((item,i)=>`<a href="/guide/${item.id}" class="guide-card"><span class="guide-number">${String(i+1).padStart(2,'0')}</span><h3>${item.title}</h3><span class="guide-arrow" aria-hidden="true">↗</span></a>`).join('')}</div></section>`;
+  const content=chapter?`<div class="guide-layout"><aside class="guide-sidebar"><a class="guide-overview" href="/guide">全部内容</a><nav aria-label="指南章节">${nav}</nav></aside><article class="guide-article"><header><p class="guide-eyebrow">使用指南 / ${String(index+1).padStart(2,'0')}</p><h1>${chapter.title}</h1></header>${toc}<div class="guide-prose">${prose}</div><nav class="guide-pagination" aria-label="相邻章节">${sibling(list[index-1],'上一章')}${sibling(list[index+1],'下一章')}</nav></article></div>`:
+    `<section class="guide-hero"><div><p class="guide-eyebrow">STARGATE / 使用指南</p><h1>用命令行，<br>跑完一次训练。</h1><a class="guide-start" href="/guide/start">安装并登录 <span aria-hidden="true">↗</span></a></div></section><section class="guide-topics" aria-labelledby="topics-title"><div class="guide-section-heading"><h2 id="topics-title">按功能查阅</h2></div><div class="guide-cards">${list.map((item,i)=>`<a href="/guide/${item.id}" class="guide-card"><span class="guide-number">${String(i+1).padStart(2,'0')}</span><h3>${item.title}</h3><span class="guide-arrow" aria-hidden="true">↗</span></a>`).join('')}</div></section>`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><meta name="theme-color" content="#0A0B0D"><title>${chapter?chapter.title+' · ':''}使用指南 · STARGATE</title><meta name="description" content="STARGATE CLI 使用指南：安装登录、创建项目、上传数据、提交训练与下载结果。"><link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=stargate-2"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=stargate-2"><link rel="mask-icon" href="/mask-icon.svg?v=stargate-2" color="#0A0B0D"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=stargate-2"><link rel="stylesheet" href="/fonts.css"><link rel="stylesheet" href="/starbase.css"><link rel="stylesheet" href="/guide.css"><script src="/guide.js" defer></script></head><body><a class="guide-skip" href="#guide-main">跳到正文</a><header class="guide-topbar"><a class="guide-brand" href="/guide" aria-label="STARGATE 使用指南"><span class="wordmark guide-wordmark" aria-hidden="true"></span><small>使用指南</small></a><a class="guide-return" href="/">返回工作台 <span aria-hidden="true">↗</span></a></header><main id="guide-main" tabindex="-1">${content}</main><footer class="guide-footer"><span>STARGATE · 独立开源研究计算工作台</span><a href="/#community">仍有疑问？前往协作区</a></footer><div id="guide-copy-status" class="guide-sr-only" role="status" aria-live="polite"></div></body></html>`;
 }

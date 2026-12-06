@@ -1,0 +1,155 @@
+# 使用指南
+
+团队网站的精简指南。网页和命令行用同一个账号，项目、任务和数据两边都看得到。
+
+## 开始使用 {#start}
+
+### 注册与登录
+
+用团队管理员给的邀请码注册并登录。能同时用几张卡由团队管理员设置，还不能提交时找团队管理员。
+
+团队管理员在头像菜单的「管理台」生成邀请码、给成员设额度。
+
+### 安装命令行客户端
+
+只用网页不用安装。命令行客户端 gpuctl 需要 Node.js 22.13 或更高版本；安装只写用户目录，不需要管理员权限，更新时再运行一次同样的命令。
+
+Windows（PowerShell）：
+
+```powershell local
+$installer = Invoke-WebRequest 'https://gpu.example.com/install.ps1' -UseBasicParsing -MaximumRedirection 0
+& ([scriptblock]::Create($installer.Content))
+```
+
+Linux、macOS 或 WSL：
+
+```sh local
+curl -fsSL https://gpu.example.com/install.sh | sh
+```
+
+### 登录并选服务器
+
+```sh local
+gpuctl login USERNAME
+gpuctl use SERVER
+```
+
+`SERVER` 是网页算力页上的服务器名。
+
+### 跑完一次训练
+
+1. [项目与代码](/guide/development)：建项目、上传代码、装依赖。
+2. [提交训练](/guide/training)：整卡或半张卡。
+3. [数据集](/guide/data)：上传训练数据。
+4. [日志与结果](/guide/results)：看日志、下载结果。
+
+## 项目与代码 {#development}
+
+### 建项目
+
+```sh local
+gpuctl project create my-project --repo https://github.com/ORG/REPO.git
+gpuctl project use my-project
+```
+
+`--repo` 可以不写。代码在容器里的 `/workspace`。
+
+### 上传代码、装依赖
+
+在本机代码目录上传：
+
+```sh local
+gpuctl push .
+```
+
+打开项目终端装依赖：
+
+```sh local
+gpuctl ssh
+```
+
+```sh project
+python -m pip install -r requirements.txt
+exit
+```
+
+工作区只放代码和小文件，训练数据放[数据集](/guide/data)。终端断开后用 `gpuctl ssh --reconnect 会话ID --machine SERVER` 连回，`exit` 才结束。
+
+## 提交训练 {#training}
+
+### 整卡
+
+```sh local
+gpuctl run -g 1 --name baseline -- python train.py --data /datasets/images --output /outputs
+gpuctl jobs
+```
+
+`-g` 是卡数，`--` 后面是你的命令。结果写到 `/outputs`，每个任务单独一份。
+
+### 半张卡
+
+```sh local
+gpuctl run SERVER --slice -- python train.py
+```
+
+网页提交时选「半张卡」。半张卡约 41 GiB 显存，和同卡另一半互不影响，算 0.5 张额度。平台自动挑：先用已经切开的卡空着的另一半；没有时切开一张空卡，任务先显示「正在切出半张卡，稍后开始」。一个任务只用半张卡，要多卡请用整卡。
+
+### 交互调试
+
+```sh local
+gpuctl run -g 1 --interactive
+gpuctl ssh --job JOB_ID
+```
+
+`JOB_ID` 在 `gpuctl jobs` 里看，任务变成 RUNNING 后再连。里面可以反复跑脚本，`exit` 结束并释放卡。
+
+### 优先级
+
+默认是 normal。`--priority high` 排在前面；`--priority idle` 只用空闲的卡，别人要用时会被中断，自动重新排队从头跑。
+
+### 停止
+
+```sh local
+gpuctl cancel JOB_ID
+```
+
+## 数据集 {#data}
+
+数据集放在 `/datasets`，团队成员共用，训练时直接读，不要复制进工作区。
+
+```sh local
+gpuctl data upload ./images --name images
+gpuctl data list
+gpuctl data download images ./images
+```
+
+上传中断时，重新运行原命令会接着传。网页「数据」页也能上传、浏览和下载。
+
+## 日志与结果 {#results}
+
+```sh local
+gpuctl watch JOB_ID
+gpuctl logs JOB_ID
+gpuctl files --job JOB_ID
+gpuctl pull --job JOB_ID results ./results
+```
+
+`watch` 按 Ctrl+C 只停止查看，不会停任务。失败或取消的任务也能下载已经写出的文件。网页「任务」页也能看日志、下载结果。
+
+## 常见问题 {#troubleshooting}
+
+### 装完找不到 gpuctl
+
+重新打开终端再试；还不行就运行：
+
+```sh local
+node "$HOME/.local/share/gpuq-console/gpuctl.mjs" --version
+```
+
+### 登录过期或换账号
+
+运行 `gpuctl login USERNAME` 重新登录，不影响正在跑的训练。
+
+### 提示没有额度或不能提交
+
+找团队管理员。
