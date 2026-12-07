@@ -40,3 +40,9 @@ test('automatic release conditions and production protections stay in place',asy
   assert.match(workflow,/environment: production/);assert.match(workflow,/group: production\n  cancel-in-progress: false/);
   assert.match(workflow,/ref: \$\{\{ steps.source.outputs.revision \}\}/);
 });
+test('a manual release can install every node, and node-only releases leave the portal image out',async()=>{
+  assert.match(workflow,/all_nodes:\n\s+description: .+\n\s+required: false\n\s+type: boolean/);
+  assert.match(workflow,/String\(context.payload.inputs\?.all_nodes\) === 'true'\) \{\n\s+scope.nodesChanged = true; scope.deploy = true;/);
+  assert.match(workflow,/- name: Build Portal and CLI\n\s+if: steps.release.outputs.portal == 'true'/);
+  assert.match(workflow,/if \[ '\$\{\{ steps.release.outputs.portal \}\}' = 'true' \]; then\n\s+docker save/);
+});

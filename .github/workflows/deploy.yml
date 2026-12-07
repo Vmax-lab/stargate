@@ -6,6 +6,11 @@ on:
         description: '已合入 main 且通过 main CI 和 gray 的完整提交号'
         required: true
         type: string
+      all_nodes:
+        description: '给 DEPLOY_MACHINES 里的每台节点重装这个提交的节点程序（新加或恢复的机器用）'
+        required: false
+        type: boolean
+        default: false
   workflow_run:
     workflows: [gray]
     types: [completed]
@@ -97,6 +102,10 @@ jobs:
             if (!previous) throw new Error('Set DEPLOY_INITIAL_SHA to the existing live revision once');
             const revision = process.env.STARGATE_RELEASE_REVISION;
             const scope = JSON.parse(execFileSync('python3', ['deploy/release/scope.py', previous, revision], {encoding: 'utf8'}));
+            // A machine added or brought back later needs nodes installed without a node change.
+            if (context.eventName === 'workflow_dispatch' && String(context.payload.inputs?.all_nodes) === 'true') {
+              scope.nodesChanged = true; scope.deploy = true;
+            }
             fs.mkdirSync('bundle', {recursive: true});
             fs.writeFileSync('bundle/release.json', JSON.stringify({revision, previous, ...scope}));
             core.setOutput('nodes', scope.nodesChanged);
@@ -118,7 +127,7 @@ jobs:
       - run: npm run build:release
         if: steps.release.outputs.deploy == 'true'
       - name: Build Portal and CLI
-        if: steps.release.outputs.deploy == 'true'
+        if: steps.release.outputs.portal == 'true'
         run: >-
           docker build -f deploy/Dockerfile
           --build-arg STARGATE_RELEASE_REVISION="$STARGATE_RELEASE_REVISION"
@@ -144,7 +153,10 @@ jobs:
         if: steps.release.outputs.deploy == 'true'
         run: |
           cp -R deploy/release bundle/release
-          docker save "stargate:auto-$STARGATE_RELEASE_REVISION" | gzip > bundle/image.tar.gz
+          # Node-only releases leave the image out: it is most of the upload.
+          if [ '${{ steps.release.outputs.portal }}' = 'true' ]; then
+            docker save "stargate:auto-$STARGATE_RELEASE_REVISION" | gzip > bundle/image.tar.gz
+          fi
       - name: Release through restricted SSH command
         if: steps.release.outputs.deploy == 'true'
         shell: bash
