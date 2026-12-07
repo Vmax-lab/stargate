@@ -34,6 +34,22 @@ def receive(stream, directory):
                 raise PermissionError('Release archive may only contain files and directories')
 
 
+def load_image(path, guard):
+    with path.open('rb') as image:
+        process = subprocess.Popen(['docker', 'load'], stdin=image)
+        try:
+            while process.poll() is None:
+                guard.checkpoint('image-load')
+                try: process.wait(timeout=1)
+                except subprocess.TimeoutExpired: pass
+            if process.returncode: raise RuntimeError('docker load failed')
+            guard.checkpoint('image-loaded')
+        except BaseException:
+            if process.poll() is None:
+                process.terminate(); process.wait(timeout=10)
+            raise
+
+
 def main(root=ROOT):
     os.umask(0o077)
     revision = os.environ.get('SSH_ORIGINAL_COMMAND', '')
@@ -48,19 +64,8 @@ def main(root=ROOT):
             guard.start()
             receive(sys.stdin.buffer, run)
             guard.checkpoint('stream-received')
-            with (run/'image.tar.gz').open('rb') as image:
-                process = subprocess.Popen(['docker', 'load'], stdin=image)
-                try:
-                    while process.poll() is None:
-                        guard.checkpoint('image-load')
-                        try: process.wait(timeout=1)
-                        except subprocess.TimeoutExpired: pass
-                    if process.returncode: raise RuntimeError('docker load failed')
-                    guard.checkpoint('image-loaded')
-                except BaseException:
-                    if process.poll() is None:
-                        process.terminate(); process.wait(timeout=10)
-                    raise
+            # Node-only releases carry no portal image.
+            if (run/'image.tar.gz').exists(): load_image(run/'image.tar.gz', guard)
         finally: guard.close()
         subprocess.run([sys.executable, '-I', '-B', str(run/'release/deploy.py'), str(run), revision], check=True)
 

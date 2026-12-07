@@ -541,6 +541,19 @@ with journal.open('a') as output:output.write(machine+'\n')
         self.assertEqual(Path(command[3]).read_bytes(), b'approved source')
         self.assertEqual(command[-1], 'a'*40)
 
+    def test_node_only_stream_without_an_image_skips_docker_load(self):
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w') as archive:
+            item=tarfile.TarInfo('release/deploy.py'); item.size=15; archive.addfile(item, io.BytesIO(b'approved source'))
+        stream.seek(0)
+        with patch.dict(os.environ, {'SSH_ORIGINAL_COMMAND': 'b'*40}), \
+             patch.object(entry, 'ResourceGuard'), \
+             patch.object(entry.sys, 'stdin', Mock(buffer=stream)), \
+             patch.object(entry.subprocess, 'Popen') as spawn, \
+             patch.object(entry.subprocess, 'run') as run:
+            entry.main(self.root)
+        spawn.assert_not_called();self.assertEqual(run.call_args.args[0][-1], 'b'*40)
+
     def test_archive_cannot_write_outside_release_directory(self):
         for name in ('../outside', '/outside'):
             with self.subTest(name=name), self.assertRaisesRegex(PermissionError, 'inside its directory'):
