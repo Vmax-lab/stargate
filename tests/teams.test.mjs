@@ -195,6 +195,8 @@ test('a team moves files through its own file lane on its own server',async t=>{
   const f=await fixture(t),{home,team}=f;
   assert.match((await f.request(team.host,'/')).headers['content-security-policy'],/connect-src[^;]*https:\/\/lane\.team\.test:8443/);
   assert.doesNotMatch((await f.request(home.host,'/')).headers['content-security-policy'],/lane\.team\.test/);
+  assert.ok((await f.request(home.host,'/')).text.includes('src="/runtime.js"'),'a team on its own host leaves our root as it was');
+  assert.equal((await f.request(home.host,'/guide/start')).status,200);
   const before=f.calls.length;
   await f.call(team,team.token,'files.direct-ticket',{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:'11111111-1111-4111-8111-111111111111',totalSize:1});
   assert.equal(f.calls.length,before,'never through our own bridge');
@@ -228,7 +230,16 @@ async function pathPortal(t,{origin='http://home.test',secure=false,port=0,teams
     req.on('error',reject);req.end(data&&JSON.stringify(data));});
   const teamPassword=async id=>JSON.parse(await readFile(join(dir,'teams',id,'bootstrap.json'),'utf8')).password;
   const browserLogin=async(prefix,username,secret,site=host)=>request(prefix+'/api/login',{method:'POST',site,data:{username,password:secret,client:'browser'},headers:{Origin:new URL(origin).protocol+'//'+site}});
-  return {dir,service,teamCalls,request,teamPassword,browserLogin};
+  // A member of a team, created by the team's first account inside the portal.
+  const teamAccount=async(id,username)=>{
+    const portal=service.portals.find(row=>row.site?.id===id),{token}=await portal.login('admin',await teamPassword(id));
+    const user=(await portal.invoke(token,'users.create',{username,password})).result;
+    await portal.invoke(token,'policy.save',{userId:user.id,total:1,limits:{[shared]:1}});
+  };
+  const teamMember=async(prefix,id,username,site=host)=>{await teamAccount(id,username);return browserLogin(prefix,username,password,site);};
+  // The command-line session of a team member.
+  const memberToken=async(prefix,id,username)=>{await teamAccount(id,username);return (await request(prefix+'/api/login',{method:'POST',data:{username,password,client}})).json().token;};
+  return {dir,service,teamCalls,request,teamPassword,browserLogin,teamMember,teamAccount,memberToken};
 }
 const rootLinks=prefix=>new RegExp(`\\s(?:href|src)="/(?!/|${prefix.slice(1)}/)`);
 
@@ -258,21 +269,144 @@ test('a team under a path of our host gets its own pages, links and addresses be
   assert.match((await f.request('/vision/runtime.js')).text,/GPUQ_OWN_ACCOUNTS=true/);
 });
 
-test('our own site is unchanged next to a team under a path',async t=>{
+test('our own site is unchanged next to a team under a path, once signed in',async t=>{
   const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
-  const page=await f.request('/');
+  const signedIn=await f.browserLogin('','admin',password);
+  assert.equal(signedIn.status,200,signedIn.text);
+  assert.ok(signedIn.headers['set-cookie'].includes('stargate_site=home; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'),'the browser remembers our site');
+  const Cookie=signedIn.headers['set-cookie'][0].split(';')[0];
+  const page=await f.request('/',{headers:{Cookie}});
   assert.equal(page.status,200);assert.ok(page.text.includes('href="/guide"'));assert.ok(page.text.includes('src="/runtime.js"'));assert.doesNotMatch(page.text,/\/vision\//);
   assert.match((await f.request('/runtime.js')).text,/GPUQ_OWN_ACCOUNTS=false/);
-  assert.equal((await f.request('/guide/user')).headers.location,'/guide/start');
+  assert.equal((await f.request('/guide/user',{headers:{Cookie}})).headers.location,'/guide/start');
+  assert.equal((await f.request('/guide/start',{headers:{Cookie}})).status,200);
   assert.match((await f.request('/install.sh')).text,/origin='http:\/\/home\.test'\n/);
   assert.equal((await f.request('/auth/login')).status,200);assert.equal((await f.request('/visionary')).status,404);
+  const again=await f.request('/auth/login',{headers:{Cookie}});
+  assert.equal(again.status,302,'signed in already');assert.equal(again.headers.location,'/');
+  assert.equal((await f.request('/auth/login?prompt=login',{headers:{Cookie}})).status,200);
+  // An account service that cannot answer is not a signed-in session: no loop between / and /auth/login.
+  t.mock.method(f.service,'principal',()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});});
+  assert.equal((await f.request('/auth/login',{headers:{Cookie}})).status,200);
+  assert.ok((await f.request('/',{headers:{Cookie}})).text.includes('src="/runtime.js"'),'our page, which shows the outage, not the entrance');
   const reply=await f.request('/api/login',{method:'POST',data:{username:'admin',password,client}});
-  assert.equal(reply.status,200);assert.equal((await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password,client}})).status,401,'our admin is not a team account');
+  assert.equal(reply.status,200);assert.equal((await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password,client}})).status,403,'our admin is not a team account, and the team\'s first account is not signed in by password');
+});
+
+test('the bare host is a neutral entrance: no team, no guide of ours, only a code that leads to a site',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'xz',origin:'http://home.test/xz',home:true},{id:'vision',origin:'http://home.test/vision'}]});
+  for(const path of ['/','/index.html']){
+    const page=await f.request(path);
+    assert.equal(page.status,200,path);assert.ok(page.text.includes('action="/enter"'),path);
+    assert.doesNotMatch(page.text,/vision|runtime\.js|href="\/guide|www\.|role="alert">/,path);
+    assert.match(page.headers['content-security-policy'],/default-src 'self'/);
+  }
+  for(const path of ['/guide','/guide/start','/guide/user']){
+    const moved=await f.request(path);assert.equal(moved.status,302,path);assert.equal(moved.headers.location,'/',path);
+  }
+  for(const [code,location] of [['vision','/vision/'],[' Vision ','/vision/'],['nope','/?switch&missing'],['','/?switch&missing'],['../vision','/?switch&missing'],['api','/?switch&missing']]){
+    const moved=await f.request('/enter?team='+encodeURIComponent(code));assert.equal(moved.status,302,code);assert.equal(moved.headers.location,location,code);
+  }
+  // Our code leads on to our sign-in by a plain navigation: a form may only lead to this site.
+  for(const code of ['xz','XZ']){
+    const page=await f.request('/enter?team='+code);
+    assert.equal(page.status,200,code);assert.match(page.text,/<meta http-equiv="refresh" content="0;url=\/auth\/login">/);assert.match(page.headers['content-security-policy'],/form-action 'self'/);
+  }
+  assert.match((await f.request('/?switch&missing')).text,/<p role="alert">没有找到这个团队/);
+  // A browser goes back to the site it last signed in to, unless it asks to switch.
+  const signedIn=await f.teamMember('/vision','vision','seer');
+  assert.ok(signedIn.headers['set-cookie'].includes('stargate_site=vision; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000'));
+  // The team's first account is ours to enter with; its password alone does not open the team in a browser.
+  const direct=await f.browserLogin('/vision','admin',await f.teamPassword('vision'));
+  assert.equal(direct.status,403);assert.match(direct.json().error,/从头像菜单「进入团队」/);assert.equal(direct.headers['set-cookie'],undefined);
+  const cli=await f.request('/vision/api/login',{method:'POST',data:{username:' admin ',password:await f.teamPassword('vision'),client}});
+  assert.equal(cli.status,403,'nor from the command line');assert.equal(cli.json().token,undefined);
+  const teamService=f.service.portals.find(row=>row.site?.id==='vision');
+  const older=(await teamService.login('admin',await f.teamPassword('vision'))).token;
+  const stale=await f.request('/vision/api/call',{method:'POST',data:{operation:'state',args:{},client},headers:{Authorization:'Bearer '+older}});
+  assert.equal(stale.status,401,'an earlier session of that account ends');
+  assert.throws(()=>teamService.accounts.sessions.principal(older),/登录/);
+  for(const [hint,location] of [['vision','/vision/'],['home','/auth/login']]){
+    const moved=await f.request('/',{headers:{Cookie:'stargate_site='+hint}});assert.equal(moved.status,302,hint);assert.equal(moved.headers.location,location,hint);
+  }
+  for(const hint of ['gone','api','Vision']){
+    const page=await f.request('/',{headers:{Cookie:'stargate_site='+hint}});assert.equal(page.status,200,hint);assert.ok(page.text.includes('action="/enter"'),hint);
+  }
+  assert.equal((await f.request('/?switch',{headers:{Cookie:'stargate_site=vision'}})).status,200);
+  // Sessions from before the entrance learn their site on the next page load.
+  const team=signedIn.headers['set-cookie'][0].split(';')[0];
+  assert.match((await f.request('/vision/',{headers:{Cookie:team}})).headers['set-cookie']?.[0]??'',/^stargate_site=vision;/);
+  assert.equal((await f.request('/vision/',{headers:{Cookie:team+'; stargate_site=vision'}})).headers['set-cookie'],undefined);
+  const ours=(await f.browserLogin('','admin',password)).headers['set-cookie'][0].split(';')[0];
+  assert.match((await f.request('/',{headers:{Cookie:ours}})).headers['set-cookie']?.[0]??'',/^stargate_site=home;/);
+  const login=await f.request('/vision/auth/login');
+  assert.ok(login.text.includes('<a id="other-team" hidden>'),'a team login page links back to the entrance');
+});
+
+test('our administrators enter a team site as its first account; members and other visitors do not',async t=>{
+  const f=await pathPortal(t,{teams:[{id:'vision',name:'视觉组',origin:'http://home.test/vision'}]});
+  const origin={Origin:'http://home.test'};
+  const homeCookie=async(username,secret)=>(await f.browserLogin('',username,secret)).headers['set-cookie'][0].split(';')[0];
+  const call=(prefix,Cookie,operation,args={})=>f.request(prefix+'/api/call',{method:'POST',data:{operation,args},headers:{...origin,Cookie}});
+  const admin=await homeCookie('admin',password);
+  const ours=(await call('',admin,'state')).json();
+  assert.deepEqual(ours.state.teamSites,[{id:'vision',name:'视觉组',url:'http://home.test/vision/auth/enter'}]);
+  await call('',admin,'users.create',{username:'home-member',password});
+  const member=await homeCookie('home-member',password);
+  const theirs=(await call('',member,'state')).json();
+  assert.equal(theirs.state.teamSites,undefined,'members do not see the teams');
+  for(const Cookie of [undefined,member,'team_session=0000000000000000000000000000000000000000000000000000000000000000']){
+    const moved=await f.request('/vision/auth/enter',{headers:Cookie?{Cookie}:{}});
+    assert.equal(moved.status,302);assert.equal(moved.headers.location,'/vision/auth/login');assert.equal(moved.headers['set-cookie'],undefined);
+  }
+  assert.equal((await f.request('/vision/auth/enter',{method:'HEAD',headers:{Cookie:admin}})).status,405);
+  const crossSite=await f.request('/vision/auth/enter',{headers:{Cookie:admin,'Sec-Fetch-Site':'cross-site'}});
+  assert.equal(crossSite.headers.location,'/vision/auth/login','another site cannot send our administrator in');assert.equal(crossSite.headers['set-cookie'],undefined);
+  const entered=await f.request('/vision/auth/enter',{headers:{Cookie:admin,'Sec-Fetch-Site':'same-origin'}});
+  assert.equal(entered.status,302);assert.equal(entered.headers.location,'/vision/');
+  const team=entered.headers['set-cookie'][0].split(';')[0];assert.match(team,/^team_session_vision=[a-f0-9]{64}$/);
+  const both=`${admin}; ${team}`;
+  const again=await f.request('/vision/auth/enter',{headers:{Cookie:both}});
+  assert.equal(again.headers.location,'/vision/');assert.equal(again.headers['set-cookie'],undefined,'entering again keeps the session');
+  const inside=(await call('/vision',both,'state')).json(),view=inside.state;
+  assert.equal(view.platformHome,'http://home.test/');assert.equal(view.teamSites,undefined);
+  assert.equal(inside.principal.username,'admin');
+  assert.equal((await f.request('/vision/',{headers:{Cookie:both}})).headers['set-cookie'],undefined,'entering a team does not change which site the browser returns to');
+  // That session lasts only while the same browser is signed in to our site as an administrator.
+  assert.equal((await call('/vision',team,'state')).status,401);
+  assert.equal((await call('/vision',both,'state')).status,401,'the session ended');
+  // The team keeps that account: its own administrators cannot take it away, but can restore it.
+  const operator=JSON.parse(await readFile(join(f.dir,'teams/vision/bootstrap.json'),'utf8')).id;
+  const entry=`${admin}; ${(await f.request('/vision/auth/enter',{headers:{Cookie:admin}})).headers['set-cookie'][0].split(';')[0]}`;
+  assert.equal((await call('/vision',entry,'users.create',{username:'lead',password,role:'admin'})).status,200);
+  const lead=(await f.browserLogin('/vision','lead',password)).headers['set-cookie'][0].split(';')[0];
+  for(const [operation,args] of [['users.role',{role:'member'}],['users.enabled',{enabled:false}],['users.delete',{}],['users.reset',{password:'Another-Secret-2026!'}]]){
+    const reply=await call('/vision',lead,operation,{userId:operator,...args});
+    assert.equal(reply.status,403,operation);assert.match(reply.json().error,/平台管理员进入团队用的账号/);
+  }
+  for(const [operation,args] of [['users.role',{role:'admin'}],['users.enabled',{enabled:true}]])
+    assert.equal((await call('/vision',lead,operation,{userId:operator,...args})).status,200,operation);
+  assert.equal((await call('/vision',entry,'state')).status,200,'restoring what is already so signs nobody out');
+  // While our account service cannot answer, the session waits instead of ending.
+  const home=f.service,principal=home.principal;
+  home.principal=()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});};
+  try{assert.equal((await call('/vision',entry,'state')).status,503);}finally{home.principal=principal;}
+  assert.equal((await call('/vision',entry,'state')).status,200);
+  const leadView=(await call('/vision',lead,'state')).json();
+  assert.equal(leadView.state.platformHome,undefined);
+  // The account itself may change its password, which ends all of its sessions.
+  const fresh=`${admin}; ${(await f.request('/vision/auth/enter',{headers:{Cookie:admin}})).headers['set-cookie'][0].split(';')[0]}`;
+  assert.equal((await call('/vision',fresh,'users.reset',{userId:operator,password:'Another-Secret-2026!'})).status,200);
+  assert.equal((await call('/vision',fresh,'state')).status,401);
+  // Signing out of our site ends the way in.
+  await call('',admin,'logout');
+  const out=await f.request('/vision/auth/enter',{headers:{Cookie:admin}});
+  assert.equal(out.headers.location,'/vision/auth/login');assert.equal(out.headers['set-cookie'],undefined);
 });
 
 test('teams on one host keep their logins apart, from each other and from our site',async t=>{
   const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'},{id:'audio',origin:'http://home.test/audio'}]});
-  const signedIn=await f.browserLogin('/vision','admin',await f.teamPassword('vision'));
+  const signedIn=await f.teamMember('/vision','vision','seer');
   assert.equal(signedIn.status,200,signedIn.text);
   const [cookie]=signedIn.headers['set-cookie'],token=/^team_session_vision=([a-f0-9]{64}); Path=\/; HttpOnly; SameSite=Strict/.exec(cookie)?.[1];
   assert.ok(token,cookie);
@@ -286,9 +420,9 @@ test('teams on one host keep their logins apart, from each other and from our si
 
 test('over HTTPS a team under a path gets its own __Host- cookie; a team with its own host keeps the old name',async t=>{
   const f=await pathPortal(t,{origin:'https://home.test',secure:true,teams:[{id:'vision',origin:'https://home.test/vision'},{id:'audio',origin:'https://audio.test'}]});
-  const path=await f.browserLogin('/vision','admin',await f.teamPassword('vision'));
+  const path=await f.teamMember('/vision','vision','seer');
   assert.match(path.headers['set-cookie'][0],/^__Host-team_session_vision=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
-  const own=await f.browserLogin('','admin',await f.teamPassword('audio'),'audio.test');
+  const own=await f.teamMember('','audio','hearer','audio.test');
   assert.match(own.headers['set-cookie'][0],/^__Host-team_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
 });
 
@@ -308,7 +442,7 @@ test('our own members may come in by a path of ours, which leads to our site',as
   const f=await pathPortal(t,{teams:[{id:'xz',origin:'http://home.test/xz',home:true},{id:'vision',origin:'http://home.test/vision'},
     {id:'twin',origin:'http://home.test/xz'},{id:'again',origin:'http://home.test/vision',home:true},{id:'away',origin:'http://other.test/ours',home:true},{id:'guide',origin:'http://home.test/guide',home:true}]});
   assert.equal(f.service.portals.length,2,'a path of ours starts no portal');
-  for(const [path,location] of [['/xz','/'],['/xz/','/'],['/xz?tab=jobs','/?tab=jobs'],['/xz/guide/start','/guide/start'],['/xz//evil.test/','/evil.test/']]){
+  for(const [path,location] of [['/xz','/auth/login'],['/xz/','/auth/login'],['/xz?tab=jobs','/auth/login'],['/xz/guide/start','/guide/start'],['/xz//evil.test/','/evil.test/']]){
     const moved=await f.request(path);assert.equal(moved.status,302,path);assert.equal(moved.headers.location,location,path);
   }
   assert.ok(logs.some(line=>line.startsWith('Team portal twin did not start')));
@@ -318,7 +452,7 @@ test('our own members may come in by a path of ours, which leads to our site',as
 
 test('a chat picture of a team under a path is fetched below that path',async t=>{
   const f=await pathPortal(t,{teams:[{id:'vision',origin:'http://home.test/vision'}]});
-  const token=(await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password:await f.teamPassword('vision'),client}})).json().token;
+  const token=await f.memberToken('/vision','vision','seer');
   const picture=Buffer.concat([Buffer.from('RIFF'),Buffer.alloc(4),Buffer.from('WEBPVP8 '),Buffer.alloc(32,7)]);
   const sent=await f.request('/vision/api/call',{method:'POST',headers:{Authorization:'Bearer '+token},
     data:{client,operation:'community.chat.send',args:{key:crypto.randomUUID(),image:{type:'image/webp',data:picture.toString('base64'),width:320,height:200}}}});
@@ -333,7 +467,7 @@ test('a team under a path keeps its content policy and its own file lane',async 
   const team=(await f.request('/vision/')).headers['content-security-policy'],home=(await f.request('/')).headers['content-security-policy'];
   assert.match(team,/connect-src 'self' https:\/\/lane\.team\.test:8443;/);assert.match(team,/base-uri 'none'/);
   assert.equal(team.replace(/'nonce-[^']+'/,'').replace(' https://lane.team.test:8443',''),home.replace(/'nonce-[^']+'/,''));
-  const token=(await f.request('/vision/api/login',{method:'POST',data:{username:'admin',password:await f.teamPassword('vision'),client}})).json().token;
+  const token=await f.memberToken('/vision','vision','seer');
   const ticket=await f.request('/vision/api/call',{method:'POST',data:{client,operation:'files.direct-ticket',args:{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:'11111111-1111-4111-8111-111111111111',totalSize:1}},headers:{Authorization:'Bearer '+token}});
   assert.notEqual(ticket.status,404,ticket.text);assert.equal(f.teamCalls.at(-1).operation,'files.direct.prepare');
 });
@@ -347,7 +481,8 @@ test('gpuctl sends a team path address to that team and keeps the path as its po
   const cli=(args,input='')=>new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'--session-file',session,...args],{env:{...process.env,GPUQ_URL:''}});
     let out='',err='';child.stdout.on('data',part=>out+=part);child.stderr.on('data',part=>err+=part);child.on('error',reject);child.on('close',code=>resolve({code,out,err}));child.stdin.end(input);});
-  const login=await cli(['login','admin','--url',home+'/vision/','--password-stdin'],await f.teamPassword('vision')+'\n');
+  await f.teamAccount('vision','seer');
+  const login=await cli(['login','seer','--url',home+'/vision/','--password-stdin'],password+'\n');
   assert.equal(login.code,0,login.err);assert.equal(JSON.parse(await readFile(session,'utf8')).url,home+'/vision');
   const state=await cli(['state','--json']);
   assert.equal(state.code,0,state.err);assert.ok(state.out.includes(shared));assert.ok(!state.out.includes(private1),'only the team servers');

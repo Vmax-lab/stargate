@@ -18,7 +18,7 @@ import {directUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
-import {loadTeams,teamBootstrap,sitePrefix} from './teams.mjs';
+import {loadTeams,teamBootstrap,sitePrefix,siteHint,siteHintCookie} from './teams.mjs';
 import {dirname,join} from 'node:path';
 
 const files={'/':'index.html','/index.html':'index.html','/styles.css':'styles.css','/workspace.css':'workspace.css','/app.js':'app.js','/model.js':'model.js','/machines.js':'machines.js','/client.js':'client.js','/execution-ui.js':'execution-ui.js','/terminal-ui.js':'terminal-ui.js','/resources-ui.js':'resources-ui.js','/xterm.js':'vendor/xterm.js','/xterm.css':'vendor/xterm.css','/addon-fit.js':'vendor/addon-fit.js'};
@@ -54,7 +54,7 @@ files['/maintenance-ui.js']='maintenance-ui.js';files['/maintenance.css']='maint
 files['/auth/login']='login.html';files['/login.css']='login.css';files['/login.js']='login.js';files['/team-accounts-ui.js']='team-accounts-ui.js';
 files['/task-notes-ui.js']='task-notes-ui.js';files['/submission-keys.js']='submission-keys.js';
 // A team under a path of our host cannot take a first segment our own site uses.
-const homeSegments=new Set(['api','auth','guide','workshop','community','healthz',...Object.keys(files).map(path=>path.split('/')[1])]);
+const homeSegments=new Set(['api','auth','guide','workshop','community','healthz','enter','home',...Object.keys(files).map(path=>path.split('/')[1])]);
 // Pages of a site under a path link to its own root-relative files.
 const underPrefix=(html,prefix)=>prefix?String(html).replace(/(\s(?:href|src)=")\/(?!\/)/g,`$1${prefix}/`):html;
 export async function createPortalServer({database,bootstrap,origin,secure=true,statusPath,bridgeSocket,fileBridgeSocket,bridge,notificationConfigPath,fileLanEndpoints=process.env.GPUQ_FILE_LAN_ENDPOINTS||'{}',directUploadOrigins=process.env.GPUQ_DIRECT_UPLOAD_ORIGINS||'[]',teams=[],team}){
@@ -69,9 +69,28 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
   const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config,team?join(dirname(database),'accounts.sqlite'):undefined,team?{machines:team.machines,ownAccounts:true}:undefined);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
   const central=service.accounts.central;
+  // The account a team starts with is the one our administrators come in as.
+  if(team)service.operatorId=JSON.parse(await readFile(bootstrap,'utf8')).id;
+  if(team?.home)service.homeOrigin=team.home.origin;
+  // In a team under our path that account is used only by our administrators, from a browser that is
+  // signed in to our site as one; any other session of it ends. null: our account service cannot say now.
+  const guarded=!!(team?.home&&sitePrefix(origin));
+  const homeAdmin=req=>{
+    const token=team?.home&&requestTokens(req,team.home.cookieName).fromCookie;if(!token)return false;
+    try{return team.home.service.principal(token).role==='admin';}catch(error){return [401,403].includes(error.status)?false:null;}
+  };
+  const asOperator=token=>{try{return service.accounts.sessions.principal(token).userId===service.operatorId;}catch{return false;}};
+  const unavailable=()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});};
   // Teams on one host need their own cookie names; a host team keeps the old name.
   const cookieName=central?(secure?'__Host-amax_session':'amax_session'):prefix?(secure?'__Host-':'')+'team_session_'+prefix.slice(1):team&&secure?'__Host-team_session':'team_session';
-  const tokens=req=>requestTokens(req,cookieName);
+  const tokens=req=>{
+    const found=requestTokens(req,cookieName);
+    if(guarded)for(const kind of ['bearer','fromCookie'])if(found[kind]&&asOperator(found[kind])){
+      const admin=homeAdmin(req);if(admin===null)unavailable();
+      if(!admin){service.accounts.sessions.revoke(found[kind]);found[kind]=undefined;}
+    }
+    return found;
+  };
   const loginHandler=central?centralLogin(service,origin,secure):null;
   const sites=new Map(),homePaths=new Set();service.portals=[service];
   for(const row of teams){
@@ -94,16 +113,20 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       if(segment&&homeSegments.has(segment))throw Error(`路径 /${segment} 已被主站使用，请换一个`);
       if(sites.has(route)||homePaths.has(route))throw Error(`${row.origin} 已分给另一个团队`);
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
-        fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own}});
-      site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
+        fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own,home:{service,cookieName,origin:url.origin}}});
+      site.service.site={id:row.id,name:row.name||row.id,origin:new URL(row.origin).origin+sitePrefix(row.origin)};site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
   }
+  // With a team under a path of our host, a visitor not signed in to our site sees only the entrance.
+  const entrance=!team&&[...sites.keys()].some(route=>route.startsWith(url.host+'/'));
   const server=http.createServer(async(req,res)=>{
     if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);
     const segment=/^\/([a-z0-9][a-z0-9-]{0,31})(?=[/?]|$)/.exec(req.url)?.[1],pathSite=segment&&sites.get(req.headers.host+'/'+segment);
     if(segment&&homePaths.has(req.headers.host+'/'+segment)){
       // Temporary, so a later change of the path is not stuck in browsers; never to another host.
-      res.writeHead(302,{Location:'/'+req.url.slice(segment.length+1).replace(/^\/+/,''),'Content-Length':'0'});return res.end();
+      // The bare path is our members' way in, signed in or not.
+      const rest=req.url.slice(segment.length+1);
+      res.writeHead(302,{Location:/^\/?(?:\?|$)/.test(rest)?'/auth/login':'/'+rest.replace(/^\/+/,''),'Content-Length':'0'});return res.end();
     }
     if(pathSite){
       const rest=req.url.slice(segment.length+1);
@@ -120,7 +143,33 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
     try{
       if(req.headers.host!==url.host)return json(403,{error:'Invalid host'});
       if(req.headers.origin&&req.headers.origin!==url.origin)return json(403,{error:'Cross-origin requests are not allowed'});
-      const path=new URL(req.url,origin).pathname;
+      const path=new URL(req.url,origin).pathname,search=new URL(req.url,origin).searchParams;
+      const moved=location=>{res.writeHead(302,{...headers,Location:location,'Content-Length':'0'});res.end();};
+      // The session of this request: null when there is none, 'unknown' while our account service cannot say.
+      const session=()=>{
+        try{const {bearer,fromCookie}=tokens(req);if(!bearer&&!fromCookie)return null;return service.principal(bearer||fromCookie);}
+        catch(error){return [401,403].includes(error.status)?null:'unknown';}
+      };
+      const signedIn=()=>session()!==null;
+      if(team?.home&&path==='/auth/enter'){
+        if(req.method!=='GET')return json(405,{error:'GET required'});
+        // Our platform administrators enter every team's site as the account the team started with,
+        // only from a page of their own or the address bar, never because another site sent them.
+        const fetchSite=req.headers['sec-fetch-site'];
+        const admin=homeAdmin(req);if(admin===null)unavailable();
+        if(fetchSite&&!['same-origin','none'].includes(fetchSite)||!admin)return moved(prefix+'/auth/login');
+        const current=requestTokens(req,cookieName).fromCookie;
+        if(current&&asOperator(current))return moved(prefix+'/');
+        const operator=service.accounts.get(service.operatorId);
+        if(!operator?.enabled||operator.role!=='admin')return json(409,{error:'这个团队的 admin 账号被停用或取消了管理员，请让团队管理员在管理台恢复它。'});
+        if(current)service.accounts.sessions.revoke(current);
+        const actor=team.home.service.principal(requestTokens(req,team.home.cookieName).fromCookie);
+        const issued=service.accounts.sessions.issue({userId:operator.id,username:operator.username,role:operator.role});
+        service.audit(actor.username,'platform.enter',operator.id,'ok');
+        res.writeHead(302,{...headers,Location:prefix+'/','Content-Length':'0','Set-Cookie':[cookie(issued)]});return res.end();
+      }
+      // Already signed in to our site: go there instead of signing in again.
+      if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved('/');
       if(loginHandler&&await loginHandler(req,res,headers,cookie))return;
       if(path==='/healthz'){
         if(service.accounts.central)service.accounts.sessions.assertIdentityFresh();
@@ -163,8 +212,13 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         }
         if(path==='/api/login'){
           if(central&&data.client==='browser')return json(409,{error:'请使用统一账号登录入口。',url:'/auth/login'});
+          if(guarded&&typeof data.username==='string'&&data.username.trim()===service.accounts.get(service.operatorId)?.username&&homeAdmin(req)!==true)
+            return json(403,{error:'这个账号只给平台管理员进入团队用：请先以管理员身份登录主站，再从头像菜单「进入团队」。'});
           const login=await service.login(data.username,data.password);
-          if(data.client==='browser'){const {token,...safe}=login;return json(200,safe,{'Set-Cookie':cookie(token)});}
+          if(data.client==='browser'){
+            const {token,...safe}=login,hint=!team?'home':prefix.slice(1);
+            return json(200,safe,{'Set-Cookie':[cookie(token),...(hint?[siteHintCookie(hint,secure)]:[])]});
+          }
           return json(200,login);
         }
         if(path==='/api/call'){
@@ -194,6 +248,24 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         return json(404,{error:'Not found'});
       }
       if(req.method!=='GET'&&req.method!=='HEAD')return json(405,{error:'GET required'});
+      if(entrance&&path==='/enter'){
+        // A team's code is its path; ours is the path of our own site.
+        const code=String(search.get('team')||'').trim().toLowerCase(),known=/^[a-z0-9][a-z0-9-]{0,31}$/.test(code);
+        if(known&&homePaths.has(url.host+'/'+code)){
+          // Our sign-in goes on to the identity service; a form may only lead to this site, so continue by a plain navigation.
+          res.writeHead(200,{...headers,'Content-Type':mime.html});
+          return res.end(req.method==='HEAD'?undefined:'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/auth/login"><title>STARGATE</title><a href="/auth/login">继续登录</a>');
+        }
+        return moved(known&&sites.has(url.host+'/'+code)?`/${code}/`:'/?switch&missing');
+      }
+      if(entrance&&(path==='/'||path==='/index.html')&&session()===null){
+        const hint=search.has('switch')?null:siteHint(req,secure);
+        if(hint==='home')return moved('/auth/login');
+        if(hint&&sites.has(url.host+'/'+hint))return moved(`/${hint}/`);
+        let page=await readFile(new URL('./dist/entrance.html',import.meta.url),'utf8');
+        if(search.has('missing'))page=page.replace('<p role="alert" hidden>','<p role="alert">');
+        res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:page);
+      }
       if(path==='/runtime.js'){
         const {bearer,fromCookie}=tokens(req);let authenticated=false;
         try{if(bearer||fromCookie){service.principal(bearer||fromCookie);authenticated=true;}}
@@ -226,10 +298,12 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         const installer=(await readFile(new URL(`./deploy/${template}`,import.meta.url),'utf8')).replaceAll('__GPUQ_PUBLIC_ORIGIN__',publicOrigin);
         res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'});return res.end(req.method==='HEAD'?undefined:installer);
       }
-      // Only the beginner-facing guide is public. Operations manuals and raw
+      // Only the beginner-facing guide is served. Operations manuals and raw
       // repository documentation are never served, even to logged-in admins.
+      // With teams on the host, our own guide is for our signed-in members only.
       const guide=guideTarget(path,!!team);
       if(guide){
+        if(entrance&&session()===null)return moved('/');
         if(guide.redirect){res.writeHead(302,{...headers,Location:prefix+guide.redirect});return res.end();}
         const text=underPrefix(await guidePage(guide.chapter,publicOrigin,!!team),prefix);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
       }
@@ -241,6 +315,11 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         return res.end(req.method==='HEAD'?undefined:image.data);
       }
       const file=files[path];if(!file)return json(404,{error:'Not found'});
+      if(file==='index.html'&&(team?prefix:entrance)){
+        // Sessions from before the entrance: remember this site, but not for our administrators inside a team.
+        const site=team?prefix.slice(1):'home',current=siteHint(req,secure)!==site&&session();
+        if(typeof current?.userId==='string'&&current.userId!==service.operatorId)headers['Set-Cookie']=siteHintCookie(site,secure);
+      }
       inventoryRequest=file==='machines.js';
       const {bearer,fromCookie}=inventoryRequest?tokens(req):{};
       if(inventoryRequest){headers['Cache-Control']='private, no-store';service.principal(bearer||fromCookie);}
