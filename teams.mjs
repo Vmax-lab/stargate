@@ -16,6 +16,11 @@ export function sitePrefix(origin){
   if(!match)throw Error('origin 只能带一段路径，由小写字母、数字和 - 组成，例如 https://gpu.example.com/vision');
   return match[1]?'/'+match[1]:'';
 }
+// The bare host is the entrance to every site on it. A browser that last signed
+// in to one site goes straight back there: 'home' for ours, a path for a team's.
+const hintName=secure=>(secure?'__Host-':'')+'stargate_site';
+export const siteHintCookie=(site,secure)=>`${hintName(secure)}=${site}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365*86400}${secure?'; Secure':''}`;
+export const siteHint=(req,secure)=>new RegExp(`(?:^|;\\s*)${hintName(secure)}=([a-z0-9][a-z0-9-]{0,31})(?:;|$)`).exec(req.headers.cookie||'')?.[1]||null;
 // The platform operator signs in with this first account, then creates the
 // team's own administrators. Its random ID keeps node folders distinct.
 export async function teamBootstrap(directory){

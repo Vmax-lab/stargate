@@ -65,7 +65,7 @@ function render(preserve=false){
   $('#profile-name').textContent=logged?u?.name||store.principal.username:'未登录';$('#profile-role').textContent=admin?'管理员':'个人工作空间';
   $('#profile-name').title=$('#profile-name').textContent;
   $('#edit-profile').hidden=!logged||ownAccounts();
-  $('#switch-account').textContent=logged?ownAccounts()?'退出':'退出 AMAX':'登录';$('#refresh-state').disabled=!logged;
+  $('#switch-account').textContent=logged?ownAccounts()?'退出':'退出 AMAX':'登录';renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:['管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
   const eyebrows={resources:MACHINES.length+' 台服务器 · 实时',work:'容器工作区 · /workspace',jobs:'全队共用',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
@@ -92,6 +92,15 @@ function render(preserve=false){
   shell.update();
   adminConsole.update();
 }
+// Our administrators enter every team's site from here; inside one they find the way back.
+function renderSiteLinks(logged){
+  const link=(href,text)=>Object.assign(document.createElement('a'),{href,textContent:text,className:'button quiet'});
+  const box=$('#site-links'),sites=logged?store.data?.teamSites||[]:[],home=logged&&typeof store.data?.platformHome==='string'?store.data.platformHome:null;
+  // Rebuild only when the links change, so the polling refresh keeps keyboard focus in the menu.
+  const key=JSON.stringify([sites,home]);if(box.dataset.key===key)return;box.dataset.key=key;
+  box.replaceChildren(...sites.map(site=>link(site.url,'进入团队 · '+site.name)),...(home?[link(home,'返回主站')]:[]));
+  box.hidden=!box.childElementCount;
+}
 function renderResources(){
   $('#resource-summary').textContent=(store.data?.machines?.length||0)+' 台服务器';
   $('#monitor-status').textContent=monitorSummary(store.data?.gpuq,store.production);
@@ -111,7 +120,7 @@ document.addEventListener('click',async event=>{
   const action=b.dataset.action||b.id;
   try{switch(action){
     case 'refresh-state':await refresh();toast('已更新');break;
-    case 'switch-account':if(store.principal)await store.logout();pendingRoute=null;location.assign(ownAccounts()?'auth/login':new URL('/',identityPortal).href);break;
+    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(ownAccounts()||!was?'auth/login':new URL('/',identityPortal).href));break;}
   }}catch(e){report(e);}
 });
 $('#edit-profile').addEventListener('click',()=>location.assign(new URL('/account',identityPortal).href));

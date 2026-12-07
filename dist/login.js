@@ -2,6 +2,9 @@
 // and a team site may live under a path, so every address here is relative.
 const form=document.querySelector('#login'),toggle=document.querySelector('#switch'),submit=form.querySelector('button'),problem=form.querySelector('[role=alert]');
 const extra=[...form.querySelectorAll('[data-register]')];let registering=false;
+// A team under a path of the host: the bare host is the entrance to the other teams.
+const other=document.querySelector('#other-team');
+if(location.pathname!=='/auth/login'){other.href=new URL('/?switch',location.origin).href;other.hidden=false;}
 toggle.addEventListener('click',()=>{
   registering=!registering;problem.hidden=true;
   for(const label of extra){label.hidden=!registering;label.querySelector('input').required=registering;}

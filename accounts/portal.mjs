@@ -36,6 +36,16 @@ export async function accountOperation(service,token,operation,args){
   if(operation==='logout'){accounts.sessions.revoke(token);service.audit(principal.username,'logout',null,'ok');return {result:{loggedOut:true},principal:null};}
   if(operation!=='profile.update'&&principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
   const authorize=()=>{if(service.principal(token).role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});};
+  // Our platform administrators enter a team's site as the account it started with; the team keeps it.
+  // Restoring it stays open, and only that account resets its own password, which ends all its sessions.
+  if(service.operatorId&&args?.userId===service.operatorId){
+    if(operation==='users.enabled'&&args.enabled===false||operation==='users.role'&&args.role!=='admin'||
+      operation==='users.delete'||operation==='users.reset'&&principal.userId!==service.operatorId)
+      throw Object.assign(Error('这是平台管理员进入团队用的账号，团队不能停用、降级、删除它或改它的密码。'),{status:403});
+    // Restoring what is already so would only sign our administrators out.
+    const current=accounts.get(args.userId);
+    if(operation==='users.enabled'&&current?.enabled||operation==='users.role'&&current?.role==='admin')return {result:current,state:service.state(principal),principal};
+  }
   let result;
   switch(operation){
     case 'profile.update':result=accounts.rename(principal.userId,args.name);break;

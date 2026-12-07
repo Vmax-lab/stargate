@@ -23,6 +23,7 @@
 .sb #account-menu-toggle:after{display:none}
 .sb #account-menu .account-popover{position:absolute;top:52px;right:0;width:224px;max-width:calc(100vw - 32px);display:flex;flex-direction:column;gap:2px;padding:12px;border:1px solid var(--line-2);border-radius:14px;background:color-mix(in srgb,var(--bg-1) 92%,transparent);backdrop-filter:blur(18px);box-shadow:var(--shadow-pop)}
 .sb #account-menu:not([open]) .account-popover{display:none}
+.sb #account-menu .site-links:not([hidden]){display:contents}
 .sb .account-popover #current-account{display:flex;justify-content:space-between;gap:12px;padding:6px 10px 12px;overflow-wrap:anywhere}
 .sb #account-menu .account-popover :is(button,a){display:flex;align-items:center;justify-content:flex-start;min-height:44px;min-width:44px;width:100%;padding:0 10px;border-radius:10px;border:0;font-size:14px;background:none;color:var(--ink-2)}
 .sb #account-menu .account-popover :is(button,a):hover{background:var(--bg-3);color:var(--ink)}
