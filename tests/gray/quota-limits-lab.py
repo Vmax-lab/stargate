@@ -72,6 +72,12 @@ node=Path(sys.argv[1])/'current'/'node';s=importlib.util.spec_from_file_location
 path=Path(sys.argv[2]);m.quota_usage=lambda *args:(0,8*1024**2,True) # intentionally stale sample
 message=m.storage_error({'root':str(path)},OSError(int(sys.argv[3]),'full','probe'),str(path))
 (path/'probe').unlink(missing_ok=True)
+import os,time
+# XFS frees a deleted file's blocks in the background; wait for them before checking.
+for _ in range(100):
+    v=os.statvfs(path)
+    if v.f_bavail*v.f_frsize>=1024:break
+    os.sync();time.sleep(0.2)
 print(json.dumps(dict(m.require_workspace_space(path,needed=1024),quotaError=message)))
 """
         reserve=json.loads(subprocess.check_output(['runuser','-u','gpuops','--','python3','-I','-B','-c',code,cfg['releaseRoot'],str(path),str(expected)],text=True))
