@@ -1,5 +1,5 @@
 """Rootless mutable OCI workspaces on the SSD data disk."""
-import contextlib,fcntl,importlib.util,json,os,re,select,shutil,stat,subprocess,time,uuid
+import contextlib,fcntl,importlib.util,json,os,re,select,shutil,stat,subprocess,sys,time,uuid
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 STDERR_LIMIT=65536
@@ -452,8 +452,11 @@ print(json.dumps(result))
         if control:
             # Sibling of the writable container mount: only the host runner
             # records the exact payload name for the attempt's existing cleanup.
+            # The removal goes through this file so a reboot's leftover runtime
+            # is recovered first.
             self.s.atomic_json(Path(control).with_suffix('.payload.json'),
-                               {'argv':self.command('rm','--force','--ignore',request['execution']),'env':registry_env})
+                               {'argv':[sys.executable,'-I','-B',str(HERE/'personal-oci.py'),str(self.folder),
+                                        *self.command('rm','--force','--ignore',request['execution'])],'env':registry_env})
         if '--device' in flags:
             request['cdiSpec']=str(self.policy.get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
             if getattr(self,'cdi_devices',None):request['cdiDevices']=self.cdi_devices
@@ -517,3 +520,11 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
     finally:
         for fd in extra:
             os.close(fd)
+
+
+if __name__=='__main__':
+    # The scheduler replays a finished task's saved container removal, often
+    # right after a reboot before anyone opens this account's workspace.
+    folder=Path(sys.argv[1])
+    if folder.is_dir():recover_runtime(folder)
+    os.execv(sys.argv[2],sys.argv[2:])
