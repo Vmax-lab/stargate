@@ -74,8 +74,7 @@ class DirectUploads:
         try:
             connection.connect()
             if pin and not hmac.compare_digest(hashlib.sha256(connection.sock.getpeercert(binary_form=True)).hexdigest(),pin):raise PermissionError('登录服务TLS证书验证失败，请联系安装者。')
-            # A team portal may sit under a path of the host: https://gpu.example.com/vision.
-            body=json.dumps({'ticket':token}).encode();connection.request('POST',origin.path.rstrip('/')+'/api/files/direct-check',body,{'Content-Type':'application/json'})
+            body=json.dumps({'ticket':token}).encode();connection.request('POST','/api/files/direct-check',body,{'Content-Type':'application/json'})
             response=connection.getresponse();raw=response.read(4097)
             if response.status>=500:raise TimeoutError('登录服务暂未响应，请沿原编号续传。')
             if response.status!=200 or len(raw)>4096 or json.loads(raw).get('allowed') is not True:raise PermissionError('登录已失效，请重新登录。')

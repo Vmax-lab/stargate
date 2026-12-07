@@ -71,12 +71,10 @@ $install = {
     Install-GpuqClient -Origin 'https://gpu.example.com' -InstallRoot $root -NodePath $NodePath
 }
 
-foreach ($bad in @('http://gpu.example.com', 'https://user:pass@gpu.example.com', 'https://gpu.example.com/a/b', 'https://gpu.example.com/Vision', 'https://gpu.example.com/vision?x=1', 'https://gpu.example.com/?x=1', 'https://gpu.example.com/#x', '__GPUQ_PUBLIC_ORIGIN__', "https://gpu.example.com`n")) {
+foreach ($bad in @('http://gpu.example.com', 'https://user:pass@gpu.example.com', 'https://gpu.example.com/path', 'https://gpu.example.com/?x=1', 'https://gpu.example.com/#x', '__GPUQ_PUBLIC_ORIGIN__', "https://gpu.example.com`n")) {
     Assert-Throws { Resolve-GpuqOrigin $bad } "Reject invalid origin $bad"
 }
 Assert-True ((Resolve-GpuqOrigin 'https://gpu.example.com:8443/') -eq 'https://gpu.example.com:8443') 'Allow a valid HTTPS custom port'
-Assert-True ((Resolve-GpuqOrigin 'https://gpu.example.com/vision') -ceq 'https://gpu.example.com/vision') 'Allow a team portal under one path'
-Assert-True ((Resolve-GpuqOrigin 'https://gpu.example.com/vision/') -ceq 'https://gpu.example.com/vision') 'Drop the trailing slash of a team path'
 foreach ($bad in @('v20.19.0', 'v22.12.9', 'unknown', 'v22.13.0-alpha')) {
     Assert-Throws { Assert-GpuqNodeVersion $bad } "Reject invalid/old Node $bad"
 }

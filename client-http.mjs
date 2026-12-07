@@ -50,13 +50,6 @@ export async function recoverOriginalWrite(send,{query,classify,canReplay=false,
   throw pending;
 }
 
-// A portal address is an origin plus at most one path segment: a team may sit
-// at https://gpu.example.com/vision. Returns '' or '/vision', or null if invalid.
-export function portalPrefix(base){
-  const url=new URL(base),match=/^\/(?:([a-z0-9][a-z0-9-]{0,31})\/?)?$/.exec(url.pathname);
-  return !match||url.username||url.password||url.search||url.hash?null:match[1]?'/'+match[1]:'';
-}
-
 export function commandPost(base,{continuous=false,...options}={}){
   const now=options.now||(()=>performance.now());
   let deadlineAt;
@@ -67,7 +60,7 @@ export function commandPost(base,{continuous=false,...options}={}){
 }
 
 export async function apiPost(base,path,body,{token,signal,fetchImpl=fetch,sleep=wait,now=()=>performance.now(),deadlineAt}={}){
-  const target=new URL(`${portalPrefix(base)||''}/api/${path}`,base),operation=path==='call'?body?.operation:path;
+  const target=new URL(`/api/${path}`,base),operation=path==='call'?body?.operation:path;
   const read=path==='call'&&(READS.has(operation)||operation==='outputs.delete'&&body.args?.dryRun===true),payload=JSON.stringify({...body,client:{name:'gpuctl',protocol:2}});
   signal?.throwIfAborted();
   const timeout=read?(deadlineAt===undefined?60000:Math.min(60000,Math.ceil(deadlineAt-now()))):40000;
