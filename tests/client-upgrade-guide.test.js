@@ -12,9 +12,9 @@ test('a team website gets its own short guide',async()=>{
  const text=await readFile(new URL('../docs/TEAM_GUIDE.md',import.meta.url),'utf8');
  assert.deepEqual([...parseGuide(text,teamChapters).keys()],teamChapters.map(item=>item.id));
  const ours=await guidePage(chapters[2],'https://portal.example');assert.match(ours,/gpuctl borrow run/);
- const pages=await Promise.all([null,...teamChapters].map(chapter=>guidePage(chapter,'https://portal.example/plh',true)));
+ const pages=await Promise.all([null,...teamChapters].map(chapter=>guidePage(chapter,'https://vision.portal.example',true)));
  for(const html of pages)assert.doesNotMatch(html,/gpuctl borrow|其他团队|统一门户|j4rv1s|创意工坊|研究工具包装器|gpu\.example\.com/);
- assert.match(pages[1],/https:\/\/portal\.example\/plh\/install\.sh/);assert.match(pages[3],/--slice/);
+ assert.match(pages[1],/https:\/\/vision\.portal\.example\/install\.sh/);assert.match(pages[3],/--slice/);
  assert.deepEqual(guideTarget('/guide/queue',true),{redirect:'/guide'});assert.equal(guideTarget('/guide/nope',true),null);assert.deepEqual(guideTarget('/guide/community',true),{redirect:'/guide'});
  assert.deepEqual(guideTarget('/guide/projects',true),{redirect:'/guide/development'});assert.equal(guideTarget('/guide/queue').chapter.id,'queue');
 });
