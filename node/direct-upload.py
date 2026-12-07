@@ -68,6 +68,8 @@ class DirectUploads:
 
     def control_check(self,token):
         c=self.c['personalFiles'];origin=urlsplit(c['portalOrigin']);pin=c.get('certificateSha256')
+        # Every portal answers at the root of its own host; a path here would send the check to another site.
+        if origin.path not in ('','/'):raise PermissionError('这台服务器文件通道的 portalOrigin 不能带路径，请联系管理员改成团队网址并重新安装节点。')
         context=ssl.create_default_context()
         if pin:context.check_hostname=False;context.verify_mode=ssl.CERT_NONE
         connection=http.client.HTTPSConnection(origin.hostname,origin.port or 443,timeout=4,context=context)

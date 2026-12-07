@@ -61,7 +61,7 @@ gpu.example.edu, *.amax.example.edu {
 }
 ```
 
-`<portal-container>` 是门户容器名，Caddy 经容器网络直接问它。泛域名一定写进主站那个站点块，和主站共用同一个 `reverse_proxy`：自动上线要求指向门户的 `reverse_proxy` 只有一处，另开一个站点块会让上线停下。`/internal/tls-ask` 只回答用容器名来问的请求，经主站或团队域名访问一律 404。Caddy 2.7 以后也可以把 `ask` 写成 `permission http { endpoint … }`，意思一样。
+`<portal-container>` 是门户容器名，Caddy 经容器网络直接问它。泛域名一定写进主站那个站点块，和主站共用同一个 `reverse_proxy`：自动上线要求指向门户的 `reverse_proxy` 只有一处，另开一个站点块会让上线停下。`/internal/tls-ask` 只回答 Caddy 经容器网络直接来问的请求：经 Caddy 转发进来的请求总带着 `X-Forwarded-For`，不论用主站、团队还是泛域名下随便编的名字，都按普通请求处理，得到 403 或 404。所以不要在 `reverse_proxy` 里去掉 `X-Forwarded-*` 头。Caddy 2.7 以后也可以把 `ask` 写成 `permission http { endpoint … }`，意思一样。
 
 ## 4. 门户
 
@@ -74,11 +74,11 @@ gpu.example.edu, *.amax.example.edu {
 
 - `id`：只用字母、数字、`_` 和 `-`，不能重复；数据放在 `/data/teams/<id>/`，以后不要改。
 - `name`：可选，我们的管理员在「进入团队」菜单里看到的名字，不填显示 `id`。
-- `origin`：团队自己的域名，不带路径。不能和主站或别的团队相同。
+- `origin`：团队自己的 `https://` 域名，不带路径。不能和主站或别的团队同名，只差端口也算同名（浏览器的登录 cookie 不分端口）。
 - `directUploadOrigins`：该团队各服务器文件通道的 `endpoint`，团队网站只允许浏览器连这些地址。
 - `bridgeSocket`：门户容器里看到的执行桥路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
 
-`origin` 带路径、和主站或别的团队重名、`id` 不合规定，或者某一行带 `home`，门户直接拒绝启动并在日志里说明是哪一行；自动上线因此停在上一版，改好 `teams.json` 再上线。只缺 `bridgeSocket` 或团队门户自己启动失败时，只跳过这个团队并写日志，不影响我们的门户。
+`origin` 不是 `https://`、带路径、和主站或别的团队同名、`id` 不合规定，或者某一行带 `home`，门户直接拒绝启动并在日志里说明是哪一行；自动上线因此停在上一版，改好 `teams.json` 再上线。只缺 `bridgeSocket` 或团队门户自己启动失败时，只跳过这个团队并写日志，不影响我们的门户。
 
 团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.edu`。
 
@@ -101,3 +101,12 @@ gpu.example.edu, *.amax.example.edu {
 - 门户重启后，我们管理员在团队里的登录全部失效，重新「进入团队」即可；团队成员的登录不受影响。
 - 某个团队域名打不开：先确认 DNS 泛域名还在，再看 Caddy 日志里这个名字有没有被 `/internal/tls-ask` 拒绝（`teams.json` 里没有这个域名就会被拒）。
 - 团队管理员都不在了：我们的管理员从「进入团队」进去，重新设一个团队管理员。
+
+## 7. 挂在主站路径下的团队搬到独立域名
+
+以前的版本可以把团队挂在主站下的一段路径（`https://gpu.example.edu/vision`），现在不再认。已经在用的团队按下面的顺序搬，`id` 不变，`/data/teams/<id>/` 里的账号、任务记录和聊天原样沿用：
+
+1. 照第 3 节加 DNS 泛域名和 Caddy 配置。这一版上线前 Caddy 问不到 `/internal/tls-ask`，团队域名暂时没有证书，上线后第一次打开时自动补上。
+2. 这一版上线前改好 `teams.json`：这个团队的 `origin` 改成 `https://vision.amax.example.edu`，`id` 不改；删掉带 `home` 的那一行。没改的话新版拒绝启动，自动上线停在上一版。
+3. 节点档案 `team-vision` 的 `directUpload.allowedOrigins` 和 `personalFiles.portalOrigin` 都改成团队域名，重新安装节点。没改的话团队网站的上传下载会被拒，节点提示 `portalOrigin` 不能带路径。
+4. 把新网址告诉团队成员，旧网址和书签不再能用。命令行从新网址重新安装 gpuctl，或运行 `gpuctl login NAME --url https://vision.amax.example.edu`；旧 gpuctl 还连着旧地址，会报 `GET required` 之类的错。

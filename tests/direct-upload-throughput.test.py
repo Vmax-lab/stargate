@@ -73,6 +73,15 @@ class DirectRequests(unittest.TestCase):
         row.update(ticket='bounded-ticket',expiresAt=time.time()+300);self.lane.s.atomic_json(self.lane.folder/(self.key+'.json'),row)
         self.lane.authorize(self.key,'bounded-ticket');self.assertLessEqual(len(self.lane.checked),1024)
 
+    def test_portal_origin_with_a_path_says_so_instead_of_asking_another_site(self):
+        files=self.config['directUpload']['personalFiles'];base='https://127.0.0.1:'+str(self.portal.server_port)
+        for origin in (base,base+'/'):files['portalOrigin']=origin;self.lane.control_check('ticket')
+        self.assertEqual(self.checks,2)
+        for origin in (base+'/vision',base+'/vision/'):
+            files['portalOrigin']=origin
+            with self.assertRaisesRegex(PermissionError,'不能带路径'):self.lane.control_check('ticket')
+        self.assertEqual(self.checks,2,'nothing was asked')
+
     def test_16mib_body_syncs_data_and_updates_offset_once_without_base64(self):
         self.start(17*1024**2);raw=b'x'*(16*1024**2)
         uploads=self.direct.module('data-uploads').Uploads(self.config,'alice',root=self.root);store=uploads.s

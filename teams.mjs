@@ -11,19 +11,20 @@ export async function loadTeams(path){
 }
 // Every team has a host of its own (https://vision.amax.example.edu); our host
 // is ours alone. A row that does not say so stops the portal rather than put a
-// team where another site lives.
-export function checkTeams(rows,home){
+// team where another site lives. Browsers keep cookies per host name, not per
+// port, so a name is taken whatever port a row adds.
+export function checkTeams(rows,home,secure=true){
   if(!Array.isArray(rows))throw Error('teams.json 应是一个列表。');
-  const hosts=new Set([new URL(home).host]),ids=new Set();
+  const hosts=new Set([new URL(home).hostname]),ids=new Set();
   return rows.map(row=>{
     const label=JSON.stringify(row?.id??row?.origin??null);
     if(row?.home)throw Error(`teams.json 里的 ${label} 带 home：不再支持这种行，我们的成员直接用主站网址，请删掉这一行。`);
     if(typeof row?.id!=='string'||!/^[\w-]{1,64}$/.test(row.id)||ids.has(row.id))throw Error(`teams.json 里的 ${label}：id 要写，只用字母、数字、_ 和 -，且不能重复。`);
     let origin;try{origin=new URL(row.origin);}catch{origin=null;}
-    if(!origin||!['https:','http:'].includes(origin.protocol)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)
-      throw Error(`teams.json 里的 ${label}：origin 只写团队自己的域名，不带路径，例如 https://vision.amax.example.edu。`);
-    if(hosts.has(origin.host))throw Error(`teams.json 里的 ${label}：${origin.host} 已是主站或另一个团队的域名。`);
-    hosts.add(origin.host);ids.add(row.id);
+    if(!origin||!(secure?['https:']:['https:','http:']).includes(origin.protocol)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)
+      throw Error(`teams.json 里的 ${label}：origin 只写团队自己的 https 域名，不带路径，例如 https://vision.amax.example.edu。`);
+    if(hosts.has(origin.hostname))throw Error(`teams.json 里的 ${label}：${origin.hostname} 已是主站或另一个团队的域名。`);
+    hosts.add(origin.hostname);ids.add(row.id);
     return {...row,origin:origin.origin};
   });
 }

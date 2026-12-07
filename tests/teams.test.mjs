@@ -11,7 +11,7 @@ import {selectMachine} from '../machine-selection.mjs';
 import {nativeJobRequest} from '../native-task-metadata.mjs';
 import {installJobNotifications} from '../job-notifications.mjs';
 import {normalizeAttempt} from '../dist/job-progress.js';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 
 const password='Synthetic-Team-Portal-2026!',client={name:'gpuctl',protocol:2},lane='https://lane.team.test:8443';
 const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.id);
@@ -28,6 +28,8 @@ async function fixture(t){
   const teamCalls=[],teamBridge=async(machine,operation,args)=>{teamCalls.push({machine,operation,args});
     if(operation==='projects.list')return {projects:[{project:'team-project',ownerId:team.member.id}]};
     if(operation==='datasets.list')return {datasets:[{name:'team-data',ownerId:team.member.id}]};
+    if(operation==='files.direct.prepare')return {available:true,grantId:args.uploadId??randomUUID(),ticket:randomBytes(32).toString('hex'),endpoint:lane,
+      certificateSha256:'a'.repeat(64),expiresAt:Date.now()/1000+300,chunkBytes:1024**2,file:{size:1}};
     return {items:[]};};
   const home={host:'home.test'},team={host:'team.test'},audio={host:'audio.test'};
   const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,
@@ -235,6 +237,10 @@ test('a team row with a path, or a row for our own site, stops the portal before
     [[{id:'../x',origin:'https://x.amax.example.test'}],/只用字母/],
     [[{id:'vision',origin:'https://vision.amax.example.test/?x=1'}],/不带路径/],
     [[{id:'vision',origin:'vision.amax.example.test'}],/不带路径/],
+    [[{id:'vision',origin:'http://vision.amax.example.test'}],/https/],
+    // Cookies do not keep ports apart: another port is still the same host.
+    [[{id:'vision',origin:'https://gpu.example.test:8443'}],/gpu\.example\.test 已是主站/],
+    [[{id:'vision',origin:'https://vision.amax.example.test'},{id:'twin',origin:'https://vision.amax.example.test:444'}],/vision\.amax\.example\.test 已是主站或另一个团队/],
   ])await assert.rejects(start(teams),message,JSON.stringify(teams));
   await assert.rejects(readFile(join(dir,'portal.sqlite')),{code:'ENOENT'},'nothing was opened');
 });
@@ -365,6 +371,29 @@ test('the team session of our administrator ends with that administrator\'s sess
   assert.equal((await f.call(team,f.team.token,'state')).status,200,'members keep their sessions');
 });
 
+test('file transfers our administrator started in a team stop with that administrator\'s session on our site',async t=>{
+  const f=await fixture(t),{home,team}=f;
+  const ticket=async token=>(await f.call(team,token,'files.direct-ticket',{machine:shared,dataset:'team-data',area:'dataset',path:'a.bin',action:'put',uploadId:randomUUID(),totalSize:1})).result.ticket;
+  const check=async value=>(await f.request(team.host,'/api/files/direct-check',{method:'POST',data:{ticket:value}})).status;
+  await f.call(home,home.admin,'users.create',{username:'boss',password,role:'admin'});
+  const boss=await f.signIn(home,'boss',password),{token}=await f.enter(boss);
+  const ours=await ticket(token),theirs=await ticket(team.token);
+  assert.equal(await check(ours),200);assert.equal(await check(theirs),200);
+  // While our account service cannot answer, the node is told to wait, not that the transfer ended.
+  const principal=f.service.principal;
+  f.service.principal=()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});};
+  try{assert.equal(await check(ours),503);}finally{f.service.principal=principal;}
+  assert.equal(await check(ours),200);
+  assert.equal((await f.call(home,home.admin,'users.role',{userId:f.service.store.users.find(user=>user.username==='boss').id,role:'member'})).status,200);
+  assert.equal(await check(ours),403,'no longer an administrator of ours');
+  // Signed out of our site, or the portal restarted and forgot who entered: the same.
+  const second=(await f.enter(home.admin)).token,again=await ticket(second);
+  assert.equal(await check(again),200);
+  await f.call(home,home.admin,'logout');
+  assert.equal(await check(again),403);
+  assert.equal(await check(theirs),200,'members\' transfers go on');
+});
+
 test('the first account of a team never signs in by password, and the refusal names no other site',async t=>{
   const f=await fixture(t),{team}=f;
   const before=f.teamService.db.prepare("SELECT count(*) n FROM audit WHERE operation='login'").get().n;
@@ -408,6 +437,12 @@ test('Caddy learns which names get a certificate, but never through a public nam
     const reply=await ask('team.test',host);assert.equal(reply.status,['HOME.TEST','home.test:443','team.test:8080'].includes(host)?403:404,host);assert.notEqual(reply.text,'');
   }
   assert.notEqual((await ask('team.test','amax-console:8080','POST')).status,200);
+  // Through our proxy any made-up name under the wildcard reaches us too; the proxy always says it forwarded.
+  for(const header of ['X-Forwarded-For','X-Forwarded-Proto','X-Forwarded-Host','X-Real-IP']){
+    const reply=await f.request('zzz.amax.home.test','/internal/tls-ask?domain=team.test',{headers:{[header]:'198.51.100.7'}});
+    assert.equal(reply.status,403,header);assert.notEqual(reply.text,'');
+  }
+  assert.equal((await f.request('zzz.amax.home.test','/internal/tls-ask?domain=team.test')).status,200,'without proxy headers it is a direct question, like Caddy\'s own');
 });
 
 test('over HTTPS a team host has a __Host- cookie of its own',async t=>{

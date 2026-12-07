@@ -38,6 +38,8 @@ export function installFileCampus(service){
     const entry=service.fileTickets.get(hash(data.ticket));
     if(!entry||entry.expiresAt<=Date.now()/1000||service.closing)denied('校园文件授权已失效，请核对原操作。');
     const principal=service.loginSessions.principalFromHash(entry.sessionHash);
+    // On a team site, the account our administrators enter as counts only while one of ours still carries it.
+    if(principal.userId===service.operatorId&&!service.operatorLive(entry.sessionHash))denied('校园文件授权已失效，请核对原操作。');
     assertOutputVisible(service,principal,entry.args);
     if(service.maintenanceFor(entry.args.machine))denied('服务器正在维护，请稍后继续原操作。',503);
     return {allowed:true,protocol:FILE_PROTOCOL};

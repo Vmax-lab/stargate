@@ -58,7 +58,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const uploadConnect=directUploadConnectSources(directUploadOrigins);
   const url=new URL(origin);const clientInfo=await standaloneClientInfo(url.origin);
   // A wrong row stops the portal before anything opens.
-  const rows=team?[]:checkTeams(teams,origin);
+  const rows=team?[]:checkTeams(teams,origin,secure);
   const config=await loadTelegramNotifications(notificationConfigPath);
   const executor=bridgeSocket?bridgeClient(bridgeSocket):undefined;
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
@@ -73,12 +73,19 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const bound=new Map(),bindingKey=token=>createHash('sha256').update(token).digest('hex');
   if(team?.home){service.operatorId=JSON.parse(await readFile(bootstrap,'utf8')).id;service.homeOrigin=team.home.origin;}
   const asOperator=token=>{try{return service.accounts.sessions.principal(token).userId===service.operatorId;}catch{return false;}};
+  // Whether the operator session with this token hash is still carried by an administrator of ours.
+  // Also asked for the file tickets that session took, which nodes check long after it.
+  const operatorLive=hash=>{
+    const home=bound.get(hash),admin=home?team.home.admin(home):false;
+    if(admin===null)unavailable();
+    if(!admin)bound.delete(hash);
+    return admin;
+  };
+  if(service.operatorId)service.operatorLive=operatorLive;
   const tokens=req=>{
     const found=requestTokens(req,cookieName);
-    if(service.operatorId)for(const kind of ['bearer','fromCookie'])if(found[kind]&&asOperator(found[kind])){
-      const home=bound.get(bindingKey(found[kind])),admin=home?team.home.admin(home):false;
-      if(admin===null)unavailable();
-      if(!admin){bound.delete(bindingKey(found[kind]));service.accounts.sessions.revoke(found[kind]);found[kind]=undefined;}
+    if(service.operatorId)for(const kind of ['bearer','fromCookie'])if(found[kind]&&asOperator(found[kind])&&!operatorLive(bindingKey(found[kind]))){
+      service.accounts.sessions.revoke(found[kind]);found[kind]=undefined;
     }
     return found;
   };
@@ -106,8 +113,10 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const server=http.createServer(async(req,res)=>{
     if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);
     // Caddy asks before it gets a certificate for a name. It calls the container directly, never
-    // by a public name, so a request through any site's own host gets that site's 404 instead.
-    if(!team&&req.method==='GET'&&req.url.split('?')[0]==='/internal/tls-ask'&&!publicName(String(req.headers.host||''))){
+    // by a public name and never through its own proxy, which always adds X-Forwarded-For, even
+    // for a made-up name under the wildcard. Anything else gets the normal 403 or 404.
+    const proxied=['x-forwarded-for','x-forwarded-proto','x-forwarded-host','x-real-ip'].some(name=>req.headers[name]!==undefined);
+    if(!team&&req.method==='GET'&&req.url.split('?')[0]==='/internal/tls-ask'&&!proxied&&!publicName(String(req.headers.host||''))){
       const domain=new URL(req.url,'http://internal').searchParams.get('domain')?.toLowerCase();
       res.writeHead(domain&&names.has(domain)?200:404,{'Cache-Control':'no-store','Content-Length':'0'});return res.end();
     }
