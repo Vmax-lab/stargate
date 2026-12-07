@@ -507,6 +507,14 @@ class Coordinator:
         by_uuid = {device.uuid: device for device in devices}
         managed = set(self.config.managed_gpu_uuids) | mig.slice_uuids(devices)
         attempts_by_id = {str(attempt["id"]): attempt for attempt in attempts}
+
+        def before_reboot(attempt_id: str) -> bool:
+            # GPU numbering can change across a reboot.  Work from before it
+            # has no process left, so its old card numbers fence nothing and
+            # reconciling it releases the cards.
+            attempt = attempts_by_id.get(attempt_id) or {}
+            return attempt_id not in statuses and attempt.get("boot_id") != self.boot_id
+
         leases_by_attempt: dict[str, list[dict[str, Any]]] = {}
         for lease in leases:
             attempt_id = str(lease["attempt_id"])
@@ -520,7 +528,7 @@ class Coordinator:
                     f"lease for {attempt_id} names unmanaged or missing GPU "
                     f"{uuid_value}"
                 )
-            if device.index != int(lease["gpu_index"]):
+            if device.index != int(lease["gpu_index"]) and not before_reboot(attempt_id):
                 raise GpuFenceAuditError(
                     f"lease GPU index changed for {uuid_value}: "
                     f"stored {lease['gpu_index']}, current {device.index}"
@@ -591,7 +599,7 @@ class Coordinator:
             if any(
                 uuid_value not in managed
                 or (device := by_uuid.get(uuid_value)) is None
-                or device.index != index_value
+                or device.index != index_value and not before_reboot(attempt_id)
                 for uuid_value, index_value in expected
             ):
                 raise GpuFenceAuditError(
@@ -1424,6 +1432,13 @@ class Coordinator:
                 continue
             if not attempt["gpu_uuids"] or not attempt["unit_name"]:
                 self._abort_unstarted_attempt(attempt, "incomplete start identity")
+                continue
+            # A plan made before a reboot may name cards by their old numbers.
+            if attempt.get("boot_id") != self.boot_id and any(
+                getattr(next((d for d in self._snapshot if d.uuid == uuid_value), None), "index", None) != index
+                for uuid_value, index in zip(attempt["gpu_uuids"], attempt["gpu_indices"])
+            ):
+                self._abort_unstarted_attempt(attempt, "GPU numbering changed after a restart")
                 continue
             assignments = dict(zip(attempt["gpu_uuids"], attempt["gpu_indices"]))
             try:
