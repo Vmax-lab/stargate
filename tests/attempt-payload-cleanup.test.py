@@ -24,6 +24,9 @@ from pathlib import Path
 args=sys.argv[1:]
 with Path(os.environ['ENGINE_CALLS']).open('a') as log:log.write(json.dumps(args)+'\\n')
 if args[:3]!=['rm','--force','--ignore']:raise SystemExit('unexpected engine scan or operation')
+alive=Path(os.environ['ALIVE']);cached=alive.read_text().strip() if alive.exists() else ''
+if cached and cached!=Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+    raise SystemExit('current system boot ID differs from cached boot ID')
 flag=Path(os.environ['FAIL_ONCE'])
 if flag.exists():flag.unlink();raise SystemExit(1)
 file=Path(os.environ['CONTAINERS']);rows=json.loads(file.read_text());rows.pop(args[-1],None)
@@ -35,7 +38,7 @@ file.write_text(json.dumps(rows))
         self.engine.folder=self.root/'engine';(self.engine.folder/'tmp').mkdir(parents=True)
         self.engine.workspace_container=lambda project:{'container':'gpuq-dev-workspace'}
         self.engine.command=lambda *args:[sys.executable,str(self.engine_script),*args]
-        self.environment={'PATH':'/usr/bin:/bin','CONTAINERS':str(self.containers),
+        self.environment={'PATH':'/usr/bin:/bin','CONTAINERS':str(self.containers),'ALIVE':str(self.engine.folder/'tmp/alive'),
                           'ENGINE_CALLS':str(self.calls),'FAIL_ONCE':str(self.root/'fail-once')}
 
     def launch(self,attempt,code):
@@ -114,6 +117,21 @@ file.write_text(json.dumps(rows))
         backend=Mock();backend.cleanup.side_effect=UnitNotFoundError('unit already gone')
         restarted=f.Coordinator(self.config,self.store,Mock(),backend,boot_id='test-boot',clock=lambda:self.now)
         restarted._process_actions();self.assert_removed(payload)
+
+    def test_cleanup_after_a_reboot_recovers_the_old_runtime_first(self):
+        # Nobody has reopened this account since the reboot, so Podman's old boot marker is still there.
+        job,attempt=self.canceled(f.AttemptState.DRAINING,term=False,canceled=False)
+        payload=self.launch(attempt,0);self.store.update_attempt(attempt['id'],exit_code=0)
+        self.children.clear();self.coordinator._statuses.pop(attempt['id'])
+        for _ in range(self.config.release_confirmations):self.coordinator._finalize_draining_attempts()
+        (self.engine.folder/'run').mkdir(mode=0o700)
+        for name in ('run','tmp'):(self.engine.folder/name/'stale').write_bytes(b'previous boot')
+        (self.engine.folder/'tmp/alive').write_text('00000000-0000-0000-0000-000000000000\n')
+        backend=Mock();backend.cleanup.side_effect=UnitNotFoundError('unit already gone')
+        restarted=f.Coordinator(self.config,self.store,Mock(),backend,boot_id='new-boot',clock=lambda:self.now)
+        restarted._process_actions();self.assert_removed(payload)
+        self.assertEqual(sorted(p.name for p in self.engine.folder.iterdir() if p.name in ('run','tmp')),['run','tmp'])
+        self.assertFalse(any((self.engine.folder/name/'stale').exists() for name in ('run','tmp')))
 
     def test_failed_cleanup_retries_from_the_original_name_after_unit_unloads(self):
         job,attempt=self.canceled(f.AttemptState.RUNNING,term=False,canceled=False)

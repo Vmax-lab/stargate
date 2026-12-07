@@ -6,17 +6,18 @@
 
 `personal-oci.py` 的公共 `recover_runtime()` 沿用 Podman 的启动标记和账号级 `runtime.lock`：只有标记属于上一次主机启动时，才清理并重建该账号的 `run`、`tmp`。重启后这些旧运行态不可能有活的进程。持久 `graph`、项目 `oci.json`、代码、依赖、HOME、数据集和结果不进入清理范围。同次启动，以及标记缺失或为空时，保留现有运行态并交由 Podman 正常初始化。没有新增镜像哈希、登记比对或容器清单扫描。
 
-`PersonalOCI` 构造仍在原锁内完成目录初始化并调用同一恢复逻辑；`storage_size()`、`storage_containers()` 在调用 Podman 前也先恢复。统计只处理已经存在的库，不创建库目录，不写 auth/conf，也不初始化镜像或容器。开机约 15 秒和之后每小时运行的现有用量采样会恢复暂时没人使用的库；payload 清理沿 coordinator 原有重试继续执行，不改变重试方式或把 runroot 移到 tmpfs。
+`PersonalOCI` 构造仍在原锁内完成目录初始化并调用同一恢复逻辑。任务结束后，调度器按保存的 payload 删除该任务的容器；payload 经 `personal-oci.py` 先对该账号执行同一恢复再删除，所以重启后即使还没人打开这个工作区，已结束任务也能收尾，不会因旧标记卡住派单。失败时沿 coordinator 原有重试继续执行，不改变重试方式或把 runroot 移到 tmpfs。
 
 修复由指定节点安装者按正常发布流程安装；贡献者通过 PR 交付，不直接清理线上目录或运行 `podman system reset`。
 
 ## 验证
 
-离线回归使用临时目录，覆盖上一轮运行态恢复、原容器与文件保留、同次启动、空/缺失标记、账号隔离和并发初始化；另覆盖无人初始化的旧库先经用量/容器统计恢复、graph 保留、同次启动运行态不变以及不存在的库不被创建：
+离线回归使用临时目录，覆盖上一轮运行态恢复、原容器与文件保留、同次启动、空/缺失标记、账号隔离和并发初始化；另覆盖重启后无人打开的账号，在调度器清理已结束任务的容器时先恢复再删除：
 
 ```sh
 python3 -I -B tests/oci-reboot.test.py
 python3 -I -B tests/project-security.test.py
+python3 tests/attempt-payload-cleanup.test.py
 ```
 
 真实 Podman 灰测必须在隔离容器/虚拟机的专用临时非 root 用户中运行，另提供独立、可写的 `/grey` 测试挂载，不能指向生产数据或使用生产服务账号。测试调用 `podman system migrate`，其 pause 进程按系统用户共享，不随测试目录隔离。需要支持启动 ID 检查的 Podman 5、crun、rootless user namespace 和镜像拉取网络：
