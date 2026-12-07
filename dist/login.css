@@ -13,5 +13,3 @@ button:disabled{opacity:.6}
 #switch{margin-top:12px;padding:0;color:#a2a3a9;background:none;font-weight:400}
 :focus-visible{outline:2px solid #8fb4ff;outline-offset:2px}
 p{margin:0;color:#ff9a8f}
-#other-team{display:flex;align-items:center;min-height:44px;color:#a2a3a9;font-size:14px}
-.note{margin-top:20px;color:#a2a3a9;font-size:13px}

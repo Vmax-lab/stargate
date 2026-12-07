@@ -578,7 +578,7 @@ export class PortalService extends DemoService{
       execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal),chatMentions:chatMentions(this,principal),
       ...(principal.role==='admin'?{invitations:this.invitations()}:{}),
       // Our administrators may enter every team's site; there they can go back to ours.
-      ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.origin+'/auth/enter'}))}:{}),
+      ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),
       ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});
   }
   communityImage(token,id){return chatImageFile(this,this.principal(token),id);}
