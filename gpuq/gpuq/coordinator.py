@@ -487,6 +487,29 @@ class Coordinator:
         )
         return managed, external, collisions
 
+    def _previous_boot_attempt_ids(
+        self, attempts: Iterable[dict[str, Any]], statuses: dict[str, Any]
+    ) -> frozenset[str]:
+        """Active attempts whose transient unit cannot exist any more.
+
+        Called after _collect_statuses succeeded without problems, so an
+        attempt with a unit identity that is absent from ``statuses`` is one
+        systemd reported as not loaded.  Transient units never survive a
+        reboot: an attempt planned under another boot ID whose exact unit is
+        gone owns no process and addresses no GPU by index.  Same-boot,
+        unknown-boot and still-loaded attempts keep the strict index fence.
+        """
+
+        return frozenset(
+            str(attempt["id"])
+            for attempt in attempts
+            if attempt.get("boot_id")
+            and attempt["boot_id"] != self.boot_id
+            and attempt.get("unit_name")
+            and attempt.get("unit_token")
+            and attempt["id"] not in statuses
+        )
+
     def _audit_gpu_fences(
         self,
         attempts: Iterable[dict[str, Any]],
@@ -494,6 +517,7 @@ class Coordinator:
         reservations: list[dict[str, Any]],
         devices: tuple[GpuDevice, ...],
         statuses: dict[str, Any],
+        retired: frozenset[str] = frozenset(),
     ) -> None:
         """Check actual GPU allocations before isolating a local collision.
 
@@ -520,7 +544,9 @@ class Coordinator:
                     f"lease for {attempt_id} names unmanaged or missing GPU "
                     f"{uuid_value}"
                 )
-            if device.index != int(lease["gpu_index"]):
+            # A retired attempt (unit gone since a previous boot) runs no
+            # process, so its stored index is history, not an address in use.
+            if device.index != int(lease["gpu_index"]) and attempt_id not in retired:
                 raise GpuFenceAuditError(
                     f"lease GPU index changed for {uuid_value}: "
                     f"stored {lease['gpu_index']}, current {device.index}"
@@ -591,7 +617,7 @@ class Coordinator:
             if any(
                 uuid_value not in managed
                 or (device := by_uuid.get(uuid_value)) is None
-                or device.index != index_value
+                or (device.index != index_value and attempt_id not in retired)
                 for uuid_value, index_value in expected
             ):
                 raise GpuFenceAuditError(
@@ -1021,8 +1047,9 @@ class Coordinator:
                     self._invalidate_observation_history()
                     self._set_health("degraded", "; ".join(status_problems))
                     return
+                retired = self._previous_boot_attempt_ids(attempts, statuses)
                 self._audit_gpu_fences(
-                    attempts, leases, reservations, devices, statuses
+                    attempts, leases, reservations, devices, statuses, retired
                 )
                 managed, external, collisions = self._classify_processes(
                     devices, statuses, leases, reservations,
@@ -1039,7 +1066,8 @@ class Coordinator:
                         leases = self.store.list_leases()
                         reservations = self.store.list_scale_up_reservations()
                         self._audit_gpu_fences(
-                            attempts, leases, reservations, devices, statuses
+                            attempts, leases, reservations, devices, statuses,
+                            self._previous_boot_attempt_ids(attempts, statuses),
                         )
                         managed, external, collisions = self._classify_processes(
                             devices, statuses, leases, reservations,
