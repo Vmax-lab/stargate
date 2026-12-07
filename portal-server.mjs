@@ -114,7 +114,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       if(sites.has(route)||homePaths.has(route))throw Error(`${row.origin} 已分给另一个团队`);
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
         fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own,home:{service,cookieName,origin:url.origin}}});
-      site.service.site={id:row.id,name:row.name||row.id,origin:new URL(row.origin).origin+sitePrefix(row.origin)};site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
+      site.service.site={id:row.id,name:row.name||sitePrefix(row.origin).slice(1)||row.id,origin:new URL(row.origin).origin+sitePrefix(row.origin)};site.service.portals=service.portals;service.portals.push(site.service);sites.set(route,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
   }
   // With a team under a path of our host, a visitor not signed in to our site sees only the entrance.

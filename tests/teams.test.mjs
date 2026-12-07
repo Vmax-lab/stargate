@@ -344,13 +344,13 @@ test('the bare host is a neutral entrance: no team, no guide of ours, only a cod
 });
 
 test('our administrators enter a team site as its first account; members and other visitors do not',async t=>{
-  const f=await pathPortal(t,{teams:[{id:'vision',name:'视觉组',origin:'http://home.test/vision'}]});
+  const f=await pathPortal(t,{teams:[{id:'vision',name:'视觉组',origin:'http://home.test/vision'},{id:'t2',origin:'http://home.test/audio'}]});
   const origin={Origin:'http://home.test'};
   const homeCookie=async(username,secret)=>(await f.browserLogin('',username,secret)).headers['set-cookie'][0].split(';')[0];
   const call=(prefix,Cookie,operation,args={})=>f.request(prefix+'/api/call',{method:'POST',data:{operation,args},headers:{...origin,Cookie}});
   const admin=await homeCookie('admin',password);
   const ours=(await call('',admin,'state')).json();
-  assert.deepEqual(ours.state.teamSites,[{id:'vision',name:'视觉组',url:'http://home.test/vision/auth/enter'}]);
+  assert.deepEqual(ours.state.teamSites,[{id:'vision',name:'视觉组',url:'http://home.test/vision/auth/enter'},{id:'t2',name:'audio',url:'http://home.test/audio/auth/enter'}],'without a name, the team code');
   await call('',admin,'users.create',{username:'home-member',password});
   const member=await homeCookie('home-member',password);
   const theirs=(await call('',member,'state')).json();
