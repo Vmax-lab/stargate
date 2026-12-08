@@ -30,6 +30,8 @@ manifest 记录源码提交与 dirty 状态、node 文件路径和大小、pyz �
 
 按需切分（`gpuq.mig.auto_gpu_uuids`）：安装器把 `node/mig-helper.py` 装为 root 所有的 `/usr/local/sbin/stargate-mig`（0755），把列出的卡写进 `/etc/stargate/mig-cards.json`（root，0644）；列了卡时再写 `/etc/sudoers.d/stargate-mig`（0440，只有一行：服务账户免密以 root 运行这个小助手），写入前用 `visudo -cqf` 检查，不通过就不安装。不列卡时不写规则，已有的规则改成一行注释。三个文件和其他文件一起纳入安装失败恢复与回滚。小助手只认 `status`、`enable`、`disable`、`create`、`destroy` 五种操作和清单里的卡，参数只能是数字，不经 shell 调 `nvidia-smi`；调度器以服务账户经 `sudo -n` 调用它。
 
+换驱动后的 CDI：平台的 NVIDIA CDI 文件（各档案的 `personalOci.cdiSpec`，默认 `/etc/gpuq-console/cdi/gpuq-nvidia.json`）只生成一次，换驱动重启后仍指向旧驱动的库，容器会报 `cannot stat libEGL_nvidia.so.<旧版本>`。安装器把 `node/cdi-refresh.py` 复制为 root 所有的 `/usr/local/libexec/stargate/cdi-refresh.py`，并写系统级 `stargate-cdi-refresh.service`（oneshot，开机在服务账户的 `user@.service` 之前运行，安装时也运行一次）。它比对文件里 `libcuda`、`libnvidia-ml` 的版本和 `/sys/module/nvidia/version`：一致就不动；不一致就用 `nvidia-ctk cdi generate --format=json --device-name-strategy=uuid` 重新生成，只保留按 UUID 命名的整卡，沿用原权限原子替换。生成失败或版本对不上时保留原文件并在日志里说明，不挡开机和安装。所以换驱动后重启即可，不用再手动重装节点。
+
 安装器把 `node/quota-sample.py` 与 `node/quota-ids.py` 复制为 root 所有的 `/usr/local/libexec/stargate/` 下的副本，并写系统级 `stargate-quota-sample.service`/`.timer`（开机 30 秒后、之后每 60 秒，Nice=19、idle I/O，以 root 只读运行）。它对每块数据盘（同一设备的多个挂载点只算一次）用 `quotactl(Q_GETNEXTQUOTA, PRJQUOTA)` 读出各编号的字节与 inode，原子写入 `<root>/samples/quota.json`（0600，属主为服务账户）。该单元与其他单元一起纳入安装、停止、健康和回退流程，健康判断不变。
 
 ### 项目文件上限（STOR-002b，2026-11-08 所有者批准）
