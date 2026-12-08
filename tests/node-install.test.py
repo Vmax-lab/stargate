@@ -136,7 +136,7 @@ class InstallationTests(unittest.TestCase):
     def make_package(self, label):
         package = self.base / label
         (package/'node').mkdir(parents=True)
-        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py', 'mig-helper.py'):
+        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py', 'mig-helper.py', 'cdi-refresh.py'):
             (package/'node'/name).write_bytes((ROOT/'node'/name).read_bytes())
         with zipfile.ZipFile(package/'gpuq.pyz', 'w') as archive:
             archive.writestr('__main__.py', 'print("READY", flush=True)\ninput()\nimport late\nprint(late.VALUE)\n')
@@ -282,6 +282,20 @@ class InstallationTests(unittest.TestCase):
         for line in ('OnBootSec=30', 'OnUnitActiveSec=60', 'Unit=stargate-quota-sample.service'):
             self.assertIn(line, timer)
         self.assertTrue(self.host.states['system', 'stargate-quota-sample.timer']['enabled'])
+
+    def test_cdi_refresh_runs_as_root_at_boot_before_the_service_account(self):
+        self.config['profiles']['7IM']['personalOci'] = {'cdiSpec': '/etc/gpuq-console/cdi/gpuq-nvidia.json'}
+        self.host.install(self.package)
+        program = self.host.libexec/'cdi-refresh.py'
+        self.assertEqual(program.read_bytes(), (ROOT/'node/cdi-refresh.py').read_bytes())
+        service = (self.host.system_units/'stargate-cdi-refresh.service').read_text()
+        self.assertIn('ExecStart="/usr/bin/python3" "-I" "-B" '+json.dumps(str(program))+' "--spec" "/etc/gpuq-console/cdi/gpuq-nvidia.json"', service)
+        self.assertEqual(service.count('"--spec"'), 1)
+        for line in ('Type=oneshot', 'RemainAfterExit=yes', f'Before=user@{os.getuid()}.service', 'WantedBy=multi-user.target'):
+            self.assertIn(line, service)
+        self.assertNotIn('User=', service)
+        state = self.host.states['system', 'stargate-cdi-refresh.service']
+        self.assertTrue(state['enabled'] and state['active'])
 
     def test_root_sampler_uses_bytes_captured_before_service_chown_and_replaces_links(self):
         original=INSTALL.os.chown;attacked=[]

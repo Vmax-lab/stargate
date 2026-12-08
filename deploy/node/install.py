@@ -73,7 +73,8 @@ def data_path(path, mounts):
     return target
 
 
-ROOT_PROGRAMS = ('node/quota-sample.py', 'node/quota-ids.py', 'node/quota-limits.py', 'node/mig-helper.py')
+ROOT_PROGRAMS = ('node/quota-sample.py', 'node/quota-ids.py', 'node/quota-limits.py', 'node/mig-helper.py',
+                 'node/cdi-refresh.py')
 
 
 def unpack(package, destination):
@@ -307,6 +308,22 @@ class Installer:
                  str(self.system_units/'stargate-quota-limits.timer'): (timer.encode(), 0o644, (0, 0))}
         return files, dict(scope='system', name='stargate-quota-limits.timer', service='stargate-quota-limits.service')
 
+    def cdi_refresh(self):
+        """Regenerate the platform's NVIDIA CDI file at boot when the loaded
+        driver changed, before the service account's units start."""
+        specs = dict.fromkeys(str(p.get('personalOci', {}).get('cdiSpec') or '/etc/gpuq-console/cdi/gpuq-nvidia.json')
+                              for p in self.config['profiles'].values())
+        command = ['/usr/bin/python3', '-I', '-B', str(self.libexec/'cdi-refresh.py'),
+                   *[word for spec in specs for word in ('--spec', spec)]]
+        service = ('[Unit]\nDescription=STARGATE NVIDIA CDI refresh\n'
+                   'After=systemd-modules-load.service nvidia-persistenced.service\n'
+                   f'Before=user@{self.owner[0]}.service\n'
+                   '[Service]\nType=oneshot\nRemainAfterExit=yes\nTimeoutStartSec=120\nUMask=0022\n'
+                   'ExecStart=' + ' '.join(map(self.unit_word, command)) + '\n'
+                   '[Install]\nWantedBy=multi-user.target\n')
+        files = {str(self.system_units/'stargate-cdi-refresh.service'): (service.encode(), 0o644, (0, 0))}
+        return files, dict(scope='system', name='stargate-cdi-refresh.service')
+
     def mig_helper(self):
         """On-demand half cards: the root helper, the root-owned list of cards it
         may switch, and one sudoers rule letting the scheduler account run it.
@@ -389,6 +406,9 @@ class Installer:
         files.update(limits)
         units.append(unit)
         files.update(self.mig_helper())
+        refresh, unit = self.cdi_refresh()
+        files.update(refresh)
+        units.append(unit)
         gpu_command = Path(self.config.get('gpuCommand', self.home / 'bin/gpu'))
         files[str(gpu_command)] = (('#!/bin/sh\nexec ' + shlex.quote(str(self.current / 'gpu')) + ' "$@"\n').encode(), 0o700, self.owner)
         if 'authorizedKeys' in self.config:
