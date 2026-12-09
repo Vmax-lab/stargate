@@ -1,6 +1,8 @@
 # 新增团队
 
-每个团队有自己的网址、账号、额度和数据，只看到分给它的服务器。这些服务器对我们只能借用：只有我们的平台管理员看得到，用 `gpuctl borrow` 或网页的“其他团队”分组提交，普通成员看不到。平台运维按下面的步骤开通，一共改三处配置。示例团队名 `vision`，服务器 `gpu-9`，我们的主站是 `https://gpu.example.com`，团队网址是主站下的 `https://gpu.example.com/vision`。
+每个团队有自己的域名、账号、额度和数据，只看到分给它的服务器。所有团队和我们的主站由同一个门户进程提供，浏览器按域名把它们完全分开（登录、存储和页面互不相通）；主站只属于我们自己。分给团队的服务器对我们只能借用：只有我们的平台管理员看得到，用 `gpuctl borrow` 或网页的“其他团队”分组提交，普通成员看不到。
+
+示例：我们的主站 `https://gpu.example.edu`，团队名 `vision`，团队网址 `https://vision.amax.example.edu`，服务器 `gpu-9`。泛域名和证书只配一次（第 3 节），以后每加一个团队只改节点档案、执行桥和 `teams.json` 一行。
 
 ## 0. 服务器还没接入平台时
 
@@ -26,8 +28,8 @@
 - `bind`、`port`：监听地址和端口，端口不能和这台上我们的文件通道重复；
 - `endpoint`：团队成员电脑能直连的 `https://` 地址，带端口；
 - `certificate`、`privateKey`：这个地址的证书和私钥，证书要浏览器认；
-- `allowedOrigins`：`["https://gpu.example.com"]`，即主站地址，不带路径：浏览器只发协议、域名和端口；
-- `personalFiles`：`{"portalOrigin": "https://gpu.example.com/vision"}`，即带路径的团队网址，通道凭它核对登录。
+- `allowedOrigins`：`["https://vision.amax.example.edu"]`，即团队网址；
+- `personalFiles`：`{"portalOrigin": "https://vision.amax.example.edu"}`，也是团队网址，通道凭它核对登录。
 
 再加一个服务 `{"name": "team-vision-files.service", "profile": "team-vision", "action": "--direct-upload-daemon"}`。没配 `directUpload` 时，团队网站的上传下载会提示“这台服务器还没开直连文件通道”。
 
@@ -39,31 +41,72 @@
 
 团队用自己的密钥连节点，所以要多一个执行桥：复制 `/etc/stargate/vps.json` 为 `/etc/stargate/team-vision.json`，改成新密钥的凭据目录、只列该团队的服务器，socket 换成 `/run/amax-console-executor/team-vision.sock`；再复制 `stargate-direct-node.service`，换名并加 `Environment=STARGATE_VPS_CONFIG=/etc/stargate/team-vision.json`，私有运行目录也换名。状态采集沿用现有的采集器。
 
-## 3. 门户
+## 3. 域名与证书（只做一次）
 
-在门户数据目录（`/data`）写 `teams.json`，重启门户：
+- DNS 加一条泛域名 `*.amax.example.edu`，指向主站所在的反向代理（和主站同一个地址）。团队域名要和主站在同一个主域名下（都在 `example.edu` 下）：团队的登录 cookie 只在同一主域名内跳转时带上，否则「进入团队」后第一次打开会像没登录。
+- Caddy 按需签证书：有人第一次打开某个团队域名时才申请，申请前先问门户这个名字是不是主站或 `teams.json` 里的团队，不是就不签。在全局配置加 `on_demand_tls`，再把泛域名加进主站现有的站点块，块里加 `tls { on_demand }`，原有的 `reverse_proxy` 不动：
 
-```json
-[{"id": "vision", "origin": "https://gpu.example.com/vision", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
-  "directUploadOrigins": ["https://gpu-9.vision.example.com:8443"]}]
+```caddyfile
+{
+	on_demand_tls {
+		ask http://<portal-container>:8080/internal/tls-ask
+	}
+}
+
+gpu.example.edu, *.amax.example.edu {
+	tls {
+		on_demand
+	}
+	reverse_proxy …   # 主站原有的这一行，不改
+}
 ```
 
-`origin` 写主站地址加一段路径，团队就挂在主站下面，不用新域名、DNS 和证书。路径只能是一段，由小写字母、数字和 `-` 组成，最长 32 个字符；不能和主站已用的路径重名（`api`、`auth`、`guide`、`workshop`、`community`、`healthz`、`vendor`、`themes`、`enter`、`home` 等；已经用了 `enter` 或 `home` 的团队要换路径）。打开 `https://gpu.example.com/vision` 会跳到 `/vision/`。同一域名下的各团队和主站各用各的登录，互不通用。
+`<portal-container>` 是门户容器名，Caddy 经容器网络直接问它。泛域名一定写进主站那个站点块，和主站共用同一个 `reverse_proxy`：自动上线要求指向门户的 `reverse_proxy` 只有一处，另开一个站点块会让上线停下。`/internal/tls-ask` 只回答 Caddy 经容器网络直接来问的请求：经 Caddy 转发进来的请求总带着 `X-Forwarded-For`，不论用主站、团队还是泛域名下随便编的名字，都按普通请求处理，得到 403 或 404。所以不要在 `reverse_proxy` 里去掉 `X-Forwarded-*` 头。Caddy 2.7 以后也可以把 `ask` 写成 `permission http { endpoint … }`，意思一样。
 
-`directUploadOrigins` 列出该团队各服务器文件通道的 `endpoint`，团队网站只允许浏览器连这些地址。`bridgeSocket` 写门户容器里看到的路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
+## 4. 门户
 
-团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写完整网址，例如 `gpuctl login NAME --url https://gpu.example.com/vision`。旧版 gpuctl 不认带路径的地址，从团队网址重新安装即可。
+在门户数据目录（`/data`）的 `teams.json` 加一行，重启门户：
 
-我们自己的成员也要一个路径，在 `teams.json` 里加一行 `{"id": "ours", "origin": "https://gpu.example.com/ours", "home": true}`：打开 `/ours` 进入我们的登录，已登录的直接回主站根地址，看到什么仍按账号决定（成员只看到我们的服务器，管理员看到全部）。这一行只能用主站自己的域名，路径规则同上，不能和团队重名。
+```json
+[{"id": "vision", "name": "视觉组", "origin": "https://vision.amax.example.edu", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
+  "directUploadOrigins": ["https://gpu-9.vision.example.edu:8443"]}]
+```
 
-主站下有团队路径时，主站根地址对没登录我们网站的访客只是一个中立的入口：输入团队代码（团队网址最后一段；我们自己的代码就是上面这行 `home` 的路径，不配这行，我们的成员在入口就没有代码可填）进入对应团队的登录，不显示任何团队名、我们的登录或指南；我们的指南也只给登录后的成员看。浏览器在某个团队登录过，以后打开根地址直接进那个团队的登录；团队登录页的「换个团队」回到入口。统一门户上 AMAX 图标的入口地址设为主站的 `/auth/login`，已登录直接进，没登录走统一登录，不经过入口。
+- `id`：只用字母、数字、`_` 和 `-`，不能重复；数据放在 `/data/teams/<id>/`，以后不要改。
+- `name`：可选，我们的管理员在「进入团队」菜单里看到的名字，不填显示 `id`。
+- `origin`：团队自己的 `https://` 域名，不带路径。不能和主站或别的团队同名，只差端口也算同名（浏览器的登录 cookie 不分端口）。
+- `directUploadOrigins`：该团队各服务器文件通道的 `endpoint`，团队网站只允许浏览器连这些地址。
+- `bridgeSocket`：门户容器里看到的执行桥路径，和我们自己的 `EXECUTOR_SOCKET` 在同一个目录；这里假定宿主的 `/run/amax-console-executor` 挂在容器的 `/executor`。
 
-我们的平台管理员在头像菜单的「进入团队」进入主站下的每个团队网站（菜单显示 `teams.json` 里可选的 `name`，没填时显示团队代码），用的是该团队首次启动时生成的 `admin` 账号；团队里头像菜单的「返回主站」回到我们的网站。这样进去的网页登录只在本人仍以管理员身份登录我们网站时有效，退出我们的网站或不再是管理员，下一次请求就失效；我们的账号服务暂时连不上时只暂停，不失效。团队自己的管理员不能停用、降级、删除这个账号或改它的密码；只有用这个账号进去的人能改它的密码，改后它的全部登录失效。「进入团队」提示这个账号不可用时，请团队管理员在管理台把 `admin` 重新启用或设回管理员。独立域名的团队收不到我们网站的登录，从这里进去仍要用 `bootstrap.json` 里的密码登录。
+`origin` 不是 `https://`、带路径、和主站或别的团队同名、`id` 不合规定，或者某一行带 `home`，门户直接拒绝启动并在日志里说明是哪一行；自动上线因此停在上一版，改好 `teams.json` 再上线。只缺 `bridgeSocket` 或团队门户自己启动失败时，只跳过这个团队并写日志，不影响我们的门户。
 
-也可以给团队一个独立域名：`"origin": "https://vision.example.com"`。这个域名要解析到同一台反向代理、配好证书，转给门户；节点的 `allowedOrigins` 和 `portalOrigin` 都写这个域名。
+团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.edu`。
 
-团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法。
+主站根地址只给我们自己的成员：没登录就进我们的统一登录；有团队时我们的 `/guide` 也只给登录后的成员看。统一门户上 AMAX 图标的入口地址设为主站的 `/auth/login`，已登录直接进，没登录走统一登录。
 
-首次启动会生成 `/data/teams/vision/bootstrap.json`，里面是平台运维的 `admin` 账号；我们的管理员从「进入团队」进去（独立域名的团队用这个文件里的密码登录；主站路径下的团队不接受这个账号单独用密码登录，网页和命令行都一样），创建团队自己的管理员，再由他们发邀请码。没有 `teams.json` 时只有我们自己的门户。
+## 5. 进入团队和团队的 admin 账号
 
-团队门户启动失败（例如缺少 `bridgeSocket`、路径重名或格式不对）只写日志，不影响我们的门户。数据在 `/data/teams/vision/`，备份时一并备份。
+团队首次启动时生成 `/data/teams/vision/bootstrap.json`，里面是团队的 `admin` 账号。这个账号只给我们的平台管理员进入团队用：
+
+- 平台管理员在主站头像菜单点「进入团队 · 视觉组」，主站给一个一分钟内有效、只能用一次的进入码，浏览器带着它跳到团队域名，就以团队的 `admin` 登录了。团队里头像菜单的「返回主站」和「退出」都回到主站。
+- 这样进去的登录只在本人仍以管理员身份登录主站时有效：退出主站或不再是管理员，下一次请求就失效；主站账号服务暂时连不上时只暂停，不失效。门户重启后要重新从菜单进入。
+- 这个账号不能用密码登录，网页和命令行都一样，谁来都不行；`bootstrap.json` 里的密码平时用不上。
+- 团队自己的管理员不能停用、降级、删除它或改它的密码，但可以把它恢复成启用的管理员。进入时提示“admin 账号被停用或取消了管理员”，请团队管理员在管理台恢复它。
+
+我们的管理员进去后先创建团队自己的管理员，再由他们发邀请码、给成员设额度。
+
+## 6. 备份与恢复
+
+- 团队的账号、任务记录和聊天在 `/data/teams/vision/`，和 `/data` 一起备份。
+- 门户重启后，我们管理员在团队里的登录全部失效，重新「进入团队」即可；团队成员的登录不受影响。
+- 某个团队域名打不开：先确认 DNS 泛域名还在，再看 Caddy 日志里这个名字有没有被 `/internal/tls-ask` 拒绝（`teams.json` 里没有这个域名就会被拒）。
+- 团队管理员都不在了：我们的管理员从「进入团队」进去，重新设一个团队管理员。
+
+## 7. 挂在主站路径下的团队搬到独立域名
+
+以前的版本可以把团队挂在主站下的一段路径（`https://gpu.example.edu/vision`），现在不再认。已经在用的团队按下面的顺序搬，`id` 不变，`/data/teams/<id>/` 里的账号、任务记录和聊天原样沿用：
+
+1. 照第 3 节加 DNS 泛域名和 Caddy 配置。这一版上线前 Caddy 问不到 `/internal/tls-ask`，团队域名暂时没有证书，上线后第一次打开时自动补上。
+2. 这一版上线前改好 `teams.json`：这个团队的 `origin` 改成 `https://vision.amax.example.edu`，`id` 不改；删掉带 `home` 的那一行。没改的话新版拒绝启动，自动上线停在上一版。
+3. 节点档案 `team-vision` 的 `directUpload.allowedOrigins` 和 `personalFiles.portalOrigin` 都改成团队域名，重新安装节点。没改的话团队网站的上传下载会被拒，节点提示 `portalOrigin` 不能带路径。
+4. 把新网址告诉团队成员，旧网址和书签不再能用。命令行从新网址重新安装 gpuctl，或运行 `gpuctl login NAME --url https://vision.amax.example.edu`；旧 gpuctl 还连着旧地址，会报 `GET required` 之类的错。

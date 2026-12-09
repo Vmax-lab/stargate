@@ -1,6 +1,5 @@
 import * as oidc from 'openid-client';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
-import {siteHintCookie} from '../teams.mjs';
 
 const denied=()=>{throw Object.assign(Error('登录验证已失效，请重新从登录入口开始。'),{status:401});};
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -43,6 +42,6 @@ export function centralLogin(service,origin,secure){
     const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
     const token=service.accounts.oidcSession(tokens.claims());
     service.refreshAccounts();service.save();
-    return redirect('/',[cookie(token),transactionCookie(''),siteHintCookie('home',secure)]);
+    return redirect('/',[cookie(token),transactionCookie('')]);
   };
 }

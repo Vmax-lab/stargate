@@ -51,7 +51,7 @@ const rocket='<svg class="toast-rocket" width="12" height="18" viewBox="0 0 12 1
 function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?rocket:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:450,easing:'cubic-bezier(.34,1.32,.5,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
 function report(error){toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
 const identityPortal=globalThis.GPUQ_CENTRAL_IDENTITY?.portal||'https://www.j4rv1s.xyz';
-function openLogin(){location.replace('auth/login');}
+function openLogin(){location.replace('/auth/login');}
 function choosePage(route){const next=pageForRoute(route);if(!next)return;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();});}
 function defaultPage(){const route=pendingRoute||'resources';page=pageForRoute(route)||'resources';pendingRoute=null;history.replaceState(null,'',page==='admin'?adminHashForRoute(route):hashForPage(page));}
 function render(preserve=false){
@@ -76,13 +76,13 @@ function render(preserve=false){
   const descriptionInfo=$('#page-description').closest('.ui-info');if(descriptionInfo)descriptionInfo.hidden=concisePage||!titles[page][1];
   const firstUseNote=$('.help-links>span:last-child');
   if(firstUseNote&&!firstUseNote.classList.contains('copy-help')){
-    const template=document.createElement('template');template.innerHTML=copyHelp('首次使用说明',firstUseNote.textContent,'guide/start');firstUseNote.replaceWith(template.content);
+    const template=document.createElement('template');template.innerHTML=copyHelp('首次使用说明',firstUseNote.textContent,'/guide/start');firstUseNote.replaceWith(template.content);
   }
   const note=!logged?'请登录。':!store.production?'本地演示：不会连接真实服务器或启动训练。':!u?.total&&page!=='community'?'暂无用卡额度，等待授权。':'';
   const monitorNotice=logged&&store.production&&store.data?.gpuq?.stale&&page!=='resources'?'显卡监控待更新':'';
   if(concisePage){
     const mode=!logged?'请登录':!store.production?'演示':note?'额度 0':'';
-    $('#mode-note').innerHTML=[mode?`<span>${mode}</span>${copyHelp('当前状态',!logged?'在统一门户注册并登录。':!store.production?'演示不会连接真实服务器或启动训练。':'获得管理员授权后才能提交训练，仍可查看资源和参与协作。','guide/start')}`:'',monitorNotice?`<span>监控未更新</span>${copyHelp('监控未更新','显卡占用暂时未知。任务停止、额度释放以平台确认的结果为准。','guide/troubleshooting')}`:''].filter(Boolean).join(' · ');
+    $('#mode-note').innerHTML=[mode?`<span>${mode}</span>${copyHelp('当前状态',!logged?'在统一门户注册并登录。':!store.production?'演示不会连接真实服务器或启动训练。':'获得管理员授权后才能提交训练，仍可查看资源和参与协作。','/guide/start')}`:'',monitorNotice?`<span>监控未更新</span>${copyHelp('监控未更新','显卡占用暂时未知。任务停止、额度释放以平台确认的结果为准。','/guide/troubleshooting')}`:''].filter(Boolean).join(' · ');
   }else $('#mode-note').textContent=[note,monitorNotice].filter(Boolean).join(' ');
   $('.demo-note').hidden=!note&&!monitorNotice;
   renderOperationalMaintenance();
@@ -120,7 +120,7 @@ document.addEventListener('click',async event=>{
   const action=b.dataset.action||b.id;
   try{switch(action){
     case 'refresh-state':await refresh();toast('已更新');break;
-    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(ownAccounts()||!was?'auth/login':new URL('/',identityPortal).href));break;}
+    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(ownAccounts()||!was?'/auth/login':new URL('/',identityPortal).href));break;}
   }}catch(e){report(e);}
 });
 $('#edit-profile').addEventListener('click',()=>location.assign(new URL('/account',identityPortal).href));

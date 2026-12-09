@@ -25,7 +25,7 @@ async function fixture(t){
   const refused=(promise,status)=>assert.rejects(promise,error=>error.status===status);
   const send=(user,fields)=>call(user,'chat.send',{key:randomUUID(),...fields});
   const mentions=async user=>(await service.invoke(token(user),'state')).state.chatMentions;
-  const fetchImage=(url,user)=>fetch(new URL(url,origin+'/'),{headers:{Authorization:'Bearer '+token(user)}});
+  const fetchImage=(url,user)=>fetch(origin+url,{headers:{Authorization:'Bearer '+token(user)}});
   const {room}=await call(owner,'rooms.create',{key:randomUUID(),name:'东方的太阳'});
   return {service,owner,alice,bob,lin,boss,room,call,refused,send,mentions,fetchImage};
 }

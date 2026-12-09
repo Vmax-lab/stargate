@@ -1,5 +1,4 @@
 import {createCampusNativeAgent,resolveCampusNativeRuntime} from './client-campus-native.mjs';
-import {portalPrefix} from './client-http.mjs';
 
 const MAX_REQUEST=1024**2,MAX_RESPONSE=64*1024**2;
 const rejected=code=>Object.assign(Error(`Platform Windows control transport stopped (${code}); keep the original operation identity`),{code});
@@ -17,9 +16,8 @@ export async function finishPlatformControlTransport(transport,{warn=code=>proce
 // No credentials in process arguments/environment, proxy fallback, redirects,
 // file relay or automatic mutation retries. apiPost remains the retry owner.
 export function createWindowsControlFetch(base,{agentFactory=()=>createCampusNativeAgent(undefined,{control:true})}={}){
-  // A team portal under a path reaches only its own four API paths.
-  const fixed=new URL(base),prefix=portalPrefix(fixed);
-  if(prefix===null)throw rejected('INVALID_CONTROL_ORIGIN');
+  const fixed=new URL(base);
+  if(fixed.username||fixed.password||fixed.pathname!=='/'||fixed.search||fixed.hash)throw rejected('INVALID_CONTROL_ORIGIN');
   const origin=fixed.origin;
   if(fixed.protocol!=='https:'||fixed.port&&fixed.port!=='443')throw rejected('INVALID_CONTROL_ORIGIN');
   let agent,closed=false;const cleanups=new Set();
@@ -27,7 +25,7 @@ export function createWindowsControlFetch(base,{agentFactory=()=>createCampusNat
   const fetchImpl=async(target,options={})=>{
     if(closed)throw rejected('CONTROL_CLOSED');
     const u=new URL(target),headers=new Headers(options.headers),authorization=headers.get('authorization')||'';
-    if(u.origin!==origin||!u.pathname.startsWith(prefix)||!apiPaths.has(u.pathname.slice(prefix.length))||u.search||u.hash||u.username||u.password||options.method!=='POST'||options.redirect!=='error'||headers.get('content-type')!=='application/json')throw rejected('INVALID_CONTROL_REQUEST');
+    if(u.origin!==origin||!apiPaths.has(u.pathname)||u.search||u.hash||u.username||u.password||options.method!=='POST'||options.redirect!=='error'||headers.get('content-type')!=='application/json')throw rejected('INVALID_CONTROL_REQUEST');
     if(authorization&&!/^Bearer [A-Za-z0-9_.-]{1,8192}$/.test(authorization))throw rejected('INVALID_CONTROL_TOKEN');
     if(typeof options.body!=='string')throw rejected('INVALID_CONTROL_REQUEST');
     const bytes=Buffer.from(options.body);if(bytes.length>MAX_REQUEST)throw rejected('CONTROL_REQUEST_TOO_LARGE');
@@ -53,7 +51,7 @@ export async function defaultPlatformControlTransport(base,{resolveRuntime=()=>r
   const target=new URL(base);
   // The CLI already permits an explicit local development server. Literal
   // loopback cannot use a physical-interface socket or the fixed public API.
-  if(target.hostname==='127.0.0.1'&&['http:','https:'].includes(target.protocol)&&portalPrefix(target)!==null)
+  if(target.hostname==='127.0.0.1'&&['http:','https:'].includes(target.protocol)&&!target.username&&!target.password&&target.pathname==='/'&&!target.search&&!target.hash)
     return {fetchImpl:fetch,close:async()=>{}};
   // Ordinary Linux/macOS keep their current network; only Windows/WSL use the
   // Windows process. Detection errors never fall back to a WSL public socket.

@@ -9,20 +9,27 @@ export async function loadTeams(path){
   try{return JSON.parse(await readFile(path,'utf8'));}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
 }
-// A team either has its own host (https://vision.example.com) or one path
-// segment on our host (https://gpu.example.com/vision). Returns '' or '/vision'.
-export function sitePrefix(origin){
-  const match=/^\/(?:([a-z0-9][a-z0-9-]{0,31})\/?)?$/.exec(new URL(origin).pathname);
-  if(!match)throw Error('origin 只能带一段路径，由小写字母、数字和 - 组成，例如 https://gpu.example.com/vision');
-  return match[1]?'/'+match[1]:'';
+// Every team has a host of its own (https://vision.amax.example.edu); our host
+// is ours alone. A row that does not say so stops the portal rather than put a
+// team where another site lives. Browsers keep cookies per host name, not per
+// port, so a name is taken whatever port a row adds.
+export function checkTeams(rows,home,secure=true){
+  if(!Array.isArray(rows))throw Error('teams.json 应是一个列表。');
+  const hosts=new Set([new URL(home).hostname]),ids=new Set();
+  return rows.map(row=>{
+    const label=JSON.stringify(row?.id??row?.origin??null);
+    if(row?.home)throw Error(`teams.json 里的 ${label} 带 home：不再支持这种行，我们的成员直接用主站网址，请删掉这一行。`);
+    if(typeof row?.id!=='string'||!/^[\w-]{1,64}$/.test(row.id)||ids.has(row.id))throw Error(`teams.json 里的 ${label}：id 要写，只用字母、数字、_ 和 -，且不能重复。`);
+    let origin;try{origin=new URL(row.origin);}catch{origin=null;}
+    if(!origin||!(secure?['https:']:['https:','http:']).includes(origin.protocol)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)
+      throw Error(`teams.json 里的 ${label}：origin 只写团队自己的 https 域名，不带路径，例如 https://vision.amax.example.edu。`);
+    if(hosts.has(origin.hostname))throw Error(`teams.json 里的 ${label}：${origin.hostname} 已是主站或另一个团队的域名。`);
+    hosts.add(origin.hostname);ids.add(row.id);
+    return {...row,origin:origin.origin};
+  });
 }
-// The bare host is the entrance to every site on it. A browser that last signed
-// in to one site goes straight back there: 'home' for ours, a path for a team's.
-const hintName=secure=>(secure?'__Host-':'')+'stargate_site';
-export const siteHintCookie=(site,secure)=>`${hintName(secure)}=${site}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${365*86400}${secure?'; Secure':''}`;
-export const siteHint=(req,secure)=>new RegExp(`(?:^|;\\s*)${hintName(secure)}=([a-z0-9][a-z0-9-]{0,31})(?:;|$)`).exec(req.headers.cookie||'')?.[1]||null;
-// The platform operator signs in with this first account, then creates the
-// team's own administrators. Its random ID keeps node folders distinct.
+// Our platform administrators enter a team as this first account, then create
+// the team's own administrators. Its random ID keeps node folders distinct.
 export async function teamBootstrap(directory){
   await mkdir(directory,{recursive:true,mode:0o700});
   const path=join(directory,'bootstrap.json');

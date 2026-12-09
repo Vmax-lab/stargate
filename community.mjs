@@ -30,9 +30,8 @@ function view(service,row,actor,type){
     commentCount:service.db.prepare('SELECT count(*) AS n FROM community_comments_v2 WHERE post_id=?').get(row.id).n,canModerate:actor.role==='admin'};
   if(type==='message'){
     // Only the size travels with the list; the bytes are fetched once per image and cached.
-    // The address is relative to the site page, so a team under a path keeps its own pictures.
     const image=service.db.prepare('SELECT width,height FROM community_chat_images_v2 WHERE message_id=?').get(row.id);
-    return image?{...common,image:{url:'community/chat-images/'+row.id,width:image.width,height:image.height}}:common;
+    return image?{...common,image:{url:'/community/chat-images/'+row.id,width:image.width,height:image.height}}:common;
   }
   return type==='comment'?{...common,postId:String(row.post_id)}:type==='note'?{...common,jobId:row.job_id}:common;
 }
