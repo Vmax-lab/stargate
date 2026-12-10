@@ -99,3 +99,16 @@
 仅文档或测试改动仍做灰测，但不部署（公开指南除外）；门户与节点按上次成功发布以来的文件差异分别更新。
 
 CLI 的单文件构建、内嵌原生助手和峰值 RSS 测量见 [CLI 构建](CLI_BUILD.md)。
+
+## 11. 机器 ID 的维护迁移
+
+机器 ID 同时索引任务、项目和额度。更换时用受限目录保存一对一的旧名到新名 JSON 映射，并用 SQLite backup API 做两站业务库的一致快照。先对隔离副本运行只读预检，再演练事务内的改写。对现役系统的变更按批准的停写窗口执行，运行中的训练节点沿用原作业目录和编号。
+
+在 Node 24 下运行：
+
+```sh
+node scripts/migrate-machine-ids.mjs portal /private/portal-copy.sqlite --mapping /private/machines-map.json --cloud-key /private/business-db-key
+node scripts/migrate-machine-ids.mjs node /etc/gpuq-console/node-install.json --mapping /private/machines-map.json
+```
+
+默认输出统计。加 `--apply` 会写入指定业务库或节点配置，同时更新受支持的节点持久传输记录。节点文件按文件原子更新，修改一组文件前须备份实际根和私有配置。云下载以业务库原密钥验证认证上下文，密钥文件及数据副本留在受控主机。门户清单、执行与文件桥、采集、发布和防火墙配置要同窗切换。以原任务 UUID、提交编号、项目、权限和传输编号验收。放行后有新写入时，先保护新数据，再用反向映射演练回退。
