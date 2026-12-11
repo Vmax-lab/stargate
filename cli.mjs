@@ -74,6 +74,7 @@ gpuctl run --machine auto --after JOB_ID[,JOB_ID] [--after JOB_ID] -g 1 -- pytho
 --after 等全部依赖成功后在同一台机器排队；依赖失败或取消则不运行。已派发的依赖作业占额度；额度不足的后继先在平台等待，前驱结束后再派发。
 gpuctl run -g 1 --interactive / ssh --job JOB_ID
 gpuctl run --gpu 0 -g 1 --memory-limit-gib 60 -- python train.py
+gpuctl run --cpu-only [SERVER] -- python prepare.py （仅 CPU：不占显卡，不算卡数额度；不能和 -g、--gpu、--slice、--interactive 等显卡参数同用）
 gpuctl run SERVER --slice [--min-vram 40] -- python train.py （半张卡：一个 MIG 切片，算 0.5 张额度；一个任务只用一个切片）
 工作区 /workspace 放代码和小文件；批量数据存 /datasets，直接读取，不复制进工作区；任务输出 /outputs。
 未选项目使用默认 OCI 容器。Ctrl+] 只断开终端；exit 结束，GPU 终端结束后释放卡。
@@ -138,7 +139,7 @@ function fail9(message) {
   throw Error(message);
 }
 var CLI_OPTIONS = new Map([
-  ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','slice','off','hami','recursive','interactive','pin','sync'].map(key=>[key,'flag']),
+  ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','slice','off','hami','recursive','interactive','pin','sync','cpu-only'].map(key=>[key,'flag']),
   ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output'].map(key=>[key,'value']),
   ['machine','machines'], ['after','after']
 ]);
@@ -647,6 +648,8 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     } else if (command === "run" && positionals.length === 2) {
       const automatic = positionals[1] === "auto";
       if (options.candidates !== void 0 && !automatic) fail9("--candidates requires --machine auto");
+      const cpuOnly = options["cpu-only"] === true;
+      if (cpuOnly && ["cards", "gpu", "min-vram", "slice", "interactive", "share", "hami", "vram-mib", "sm-percent", ...elasticKeys].some((k) => Object.hasOwn(options, k))) fail9("--cpu-only 不能和 -g、--gpu、--min-vram、--min-cards、--share、--hami、--slice、--interactive 一起用；只用 CPU 就不要再指定显卡。");
       if (options.interactive) {
         if(training.length)fail9("--interactive 不接受额外命令。");
         training = ["/bin/bash", "--noprofile", "--norc", "-i"];
@@ -661,11 +664,14 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
           const key = options.key || randomUUID7();
       process.stderr.write(`Submission key: ${key}
 `);
-      const indices = options.gpu?.split(",").map((n) => /^\d+$/.test(n) ? Number(n) : NaN), cards = Number(options.cards || indices?.length || 1);
+      const indices = options.gpu?.split(",").map((n) => /^\d+$/.test(n) ? Number(n) : NaN); let cards = Number(options.cards || indices?.length || 1);
+      if (!cpuOnly && options.cards !== void 0 && Number(options.cards) === 0) fail9("-g 不能是 0；只用 CPU 请改用 --cpu-only。");
+      if (cpuOnly) cards = 0;
       if (options.slice && (cards !== 1 || [...elasticKeys, ...placementKeys].some((k) => Object.hasOwn(options, k)))) fail9("--slice 只能用一个切片，不能和 -g 大于 1、弹性参数、--gpu、--share 一起用；要多卡请用整卡");
       const elastic = elasticKeys.some((k) => Object.hasOwn(options, k)) ? elasticAllocation({ minCards: Number(options["min-cards"]), globalBatch: Number(options["global-batch"]), microBatch: Number(options["micro-batch"]), autoExpand: options["auto-expand"] === true }, cards, scheduling).elastic : null;
       const placement = placementKeys.some((k) => Object.hasOwn(options, k)) ? gpuPlacement({ gpuIndices: indices, shared: options.share === true, ...options["vram-mib"] ? { vramMiB: Number(options["vram-mib"]) } : {}, hami: options.hami === true, ...options["sm-percent"] ? { smPercent: Number(options["sm-percent"]) } : {} }, cards, elastic, scheduling, options.priority) : null;
       if (options.slice) context.slice = true;
+      if (cpuOnly) context.cpuOnly = true;
       if(options.sync){if(!context.project)fail9('run --sync 请先用 project create/use 选择项目。');await uploadCodeFiles(call,{machine:syncMachine,context,local:options['sync-dir']||process.cwd(),remote:'.',key,stateDirectory:sessionFile+'.uploads',via:options.via});}
       process.stderr.write('工作区：'+(context.project||'默认 OCI 项目')+' · 数据集 /datasets\n');
       if (options.interactive) context.interactive = true;

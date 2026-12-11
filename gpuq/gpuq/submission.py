@@ -160,13 +160,18 @@ def validate_submission(
     gpu_count = raw["gpu_count"]
     if isinstance(gpu_count, bool) or not isinstance(gpu_count, int):
         raise ValueError("gpu_count must be an integer")
-    if not 1 <= gpu_count <= pool_size:
-        raise ValueError(f"gpu_count must be between 1 and {pool_size}")
+    # gpu_count 0 is a CPU-only job: queued like any other, but no GPU is used.
+    if not 0 <= gpu_count <= pool_size:
+        raise ValueError(f"gpu_count must be between 0 and {pool_size}")
     min_gpu_count = raw.get("min_gpu_count", gpu_count)
     if isinstance(min_gpu_count, bool) or not isinstance(min_gpu_count, int):
         raise ValueError("min_gpu_count must be an integer")
-    if not 1 <= min_gpu_count <= gpu_count:
-        raise ValueError("min_gpu_count must be between 1 and gpu_count")
+    if not (1 if gpu_count else 0) <= min_gpu_count <= gpu_count:
+        raise ValueError(
+            "min_gpu_count must be between 1 and gpu_count"
+            if gpu_count
+            else "a CPU-only job must have min_gpu_count 0"
+        )
     elastic_gpu_count = raw.get("elastic_gpu_count", False)
     if not isinstance(elastic_gpu_count, bool):
         raise ValueError("elastic_gpu_count must be a boolean")
@@ -186,6 +191,8 @@ def validate_submission(
     )
     if elastic_gpu_count and placement != "any":
         raise ValueError("elastic GPU count requires 'any' placement")
+    if gpu_count == 0 and (elastic_gpu_count or placement != "any"):
+        raise ValueError("a CPU-only job cannot choose GPUs or use elastic GPUs")
     slice_request = mig.request(raw.get("slice"))
     mig.validate_submission(slice_request, gpu_count=gpu_count, elastic=elastic_gpu_count,
                             share_gpu=share_gpu, placement=placement)

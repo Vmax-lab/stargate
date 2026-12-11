@@ -9,6 +9,9 @@ export function occupiesGpu(job){
 }
 // Half a card (one MIG slice) counts 0.5; one person's slices on one card count at most 1.
 export const SLICE_WEIGHT=0.5;
+// A CPU-only job has zero cards, uses no GPU quota and is shown as "仅 CPU", never "0 张".
+export const isCpuOnly=job=>job?.cpuOnly===true||job?.spec?.cpuOnly===true;
+export const cpuOnlyCapable=host=>Array.isArray(host?.gpuq?.capabilities)&&host.gpuq.capabilities.includes('cpu-only-jobs-v1');
 export const isSlice=job=>job?.slice===true||job?.spec?.slice===true;
 // Dispatched work holds quota even while queued on the node. Only jobs still
 // waiting in the portal are free; use reported cards, fixed cards, then capacity.
@@ -16,7 +19,7 @@ export function gpuCardUsage(jobs,userId,machine,candidate){
   const cards=new Map();let unknown=0;
   const add=(host,indices,weight=1)=>{for(const index of indices)cards.set(host+':'+index,Math.min(1,(cards.get(host+':'+index)||0)+weight));};
   for(const job of jobs){
-    if(job.userId!==userId||machine&&job.machine!==machine||candidate?.id&&job.id===candidate.id||!occupiesGpu(job))continue;
+    if(job.userId!==userId||machine&&job.machine!==machine||candidate?.id&&job.id===candidate.id||isCpuOnly(job)||!occupiesGpu(job))continue;
     const indices=job.assignedIndices?.length?job.assignedIndices:(job.placement??job.spec?.placement)?.gpuIndices;
     // A slice job requeued after preemption still counts its half card.
     if(isSlice(job)){if(indices?.length)add(job.machine,indices.slice(0,1),SLICE_WEIGHT);else unknown+=SLICE_WEIGHT;}
@@ -25,7 +28,7 @@ export function gpuCardUsage(jobs,userId,machine,candidate){
       if(job.elastic??job.spec?.elastic)unknown+=Math.max(0,job.cards-indices.length);
     }else unknown+=job.cards;
   }
-  if(candidate){
+  if(candidate&&!isCpuOnly(candidate)){
     const indices=(candidate.placement??candidate.spec?.placement)?.gpuIndices;
     if(isSlice(candidate))unknown+=SLICE_WEIGHT;else if(indices?.length)add(candidate.machine,indices);else unknown+=candidate.cards;
   }
@@ -51,7 +54,7 @@ export function elasticAllocation(value,cards,scheduling){
   return {elastic:{minCards,globalBatch,microBatch,autoExpand},allowed};
 }
 
-export function allocationLabel(job){const p=job.placement;if(isSlice(job))return '半张卡';return (job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${job.actualCards??job.assignedIndices?.length??0} 张 · 合法卡数 ${(job.allowedGpuCounts||[]).join(',')}`:`${job.cards} 张`)+(p?` · ${p.shared?'共享':'固定'} GPU ${p.gpuIndices.join(',')}${p.shared?' · '+p.vramMiB+' MiB':''}${p.hami?' · HAMi SM '+p.smPercent+'%':''}`:'');}
+export function allocationLabel(job){const p=job.placement;if(isCpuOnly(job))return '仅 CPU';if(isSlice(job))return '半张卡';return (job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${job.actualCards??job.assignedIndices?.length??0} 张 · 合法卡数 ${(job.allowedGpuCounts||[]).join(',')}`:`${job.cards} 张`)+(p?` · ${p.shared?'共享':'固定'} GPU ${p.gpuIndices.join(',')}${p.shared?' · '+p.vramMiB+' MiB':''}${p.hami?' · HAMi SM '+p.smPercent+'%':''}`:'');}
 
 export function gpuPlacement(value,cards,elastic,scheduling,priority){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('固定/共享选卡参数无效。');

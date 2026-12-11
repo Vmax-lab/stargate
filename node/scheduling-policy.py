@@ -95,6 +95,8 @@ def slice_request(job,guest=False):
 
 
 def allocation_arguments(job):
+    # A CPU-only job asks the scheduler for no GPU; validate_job has already refused placement, elastic and slice for it.
+    if job.get('cards')==0:return ['--cpu-only']
     placement=gpu_placement(job)
     if job.get('slice') is True:
         return ['-g','1','--slice','--slice-min-mib',str(slice_request(job))]

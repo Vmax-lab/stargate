@@ -61,7 +61,7 @@ function queue(view){
   const more=rows.length-QUEUE_PREVIEW;
   return `<ol class="resource-queue-list">${rows.slice(0,QUEUE_PREVIEW).map((task,index)=>{
     const rank=Number.isInteger(task.priority)?task.priority:({idle:0,P1:1,normal:2,P3:3,high:4})[task.priority],cards=task.gpuCount??task.gpu_count??task.cards;
-    return `<li class="resource-queue-row" data-resource-queue-row><span>${index+1}. ${esc(task.name||task.id||'未命名任务')}</span><span>${rank==null?'优先级未知':'P'+rank} · ${known(cards)?cards:'未知'} 张</span></li>`;
+    return `<li class="resource-queue-row" data-resource-queue-row><span>${index+1}. ${esc(task.name||task.id||'未命名任务')}</span><span>${rank==null?'优先级未知':'P'+rank} · ${task.cpu_only===true||task.cpuOnly===true?'仅 CPU':(known(cards)?cards:'未知')+' 张'}</span></li>`;
   }).join('')}</ol>${more>0?`<a class="resource-queue-more" href="#jobs">还有 ${more} 个排队 · 在任务里看全部</a>`:''}${notice}`;
 }
 // Monitoring, process evidence and scheduler admission are independent. A

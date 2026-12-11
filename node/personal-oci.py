@@ -325,7 +325,7 @@ print(json.dumps(result))
                 '--env=LANG=C.UTF-8', '--env=PYTHONUNBUFFERED=1',
                 '--env=NVIDIA_VISIBLE_DEVICES=void',
                 # A slice is named by its UUID so programs and nvidia-smi agree; a card needs nothing.
-                *(['--env=CUDA_VISIBLE_DEVICES='+uuids[0]] if uuids and uuids[0].startswith('MIG-') else ['--unsetenv=CUDA_VISIBLE_DEVICES'])]
+                *(['--env=CUDA_VISIBLE_DEVICES='+uuids[0]] if uuids and uuids[0].startswith('MIG-') else ['--env=CUDA_VISIBLE_DEVICES='] if not terminal and spec.get('cards')==0 else ['--unsetenv=CUDA_VISIBLE_DEVICES'])]
         args += ['--unsetenv=GPUQ_PROJECT_RELEASE']
         for fd, target, readonly in mounts:
             need(type(fd) is int and fd >= 0 and isinstance(target, str) and target.startswith('/')

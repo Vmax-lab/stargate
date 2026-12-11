@@ -98,8 +98,9 @@ def run_job(capture,*,resource_module):
     terminal=len(sys.argv)>2 and sys.argv[2]=='terminal'
     spec=json.loads((root/('terminals' if terminal else 'jobs')/f'{jid}.json').read_text())
     interactive=terminal or spec.get('interactive') is True
-    indices=os.environ.get('GPUQ_ASSIGNED_GPU_INDICES','').split(',')
-    uuids=os.environ.get('GPUQ_ASSIGNED_GPU_UUIDS','').split(',')
+    # A CPU-only job has empty lists, not [''].
+    indices=[v for v in os.environ.get('GPUQ_ASSIGNED_GPU_INDICES','').split(',') if v]
+    uuids=[v for v in os.environ.get('GPUQ_ASSIGNED_GPU_UUIDS','').split(',') if v]
     group=next(line.split(':',2)[2].strip() for line in Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
     unit=group.rsplit('/',1)[-1]
     if not unit.startswith('amax-term-' if terminal else 'gpuq-') or not unit.endswith('.service'):raise ValueError('Not running inside an authorized job unit')
@@ -109,7 +110,7 @@ def run_job(capture,*,resource_module):
     capture.phase='GPU_ALLOCATION'
     if terminal:indices=[];uuids=[]
     else:runtime_spec=local_module('gpuq_allocation','scheduling-policy.py').allocated_spec(spec,indices,uuids,cfg,os.environ)
-    if not terminal:
+    if not terminal and uuids:
         gpu_devices=local_module('gpuq_gpu_devices','gpu-devices.py')
         if spec.get('slice') is True:
             # A MIG slice has no --query-gpu row: check its nodes, take its size from the scheduler.

@@ -816,6 +816,8 @@ def watch_job(
 
 
 def _job_placement(job: dict[str, Any], current_indices: dict[str, str]) -> str:
+    if job.get("gpu_count") == 0:
+        return "CPU(0卡)"
     if job.get("slice"):
         cards = job.get("assigned_gpu_indices") or []
         return "半卡" + (f"@{cards[0]}" if cards else "")
@@ -974,9 +976,20 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         if target_global_batch_size is None:
             raise ValueError("--auto-expand requires --global-batch and --micro-batch")
     slice_wanted = bool(getattr(args, "slice", False))
+    cpu_only = bool(getattr(args, "cpu_only", False))
+    if cpu_only and (
+        elastic_start or requested_min_gpus is not None or share_gpu or slice_wanted
+        or getattr(args, "hami", False) or getattr(args, "sm_percent", None) is not None
+    ):
+        raise ValueError(
+            "--cpu-only uses no GPU, so it cannot be combined with --min-gpus, "
+            "--elastic-start, --share, --hami or --slice"
+        )
     if slice_wanted and args.gpus is None and fixed_indices is None:
         args.gpus = 1  # a slice job uses exactly one slice
-    if fixed_indices is None:
+    if cpu_only:
+        placement, gpu_count, min_gpu_count, requested_gpu_uuids = "any", 0, 0, []
+    elif fixed_indices is None:
         if args.gpus is None:
             raise ValueError("provide --gpus or --gpu")
         placement = "any"
@@ -1335,6 +1348,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     placement = submit.add_mutually_exclusive_group(required=True)
     placement.add_argument(
+        "--cpu-only",
+        action="store_true",
+        help="run without any GPU (queued like other jobs, never waits for a card)",
+    )
+    placement.add_argument(
         "-g",
         "--gpus",
         type=int,
@@ -1610,7 +1628,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     requested_count = getattr(args, "gpus", None)
     if requested_count is not None and requested_count < 1:
-        parser.error("--gpus must be at least 1")
+        parser.error("--gpus must be at least 1 (use --cpu-only for a job without a GPU)")
     requested_min_count = getattr(args, "min_gpus", None)
     if requested_min_count is not None and requested_min_count < 1:
         parser.error("--min-gpus must be at least 1")

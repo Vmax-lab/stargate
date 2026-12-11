@@ -159,6 +159,8 @@ def select_victims(
     """
 
     mode = DispatchMode(dispatch_mode)
+    if requester_gpu_count == 0 and not requester_min_gpu_count:
+        return ()  # a CPU-only requester needs no GPU, so nothing is preempted
     minimum_gpu_count = (
         requester_gpu_count
         if requester_min_gpu_count is None

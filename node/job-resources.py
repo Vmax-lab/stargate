@@ -54,7 +54,7 @@ def verify_memory_pool(group, config, root=Path('/sys/fs/cgroup')):
 
 def requested_limits(spec, terminal=False, config=None):
     cards = spec.get('cards')
-    if not terminal and (type(cards) is not int or not 1 <= cards <= 64):
+    if not terminal and (type(cards) is not int or not 0 <= cards <= 64):
         raise ValueError('Invalid GPU resource request')
     pool = memory_pool(config)
     memory = pool['maxBytes'] if pool else os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') * 9 // 10

@@ -94,6 +94,14 @@ gpuctl run SERVER --slice -- python train.py
 
 网页提交时选「半张卡」。半张卡约 41 GiB 显存，和同卡另一半互不影响，算 0.5 张额度。平台自动挑：先用已经切开的卡空着的另一半；没有时切开一张空卡，任务先显示「正在切出半张卡，稍后开始」。一个任务只用半张卡，要多卡请用整卡。
 
+### 仅 CPU
+
+```sh local
+gpuctl run --cpu-only SERVER -- python prepare.py
+```
+
+数据整理、评测这类不用显卡的任务可以只申请 CPU：网页提交时选「仅 CPU」。它不占显卡，不计入卡数额度，仍在任务列表里排队、看日志、取消和取结果，列表里显示「仅 CPU」。不能和 `-g`、`--gpu`、`--slice`、`--interactive` 等显卡选项同用。
+
 ### 交互调试
 
 ```sh local
