@@ -79,7 +79,7 @@ def scheduler_finished(data):
 def validate_job(job):
     if not isinstance(job,dict) or not isinstance(job.get('id'),str) or not UUID.fullmatch(job['id']):raise ValueError('任务编号无效。')
     module('local-data').name(job['userId']);module('local-data').name(job['project'])
-    if type(job.get('cards')) is not int or not 1<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
+    if type(job.get('cards')) is not int or not 0<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
     if not isinstance(job.get('argv'),list) or not job['argv'] or any(not isinstance(a,str) or '\0' in a for a in job['argv']):raise ValueError('命令参数无效。')
     if sum(len(a.encode())+1 for a in job['argv'])>1024**2:raise ValueError('命令参数不能超过1MiB。')
     SCHEDULING.elastic_allocation(job);SCHEDULING.gpu_placement(job);SCHEDULING.slice_request(job,CONFIG.get('guest'))

@@ -74,6 +74,8 @@ def offer(coordinator: Any, submission: dict[str, Any], allow_preempt: bool = Tr
         return {"kind": "busy", "reason": "node is in observe-only mode"}
     if submission.get("share_gpu"):
         raise ValueError("cluster placement does not support sharing; select --host explicitly")
+    if submission["gpu_count"] == 0:
+        return {"kind": "idle", "count": 0}  # a CPU-only job needs no free GPU
     pending = coordinator.store.list_jobs(states=[JobState.PENDING], limit=10000)
     if any(not j.get("share_gpu") and j["priority"] >= submission["priority"] for j in pending):
         return {"kind": "busy", "reason": "earlier equal/higher-priority local queue"}

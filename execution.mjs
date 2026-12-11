@@ -12,7 +12,7 @@ import {projectCall,projectReference,validateProjectFile,UUID} from './projects.
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
 import {checkBorrowing} from './teams.mjs';
-import {gpuCardUsage as usage,drainingResources} from './dist/gpu-allocation.js';
+import {gpuCardUsage as usage,drainingResources,isCpuOnly} from './dist/gpu-allocation.js';
 import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion} from './job-observation.mjs';
 import {beginTransferUpload} from './transfers.mjs';
 
@@ -208,7 +208,8 @@ export function pendingJobReason(service,job,now=Date.now()){
   const fresh=snapshot?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000&&host?.reachable===true&&host.gpuq?.connected===true;
   const machine=service.machines.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
   const shared=job.placement?.shared===true||job.spec?.placement?.shared===true;
-  if(fresh&&machine){
+  // A CPU-only job never waits for cards or card quota.
+  if(fresh&&machine&&!isCpuOnly(job)){
     const native=host.gpuq.jobs||[],occupied=new Set(),draining=new Set();
     const nativeReason=native.find(row=>row.id===job.nodeJobId&&row.state==='PENDING')?.state_reason;
     if(typeof nativeReason==='string'&&nativeReason.trim())return nativeReason.slice(0,400);
@@ -241,7 +242,7 @@ export function pendingJobReason(service,job,now=Date.now()){
   }
   if(service.maintenanceFor?.(job.machine))return '机器维护中';
   const user=service.store.get(job.userId),limit=user.limits?.[job.machine];
-  if(!personalCardQuotaExempt(user)&&Number.isSafeInteger(limit)&&limit>=0){
+  if(!isCpuOnly(job)&&!personalCardQuotaExempt(user)&&Number.isSafeInteger(limit)&&limit>=0){
     if(usage(jobs,job.userId,job.machine,job)>limit)return `已占用 ${usage(jobs,job.userId,job.machine)}/${limit} 张卡`;
     if(usage(jobs,job.userId,undefined,job)>user.total)return `已占用 ${usage(jobs,job.userId)}/${user.total} 张卡`;
   }

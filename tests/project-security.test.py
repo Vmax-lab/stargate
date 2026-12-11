@@ -132,7 +132,9 @@ class ProjectContract(unittest.TestCase):
         resources=f.module('job-resources');spec={'cards':2,'futureField':'ignored'}
         limits=resources.requested_limits(spec,False,{})
         self.assertEqual(limits['memory'],os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')*9//10)
-        with self.assertRaises(ValueError):resources.requested_limits({'cards':0},False,{})
+        # Zero cards is a CPU-only job; a negative count is still refused.
+        resources.requested_limits({'cards':0},False,{})
+        with self.assertRaises(ValueError):resources.requested_limits({'cards':-1},False,{})
 
     def test_unknown_scheduling_fields_do_not_refuse_current_request(self):
         policy=f.module('scheduling-policy')

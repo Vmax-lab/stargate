@@ -51,6 +51,7 @@ from .progress import (
     validate_progress_payload,
 )
 from .sharing import validate_sharing
+from .store_migrate import upgrade_to_cpu_jobs
 from .hami import validate_hami_request
 from .policy import priority_class_contract, validate_yield_policy
 from . import mig
@@ -342,7 +343,7 @@ _SCHEMA_STATEMENTS = (
             CHECK (checkpoint_capability IN ('none','epoch-v1')),
         restart_policy TEXT NOT NULL
             CHECK (restart_policy IN ('on-preempt','never')),
-        gpu_count INTEGER NOT NULL CHECK (gpu_count > 0),
+        gpu_count INTEGER NOT NULL CHECK (gpu_count >= 0),
         placement TEXT NOT NULL DEFAULT 'any'
             CHECK (placement IN ('any','pinned')),
         requested_gpu_uuids_json TEXT NOT NULL DEFAULT '[]'
@@ -383,7 +384,7 @@ _SCHEMA_STATEMENTS = (
         started_at REAL,
         finished_at REAL
     , min_gpu_count INTEGER NOT NULL DEFAULT 1
-        CHECK (min_gpu_count > 0 AND min_gpu_count <= gpu_count), elastic_gpu_count INTEGER NOT NULL DEFAULT 0
+        CHECK (min_gpu_count >= 0 AND min_gpu_count <= gpu_count), elastic_gpu_count INTEGER NOT NULL DEFAULT 0
         CHECK (
             elastic_gpu_count IN (0, 1)
             AND (
@@ -1145,6 +1146,7 @@ class Store:
                 # pre-created world/group-readable empty file.
                 os.chmod(self.path, 0o600)
                 self._configure_wal(connection)
+                self._upgrade_schema(connection)
             except sqlite3.DatabaseError as exc:
                 connection.close()
                 raise self._database_exception(exc) from exc
@@ -1154,6 +1156,14 @@ class Store:
             self._connection = connection
             self._pid = os.getpid()
             return self
+
+    def _upgrade_schema(self, connection: sqlite3.Connection) -> None:
+        """Upgrade a version-13 DB so CPU-only jobs (gpu_count 0) are allowed."""
+
+        jobs_sql = next(
+            item for item in _SCHEMA_STATEMENTS if item.startswith("CREATE TABLE jobs")
+        )
+        upgrade_to_cpu_jobs(connection, self.path, jobs_sql, self._now, StoreError)
 
     def open(self) -> "Store":
         """Open an existing initialized DB; never creates a missing file."""
@@ -1165,6 +1175,7 @@ class Store:
             connection = self._connect("rw")
             try:
                 self._configure_wal(connection)
+                self._upgrade_schema(connection)
             except sqlite3.DatabaseError as exc:
                 connection.close()
                 raise self._database_exception(exc) from exc
@@ -1438,15 +1449,17 @@ class Store:
             "restart_policy",
         )
         gpu_count = values.get("gpu_count")
+        # gpu_count == 0 is a CPU-only job: it never holds a GPU or lease.
         if isinstance(gpu_count, bool) or not isinstance(gpu_count, int):
-            raise ValueError("gpu_count must be a positive integer")
-        if gpu_count <= 0:
-            raise ValueError("gpu_count must be a positive integer")
+            raise ValueError("gpu_count must be zero or a positive integer")
+        if gpu_count < 0:
+            raise ValueError("gpu_count must be zero or a positive integer")
         min_gpu_count = values.get("min_gpu_count", gpu_count)
         if (
             isinstance(min_gpu_count, bool)
             or not isinstance(min_gpu_count, int)
-            or min_gpu_count <= 0
+            or min_gpu_count < 0
+            or (min_gpu_count == 0 and gpu_count > 0)
         ):
             raise ValueError("min_gpu_count must be a positive integer")
         if min_gpu_count > gpu_count:
@@ -1461,6 +1474,8 @@ class Store:
         )
         if elastic_gpu_count and placement != "any":
             raise ValueError("elastic GPU count requires any placement")
+        if gpu_count == 0 and (elastic_gpu_count or placement != "any"):
+            raise ValueError("a CPU-only job cannot use GPU placement or elastic GPUs")
         if not elastic_gpu_count and min_gpu_count != gpu_count:
             raise ValueError(
                 "min_gpu_count must equal gpu_count when elastic_gpu_count is false"
@@ -1979,7 +1994,7 @@ class Store:
         maximum = int(job["gpu_count"])
         minimum = int(job["min_gpu_count"])
         elastic = int(job["elastic_gpu_count"])
-        if elastic not in (0, 1) or minimum <= 0 or minimum > maximum:
+        if elastic not in (0, 1) or minimum < 0 or minimum > maximum:
             raise StoreCorruptError("job GPU count contract is invalid")
         if (
             elastic == 1
@@ -3551,6 +3566,8 @@ class Store:
     @staticmethod
     def _assignments(
         assignments: Mapping[str, int] | Iterable[tuple[str, int]],
+        *,
+        allow_empty: bool = False,
     ) -> list[tuple[str, int]]:
         items = list(
             assignments.items() if isinstance(assignments, Mapping) else assignments
@@ -3569,7 +3586,7 @@ class Store:
             ):
                 raise ValueError("GPU index must be a non-negative integer")
             normalized.append((gpu_uuid, gpu_index))
-        if not normalized:
+        if not normalized and not allow_empty:
             raise ValueError("at least one GPU assignment is required")
         if len({item[0] for item in normalized}) != len(normalized):
             raise ValueError("duplicate GPU UUID in assignment")
@@ -3586,7 +3603,9 @@ class Store:
         lease_token: str | None = None,
         memory_capacity_mb: int | None = None,
     ) -> list[dict[str, Any]]:
-        normalized = sorted(self._assignments(assignments), key=lambda item: item[1])
+        normalized = sorted(
+            self._assignments(assignments, allow_empty=True), key=lambda item: item[1]
+        )
         lease_token = _nonempty(lease_token or _new_id(), "lease_token", maximum=256)
         now = self._now()
         with self._transaction() as connection:
@@ -3608,6 +3627,12 @@ class Store:
                 raise StoreConflictError("attempt does not belong to job")
             if attempt["state"] not in ACTIVE_ATTEMPT_STATES:
                 raise StoreConflictError("cannot lease GPUs to an inactive attempt")
+            if not normalized:
+                # A CPU-only job (gpu_count 0) holds no lease; GPU jobs must
+                # still name at least one GPU.
+                if int(attempt["gpu_count"]) != 0:
+                    raise ValueError("at least one GPU assignment is required")
+                return []
             if attempt["share_gpu"] and (
                 isinstance(memory_capacity_mb, bool)
                 or not isinstance(memory_capacity_mb, int)

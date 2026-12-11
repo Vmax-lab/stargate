@@ -2,7 +2,7 @@ import {progressPercent,progressText,jobTiming} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
 import {captureObject,sharedObject,reducedMotion} from './motion-ui.js';
-import {gpuCardUsage,occupiesGpu,isSlice,SLICE_WEIGHT} from './gpu-allocation.js';
+import {gpuCardUsage,occupiesGpu,isSlice,isCpuOnly,SLICE_WEIGHT} from './gpu-allocation.js';
 
 export const escapeUI=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export function serverIdHTML(value,className=''){
@@ -87,7 +87,7 @@ export function stateWord(job){
 }
 export function stateHTML(job,word=true){return `<span class="st ${stateClass(job)}"><span class="g" aria-hidden="true"></span>${word?escapeUI(stateWord(job)):''}</span>`;}
 function automaticSelectionHTML(job,separator=true){return job.machineSelection?.mode==='auto'?'<span class="mono">自动选机</span>'+(separator?' · ':''):'';}
-function requestedCards(job){return isSlice(job)?'半张卡':(Number.isSafeInteger(job.cards)?job.cards+' 张':'卡数待更新');}
+function requestedCards(job){return isCpuOnly(job)?'仅 CPU':isSlice(job)?'半张卡':(Number.isSafeInteger(job.cards)?job.cards+' 张':'卡数待更新');}
 export function trainingReadout(job){
   const p=job.progress,s=p?.snapshot,percent=progressPercent(p),fresh=p?.reported===true&&!!s&&!p.stale&&!p.error;
   let eta='';
@@ -111,7 +111,7 @@ export function trajectoryHTML(job){
 }
 export function jobFacts(job){
   const indices=(isSlice(job)?'半张卡 · ':'')+(job.assignedIndices?.length?'GPU '+job.assignedIndices.join(' · '):isSlice(job)?'未分配':Number.isSafeInteger(job.cards)?job.cards+' 张':'卡数未确认');
-  const allocation=job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${Number.isSafeInteger(job.actualCards)?job.actualCards:job.assignedIndices?.length||'未确认'} 张`:indices;
+  const allocation=isCpuOnly(job)?'仅 CPU':job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${Number.isSafeInteger(job.actualCards)?job.actualCards:job.assignedIndices?.length||'未确认'} 张`:indices;
   const placement=job.placement,placementText=placement?`${placement.shared?'共享':'固定'} GPU ${placement.gpuIndices.join(',')}${placement.shared?' · 预算 '+placement.vramMiB+' MiB':''}${placement.hami?' · HAMi SM '+placement.smPercent+'%':''}`:'';
   return [job.machineSelection?.mode==='auto'?'自动选机':'',job.machine||'服务器未确认',allocation,placementText,job.queueReason||job.latestAttempt?.failureReason||job.error||job.description||'暂无调度说明',job.latestAttempt?.exitCode!==null&&job.latestAttempt?.exitCode!==undefined?'退出码：'+job.latestAttempt.exitCode:'',job.schedulerState||job.state].filter(Boolean).join(' · ');
 }
@@ -181,7 +181,7 @@ export function workbenchCards(jobs,{actions=()=>'',focusId,maintenance,ledger='
 export function jobOverviewHTML(job,{owned=true,schedulingHTML=''}={}){
   const readout=trainingReadout(job);
   const command=Array.isArray(job.command)?job.command:job.argv;
-  return `<section class="job-overview"><div class="job-overview-fact">${stateHTML(job)}${automaticSelectionHTML(job)}${serverIdHTML(job.machine||'服务器未确认')}<span>${Number.isSafeInteger(job.cards)?job.cards+' 张':'卡数未确认'}</span></div><p>${escapeUI(job.description||'未填写描述')}</p><dl class="job-overview-grid"><div><dt>完整任务 ID</dt><dd><code>${escapeUI(job.id)}</code><button class="button quiet" type="button" data-copy-job="${escapeUI(job.id)}">复制 ID</button></dd></div>${job.project?`<div><dt>项目</dt><dd>${escapeUI(job.project)}</dd></div>`:''}<div><dt>调度说明</dt><dd>${escapeUI(job.queueReason||'暂无调度说明')}</dd></div><div><dt>更新于</dt><dd>${escapeUI(shortTime(job.schedulerCheckedAt||job.checkedAt)||'未提供')}</dd></div></dl>${jobTimingHTML(job)}${trajectoryHTML(job)}${infoHTML(readout.description.replaceAll('自报','训练上报'),'训练进度说明')}${owned&&command?.length?`<details class="job-command"><summary>训练命令</summary><pre>${escapeUI(command.join(' '))}</pre></details>`:''}${schedulingHTML?`<details class="job-command"><summary>卡数与调度策略</summary><div class="job-scheduling-facts">${schedulingHTML}</div></details>`:''}${job.latestAttempt?`<details class="job-command"><summary>最近运行记录</summary><dl><dt>运行 ID</dt><dd>${escapeUI(job.latestAttempt.id||'未记录')}</dd><dt>退出码</dt><dd>${escapeUI(job.latestAttempt.exitCode??'未记录')}</dd><dt>原因</dt><dd>${escapeUI(job.latestAttempt.failureReason||'未记录')}</dd></dl></details>`:''}<h3>主日志</h3><pre id="job-log-preview">正在读取主日志…</pre></section>`;
+  return `<section class="job-overview"><div class="job-overview-fact">${stateHTML(job)}${automaticSelectionHTML(job)}${serverIdHTML(job.machine||'服务器未确认')}<span>${isCpuOnly(job)?'仅 CPU':Number.isSafeInteger(job.cards)?job.cards+' 张':'卡数未确认'}</span></div><p>${escapeUI(job.description||'未填写描述')}</p><dl class="job-overview-grid"><div><dt>完整任务 ID</dt><dd><code>${escapeUI(job.id)}</code><button class="button quiet" type="button" data-copy-job="${escapeUI(job.id)}">复制 ID</button></dd></div>${job.project?`<div><dt>项目</dt><dd>${escapeUI(job.project)}</dd></div>`:''}<div><dt>调度说明</dt><dd>${escapeUI(job.queueReason||'暂无调度说明')}</dd></div><div><dt>更新于</dt><dd>${escapeUI(shortTime(job.schedulerCheckedAt||job.checkedAt)||'未提供')}</dd></div></dl>${jobTimingHTML(job)}${trajectoryHTML(job)}${infoHTML(readout.description.replaceAll('自报','训练上报'),'训练进度说明')}${owned&&command?.length?`<details class="job-command"><summary>训练命令</summary><pre>${escapeUI(command.join(' '))}</pre></details>`:''}${schedulingHTML?`<details class="job-command"><summary>卡数与调度策略</summary><div class="job-scheduling-facts">${schedulingHTML}</div></details>`:''}${job.latestAttempt?`<details class="job-command"><summary>最近运行记录</summary><dl><dt>运行 ID</dt><dd>${escapeUI(job.latestAttempt.id||'未记录')}</dd><dt>退出码</dt><dd>${escapeUI(job.latestAttempt.exitCode??'未记录')}</dd><dt>原因</dt><dd>${escapeUI(job.latestAttempt.failureReason||'未记录')}</dd></dl></details>`:''}<h3>主日志</h3><pre id="job-log-preview">正在读取主日志…</pre></section>`;
 }
 
 export function jobTimingHTML(job){

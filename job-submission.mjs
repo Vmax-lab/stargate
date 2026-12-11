@@ -10,7 +10,7 @@ const FIELDS=new Set([
   'machine','cards','minVramGiB','argv','name','description','key',
   'project','priority','scheduling','elastic','placement',
   'machineSelection','interactive','memoryLimitGiB','sourceMachine',
-  'after','borrow','slice',
+  'after','borrow','slice','cpuOnly',
 ]);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 
@@ -45,7 +45,13 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(args.interactive!==undefined&&(args.interactive!==true||!project.workspace||JSON.stringify(args.argv)!==JSON.stringify(['/bin/bash','--noprofile','--norc','-i'])))fail('GPU 交互终端需要当前项目工作区和交互 shell。');
   if(typeof args.key!=='string'||!UUID.test(args.key))fail('需提供 UUID 提交键，重试必须复用。');
   assertArgv(args.argv);
-  if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  if(args.cpuOnly!==undefined&&args.cpuOnly!==true)fail('仅 CPU 参数无效。');
+  // Zero cards means "CPU only" and is never inferred from an empty or missing card count.
+  if(args.cpuOnly){
+    if(args.cards!==0)fail('仅 CPU 任务不需要填卡数，请不要同时选择显卡。');
+    if(args.slice!==undefined||args.elastic!==undefined||args.placement!==undefined||args.interactive!==undefined||args.minVramGiB)fail('仅 CPU 任务不能同时使用半张卡、弹性卡数、指定显卡、显存要求或带显卡的终端。');
+  }else if(args.cards===0)fail('卡数不能为 0；只用 CPU 请选择“仅 CPU”（命令行加 --cpu-only）。');
+  else if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
   if(args.slice!==undefined&&args.slice!==true)fail('半张卡参数无效。');
   if(args.slice&&(args.cards!==1||args.elastic!==undefined||args.placement!==undefined))fail('切片任务只能用一个切片；要多卡、弹性或指定显卡请用整卡。');
   // A borrowed GPU terminal keeps whole cards, so the owning team can take them back without closing it.
@@ -65,7 +71,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
     ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
-    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),
+    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),...(args.cpuOnly?{cpuOnly:true}:{}),
     ...(allocation?{elastic:allocation.elastic,allowedGpuCounts:allocation.allowed}:{})};
   if(args.after?.length)request.after=[...new Set(args.after)];
   if(args.memoryLimitGiB!==undefined)request.memoryLimitGiB=args.memoryLimitGiB;
@@ -74,7 +80,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
 
 export function createSubmittedJob(request,user,prioritySupported,{id=randomUUID(),now=new Date().toISOString()}={}){
   const {machine,cards,minVramGiB,name,key,project,priority,explicit}=request;
-  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{})};
+  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{}),...(request.cpuOnly?{cpuOnly:true}:{})};
   const policy=explicit?{scheduling:structuredClone(explicit)}:prioritySupported?{priority,preemptIdleOnly:true}:{};
   const spec={id,userId:user.id,username:user.username,cards,argv:[...request.argv],name,minVramGiB,...context,...policy,...(request.memoryLimitGiB!==undefined?{memoryLimitGiB:request.memoryLimitGiB}:{})};
   return {id,key,spec,userId:user.id,username:user.username,submitterName:displayName(user.name??user.username),machine,cards,name,description:request.description,...context,
