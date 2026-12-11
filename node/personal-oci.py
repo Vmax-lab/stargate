@@ -161,11 +161,25 @@ class PersonalOCI:
         with self.locked(slug,wait=True):
             head=self.load(slug)
             if head.get('container') is None:
-                self.run('pull','--tls-verify=true',head['image'],timeout=1800)
+                if not self.preload_base_image(head['image']):self.run('pull','--tls-verify=true',head['image'],timeout=1800)
                 head['container']='gpuq-dev-'+uuid.uuid4().hex
                 head.update(self.create_container(head['container'],head['image'],slug))
                 self.s.atomic_json(self.state_path(slug),head)
             return head
+
+    def has_image(self,image):
+        try:self.run('image','exists',image);return True
+        except ValueError:return False
+
+    def preload_base_image(self,image):
+        """Import the node's own copy of the base image instead of downloading it again.
+        True when the image is in this account's store; any problem leaves it to the normal pull."""
+        archive=self.policy.get('baseImageArchive')
+        if not archive or image!=self.policy.get('baseImage') or not Path(archive).is_file():return False
+        if self.has_image(image):return True
+        try:self.run('load','-i',archive,timeout=900)
+        except ValueError:return False
+        return self.has_image(image)
 
     def create_container(self,name,image,project):
         """Create a development container and put its layer on the project's env ID before first start."""
