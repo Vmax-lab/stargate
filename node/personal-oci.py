@@ -161,9 +161,12 @@ class PersonalOCI:
         with self.locked(slug,wait=True):
             head=self.load(slug)
             if head.get('container') is None:
-                if not self.preload_base_image(head['image']):self.run('pull','--tls-verify=true',head['image'],timeout=1800)
+                # The record keeps the pinned reference; a local import only changes where the first container is built from.
+                source=self.preload_base_image(head['image'])
+                if source is None:
+                    self.run('pull','--tls-verify=true',head['image'],timeout=1800);source=head['image']
                 head['container']='gpuq-dev-'+uuid.uuid4().hex
-                head.update(self.create_container(head['container'],head['image'],slug))
+                head.update(self.create_container(head['container'],source,slug))
                 self.s.atomic_json(self.state_path(slug),head)
             return head
 
@@ -173,13 +176,14 @@ class PersonalOCI:
 
     def preload_base_image(self,image):
         """Import the node's own copy of the base image instead of downloading it again.
-        True when the image is in this account's store; any problem leaves it to the normal pull."""
-        archive=self.policy.get('baseImageArchive')
-        if not archive or image!=self.policy.get('baseImage') or not Path(archive).is_file():return False
-        if self.has_image(image):return True
+        Returns the local name to build the container from, or None to use the normal pull.
+        The archive's image carries its own local name (baseImageLocal), not the pinned digest."""
+        archive,local=self.policy.get('baseImageArchive'),self.policy.get('baseImageLocal')
+        if not archive or not local or image!=self.policy.get('baseImage') or not Path(archive).is_file():return None
+        if self.has_image(local):return local
         try:self.run('load','-i',archive,timeout=900)
-        except ValueError:return False
-        return self.has_image(image)
+        except ValueError:return None
+        return local if self.has_image(local) else None
 
     def create_container(self,name,image,project):
         """Create a development container and put its layer on the project's env ID before first start."""

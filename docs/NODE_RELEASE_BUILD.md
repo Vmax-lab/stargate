@@ -30,7 +30,7 @@ manifest 记录源码提交与 dirty 状态、node 文件路径和大小、pyz �
 
 按需切分（`gpuq.mig.auto_gpu_uuids`）：安装器把 `node/mig-helper.py` 装为 root 所有的 `/usr/local/sbin/stargate-mig`（0755），把列出的卡写进 `/etc/stargate/mig-cards.json`（root，0644）；列了卡时再写 `/etc/sudoers.d/stargate-mig`（0440，只有一行：服务账户免密以 root 运行这个小助手），写入前用 `visudo -cqf` 检查，不通过就不安装。不列卡时不写规则，已有的规则改成一行注释。三个文件和其他文件一起纳入安装失败恢复与回滚。小助手只认 `status`、`enable`、`disable`、`create`、`destroy` 五种操作和清单里的卡，参数只能是数字，不经 shell 调 `nvidia-smi`；调度器以服务账户经 `sudo -n` 调用它。
 
-基础镜像本地副本：新账号第一次建项目环境要下载约 1GB 的基础镜像，走代理时很慢。档案的 `personalOci.baseImageArchive` 写一个本机 OCI 归档文件路径（用 `podman save --format oci-archive` 从锁定的基础镜像导出，数据盘上放一份，服务账户可读）后，建环境时先检查该账号的镜像库有没有这个镜像，没有就从归档导入，导入后仍没有才退回下载。只对档案里的 `baseImage` 生效，不开放任何下载入口，也不经过网络。不写这一项，行为不变。
+基础镜像本地副本：新账号第一次建项目环境要下载约 1GB 的基础镜像，走代理时很慢。档案的 `personalOci.baseImageArchive` 写一个本机 OCI 归档文件路径（`podman save --format oci-archive` 导出，数据盘上放一份，服务账户可读），`personalOci.baseImageLocal` 写归档里镜像的本地名（导入后镜像用这个名字，认不出锁定的哈希写法）。建环境时先检查该账号的镜像库有没有这个本地名，没有就从归档导入，然后用本地名建第一个容器；导入失败或仍找不到才退回下载。项目记录里的镜像仍是锁定的基础镜像，之后复制、重建照旧。只对档案里的 `baseImage` 生效，不开放任何下载入口，也不经过网络。不写这一项，行为不变。
 
 换驱动后的 CDI：平台的 NVIDIA CDI 文件（各档案的 `personalOci.cdiSpec`，默认 `/etc/gpuq-console/cdi/gpuq-nvidia.json`）只生成一次，换驱动重启后仍指向旧驱动的库，容器会报 `cannot stat libEGL_nvidia.so.<旧版本>`。安装器把 `node/cdi-refresh.py` 复制为 root 所有的 `/usr/local/libexec/stargate/cdi-refresh.py`，并写系统级 `stargate-cdi-refresh.service`（oneshot，开机在服务账户的 `user@.service` 之前运行，安装时也运行一次）。它比对文件里 `libcuda`、`libnvidia-ml` 的版本和 `/sys/module/nvidia/version`：一致就不动；不一致就用 `nvidia-ctk cdi generate --format=json --device-name-strategy=uuid` 重新生成，只保留按 UUID 命名的整卡，沿用原权限原子替换。生成失败或版本对不上时保留原文件并在日志里说明，不挡开机和安装。所以换驱动后重启即可，不用再手动重装节点。
 
