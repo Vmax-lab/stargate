@@ -22,6 +22,7 @@
 .sb .adm-tog::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--ink-2);transition:transform .45s cubic-bezier(.34,1.32,.5,1),background .3s}
 .sb .adm-tog[aria-checked="true"]{background:var(--queue)}
 .sb .adm-tog[aria-checked="true"]::after{transform:translateX(18px);background:#0A0B0D}
+.sb [data-anonymous-busy],.sb [data-anonymous-busy]::after{transition-property:transform}
 .sb .adm-limits{display:grid;gap:4px;margin-top:6px}
 .sb .adm-limit{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"box name n" "box sub n";gap:2px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line-2);cursor:pointer}
 .sb .adm-limit input[type=checkbox]{grid-area:box;width:18px;height:18px;accent-color:#F2F2EF}

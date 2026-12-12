@@ -138,4 +138,33 @@ export function adminRoomUI(store,{machines,refresh}){
     },{signal:ctx.signal});
     act(query);
   }});
+
+  if(store.production)registerAdminSection({id:'server-display',order:40,mount(el,ctx){
+    el.className='adm-sec';
+    el.innerHTML=`<div class="adm-head"><h2>服务器展示</h2></div>
+      <table class="adm-tbl"><tbody><tr><td><div class="adm-name" id="anonymous-busy-label">未开通服务器显示匿名忙碌数据</div>
+      <div class="adm-sub">关闭后显示本站的显卡读数，进程只显示「使用中」和显存。</div>
+      <div class="adm-sub" data-anonymous-busy-status role="status"></div></td>
+      <td class="adm-acts"><button type="button" class="adm-tog" role="switch" aria-labelledby="anonymous-busy-label" data-anonymous-busy hidden></button></td></tr></tbody></table>`;
+    const toggle=el.querySelector('[data-anonymous-busy]'),status=el.querySelector('[data-anonymous-busy-status]');
+    const value=()=>store.data?.anonymousBusyDisplay;
+    let saving=false;
+    function render(){
+      const enabled=value();
+      toggle.hidden=typeof enabled!=='boolean';
+      toggle.setAttribute('aria-checked',String(enabled===true));
+    }
+    toggle.addEventListener('click',async()=>{
+      const enabled=value();
+      if(saving||typeof enabled!=='boolean')return;
+      saving=true;toggle.setAttribute('aria-disabled','true');status.textContent='保存中…';
+      try{
+        await store.call('settings.anonymous-busy.set',{enabled:!enabled},{signal:ctx.signal});
+        await changed(ctx);
+        if(!ctx.signal.aborted)status.textContent='已保存。';
+      }catch(problem){if(!ctx.signal.aborted)status.textContent=problem.message;}
+      finally{saving=false;toggle.removeAttribute('aria-disabled');}
+    },{signal:ctx.signal});
+    render();ctx.subscribe(render);
+  }});
 }

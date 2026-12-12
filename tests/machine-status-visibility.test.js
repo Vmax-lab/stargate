@@ -55,6 +55,59 @@ test('anonymous GPUs render busy even with missing or stale real observations',(
   }
 });
 
+test('real readings for closed servers expose only GPU metrics and redacted occupancy',()=>{
+  const raw=snapshot(),source=raw.hosts[0],sample=source.gpus[0];
+  Object.assign(sample,{powerDrawW:120,powerLimitW:400,mig:{enabled:true,instances:2}});
+  const slice={card:0,state:'busy',memoryTotalMiB:16384,memoryUsedMiB:1024,jobId:'J0123456789ab'};
+  source.gpuq.migSlices=[slice];
+  const before=structuredClone(raw),context={jobs:[],users:[]};
+  const view=visibleGPUQStatus(raw,{...principal,limits:{[allowed.id]:1}},context,MACHINES,false);
+  const [closed,open]=view.hosts;
+  assert.equal(closed.metricsOnly,true);
+  assert.equal(closed.displayMasked,undefined);
+  for(const key of ['uuid','model','memoryUsedMiB','memoryTotalMiB','utilization','temperatureC','powerDrawW','powerLimitW','mig'])
+    assert.deepEqual(closed.gpus[0][key],sample[key],key);
+  assert.deepEqual(closed.gpus[0].processes,[{name:'使用中',memoryUsedMiB:1024}]);
+  assert.deepEqual(closed.gpuq.migSlices,[{card:0,state:'busy',memoryTotalMiB:16384,memoryUsedMiB:1024}]);
+  assert.equal(Object.hasOwn(closed,'tasks'),false);
+  assert.equal(Object.hasOwn(closed.gpuq,'jobs'),false);
+  assert.doesNotMatch(JSON.stringify(closed),/private-(?!gpu-)|12345|J0123456789ab|scheduling/);
+  assert.deepEqual(open,visibleGPUQStatus(raw,{...principal,limits:{[allowed.id]:1}},context).hosts[1]);
+  const admin={...principal,role:'admin'};
+  assert.deepEqual(visibleGPUQStatus(raw,admin,context,MACHINES,false),visibleGPUQStatus(raw,admin,context));
+  assert.deepEqual(raw,before);
+
+  const html=resourceCards({machines:[restricted],production:true,snapshot:view});
+  assert.match(html,/未开通/);
+  assert.match(html,/<td>使用中<\/td><td>1024<\/td>/);
+  assert.match(html,/切片 1\/1 在用/);
+  assert.doesNotMatch(html,/匿名任务|提交者|优先级|<th>PID|这台的队列/);
+
+  const missing=visibleGPUQStatus({checkedAt:null,stale:true,hosts:[]},principal,context,MACHINES,false);
+  const unavailable=resourceServerView(restricted,{production:true,snapshot:missing});
+  assert.equal(unavailable.busy,null);
+  assert.equal(resourceTotals([unavailable]).free,null);
+  assert.match(resourceCards({machines:[restricted],production:true,snapshot:missing}),/状态未知/);
+  const stale={...view,stale:true,hosts:[{...closed,samplingStale:true,gpus:closed.gpus.map(gpu=>({...gpu,available:true}))}]};
+  const staleHTML=resourceCards({machines:[restricted],production:true,snapshot:stale});
+  assert.match(staleHTML,/上次采样/);
+  assert.doesNotMatch(staleHTML,/空闲/);
+});
+
+test('a site persists its anonymous busy switch when the portal reopens',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'anonymous-busy-')),bootstrap=join(dir,'bootstrap'),db=join(dir,'portal.sqlite');
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Visibility-Fixture-Only-2026!'}));
+  for(const enabled of [true,false]){
+    const service=await PortalService.open(db,bootstrap);
+    try{
+      const token=service.issueSession({userId:'builtin-admin',username:'admin',role:'admin'});
+      assert.equal((await service.invoke(token,'state')).state.anonymousBusyDisplay,enabled);
+      if(enabled)await service.invoke(token,'settings.anonymous-busy.set',{enabled:false});
+    }finally{service.close();}
+  }
+});
+
 async function fixture(t){
   const dir=await mkdtemp(join(tmpdir(),'machine-visibility-')),bootstrap=join(dir,'bootstrap');
   await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Visibility-Fixture-Only-2026!'}));

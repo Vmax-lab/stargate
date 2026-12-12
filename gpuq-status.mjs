@@ -71,10 +71,25 @@ function anonymousHost(machine){
     tasks:gpus.map(gpu=>gpu.processes[0].task),disks:[],gpuq:{connected:true,observeOnly:false,health:'ok',jobs:[]}};
 }
 
-export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES){
+function metricsHost(host){
+  const scheduler=host.gpuq;
+  return {id:host.id,metricsOnly:true,reachable:host.reachable,checkedAt:host.checkedAt,samplingStale:host.samplingStale,
+    gpus:host.gpus.map(gpu=>({...gpuMetrics(gpu),...(gpu.available===true?{available:true}:{}),
+      processesAvailable:gpu.processesAvailable,...(gpu.processesError?{processesError:true}:{}),
+      processes:(gpu.processes||[]).map(process=>({name:'使用中',memoryUsedMiB:process.memoryUsedMiB}))})),
+    gpuq:{
+      ...(scheduler?.health==='degraded'?{health:'degraded',healthIssue:healthIssue(scheduler.healthIssue)}:{}),
+      ...(scheduler?.migSlices?{migSlices:scheduler.migSlices.map(({card,state,memoryTotalMiB,memoryUsedMiB})=>({card,state,memoryTotalMiB,memoryUsedMiB}))}:{}),
+      ...(scheduler?.migCards?{migCards:scheduler.migCards.map(({card,mode,state,problem})=>({card,mode,state,problem}))}:{})
+    }};
+}
+
+export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES,anonymousBusyDisplay=true){
   return {...snapshot,hosts:machines.map(machine=>{
-    if(!canUseMachine(user,machine.id))return anonymousHost(machine);
+    const canUse=canUseMachine(user,machine.id);
+    if(!canUse&&anonymousBusyDisplay)return anonymousHost(machine);
     const source=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
+    if(!canUse)return metricsHost(source);
     // Another team's jobs on a shared server: the card stays in use, without a name.
     const hidden=new Set(context?.hidden?(source.gpuq?.jobs||[]).filter(context.hidden).map(job=>job.id):[]);
     const host=hidden.size?{...source,gpuq:{...source.gpuq,jobs:source.gpuq.jobs.filter(job=>!hidden.has(job.id)),

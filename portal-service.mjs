@@ -85,6 +85,8 @@ export class PortalService extends DemoService{
     service.db=new DatabaseSync(path);await chmod(path,0o600);
     service.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS portal_state_v2 (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL, subject TEXT, outcome TEXT NOT NULL);');
     service.db.exec("CREATE TABLE IF NOT EXISTS invites_v2 (role TEXT PRIMARY KEY CHECK(role IN ('admin','member')), digest TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, max_uses INTEGER, created_at TEXT NOT NULL,code_cipher TEXT);");
+    service.db.exec('CREATE TABLE IF NOT EXISTS portal_settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);');
+    service.anonymousBusySetting=service.db.prepare("SELECT value FROM portal_settings WHERE name='anonymous_busy_display'");
     service.jobRows=new PortalJobs(service.db,()=>service.store.jobs);
     openStorage(service);
     migratePortalState(service);
@@ -425,6 +427,19 @@ export class PortalService extends DemoService{
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
     if(operation==='state')return this.readState(token,args);
+    if(operation==='settings.anonymous-busy.set')return this.enqueue(()=>{
+      const principal=this.principal(token);
+      if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
+      const {enabled}=args;
+      if(typeof enabled!=='boolean')throw Object.assign(Error('请选择开启或关闭匿名忙碌数据。'),{status:400});
+      this.db.exec('BEGIN IMMEDIATE');
+      try{
+        this.db.prepare("INSERT INTO portal_settings(name,value) VALUES('anonymous_busy_display',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(Number(enabled));
+        this.audit(principal.username,operation,null,enabled?'enabled':'disabled');
+        this.db.exec('COMMIT');
+      }catch(error){this.db.exec('ROLLBACK');throw error;}
+      return {result:{enabled},principal};
+    });
     if(operation==='jobs.history.list'){
       const principal=this.principal(token);return {result:this.jobHistory(principal,args),principal};
     }
@@ -556,7 +571,8 @@ export class PortalService extends DemoService{
     const visible=this.store.jobs.filter(job=>liveJob(job)&&(!job.machine||canUseMachine(user,job.machine))).map(j=>this.taskDisplayJob(j));
     const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
     const jobsTotal=visible.length+this.jobRows.historyCount(machines);
-    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user));
+    const anonymousBusyDisplay=this.anonymousBusySetting.get()?.value!==0;
+    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
     const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});
@@ -576,7 +592,7 @@ export class PortalService extends DemoService{
       taskMetadata:{version:1},operationalMaintenance:this.operationalMaintenance?.(principal),
       demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.displayMasked!==true&&h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
       execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal),chatMentions:chatMentions(this,principal),
-      ...(principal.role==='admin'?{invitations:this.invitations()}:{}),
+      ...(principal.role==='admin'?{invitations:this.invitations(),anonymousBusyDisplay}:{}),
       // Our administrators may enter every team's site; there they can go back to ours.
       ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),
       ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});

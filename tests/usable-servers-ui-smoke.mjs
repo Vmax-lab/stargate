@@ -22,6 +22,11 @@ try{
   const userId='member-a',calls=[],errors=[],unexpected=[];let catalogDelay=0;
   const users=[{id:userId,username:'alice',name:'成员甲',role:scenario.role,enabled:true,approvedAt:checkedAt,total:Object.values(scenario.limits).reduce((sum,n)=>sum+n,0),limits:scenario.limits},{id:'member-b',username:'bob',name:'成员乙',role:'member',enabled:true,total:8,limits:Object.fromEntries(machines.map(row=>[row.id,8]))}];
   const state={machines,users,jobs:[],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:machines.map(row=>host(row,!scenario.usable.includes(row.id)))}};
+  if(name==='none')state.gpuq.hosts=machines.map((row,index)=>({
+   id:row.id,metricsOnly:true,reachable:index===0,checkedAt,gpuq:{},
+   gpus:index===0?host(row,false).gpus.map((gpu,slot)=>({...gpu,temperatureC:61,powerDrawW:120,powerLimitW:400,
+    processes:slot===0?[{name:'使用中',memoryUsedMiB:16384}]:[]})):[]
+  }));
   const projects=machine=>[{project:'vision',ownerId:'member-b',ownerName:'成员乙',displayName:'视觉基线 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}},{project:'team',ownerId:'member-c',ownerName:'成员丙',shared:true,displayName:'团队共用 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
   async function rpc(op,args){
    if(catalogDelay&&['projects.list','datasets.list'].includes(op))await new Promise(resolve=>setTimeout(resolve,catalogDelay));
@@ -56,6 +61,23 @@ try{
   const closed=machines.filter(row=>!scenario.usable.includes(row.id)).map(row=>row.id);
   for(const machine of machines)assert.equal(await page.locator(`[data-resource-machine="${machine.id}"] .resource-closed`).count(),closed.includes(machine.id)?1:0,machine.id);
   await noScroll(page);await shot('compute');
+  if(name==='none'){
+   assert.equal(await page.locator('#open-submit').isVisible(),false);
+   await page.locator('.resource-chassis-bays [data-resource-card="0"]').click();
+   const detail=page.locator('#resource-sheet[open]');
+   await detail.locator('.resource-redacted-processes').waitFor();
+   assert.deepEqual(await detail.locator('tbody td').allInnerTexts(),['使用中','16384']);
+   assert.match(await detail.locator('.resource-card-metrics').innerText(),/61 °C/);
+   assert.equal(await detail.getByText('PID',{exact:true}).count(),0);
+   await noScroll(page);await shot('compute-redacted',false);
+   await detail.locator('[data-resource-back]').click();
+   await page.locator(`[data-resource-select="${machines[1].id}"]`).click();
+   await page.locator('.resource-chassis-bays [data-resource-card="0"]').click();
+   await detail.getByText('状态未知，请稍后刷新。',{exact:true}).waitFor();
+   assert.doesNotMatch(await detail.innerText(),/空闲|使用中/);
+   await noScroll(page);await shot('compute-unknown',false);
+   await detail.locator('[data-resource-back]').click();
+  }
   if(closed.length&&name==='two'){await page.locator(`[data-resource-select="${closed[0]}"]`).click();await page.locator(`.resource-portrait[data-resource-machine="${closed[0]}"] .resource-closed`).waitFor();await noScroll(page);await shot('compute-closed');}
   // 项目: only usable servers are offered and listed; none means a plain empty state.
   await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();

@@ -100,6 +100,7 @@
 .sb .resource-detail .gpu-processes>summary{min-height:44px;font-size:14px;color:var(--ink-2);cursor:pointer}
 .sb .resource-detail .process-content{max-height:440px;overflow:auto;min-width:0;border-color:var(--line)}
 .sb .resource-detail .process-table{min-width:500px;color:var(--ink-2)}
+.sb .resource-detail .resource-redacted-processes{min-width:0;width:100%}
 .sb .resource-detail .process-table :is(th,td){color:var(--ink-2);border-color:var(--line);background:transparent;font-size:12px}
 .sb .resource-detail .process-table :is(small,th){font-size:11px;color:var(--ink-3)}
 .sb .resource-process-progress{margin-top:6px}
