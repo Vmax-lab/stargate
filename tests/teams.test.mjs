@@ -191,6 +191,62 @@ test('a team sees cards that our tasks borrow as free, like its other idle cards
   assert.equal(view(f.service).gpus[busy.index].utilization,97,'we still see our own use');
 });
 
+test('anonymous busy display is set and audited only by administrators of each site',async t=>{
+  const f=await fixture(t),{home,team}=f,operation='settings.anonymous-busy.set';
+  const path=join(f.dir,'status.json'),data=JSON.parse(await readFile(path,'utf8')),host=data.hosts.find(row=>row.id===shared);
+  const borrowed={id:'J0123456789ac',name:'borrowed-task',owner:'guest:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[1]};
+  host.gpuq.jobs.push(borrowed);
+  Object.assign(host.gpus[1],{utilization:97,memoryUsedMiB:20000,processes:[{pid:7,name:'borrowed-process',memoryUsedMiB:20000,scheduling:{priority:0,jobId:borrowed.id}}]});
+  await writeFile(path,JSON.stringify(data));await f.teamService.refreshGPUQ();
+
+  const state=async(site,token)=>{const reply=await f.call(site,token,'state');assert.equal(reply.status,200,reply.text);return reply.state;};
+  const teamView=await state(team,team.token),teamAdminView=await state(team,team.admin);
+  assert.equal(teamAdminView.anonymousBusyDisplay,true);
+  assert.equal((await state(home,home.admin)).anonymousBusyDisplay,true);
+  assert.equal(Object.hasOwn(teamView,'anonymousBusyDisplay'),false);
+  const refused=await f.call(team,team.token,operation,{enabled:false});
+  assert.equal(refused.status,403);
+  assert.equal((await f.call(team,home.admin,operation,{enabled:false})).status,401);
+
+  const create=await f.call(team,team.admin,'users.create',{username:'no-grant',password});
+  assert.equal(create.status,200,create.text);
+  const noGrant=await f.signIn(team,'no-grant',password);
+  const initial=await state(team,noGrant);
+  assert.equal(initial.gpuq.hosts[0].displayMasked,true);
+  const result=await f.call(team,team.admin,operation,{enabled:false,unused:'ignored'});
+  assert.equal(result.status,200,result.text);
+  assert.deepEqual(result.result,{enabled:false});
+  const audit=service=>service.db.prepare('SELECT actor,outcome FROM audit WHERE operation=? ORDER BY id').all(operation).map(row=>({...row}));
+  assert.deepEqual(audit(f.teamService),[{actor:'admin',outcome:'disabled'}]);
+  assert.deepEqual(audit(f.service),[]);
+  assert.equal((await state(home,home.admin)).anonymousBusyDisplay,true);
+  assert.equal((await state(team,team.admin)).anonymousBusyDisplay,false);
+  assert.deepEqual((await state(team,team.token)).gpuq,teamView.gpuq);
+  assert.deepEqual((await state(team,team.admin)).gpuq,teamAdminView.gpuq);
+
+  const now=await state(team,noGrant),gpuq=now.gpuq.hosts[0];
+  assert.equal(Object.hasOwn(now,'anonymousBusyDisplay'),false);
+  assert.deepEqual(now.jobs,[]);
+  assert.equal(Object.hasOwn(gpuq,'tasks'),false);
+  assert.deepEqual(gpuq.gpus[0].processes,[{name:'使用中',memoryUsedMiB:9000}]);
+  assert.equal(gpuq.gpus[0].utilization,80);
+  for(const gpu of gpuq.gpus.slice(1)){
+    assert.equal(gpu.available,true);
+    assert.equal(gpu.utilization,null);
+    assert.deepEqual(gpu.processes,[]);
+  }
+  for(const [op,args] of [
+    ['jobs.history.list',{machine:shared}],['projects.list',{machine:shared}],
+    ['jobs.submit',{machine:shared,project:'fixture',cards:1,argv:['true']}]
+  ])assert.equal((await f.call(team,noGrant,op,args)).status,403,op);
+
+  assert.equal((await f.call(home,home.admin,operation,{enabled:false})).status,200);
+  assert.equal((await f.call(team,team.admin,operation,{enabled:true})).status,200);
+  assert.equal((await state(home,home.admin)).anonymousBusyDisplay,false);
+  assert.equal((await state(team,noGrant)).gpuq.hosts[0].displayMasked,true);
+  assert.deepEqual(audit(f.teamService),[{actor:'admin',outcome:'disabled'},{actor:'admin',outcome:'enabled'}]);
+});
+
 test('project groups accept servers of the own site only',async t=>{
   const f=await fixture(t),own=f.service.machines.find(machine=>machine.id!==shared).id,save=(site,machine)=>{
     const ref={machine,project:'demo'};return f.call(site,site.admin,'projects.group.set',{id:crypto.randomUUID(),displayName:'分组',members:[ref],primary:ref});};

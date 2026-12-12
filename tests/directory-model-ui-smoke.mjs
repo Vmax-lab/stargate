@@ -17,6 +17,7 @@ try{
   const projects=[{project:'vision',ownerId:peer,ownerName:'成员乙',displayName:'共享实验',environmentMode:'oci',lifecycle:{state:'ACTIVE'},git:{url:'https://example.test/team/repo.git',branch:'main',commit:'abc123'}}];
   const state={machines:[{id:machine,name:'示例服务器',cards:4,model:'Fixture GPU'}],users,jobs:[{id:jobId,nodeJobId:'J111111111111',machine,userId:peer,ownerId:peer,username:'bob',name:'团队训练',project:'vision',cards:1,state:'RUNNING',priority:'normal',assignedIndices:[0],createdAt:'2026-10-14T11:00:00.000Z',argv:['python','train.py']}],executionEnabled:true,execution:{},gpuq:{stale:false,connected:true,checkedAt:'2026-10-14T11:00:00.000Z',hosts:[{id:machine,reachable:true,checkedAt:'2026-10-14T11:00:00.000Z',gpus:Array.from({length:4},(_,index)=>({index,model:'Fixture GPU',utilization:index?0:80,memoryUsedMiB:index?0:1024,memoryTotalMiB:8192,temperatureC:40,processes:[],processesAvailable:true})),disks:[{mountPoint:'/fixture-data',totalBytes:1000,usedBytes:100,availableBytes:900}],tasks:[],gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:[0,1,2,3]}}]},operationalMaintenance:{global:null,machines:{}},announcements:{pending:[]},transfers:{}};
   const principal={userId:owner,username:'alice',role,enabled:true},resource=args=>JSON.stringify([args.machine,args.area,args.dataset||args.project,args.ownerId,args.path]);
+  if(role==='admin')state.anonymousBusyDisplay=true;
   files.set(JSON.stringify([machine,'dataset','images',undefined,'sample.bin']),Buffer.from('abc'));
   async function rpc(op,args){
    calls.push({op,args});
@@ -25,6 +26,7 @@ try{
    if(op==='cloud.auth.poll'){cloudConnected=true;return {state:'CONFIRMED'};}
    if(op==='cloud.auth.disconnect'){cloudConnected=false;return {disconnected:true};}
    if(op==='state')return {principal,state};
+   if(op==='settings.anonymous-busy.set'){state.anonymousBusyDisplay=args.enabled;return {enabled:args.enabled};}
    if(op==='logout')return {loggedOut:true};
    if(op==='storage.snapshot'||op==='storage.refresh'){const checkedAt=new Date().toISOString();return {machines:[{machine,checkedAt,refreshing:false,quota:{volumes:[{kind:'workspace',media:'ssd',usedBytes:12,totalBytes:1000,availableBytes:988},{kind:'datasets',media:'hdd',usedBytes:20,totalBytes:2000,availableBytes:1980}],checkedAt},datasets:{datasets,checkedAt},projects:{projects,checkedAt}}]};}
    if(op==='projects.list')return {projects,environmentModes:['oci']};
@@ -178,7 +180,7 @@ try{
   await page.locator('[data-nav=community]').click();await page.waitForTimeout(50);await page.evaluate(()=>document.fonts.ready);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-community.png'),fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'no horizontal page overflow at '+width);
   await page.evaluate(()=>{location.hash='#admin';});await page.locator('#page-admin').waitFor();
-  assert.deepEqual(await page.locator('#admin-content>[data-admin-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminSection)),role==='admin'?['members','maintenance','cloud']:[],'admins see exactly the three console sections; members see none');
+  assert.deepEqual(await page.locator('#admin-content>[data-admin-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminSection)),role==='admin'?['members','maintenance','cloud','server-display']:[],'members see no console sections');
   if(role==='admin'){
    await page.evaluate(()=>{location.hash='#admin/members';});await page.locator('[data-adm-user="'+peer+'"]').waitFor();
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
@@ -199,6 +201,18 @@ try{
    await page.evaluate(()=>{location.hash='#admin/maintenance';});await globalToggle.waitFor();await globalToggle.click();await page.locator('#maintenance-settings-dialog [data-sheet-close]').first().click();await page.locator('#maintenance-settings-dialog').waitFor({state:'hidden'});
    await page.evaluate(()=>{location.hash='#admin/cloud';});await page.locator('#admin-section-cloud').filter({hasText:'未连接'}).waitFor();
    for(let round=0;round<2;round++){await page.locator('#cloud-auth-begin').click();await page.locator('#cloud-auth-check').click();await page.waitForFunction(()=>document.querySelector('#cloud-auth-status')?.textContent==='云盘已连接。');await page.locator('#cloud-auth-disconnect').click();await page.waitForFunction(()=>document.querySelector('#cloud-auth-status')?.textContent==='已断开。');}
+   await page.evaluate(()=>{location.hash='#admin/server-display';});
+   const switcher=page.getByRole('switch',{name:'未开通服务器显示匿名忙碌数据'});
+   await switcher.waitFor();
+   assert.equal(await switcher.getAttribute('aria-checked'),'true');
+   await switcher.press('Space');
+   await page.locator('[data-anonymous-busy][aria-checked=false]').waitFor();
+   assert.equal(await switcher.evaluate(node=>document.activeElement===node),true);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+   await page.screenshot({path:join(shots,role+'-'+width+'-server-display.png'),animations:'disabled'});
+   await switcher.click();
+   await page.locator('[data-anonymous-busy][aria-checked=true]').waitFor();
+   assert.deepEqual(calls.filter(row=>row.op==='settings.anonymous-busy.set').map(row=>row.args.enabled),[false,true]);
    await page.evaluate(()=>document.fonts.ready);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-admin.png'),fullPage:true});
    for(const room of ['members','cloud']){await page.evaluate(room=>{location.hash='#admin/'+room;},room);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-admin-'+room+'.png'),fullPage:true});}
   }

@@ -3,6 +3,7 @@ export const ADMIN_SECTIONS=Object.freeze([
   {id:'members',title:'成员与额度',order:10},
   {id:'maintenance',title:'维护模式',order:20},
   {id:'cloud',title:'云盘连接',order:30},
+  {id:'server-display',title:'服务器展示',order:40},
 ].map(Object.freeze));
 const validId=id=>typeof id==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(id);
 export function createAdminRegistry(){
