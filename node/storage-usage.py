@@ -6,7 +6,7 @@ The hourly collector only measures .trash and counts output folders.
 import importlib.util,os
 from datetime import datetime,timezone
 from pathlib import Path
-ORDER=('project','images','dataset','platform','external','unassignedOutputs')
+ORDER=('project','images','dataset','inbox','platform','external','unassignedOutputs')
 
 
 def module(name):
@@ -178,6 +178,11 @@ def refresh(ops):
     s=module('project-store');data=s.data();sample=Sample(ops.config);trash={}
     roots=[ops.store.root,ops.store.path]
     try:roots.append(data.root(ops.config,'datasetsRoot'))
+    except (OSError,ValueError):pass
+    try:
+        inbox=data.inbox_root(ops.config)
+        data.tag_inbox(ops.config)
+        roots.append(inbox)
     except (OSError,ValueError):pass
     for base in roots:
         mount=sample.mount(base)

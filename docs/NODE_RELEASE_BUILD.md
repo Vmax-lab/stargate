@@ -22,7 +22,7 @@ manifest 记录源码提交与 dirty 状态、node 文件路径和大小、pyz �
 
 数据盘必须开启文件系统的项目配额：ext4 在卸载状态下执行 `tune2fs -O project` 和 `tune2fs -Q prjquota`，默认只记账；XFS 用 `prjquota` 挂载。项目文件硬上限由独立的 root 单元应用，安装配置默认关闭。未开启的盘在用量里显示“未知”，不显示 0。
 
-每个可记账对象有一个固定编号，登记在 `<root>/quota/ids.json`（服务账户所有，0600，flock 串行分配，从 1000 起只增不复用）。节点在新建时打标（`node/quota-ids.py`，目录设继承标志，文件只设编号）：新项目目录、任务输出目录、个人引擎目录 `.oci/<owner>`、新数据集目录（所有上传、导入、云盘下载、服务器间接收都经 `dataset_root(create=True)`）、复制暂存 `.copies/<key>`（目标项目号）与 `.copy-exports/<key>`（平台号，不占源项目额度）。开发容器在 `podman create` 之后、首次启动之前打层：层目录 `graph/overlay/<layerId>/` 本身保留镜像号、不设继承（Podman 删除容器时会把它整体改名进 `overlay/tempdirs`），其下 diff、work、merged 等整层用项目·环境号。每次进入开发容器前读一次 diff/work 的编号，不一致就补打，只修复、不拒绝。打标失败（例如盘未开启）只在 stderr 记一行，用户操作照常完成，相应字节计入“未登记”。
+每个可记账对象有一个固定编号，登记在 `<root>/quota/ids.json`（服务账户所有，0600，flock 串行分配，从 1000 起只增不复用）。节点在新建时打标（`node/quota-ids.py`，目录设继承标志，文件只设编号）：新项目目录、任务输出目录、个人引擎目录 `.oci/<owner>`、新数据集目录（所有上传、导入、云盘下载、服务器间接收都经 `dataset_root(create=True)`，从「数据集入口」新建移动后对整棵树调用 `assign(..., tree=True)`）、数据集入口目录（编号 `b:inbox`，默认与 `datasetsRoot` 同级 `数据集入口`，可在档案 `datasetInboxRoot` 修改；入口与 `datasetsRoot` 不在同一块数据盘时不创建也不启用；安装器在节点用户家目录已存在的 `Desktop` 或 `桌面` 下放指向入口的软链接 `数据集入口`，不覆盖已有同名非软链接；入口下的 `.trash` 不设继承）、复制暂存 `.copies/<key>`（目标项目号）与 `.copy-exports/<key>`（平台号，不占源项目额度）。开发容器在 `podman create` 之后、首次启动之前打层：层目录 `graph/overlay/<layerId>/` 本身保留镜像号、不设继承（Podman 删除容器时会把它整体改名进 `overlay/tempdirs`），其下 diff、work、merged 等整层用项目·环境号。每次进入开发容器前读一次 diff/work 的编号，不一致就补打，只修复、不拒绝。打标失败（例如盘未开启）只在 stderr 记一行，用户操作照常完成，相应字节计入“未登记”。
 
 新建数据集的原子发布使用 `<root>/quota/datasets.lock`（容器不可见），沿用项目锁的有界等待；已有数据集不加此锁。容器内对 `/datasets` 的 flock 不影响平台发布新数据集。
 

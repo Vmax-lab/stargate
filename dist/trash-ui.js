@@ -1,6 +1,6 @@
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const trashReference=(machine,row)=>({machine,key:row.key,kind:row.kind,...(row.ownerId?{ownerId:row.ownerId}:{}),...(row.project?{project:row.project}:{})});
-export function trashLabel(row){return ({project:'项目',dataset:'数据集',output:'输出'})[row.kind]+' · '+(row.originalPath||row.dataset||row.project||row.jobId||row.key);}
+export function trashLabel(row){return (row.inboxSource?'数据集入口':({project:'项目',dataset:'数据集',output:'输出'})[row.kind])+' · '+(row.originalPathDisplay||row.originalPath||row.dataset||row.project||row.jobId||row.key);}
 export function createTrashUI({call,getContext,changed=()=>{},toast=()=>{}}){
   const element=document.createElement('details');element.className='project-trash';
   element.innerHTML='<summary>回收站（7 天内可恢复）</summary><button type="button" class="button quiet" data-trash-refresh>刷新</button><div data-trash-items></div><p data-trash-status role="status"></p>';

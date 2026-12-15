@@ -15,6 +15,7 @@ FS_XFLAG_PROJINHERIT=0x200
 FSXATTR='IIIII8x'  # xflags, extsize, nextents, projid, cowextsize, pad: 28 bytes
 FIRST_ID=1000
 PLATFORM='a:platform'
+INBOX='b:inbox'
 UNASSIGNED='o:unassigned'
 UNSUPPORTED=(errno.EOPNOTSUPP,errno.ENOTTY,errno.ENOSYS)
 DIR_FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
@@ -36,6 +37,7 @@ def describe(key):
     """('project',owner,project,part) / ('images',owner) / ('dataset',name) / ('external',path) / (kind,)."""
     if not isinstance(key,str):return None
     if key==PLATFORM:return ('platform',)
+    if key==INBOX:return ('inbox',)
     if key==UNASSIGNED:return ('unassignedOutputs',)
     kind,_,rest=key.partition(':')
     if kind=='p' and rest.count(':') and '/' in rest:

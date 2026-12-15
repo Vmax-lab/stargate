@@ -11,6 +11,7 @@ import uuid
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 SYS_DEV_BLOCK = Path('/sys/dev/block')
+INBOX_NAME = '数据集入口'
 
 @functools.lru_cache(maxsize=None)
 def module(name):
@@ -104,6 +105,60 @@ def parent(root,path,create=False,*,datasets_root=None):
 
 def root(config,field):
     return require_data_path(config,config[field])
+
+def inbox_configured_path(config):
+    configured=config.get('datasetInboxRoot')
+    if configured is not None:
+        if not isinstance(configured,str) or not configured:return None
+        return Path(configured)
+    datasets=config.get('datasetsRoot')
+    if not isinstance(datasets,str) or not datasets:return None
+    return Path(datasets).parent/INBOX_NAME
+
+def inbox_info(config):
+    datasets_root=root(config,'datasetsRoot')
+    raw=inbox_configured_path(config)
+    if raw is None or not raw.is_absolute() or '..' in raw.parts:
+        return {'available':False,'path':None,'resolved':None,'reason':'数据集入口路径配置无效，请管理员在数据盘上配置绝对路径。'}
+    try:
+        linfo=os.lstat(raw)
+    except FileNotFoundError:
+        ancestor=raw.parent
+        while ancestor!=ancestor.parent and not os.path.lexists(ancestor):
+            ancestor=ancestor.parent
+        try:
+            resolved_ancestor=require_data_path(config,ancestor)
+        except ValueError:
+            return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口不能位于系统盘或未配置的数据盘，必须与数据集库在同一块数据盘上；本节点暂不提供入口。'}
+        if os.stat(resolved_ancestor).st_dev!=os.stat(datasets_root).st_dev:
+            return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口与数据集库不在同一块数据盘上，无法同盘直接移动；本节点暂不提供入口。'}
+        return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口目录尚未创建，请重新安装节点或联系管理员。'}
+    except OSError:
+        return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口目录暂时无法访问，请稍后重试或联系管理员。'}
+    if stat.S_ISLNK(linfo.st_mode):
+        return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口不能是软链接，必须是数据集库所在数据盘上的真实目录。'}
+    if not stat.S_ISDIR(linfo.st_mode):
+        return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口路径不是目录，请联系管理员检查节点配置。'}
+    try:
+        resolved=require_data_path(config,raw)
+    except ValueError:
+        return {'available':False,'path':str(raw),'resolved':None,'reason':'数据集入口不能位于系统盘或未配置的数据盘，必须与数据集库在同一块数据盘上；本节点暂不提供入口。'}
+    if os.stat(resolved).st_dev!=os.stat(datasets_root).st_dev:
+        return {'available':False,'path':str(resolved),'resolved':None,'reason':'数据集入口与数据集库不在同一块数据盘上，无法同盘直接移动；本节点暂不提供入口。'}
+    if resolved==datasets_root or datasets_root in resolved.parents or resolved in datasets_root.parents:
+        return {'available':False,'path':str(resolved),'resolved':None,'reason':'数据集入口不能与数据集库重叠，请配置为数据集库同盘的独立目录。'}
+    return {'available':True,'path':str(resolved),'resolved':resolved,'reason':None}
+
+def inbox_root(config):
+    info=inbox_info(config)
+    if not info['available']:raise ValueError(info['reason'])
+    return info['resolved']
+
+def tag_inbox(config):
+    info=inbox_info(config)
+    if not info['available']:return None
+    q=module('quota-ids')
+    return q.assign(config,q.INBOX,info['resolved'])
 
 def dataset_root(config,dataset,create=False):
     base=root(config,'datasetsRoot');dataset=name(dataset)

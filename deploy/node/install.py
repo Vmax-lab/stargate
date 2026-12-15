@@ -209,11 +209,77 @@ class Installer:
                 self.directory(path.parent)
                 atomic(path, encoded({'next': block * 10_000_000, 'ids': {}}), owner=self.owner)
 
+    def inbox_for_profile(self, profile, mounts):
+        datasets_dir = data_path(profile['datasetsRoot'], mounts)
+        raw = profile.get('datasetInboxRoot')
+        if raw is None:
+            raw = str(Path(profile['datasetsRoot']).parent / '数据集入口')
+        if not isinstance(raw, str) or not raw:
+            return None
+        raw_path = Path(raw)
+        if not raw_path.is_absolute() or '..' in raw_path.parts or raw_path.is_symlink():
+            return None
+        try:
+            target = data_path(raw_path, mounts)
+        except ValueError:
+            return None
+        if target == datasets_dir or datasets_dir in target.parents or target in datasets_dir.parents:
+            return None
+        existing = target
+        while not existing.exists():
+            existing = existing.parent
+        if existing.stat().st_dev != datasets_dir.stat().st_dev:
+            return None
+        return target
+
+    def primary_inbox(self):
+        mounts = self.config['dataMountPoints']
+        profiles = self.config['profiles']
+        has_team = any(key.startswith('team-') for key in profiles)
+        ordered = [cfg for name, cfg in profiles.items() if not has_team or name.startswith('team-')]
+        for profile in ordered:
+            inbox = self.inbox_for_profile(profile, mounts)
+            if inbox is not None:
+                return inbox
+        return None
+
+    def desktop_links(self, inbox_path):
+        if inbox_path is None:
+            return
+        for name in ('Desktop', '桌面'):
+            desktop = self.home / name
+            try:
+                info = os.lstat(desktop)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+                continue
+            link = desktop / '数据集入口'
+            try:
+                existing = os.lstat(link)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None and not stat.S_ISLNK(existing.st_mode):
+                continue
+            if existing is not None and os.readlink(link) == str(inbox_path):
+                continue
+            temporary = desktop / ('.dataset-inbox-' + uuid.uuid4().hex)
+            try:
+                os.symlink(str(inbox_path), temporary)
+                os.chown(temporary, *self.owner, follow_symlinks=False)
+                os.replace(temporary, link)
+                sync_directory(desktop)
+            finally:
+                temporary.unlink(missing_ok=True)
+
     def stage(self, package):
         mounts = self.config['dataMountPoints']
         for profile in self.config['profiles'].values():
             for field in ('root', 'workspacesRoot', 'datasetsRoot'):
                 self.directory(data_path(profile[field], mounts))
+            inbox = self.inbox_for_profile(profile, mounts)
+            if inbox is not None:
+                self.directory(inbox)
         self.quota_ranges()
         self.directory(data_path(self.root, mounts))
         for field in ('root', 'log_dir', 'control_dir'):
@@ -521,6 +587,7 @@ class Installer:
                 self.directory(Path(name).parent, owner=owner, mode=0o755 if owner == (0, 0) else 0o700)
                 atomic(name, data, mode, owner)
             self.select(str(release))
+            self.desktop_links(self.primary_inbox())
             self.reload(units)
             if not Path(self.config['gpuq']['db_path']).exists():
                 self.run([str(release / 'gpu'), '_init'], user=True)

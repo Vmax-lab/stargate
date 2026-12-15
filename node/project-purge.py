@@ -38,6 +38,10 @@ class Trash:
     def __init__(self,config):
         self.config=config;self.d=module('local-data');self.s=module('project-store')
         self.roots=[self.d.root(config,k) for k in ('datasetsRoot','workspacesRoot','root')]
+        try:
+            info=self.d.inbox_info(config)
+            if info['available']:self.roots.append(info['resolved'])
+        except (OSError,ValueError):pass
 
     def base(self,path):
         path=Path(path)
@@ -47,7 +51,14 @@ class Trash:
 
     def folders(self,base,create=False):
         folder=base/'.trash'
-        if create:self.s.private_dir(folder,create=True)
+        if create:
+            self.s.private_dir(folder,create=True)
+            # Container directories like .trash must not keep PROJINHERIT (e.g. under dataset inbox).
+            try:
+                q=module('quota-ids');fd=self.d.open_directory(folder)
+                try:q.setx(fd,q.projid(fd),False)
+                finally:os.close(fd)
+            except OSError:pass
         return folder
 
     def key(self,key):
@@ -151,7 +162,17 @@ class Trash:
                     except FileNotFoundError:pass
                     else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
                     source=self.d.open_directory(folder)
-                    try:os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd);os.fsync(fd);os.fsync(source)
+                    try:
+                        # Match target project ID on regular files when restoring into an inheriting dir (e.g. inbox).
+                        try:
+                            q=module('quota-ids');flags,_,_,dst_id,_=q.getx(fd)
+                            if flags&q.FS_XFLAG_PROJINHERIT:
+                                item_fd=os.open(row['key']+'.data',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=source)
+                                try:
+                                    if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
+                                finally:os.close(item_fd)
+                        except OSError:pass
+                        os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd);os.fsync(fd);os.fsync(source)
                     finally:os.close(source)
                 row.update(state='RESTORED',restoredBy=args.get('actor'),restoredAt=time.time())
                 self.s.atomic_json(folder/(row['key']+'.json'),row)

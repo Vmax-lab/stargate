@@ -399,7 +399,7 @@ export class PortalService extends DemoService{
       return current;
     };
     check();
-    const coalesce=operation==='cloud.info'||operation==='cloud.inspect'||operation.endsWith('.list')||operation.endsWith('.status')||!!args.key;
+    const coalesce=operation==='cloud.info'||operation==='cloud.inspect'||operation==='cloud.import.sources'||operation.endsWith('.list')||operation.endsWith('.status')||!!args.key;
     let result;try{result=await this.observeRead(token,operation,args,()=>{check();return cloudImportCall(this,admitted,operation,args,check);},{group:'cloud',coalesce});}finally{check();}
     return {result,principal:check()};
   }

@@ -81,6 +81,13 @@ def refresh(config, *, cgroups=Path('/sys/fs/cgroup')):
 
 if __name__ == '__main__':
     config = json.loads(Path(sys.argv[1]).read_text())
+    try:
+        spec = importlib.util.spec_from_file_location('refresh_local_data', Path(__file__).with_name('local-data.py'))
+        local_data = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(local_data)
+        local_data.tag_inbox(config)
+    except Exception:
+        pass
     runner = Path(__file__).resolve().parents[2]/'current/node/oci-runner.py'
     rebound = rebind_runners(config, runner)
     print(json.dumps({'reboundRunners': rebound, 'relaxedUnits': refresh(config)}))
