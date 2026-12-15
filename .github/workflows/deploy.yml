@@ -109,7 +109,6 @@ jobs:
               const passed = run => run?.status === 'completed' && run.conclusion === 'success';
               const running = run => ['queued', 'in_progress', 'requested', 'waiting', 'pending'].includes(run?.status);
               let detail = '尚无可见的运行记录';
-              let waiting = false;
               for (const delay of retryDelays) {
                 if (delay) await pause(delay);
                 let runs;
@@ -120,13 +119,15 @@ jobs:
                     });
                     const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
                       && run.head_repository?.full_name === repository);
-                    if (run && workflow_id === workflows[trigger.name] && run.id === trigger.id
-                      && run.run_attempt < trigger.run_attempt) return;
+                    if (run && workflow_id === workflows[trigger.name] && run.id === trigger.id) {
+                      const olderAttempt = run.run_attempt < trigger.run_attempt;
+                      const completionNotVisible = run.run_attempt === trigger.run_attempt && run.status !== 'completed';
+                      if (olderAttempt || completionNotVisible) return;
+                    }
                     return run;
                   }));
                 } catch (error) {
                   if (!transient(error)) throw new Error('无法确认 main CI 和 gray 的状态，停止自动发布', {cause: error});
-                  waiting = false;
                   detail = '查询 GitHub Actions 暂时失败';
                   continue;
                 }
@@ -137,12 +138,11 @@ jobs:
                 }
                 if (runs.every(passed)) return true;
 
-                waiting = runs.every(run => passed(run) || running(run));
                 detail = names.filter((_, index) => !passed(runs[index])).join('、');
-              }
-              if (waiting) {
-                core.info(`${detail} 仍在运行，等待后续完成事件`);
-                return false;
+                if (runs.every(run => passed(run) || running(run))) {
+                  core.info(`${detail} 仍在运行，等待后续完成事件`);
+                  return false;
+                }
               }
               throw new Error(`main 检查状态未知（${detail}），停止自动发布，请核对 Actions 运行`);
             }

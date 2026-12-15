@@ -197,7 +197,7 @@ test('the gate retries transient reads and short-lived listing gaps before publi
     if (name === 'gray.yml') return [workflowRun(name)];
     checks += 1;
     if (checks === 1) throw Object.assign(new Error('temporary error'), {status: 503});
-    if (checks === 2) return [workflowRun(name)]; // The completed triggering attempt is not visible yet.
+    if (checks === 2) return [workflowRun(name, {run_attempt: 2, status: 'in_progress', conclusion: null})];
     return [workflowRun(name, {run_attempt: 2})];
   };
 
@@ -213,6 +213,7 @@ test('the gate distinguishes pending, failed, and unavailable check evidence', a
     ? [workflowRun(name, {status: 'queued', conclusion: null})] : [workflowRun(name)];
   await pending.run();
   assert.match(pending.notices.at(-1), /仍在运行/);
+  assert.deepEqual(pending.delays, []);
   assert.equal(pending.created.length, 0);
 
   const failed = fixture();
