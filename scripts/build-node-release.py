@@ -52,7 +52,7 @@ def gpuq_archive(payload):
 def config_template(machine):
     # Structure only. Installer must preserve each existing identity's full
     # private config; null is not a guessed path, budget, role or memory pool.
-    return dict(machine=machine,cards=None,root=None,datasetsRoot=None,workspacesRoot=None,
+    return dict(machine=machine,cards=None,root=None,datasetsRoot=None,datasetInboxRoot=None,workspacesRoot=None,
                 dataMountPoints=[],database=None,gpu=None,gpuqArchive=None,controlRoot=None,
                 memoryPool=None,
                 personalOci=dict(baseImage=None,cdiSpec=None),directUpload=None,

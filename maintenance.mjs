@@ -10,7 +10,8 @@ const READ_OR_STOP=new Set([
  'files.list','files.get','files.stat','data.upload.status','data.upload.cancel','outputs.delete','projects.list','projects.quota','projects.status','projects.catalog',
  'datasets.list','projects.label.get','projects.group.get','projects.retire.status','projects.retire.list',
  'terminal.close','terminal.detach','terminal.status','transfers.list','transfers.status','transfers.capabilities','transfers.cancel','transfers.progress',
- 'cloud.info','cloud.import.list','cloud.import.status','cloud.import.cancel','cloud.import.discard',
+ 'cloud.info','cloud.import.sources','cloud.import.usb.list','cloud.import.list','cloud.import.status','cloud.import.cancel','cloud.import.discard',
+ 'datasets.import.sources','datasets.import.usb.list','datasets.import.list','datasets.import.status','datasets.import.cancel','datasets.import.discard',
  'cloud.files.info','cloud.files.list','cloud.files.status','cloud.files.cancel'
 ]);
 const maintenanceError=(machine,value)=>Object.assign(Error(`${machine?'服务器 '+machine:'全平台'}维护中：${value.reason}。新任务、终端输入和数据写入已暂停，请等待管理员明确恢复；仍可查看历史、日志或取消任务。`),{status:503,code:'MAINTENANCE_ACTIVE'});

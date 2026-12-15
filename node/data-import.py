@@ -148,7 +148,12 @@ class DataImports:
         if not isinstance(key,str) or str(uuid.UUID(key))!=key:raise ValueError('请使用原导入UUID。')
         return self.folder/(key+'.json')
 
-    def view(self,row):return {k:row.get(k) for k in ('operationId','state','path','bytes','totalBytes','error','sourceKind','dataset','project')}
+    def view(self,row):
+        result={k:row.get(k) for k in ('operationId','state','path','bytes','totalBytes','error','sourceKind','dataset','project')}
+        for extra in ('mode','sourceName','usbMount','sourcePath','filesDone','filesTotal','currentFile','movedFiles','skippedDuplicates','trashedDuplicates','conflicts','userId','mergedBy','createdAt','finishedAt'):
+            if extra in row:result[extra]=row[extra]
+        result['canResume']=row.get('state') in ('PAUSED','CANCELED','TAGGING')
+        return result
     @contextlib.contextmanager
     def locked(self,key):
         fd=os.open(self.path(key).with_suffix('.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
@@ -166,11 +171,25 @@ class DataImports:
 
     def process(self,operation,args):
         action=operation.removeprefix('datasets.import.');key=args.get('operationId',args.get('key'))
-        if action=='list':return {'imports':[self.view(self.s.read_json(p)) for p in self.folder.glob('*.json')]}
+        if action=='sources':return module('local-import').list_sources(self.e.CONFIG)
+        if action=='usb.list':return module('local-import').browse_usb(args.get('usbMount'),args.get('path',''))
+        if action=='list':
+            rows=[]
+            for p in sorted(self.folder.glob('*.json')):
+                try:self.path(p.stem)
+                except ValueError:continue
+                try:rows.append(self.s.read_json(p))
+                except (OSError,ValueError):continue
+            rows.sort(key=lambda r:r.get('createdAt') or 0,reverse=True)
+            return {'imports':[self.view(r) for r in rows]}
         file=self.path(key)
+        if action=='status' and not file.exists():
+            return {'operationId':key,'state':'UNKNOWN','error':'未知，请按原编号查询。','message':'未知，请按原编号查询。'}
         if action in ('start','resume','continue') and 'project' in args:dataset_target(args)
         if action=='start':
             dataset_target(args)
+            if args.get('sourceKind') in ('inbox','usb'):
+                with self.locked(key):return module('local-import').start_local(self,key,args)
             checked_url(args['url']);request={k:args.get(k) for k in ('url','sourceKind','downloadHeaders','expectedBytes','dataset','project','ownerId','path')}
             if file.exists():
                 row=self.s.read_json(file)
@@ -178,7 +197,19 @@ class DataImports:
                 if row['request']!=request:raise ValueError('原导入编号已用于不同请求。')
                 return self.view(row)
             self.d.relative(args['path']);row={**request,'request':request,'userId':args['userId'],'operationId':key,
-                'state':'PENDING','bytes':0,'totalBytes':None};self.s.atomic_json(file,row);self.launch(key);return self.view(row)
+                'state':'PENDING','bytes':0,'totalBytes':None,'createdAt':time.time()};self.s.atomic_json(file,row);self.launch(key);return self.view(row)
+        if action=='discard':
+            if not file.exists():return {'operationId':key,'discarded':False,'state':'UNKNOWN','message':'清理结果未知，请按原编号查询。'}
+            with self.locked(key):
+                row=self.s.read_json(file)
+                if row.get('sourceKind') in ('inbox','usb'):return module('local-import').discard_local(self,key,row)
+                if row['state'] in ('PENDING','RUNNING'):raise ValueError('导入正在进行，请先取消后再清理记录。')
+                if row['state']!='SUCCEEDED' and row.get('dataset'):
+                    with contextlib.suppress(OSError,ValueError):
+                        root=self.d.dataset_root(self.e.CONFIG,row['dataset'],create=False)
+                        module('data-uploads').Uploads(self.e.CONFIG,row['userId'],root=root).process('cancel',{'key':key})
+                with contextlib.suppress(FileNotFoundError):file.unlink()
+                return {'operationId':key,'discarded':True,'state':row['state']}
         row=self.s.read_json(file)
         if action=='cancel':
             with self.locked(key):row=self.s.read_json(file);row['state']='CANCELED';self.s.atomic_json(file,row)
@@ -187,10 +218,19 @@ class DataImports:
                 row=self.s.read_json(file)
                 dataset_target(row,stored=True)
                 if row['state'] in ('PENDING','RUNNING','SUCCEEDED'):return self.view(row)
-                if 'url' in args:checked_url(args['url'])
-                for name in ('url','downloadHeaders'):
-                    if name in args:row[name]=args[name];row['request'][name]=args[name]
-                previous=row['state'];row.update(state='PENDING',error=None);self.s.atomic_json(file,row)
+                if row.get('sourceKind')=='inbox':
+                    if 'url' in args:raise ValueError('本机导入不接受下载链接。')
+                    if row['state']=='TAGGING':return module('local-import').finish_inbox_new_tagging(self,key,row)
+                    if row.get('mode')=='merge':return module('local-import').execute_inbox_merge(self,key,row)
+                    return self.view(row)
+                if row.get('sourceKind')=='usb':
+                    if 'url' in args:raise ValueError('本机导入不接受下载链接。')
+                    previous=row['state'];row.update(state='PENDING',error=None);self.s.atomic_json(file,row)
+                else:
+                    if 'url' in args:checked_url(args['url'])
+                    for name in ('url','downloadHeaders'):
+                        if name in args:row[name]=args[name];row['request'][name]=args[name]
+                    previous=row['state'];row.update(state='PENDING',error=None);self.s.atomic_json(file,row)
             try:self.launch(key)
             except Exception as error:
                 with self.locked(key):
@@ -201,6 +241,12 @@ class DataImports:
 
     def worker(self,key):
         row=self.s.read_json(self.path(key));connection=None
+        if row.get('sourceKind')=='usb':return module('local-import').worker_usb(self,key)
+        if row.get('sourceKind')=='inbox':
+            with self.locked(key):
+                current=self.s.read_json(self.path(key))
+                if current.get('state')=='TAGGING':module('local-import').finish_inbox_new_tagging(self,key,current)
+            return 0
         try:
             dataset_target(row,stored=True)
             root=self.d.dataset_root(self.e.CONFIG,row['dataset'],create=True)

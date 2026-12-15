@@ -4,6 +4,14 @@ import {AliyunShare,shareReference} from './aliyun-share.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 export function importPath(path){if(typeof path!=='string'||!path||Buffer.byteLength(path)>1024||/[\\\x00-\x1f\x7f]/.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..'||Buffer.byteLength(p)>255))fail('保存位置请填写所选目录内的相对文件名。');return path;}
+function directoryName(value,label='名称'){if(typeof value!=='string'||!value||value==='.'||value==='..'||value.startsWith('.')||Buffer.byteLength(value)>255||/[\/\\\x00-\x1f\x7f]/.test(value))fail(`${label}不能包含路径分隔符或隐藏目录。`);return value;}
+function usbMountId(value){if(typeof value!=='string'||!/^(?:media|run):/.test(value))fail('请选择列表中的 U 盘。');directoryName(value.slice(value.indexOf(':')+1),'U 盘名称');return value;}
+function optionalSubpath(value){if(value===undefined||value===''||value==='.')return '';return importPath(value);}
+function decorateImport(service,row){
+  if(!row||typeof row!=='object')return row;
+  const nameOf=id=>id?service.store.users.find(user=>user.id===id)?.name??null:null;
+  return {...row,...(row.userId?{actorName:nameOf(row.userId)}:{}) ,...(row.mergedBy?{mergedByName:nameOf(row.mergedBy)}:{})};
+}
 function datasetTarget(target){if(Object.hasOwn(target,'project')||target.area!==undefined&&target.area!=='dataset'||!target.dataset)fail('批量数据只能导入为数据集；请用数据集名称重新导入，不能保存到项目工作区。');}
 function directURL(value){let u;try{u=new URL(value);}catch{fail('请输入完整 HTTPS 下载链接。');}if(typeof value!=='string'||value.length>16384||u.protocol!=='https:'||u.username||u.password||u.hash||u.port&&u.port!=='443')fail('仅接受不含账号密码的 HTTPS 下载链接。');return u.href;}
 function downloadDescriptor(value){
@@ -80,11 +88,37 @@ export async function cloudImportCall(service,actor,operation,args,assertCurrent
   }
   if(!operation.startsWith('cloud.import.'))fail('未知云盘操作。');
   authorized(service,actor,args.machine);const action=operation.slice(13);
+  if(action==='sources'){
+    args=selectFields(args,['machine']);
+    assertCurrent();
+    const result=await service.bridge(args.machine,'datasets.import.sources',{userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'}});
+    assertCurrent();
+    return result;
+  }
+  if(action==='usb.list'){
+    args=selectFields(args,['machine','usbMount','path']);
+    const usbMount=usbMountId(args.usbMount),path=optionalSubpath(args.path);
+    assertCurrent();
+    const result=await service.bridge(args.machine,'datasets.import.usb.list',{usbMount,path,userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'}});
+    assertCurrent();
+    return result;
+  }
   if(['list','status','cancel','discard'].includes(action)){
     args=selectFields(args,action==='list'?['machine']:['machine','operationId']);if(action!=='list'&&!UUID.test(args.operationId||''))fail('导入编号无效。');
     if(['cancel','discard'].includes(action))service.audit(actor.username,operation,args.machine,args.operationId);
-    const result=await service.bridge(args.machine,'datasets.import.'+action,{userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'},...(action==='list'?{}:{operationId:args.operationId})});
+    let result;
+    try{
+      result=await service.bridge(args.machine,'datasets.import.'+action,{userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'},...(action==='list'?{}:{operationId:args.operationId})});
+    }catch(error){
+      if(action==='status'&&![401,403].includes(error?.status)){
+        assertCurrent();
+        return {operationId:args.operationId,state:'UNKNOWN',message:'未知，请按原编号查询。',error:'未知，请按原编号查询。'};
+      }
+      throw error;
+    }
     assertCurrent();
+    if(action==='list'&&Array.isArray(result?.imports))return {...result,imports:result.imports.map(row=>decorateImport(service,row))};
+    if(action==='status')return decorateImport(service,result);
     if(action==='discard'){
       if(result?.discarded!==true)return {...result,state:result?.state||'UNKNOWN',message:'清理结果未知，请按原编号查询。'};
       service.db.prepare('DELETE FROM cloud_downloads WHERE machine=? AND id=?').run(args.machine,args.operationId);
@@ -93,25 +127,42 @@ export async function cloudImportCall(service,actor,operation,args,assertCurrent
   }
   if(!['start','resume'].includes(action))fail('未知导入操作。');
   if(Object.hasOwn(args,'project'))datasetTarget(args);
-  args=selectFields(args,action==='resume'?['machine','operationId','url']:['machine','area','dataset','project','ownerId','key','url','path','expectedBytes','inspectionId','fileId']);
+  args=selectFields(args,action==='resume'?['machine','operationId','url']:['machine','area','dataset','project','ownerId','key','url','path','expectedBytes','inspectionId','fileId','sourceKind','sourceName','usbMount','sourcePath','mode']);
   const key=action==='resume'?args.operationId:args.key;if(!UUID.test(key||''))fail('导入需要有效 UUID 标识。');
   let row=service.db.prepare('SELECT * FROM cloud_downloads WHERE machine=? AND id=?').get(args.machine,key),source;
   const identity=JSON.stringify([row?.user_id??actor.userId,args.machine,key]);
   if(action==='resume'){
     if(!row)fail('导入记录不存在。',404);source=service.cloudOpen(identity,row.cipher);
-    if(args.url!==undefined){if(source.kind!=='https')fail('阿里云盘直链由后台刷新，不接受替换地址。');source.url=directURL(args.url);}
+    if(args.url!==undefined){
+      if(source.kind==='inbox'||source.kind==='usb')fail('本机导入不接受下载链接。');
+      if(source.kind!=='https')fail('阿里云盘直链由后台刷新，不接受替换地址。');
+      source.url=directURL(args.url);
+    }
   }else if(row){
     source=service.cloudOpen(identity,row.cipher);
   }else{
     datasetTarget(args);
-    const path=importPath(args.path);
-    if(args.inspectionId){
-      const inspection=service.cloudInspections.get(args.inspectionId);if(!inspection||inspection.expiresAt<=Date.now())fail('分享列表已过期，请重新读取。',409);
-      const file=inspection.files.find(f=>f.id===args.fileId);if(!file)fail('请从当前分享列表选择文件。');source={kind:'aliyun',path,target:selectFields(args,['area','dataset','project','ownerId']),reference:inspection.source,file};
+    if(args.sourceKind==='inbox'||args.sourceKind==='usb'){
+      const dataset=directoryName(args.dataset,'数据集名称');
+      const mode=args.mode??'new';if(!['new','merge'].includes(mode))fail('请选择新建数据集或并入已有数据集。');
+      if(args.sourceKind==='inbox'){
+        const sourceName=directoryName(args.sourceName,'入口文件夹名称');
+        source={kind:'inbox',mode,sourceName,path:sourceName,target:{area:'dataset',dataset}};
+      }else{
+        const usbMount=usbMountId(args.usbMount),sourcePath=optionalSubpath(args.sourcePath);
+        const mountLabel=usbMount.slice(usbMount.indexOf(':')+1);
+        source={kind:'usb',mode,usbMount,sourcePath,path:sourcePath?`${mountLabel}/${sourcePath}`:mountLabel,target:{area:'dataset',dataset}};
+      }
     }else{
-      if(args.fileId!==undefined)fail('文件编号需要分享列表。');
-      if(args.expectedBytes!==undefined&&(!Number.isSafeInteger(args.expectedBytes)||args.expectedBytes<0))fail('文件大小无效。');
-      source={kind:'https',path,target:selectFields(args,['area','dataset','project','ownerId']),url:directURL(args.url),...(args.expectedBytes!==undefined?{expectedBytes:args.expectedBytes}:{})};
+      const path=importPath(args.path);
+      if(args.inspectionId){
+        const inspection=service.cloudInspections.get(args.inspectionId);if(!inspection||inspection.expiresAt<=Date.now())fail('分享列表已过期，请重新读取。',409);
+        const file=inspection.files.find(f=>f.id===args.fileId);if(!file)fail('请从当前分享列表选择文件。');source={kind:'aliyun',path,target:selectFields(args,['area','dataset','project','ownerId']),reference:inspection.source,file};
+      }else{
+        if(args.fileId!==undefined)fail('文件编号需要分享列表。');
+        if(args.expectedBytes!==undefined&&(!Number.isSafeInteger(args.expectedBytes)||args.expectedBytes<0))fail('文件大小无效。');
+        source={kind:'https',path,target:selectFields(args,['area','dataset','project','ownerId']),url:directURL(args.url),...(args.expectedBytes!==undefined?{expectedBytes:args.expectedBytes}:{})};
+      }
     }
     if(!row)service.db.prepare('INSERT INTO cloud_downloads VALUES(?,?,?,?,?)').run(actor.userId,args.machine,key,service.cloudSeal(identity,source),Date.now());
   }
@@ -124,10 +175,14 @@ export async function cloudImportCall(service,actor,operation,args,assertCurrent
     current();({url,downloadHeaders}=downloadDescriptor(resolved));
   }
   assertCurrent();
-  const node={userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'},...source.target,key,path:source.path,url,sourceKind:source.kind,...(downloadHeaders?{downloadHeaders}:{}),...(source.kind==='aliyun'?{expectedBytes:source.file.size}:{...(source.expectedBytes!==undefined?{expectedBytes:source.expectedBytes}:{})})};
-  service.audit(actor.username,operation,args.machine,key);
+  const local=source.kind==='inbox'||source.kind==='usb';
+  const node=local
+    ?{userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'},...source.target,key,sourceKind:source.kind,mode:source.mode||'new',...(source.kind==='inbox'?{sourceName:source.sourceName}:{usbMount:source.usbMount,sourcePath:source.sourcePath||''})}
+    :{userId:actor.userId,actor:{userId:actor.userId,isAdmin:actor.role==='admin'},...source.target,key,path:source.path,url,sourceKind:source.kind,...(downloadHeaders?{downloadHeaders}:{}),...(source.kind==='aliyun'?{expectedBytes:source.file.size}:{...(source.expectedBytes!==undefined?{expectedBytes:source.expectedBytes}:{})})};
+  service.audit(actor.username,operation,args.machine,JSON.stringify({key,sourceKind:source.kind,dataset:source.target.dataset,mode:source.mode||'new',...(source.kind==='inbox'?{sourceName:source.sourceName}:source.kind==='usb'?{usbMount:source.usbMount,sourcePath:source.sourcePath||''}:{path:source.path})}));
   const result=await service.bridge(args.machine,'datasets.import.'+action,{...node,...(action==='resume'?{operationId:key}:{})});
   assertCurrent();
   if(action==='resume'&&source.kind==='https')service.db.prepare('UPDATE cloud_downloads SET cipher=? WHERE user_id=? AND machine=? AND id=?').run(service.cloudSeal(identity,source),row.user_id,args.machine,key);
-  return result;
+  if(result?.state==='SUCCEEDED')service.scheduleStorageRefresh?.(args.machine);
+  return decorateImport(service,result);
 }

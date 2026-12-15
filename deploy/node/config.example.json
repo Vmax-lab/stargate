@@ -21,6 +21,7 @@
       "root": "/mnt/data/stargate/state",
       "workspacesRoot": "/mnt/data/workspaces",
       "datasetsRoot": "/mnt/data/datasets",
+      "datasetInboxRoot": null,
       "memoryPool": null,
       "personalOci": {
         "baseImage": "registry.example.invalid/team/python:3",

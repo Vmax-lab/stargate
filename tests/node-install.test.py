@@ -642,6 +642,61 @@ class InstallationTests(unittest.TestCase):
         with patch.object(INSTALL.subprocess, 'run', side_effect=subprocess.TimeoutExpired('private argv', 5)):
             self.assertEqual(INSTALL.Installer.run(self.host, ['nvidia-smi'], user=True, check=False).returncode, 124)
 
+    def test_installer_creates_inbox_and_desktop_symlinks_without_overwriting_real_files(self):
+        desktop_en = self.home / 'Desktop'
+        desktop_zh = self.home / '桌面'
+        desktop_en.mkdir()
+        desktop_zh.mkdir()
+        # Pre-existing real file on Chinese desktop must NOT be overwritten.
+        keep_file = desktop_zh / '数据集入口'
+        keep_file.write_text('user-file-do-not-overwrite')
+        # Pre-existing stale symlink on English desktop SHOULD be updated.
+        (desktop_en / '数据集入口').symlink_to('/old/inbox/path')
+
+        self.host.install(self.package)
+        expected_inbox = (self.base / 'data' / '数据集入口').resolve()
+        self.assertTrue(expected_inbox.is_dir())
+        self.assertTrue((desktop_en / '数据集入口').is_symlink())
+        self.assertEqual(os.readlink(desktop_en / '数据集入口'), str(expected_inbox))
+        self.assertFalse(keep_file.is_symlink())
+        self.assertEqual(keep_file.read_text(), 'user-file-do-not-overwrite')
+
+        # Existing non-symlink directory must NOT be overwritten either.
+        (desktop_en / '数据集入口').unlink()
+        (desktop_en / '数据集入口').mkdir()
+        (desktop_en / '数据集入口' / 'inside.txt').write_text('keep-dir')
+        self.host.install(self.make_package('keep-dir'))
+        self.assertFalse((desktop_en / '数据集入口').is_symlink())
+        self.assertEqual((desktop_en / '数据集入口' / 'inside.txt').read_text(), 'keep-dir')
+
+    def test_installer_skips_desktop_symlink_when_absent_or_inbox_on_different_disk(self):
+        # Neither Desktop nor 桌面 exists -> installer must NOT create them.
+        self.host.install(self.package)
+        self.assertFalse((self.home / 'Desktop').exists())
+        self.assertFalse((self.home / '桌面').exists())
+        self.assertTrue((self.base / 'data' / '数据集入口').is_dir())
+
+        # Custom datasetInboxRoot on a different device -> skipped, no inbox created and no symlink created.
+        other = self.base / 'other-disk'
+        other.mkdir()
+        for profile in self.config['profiles'].values():
+            profile['datasetInboxRoot'] = str(other / 'custom-inbox')
+        (self.home / 'Desktop').mkdir()
+        orig_stat = Path.stat
+
+        def diff_dev(path, *args, **kwargs):
+            info = orig_stat(path, *args, **kwargs)
+            if str(path).startswith(str(other)):
+                return os.stat_result([info.st_mode, info.st_ino, info.st_dev + 77, info.st_nlink,
+                                       info.st_uid, info.st_gid, info.st_size,
+                                       info.st_atime, info.st_mtime, info.st_ctime])
+            return info
+
+        with patch.object(Path, 'stat', diff_dev):
+            self.host.install(self.make_package('diff-disk'))
+        self.assertFalse((other / 'custom-inbox').exists())
+        self.assertFalse((self.home / 'Desktop' / '数据集入口').exists())
+
 
 class BoundaryTests(unittest.TestCase):
     def test_system_disk_is_refused(self):

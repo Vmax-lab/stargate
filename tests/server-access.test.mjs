@@ -44,7 +44,7 @@ test('all machine operations reject ungranted servers before contacting nodes an
   ['jobs.submit',{machine:blocked,project:'team',key,cards:1,argv:['true']}],
   ...['cancel','logs','watch','completion','diagnostics','reconcile-resources'].map(action=>['jobs.'+action,{jobId:f.job.id}]),
   ['jobs.priority',{jobId:f.job.id,priority:'P2'}],['outputs.delete',{jobId:f.job.id,key}],['notifications.job',{jobId:f.job.id,enabled:false}],
-  ['cloud.inspect',{machine:blocked,url:'https://example.test/share'}],['cloud.import.list',{machine:blocked}],['cloud.files.list',{machine:blocked}],
+  ['cloud.inspect',{machine:blocked,url:'https://example.test/share'}],['cloud.import.sources',{machine:blocked}],['cloud.import.usb.list',{machine:blocked,usbMount:'media:USB'}],['cloud.import.list',{machine:blocked}],['cloud.files.list',{machine:blocked}],
   ['storage.snapshot',{machine:blocked}],['storage.refresh',{machine:blocked}],
   ['transfers.create',{machine:allowed,from:blocked,kind:'copy',key,reference:{dataset:'images'}}],
   ['transfers.create',{machine:blocked,from:allowed,kind:'copy',key,reference:{project:'team'}}]

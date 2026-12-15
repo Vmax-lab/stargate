@@ -76,6 +76,15 @@ class Migration:
         if len(triples)!=1:raise SystemExit('各 profile 的 root/workspacesRoot/datasetsRoot 不一致，本工具只处理相同路径。')
         root,workspaces,datasets=next(iter(triples))
         self.root,self.workspaces,self.datasets=Path(root),Path(workspaces),Path(datasets)
+        inboxes=set()
+        for profile in config['profiles'].values():
+            raw=profile.get('datasetInboxRoot')
+            candidate=Path(raw) if isinstance(raw,str) and raw else Path(profile['datasetsRoot']).parent/'数据集入口'
+            if candidate.exists() and not candidate.is_symlink() and candidate.is_dir():
+                resolved=candidate.resolve(strict=True)
+                if os.stat(resolved).st_dev==os.stat(self.datasets).st_dev and resolved!=self.datasets and self.datasets not in resolved.parents and resolved not in self.datasets.parents:
+                    inboxes.add(str(resolved))
+        self.inbox=Path(next(iter(inboxes))) if len(inboxes)==1 else None
         self.release=Path(config['releaseRoot']).resolve(strict=True);gpuq=config.get('gpuq') or {}
         self.platform_extra=[Path(gpuq[k]).resolve(strict=True) for k in ('root','log_dir','control_dir') if gpuq.get(k)]
         if gpuq.get('db_path'):self.platform_extra.append(Path(gpuq['db_path']).resolve(strict=True).parent)
@@ -111,6 +120,13 @@ class Migration:
             for name in ('.trash','outputs') if base==self.root else ('.trash',) if base==self.datasets else CONTAINER_TYPE:
                 try:result.add(identity(base/name))
                 except OSError:pass
+        if self.inbox is not None:
+            for item in self.inbox.parents:
+                try:result.add(identity(item))
+                except OSError:pass
+                if item in self.mounts:break
+            try:result.add(identity(self.inbox/'.trash'))
+            except OSError:pass
         for owner in children(self.workspaces):
             if not owner.name.startswith('.'):result.add(identity(owner))
         return result
@@ -156,14 +172,16 @@ class Migration:
             self.add('6 复制暂存',q.PLATFORM,path)
         for path in children(self.datasets):
             if not path.name.startswith('.'):self.add('7 数据集',q.dataset_key(path.name),path,linked=True)
-        for base in (self.datasets,self.workspaces,self.root):
+        if self.inbox is not None:
+            self.add('7 数据集入口',q.INBOX,self.inbox,group='datasets',linked=True)
+        for base in (self.datasets,self.workspaces,self.root)+((self.inbox,) if self.inbox is not None else ()):
             for file in sorted((base/'.trash').glob('*.json')) if (base/'.trash').is_dir() else []:
                 row=record(file);payload=base/'.trash'/(file.stem+'.data')
                 if not row or not os.path.lexists(payload) or row.get('state')!='TRASHED':continue
                 key=self.trash_key(row)
                 if key is None:self.notes.append(f'回收站条目无法判断归属，保持编号 0：{payload}（{row.get("originalPath")}）');continue
                 self.add('8 回收站',key,payload,'tree' if payload.is_dir() and not payload.is_symlink() else 'file',
-                         group='datasets' if base==self.datasets else 'platform',linked=base==self.datasets)
+                         group='datasets' if base in (self.datasets,self.inbox) else 'platform',linked=base in (self.datasets,self.inbox))
         self.external()
         for row in self.plan:
             if row['kind']=='tree' and row['group']!='external' and row['path'].exists() and identity(row['path']) in self.protect:
@@ -182,6 +200,7 @@ class Migration:
             if found:return q.outputs_key(*found)
             if row.get('userId') and row.get('project'):return q.outputs_key(row['userId'],row['project'])
             return q.UNASSIGNED
+        if self.inbox is not None and self.inbox in path.parents:return q.INBOX
         for base,make in ((self.workspaces,lambda p:q.files_key(p[0],p[1]) if len(p)>=2 and not p[0].startswith('.') else None),
                           (self.datasets,lambda p:q.dataset_key(p[0]) if p and not p[0].startswith('.') else None),
                           (self.root/'outputs',lambda p:(q.outputs_key(*self.job_owner(p[0])) if self.job_owner(p[0]) else q.UNASSIGNED) if p else None)):
@@ -213,12 +232,13 @@ class Migration:
 
     def external(self):
         """Data-disk directories outside every platform root, from the config only."""
+        known=(self.root,self.workspaces,self.datasets,self.release,*self.platform_extra)+((self.inbox,) if self.inbox is not None else ())
         roots=set()
-        for path in (self.root,self.workspaces,self.datasets,self.release,*self.platform_extra):
+        for path in known:
             try:roots.add(identity(path))
             except OSError:pass
         ancestors=set()
-        for path in (self.root,self.workspaces,self.datasets,self.release,*self.platform_extra):
+        for path in known:
             for item in path.parents:
                 try:ancestors.add(identity(item))
                 except OSError:pass
@@ -272,7 +292,8 @@ class Migration:
         return {path for path in candidates if self.layer_mounted(path,overlays)}
 
     def cleanup_trash(self,counts):
-        for group,bases in (('platform',(self.root,self.workspaces)),('datasets',(self.datasets,))):
+        dataset_bases=(self.datasets,)+((self.inbox,) if self.inbox is not None else ())
+        for group,bases in (('platform',(self.root,self.workspaces)),('datasets',dataset_bases)):
             if self.only is not None and group!=self.only:continue
             for base in bases:
                 try:fd=os.open(base/'.trash',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -420,7 +441,7 @@ class Migration:
     def leftovers(self,protected,limit=20):
         """Largest ID-0 trees and registered project/dataset trees without inherit."""
         registry=self.q.read(self.root/'quota')['ids']
-        inheriting={value:key for key,value in registry.items() if key.startswith(('d:','p:'))}
+        inheriting={value:key for key,value in registry.items() if key.startswith(('d:','p:')) or key==self.q.INBOX}
         sizes={};incomplete={}
         for mount in self.mounts:
             device=os.stat(mount).st_dev;roots={}
@@ -455,7 +476,7 @@ class Migration:
         rows=sorted(sizes.items(),key=lambda row:-row[1])[:limit]
         self.out(f'仍为编号 0 或未完成继承的最大目录（前 {limit}，按块计）：' if rows else '没有仍为编号 0 或未完成继承的目录。')
         for path,size in rows:
-            key=incomplete.get(path);group='datasets' if key and key.startswith('d:') else 'platform'
+            key=incomplete.get(path);group='datasets' if key and (key.startswith('d:') or key==self.q.INBOX) else 'platform'
             note=f'（未完成继承，需重跑 --only {group}）' if key else ''
             self.out(f'    {size:>18,}  {path}{note}')
 

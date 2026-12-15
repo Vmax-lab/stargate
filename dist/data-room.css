@@ -64,6 +64,7 @@
 .sb .dr-mix [data-k=project] b,.sb .dr-mix i[data-k=project]{background:#F2F2EF}
 .sb .dr-mix [data-k=images] b,.sb .dr-mix i[data-k=images]{background:rgba(242,242,239,.62)}
 .sb .dr-mix [data-k=dataset] b,.sb .dr-mix i[data-k=dataset]{background:rgba(242,242,239,.44)}
+.sb .dr-mix [data-k=inbox] b,.sb .dr-mix i[data-k=inbox]{background:rgba(242,242,239,.38)}
 .sb .dr-mix [data-k=platform] b,.sb .dr-mix i[data-k=platform]{background:rgba(242,242,239,.32)}
 .sb .dr-mix [data-k=external] b,.sb .dr-mix i[data-k=external]{background:rgba(242,242,239,.24)}
 .sb .dr-mix [data-k=unassignedOutputs] b,.sb .dr-mix i[data-k=unassignedOutputs]{background:rgba(242,242,239,.17)}
@@ -72,7 +73,7 @@
 .sb .dr-mix [data-k=free] b{background:var(--bg-3);box-shadow:inset 0 0 0 1px var(--line-3)}
 .sb .dr-mix:has(.dr-mix-g:hover) .dr-mix-g:not(:hover){opacity:.45}
 .sb .dr-mix:has(.dr-mix-g[data-k=project]:hover) i:not([data-k=project]),.sb .dr-mix:has(.dr-mix-g[data-k=images]:hover) i:not([data-k=images]),
-.sb .dr-mix:has(.dr-mix-g[data-k=dataset]:hover) i:not([data-k=dataset]),.sb .dr-mix:has(.dr-mix-g[data-k=platform]:hover) i:not([data-k=platform]),
+.sb .dr-mix:has(.dr-mix-g[data-k=dataset]:hover) i:not([data-k=dataset]),.sb .dr-mix:has(.dr-mix-g[data-k=inbox]:hover) i:not([data-k=inbox]),.sb .dr-mix:has(.dr-mix-g[data-k=platform]:hover) i:not([data-k=platform]),
 .sb .dr-mix:has(.dr-mix-g[data-k=external]:hover) i:not([data-k=external]),.sb .dr-mix:has(.dr-mix-g[data-k=unassignedOutputs]:hover) i:not([data-k=unassignedOutputs]),
 .sb .dr-mix:has(.dr-mix-g[data-k=untracked]:hover) i:not([data-k=untracked]),.sb .dr-mix:has(.dr-mix-g[data-k=filesystem]:hover) i:not([data-k=filesystem]),
 .sb .dr-mix:has(.dr-mix-g[data-k=free]:hover) i{opacity:.18}
@@ -104,6 +105,42 @@
 .sb .pr-sheet .project-trash{border:0;padding:0}
 .sb .pr-sheet .storage-import .data-workspace-card{border:0;padding:0;background:none}
 
+/* Local dataset import sheet (inbox & read-only USB) */
+.sb .dr-local-import{display:grid;gap:18px;min-width:0}
+.sb .dr-local-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sb .dr-local-intro{margin:0;font-size:13px;color:var(--ink-3);line-height:1.6}
+.sb .dr-local-block{border-top:1px solid var(--line-2);padding-top:16px;min-width:0}
+.sb .dr-local-block-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.sb .dr-local-block-head h3{margin:0;font-size:14px;font-weight:500;color:#F2F2EF}
+.sb .dr-local-path{font-size:12px;color:var(--ink-4);overflow-wrap:anywhere}
+.sb .dr-local-sources,.sb .dr-local-tasks,.sb .dr-local-usb-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.sb .dr-local-source,.sb .dr-local-task,.sb .dr-local-usb-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-1);min-width:0}
+.sb .dr-local-task{align-items:flex-start}
+.sb .dr-local-source-main,.sb .dr-local-task-main{min-width:0;flex:1}
+.sb .dr-local-source-title,.sb .dr-local-task-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:#F2F2EF;font-size:13px;overflow-wrap:anywhere}
+.sb .dr-local-meta{margin:4px 0 0;font-size:12px;color:var(--ink-3);line-height:1.5;overflow-wrap:anywhere}
+.sb .dr-local-warn{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--queue);color:var(--queue);white-space:nowrap}
+.sb .dr-local-warn-line{margin:6px 0 0;font-size:12px;color:var(--queue);line-height:1.5}
+.sb .dr-local-unavailable{margin:4px 0;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;font-size:13px;color:var(--ink-2);line-height:1.6}
+.sb .dr-local-badge{font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid var(--line-3);color:var(--ink-2);white-space:nowrap}
+.sb .dr-local-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.sb .dr-local-import .jr-btn{min-height:44px}
+.sb .dr-local-usb-browser{margin-top:12px;padding:12px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-2);display:grid;gap:10px;min-width:0}
+.sb .dr-local-browser-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.sb .dr-local-usb-row.is-file{background:transparent;border-color:transparent;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 4px}
+.sb .dr-local-usb-row>span:first-child{min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--ink-2)}
+.sb .dr-local-form{display:grid;gap:14px;padding:14px;border:1px solid var(--line-3);border-radius:12px;background:var(--bg-2);min-width:0}
+.sb .dr-local-picked strong{font-size:13px;color:#F2F2EF;overflow-wrap:anywhere}
+.sb .dr-local-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.sb .dr-local-pending{padding:14px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-1);display:grid;gap:10px;font-size:13px}
+.sb .dr-local-pending p{margin:0}
+.sb .dr-local-empty{font-size:13px;color:var(--ink-3);padding:8px 0}
+.sb .dr-local-conflicts{margin-top:8px;font-size:12px;color:var(--ink-2)}
+.sb .dr-local-conflicts summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.sb .dr-local-conflicts ul{margin:4px 0 0;padding:0 0 0 16px;display:grid;gap:4px}
+.sb .dr-local-conflicts li{overflow-wrap:anywhere;line-height:1.5}
+.sb .dr-local-conflicts small{color:var(--ink-3)}
+
 /* Loading skeletons shimmer, as in the approved design; unknown keeps its hatch. */
 .sb .dr-skbar,.sb .dr-skrow{position:relative;display:block;overflow:hidden;background:var(--bg-2);border-radius:3px}
 .sb .dr-skbar::after,.sb .dr-skrow::after{content:"";position:absolute;top:0;bottom:0;left:0;width:400%;background:linear-gradient(90deg,var(--bg-2) 0,var(--bg-3) 40%,var(--bg-2) 80%) 0 0/50% 100%;animation:dr-sh 1.4s linear infinite}
@@ -128,5 +165,9 @@
   .sb .dr-hide-m{display:none}
   .sb .dr-acts{opacity:1;transform:none}
   .sb .heading-actions .dr-action{flex:1;justify-content:center;height:44px}
+  .sb .dr-local-fields{grid-template-columns:minmax(0,1fr)}
+  .sb .dr-local-source,.sb .dr-local-task,.sb .dr-local-usb-row{flex-direction:column;align-items:stretch}
+  .sb .dr-local-actions{justify-content:flex-start}
+  .sb #dr-local-import-sheet .jr-x{width:44px;height:44px}
 }
 @media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-skrow::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge,.sb .dr-acts,.sb .dr-disk .storage-bar i,.sb .dr-mix-bar::after{transition:none}}
