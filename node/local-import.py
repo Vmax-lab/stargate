@@ -4,11 +4,13 @@ import errno
 import fcntl
 import functools
 import importlib.util
+import json
 import os
 from pathlib import Path
 import pwd
 import re
 import stat
+import subprocess
 import time
 import uuid
 
@@ -18,6 +20,9 @@ RECENT_COPY_SECONDS = 120
 COPY_BLOCK = 1024 * 1024
 CHECKPOINT_BYTES = 16 * 1024 * 1024
 SCAN_TIME_BUDGET = 10.0
+HELPER = ('/usr/bin/sudo', '-n', '/usr/local/sbin/stargate-local-import')
+ADOPT_TIMEOUT_SECONDS = 300
+USB_ACCESS_TIMEOUT_SECONDS = 15
 
 
 @functools.lru_cache(maxsize=None)
@@ -28,9 +33,67 @@ def module(name):
     return result
 
 
+def run_local_import_helper(arguments, *, timeout):
+    return subprocess.run([*HELPER, *arguments], stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def parse_helper_json(stdout):
+    lines = [line.strip() for line in (stdout or '').splitlines() if line.strip()]
+    if not lines:
+        return None
+    try:
+        value = json.loads(lines[-1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def adopt_inbox_folder(folder_name):
+    console = module('local-data').local_import_console_config()
+    if console is None:
+        return None
+    try:
+        result = run_local_import_helper(['adopt', folder_name], timeout=ADOPT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ValueError('整理入口文件属主超时，请稍后重试或联系管理员。') from None
+    except OSError:
+        raise ValueError('找不到本机导入小助手，请管理员重新安装节点。') from None
+    payload = parse_helper_json(result.stdout)
+    if result.returncode:
+        if payload and payload.get('otherOwnerCount'):
+            paths = [str(p) for p in (payload.get('otherOwnerPaths') or [])][:5]
+            count = payload.get('otherOwnerCount')
+            sample = '、'.join(paths)
+            extra = f' 等共 {count} 项' if isinstance(count, int) and count > len(paths) else ''
+            detail = f'（例如：{sample}{extra}）' if sample else ''
+            raise ValueError(
+                f'入口文件夹 {folder_name} 中包含不属于桌面用户 {console["consoleUser"]} 的文件，未导入{detail}；请处理属主后再试。'
+            )
+        if payload and payload.get('error'):
+            raise ValueError(str(payload['error']))
+        raise ValueError('本机导入小助手没有权限或没有装好，请管理员重新安装节点。')
+    return payload
+
+
+def ensure_console_usb_access():
+    console = module('local-data').local_import_console_config()
+    if console is None:
+        return
+    with contextlib.suppress(Exception):
+        run_local_import_helper(['usb-access'], timeout=USB_ACCESS_TIMEOUT_SECONDS)
+
+
 def usb_mount_roots():
     user = pwd.getpwuid(os.getuid()).pw_name
-    return [('media', Path('/media') / user), ('run', Path('/run/media') / user)]
+    roots = [('media', Path('/media') / user), ('run', Path('/run/media') / user)]
+    console = module('local-data').local_import_console_config()
+    if console is not None:
+        cuser = console['consoleUser']
+        if cuser != user:
+            roots.extend([(f'media@{cuser}', Path('/media') / cuser),
+                          (f'run@{cuser}', Path('/run/media') / cuser)])
+    return roots
 
 
 def mountinfo_points():
@@ -65,6 +128,7 @@ def is_valid_usb_mount(path, root_dev, mounts):
 
 
 def list_usb_mounts():
+    ensure_console_usb_access()
     root_dev = os.stat('/').st_dev
     mounts = mountinfo_points()
     drives = []
@@ -103,15 +167,30 @@ def resolve_usb_mount(mount_id):
     if not isinstance(mount_id, str) or ':' not in mount_id:
         raise ValueError('U 盘标识无效，请刷新来源列表后重试。')
     prefix, _, name = mount_id.partition(':')
-    if prefix not in ('media', 'run'):
+    roots = dict(usb_mount_roots())
+    if prefix not in roots:
         raise ValueError('U 盘标识无效，请刷新来源列表后重试。')
     d.name(name)
-    parent = next((folder for kind, folder in usb_mount_roots() if kind == prefix), None)
-    if parent is None:
-        raise ValueError('找不到该 U 盘或已拔出，请刷新来源列表后重试。')
+    parent = roots[prefix]
+    try:
+        pinfo = os.lstat(parent)
+    except OSError:
+        pinfo = None
+    if pinfo is None or stat.S_ISLNK(pinfo.st_mode) or not stat.S_ISDIR(pinfo.st_mode):
+        if '@' in prefix:
+            ensure_console_usb_access()
+            try:
+                pinfo = os.lstat(parent)
+            except OSError:
+                pinfo = None
+        if pinfo is None or stat.S_ISLNK(pinfo.st_mode) or not stat.S_ISDIR(pinfo.st_mode):
+            raise ValueError('找不到该 U 盘或已拔出，请刷新来源列表后重试。')
     candidate = parent / name
     if not is_valid_usb_mount(candidate, os.stat('/').st_dev, mountinfo_points()):
-        raise ValueError('找不到该 U 盘或已拔出，请刷新来源列表后重试。')
+        if '@' in prefix:
+            ensure_console_usb_access()
+        if not is_valid_usb_mount(candidate, os.stat('/').st_dev, mountinfo_points()):
+            raise ValueError('找不到该 U 盘或已拔出，请刷新来源列表后重试。')
     return candidate, name
 
 
@@ -469,6 +548,21 @@ def execute_inbox_new(imports, key, row):
     dataset = row['dataset']
     source_name = row['sourceName']
 
+    inbox_fd = d.open_directory(inbox)
+    try:
+        inbox_dev = os.fstat(inbox_fd).st_dev
+        if os.stat(datasets_base).st_dev != inbox_dev:
+            raise ValueError('数据集入口与数据集库不在同一块数据盘上，无法同盘直接移动；本节点暂不提供入口。')
+        try:
+            src_info = os.stat(source_name, dir_fd=inbox_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            raise ValueError(f'数据集入口里找不到文件夹 {source_name}，请刷新来源列表后重试。') from None
+        if stat.S_ISLNK(src_info.st_mode) or not stat.S_ISDIR(src_info.st_mode) or src_info.st_dev != inbox_dev:
+            raise ValueError('请选择数据集入口内的真实文件夹。')
+    finally:
+        os.close(inbox_fd)
+    adopt_inbox_folder(source_name)
+
     folder = s.private_dir(d.root(config, 'root') / 'quota', create=True)
     lock_fd = os.open(folder / 'datasets.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
@@ -533,6 +627,14 @@ def execute_inbox_merge(imports, key, row):
 
     if os.stat(dest_root).st_dev != inbox_dev:
         raise ValueError('数据集入口与数据集库不在同一块数据盘上，无法同盘直接移动；本节点暂不提供入口。')
+
+    try:
+        adopt_inbox_folder(source_name)
+    except Exception as error:
+        if imports.path(key).exists():
+            row.update(state='PAUSED', error=str(error)[:400])
+            s.atomic_json(imports.path(key), row)
+        raise
 
     files, _ = collect_regular_tree(src_root)
     total_bytes = sum(item['size'] for item in files)

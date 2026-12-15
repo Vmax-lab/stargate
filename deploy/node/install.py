@@ -17,6 +17,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -74,7 +75,24 @@ def data_path(path, mounts):
 
 
 ROOT_PROGRAMS = ('node/quota-sample.py', 'node/quota-ids.py', 'node/quota-limits.py', 'node/mig-helper.py',
-                 'node/cdi-refresh.py')
+                 'node/cdi-refresh.py', 'node/local-import-helper.py')
+CONSOLE_USERNAME_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
+
+
+def has_real_desktop(home):
+    if not home:
+        return False
+    home_path = Path(home)
+    if not home_path.is_absolute():
+        return False
+    for name in ('Desktop', '桌面'):
+        try:
+            info = os.lstat(home_path / name)
+        except OSError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
+            return True
+    return False
 
 
 def unpack(package, destination):
@@ -135,7 +153,11 @@ class Installer:
     mig_program = Path('/usr/local/sbin/stargate-mig')
     mig_cards = Path('/etc/stargate/mig-cards.json')
     mig_sudoers = Path('/etc/sudoers.d/stargate-mig')
+    local_import_program = Path('/usr/local/sbin/stargate-local-import')
+    local_import_config = Path('/etc/stargate/local-import.json')
+    local_import_sudoers = Path('/etc/sudoers.d/stargate-local-import')
     visudo = '/usr/sbin/visudo'
+    setfacl = '/usr/bin/setfacl'
     health_attempts = 30
     health_delay = 1
 
@@ -243,14 +265,95 @@ class Installer:
                 return inbox
         return None
 
-    def desktop_links(self, inbox_path):
-        if inbox_path is None:
-            return
+    def resolve_console_user(self):
+        configured = self.config.get('consoleUser')
+        if configured is not None:
+            if not isinstance(configured, str) or not CONSOLE_USERNAME_RE.fullmatch(configured):
+                raise ValueError('安装配置中的 consoleUser 无效，须为本地用户名或 null。')
+            try:
+                entry = pwd.getpwnam(configured)
+            except KeyError:
+                raise ValueError(f'安装配置中的 consoleUser 账号不存在：{configured}') from None
+            if entry.pw_uid == 0:
+                raise ValueError('安装配置中的 consoleUser 不能是 root。')
+            if entry.pw_name == self.account.pw_name or entry.pw_uid == self.account.pw_uid:
+                return None, f'机房桌面用户 {entry.pw_name} 与节点账号相同，保持单账号本机导入行为。'
+            return entry, f'按安装配置启用机房桌面用户 {entry.pw_name}（uid={entry.pw_uid}）。'
+        excluded = {self.account.pw_name, 'stargate-release'}
+        for field in ('releaseAccount', 'release_account'):
+            value = self.config.get(field)
+            if isinstance(value, str) and value:
+                excluded.add(value)
+        candidates = []
+        seen = set()
+        for entry in pwd.getpwall():
+            if not (1000 <= entry.pw_uid <= 59999):
+                continue
+            if entry.pw_name in excluded or entry.pw_uid == self.account.pw_uid or entry.pw_name in seen:
+                continue
+            if not has_real_desktop(entry.pw_dir):
+                continue
+            seen.add(entry.pw_name)
+            candidates.append(entry)
+        if len(candidates) == 1:
+            chosen = candidates[0]
+            return chosen, f'自动识别到机房桌面用户 {chosen.pw_name}（uid={chosen.pw_uid}）。'
+        if not candidates:
+            return None, '未识别到独立机房桌面用户（没有除节点和发布账号外带桌面目录的本地普通账号），保持单账号本机导入行为。'
+        names = '、'.join(sorted(item.pw_name for item in candidates))
+        return None, f'识别到多个带桌面目录的本地普通账号（{names}），未自动启用跨账号本机导入；如需启用请在安装配置中显式指定 consoleUser。'
+
+    def inbox_ancestors(self, inbox_path):
+        mounts = [Path(p).resolve() for p in self.config['dataMountPoints']]
+        mount = max((m for m in mounts if m in inbox_path.parents), key=lambda m: len(m.parts), default=None)
+        if mount is None:
+            return []
+        inbox_dev = os.stat(inbox_path).st_dev
+        ancestors = []
+        cursor = inbox_path.parent
+        while cursor != mount and cursor != cursor.parent:
+            if os.stat(cursor).st_dev != inbox_dev:
+                break
+            ancestors.append(cursor)
+            cursor = cursor.parent
+        ancestors.reverse()
+        return ancestors
+
+    def apply_inbox_acls(self, inbox_path, console_user):
+        if inbox_path is None or console_user is None:
+            return True, None
+
+        def run_setfacl(spec, target):
+            try:
+                result = self.run([self.setfacl, '-m', spec, str(target)], check=False)
+            except OSError:
+                return False, f'系统缺少 setfacl，机房桌面用户 {console_user.pw_name} 无法访问数据集入口；请安装 acl 工具后重新安装节点。'
+            if result.returncode:
+                detail = (result.stderr or result.stdout or '').strip()
+                line = next((part.strip() for part in detail.splitlines() if part.strip()), f'返回码 {result.returncode}')
+                return False, f'为机房桌面用户 {console_user.pw_name} 设置入口 ACL 失败（{line[:160]}），入口对桌面用户不可用；请检查文件系统 ACL 支持后重新安装节点。'
+            return True, None
+
+        for ancestor in self.inbox_ancestors(inbox_path):
+            info = os.stat(ancestor)
+            can_enter = bool(info.st_mode & stat.S_IXOTH) or (
+                info.st_uid == console_user.pw_uid and bool(info.st_mode & stat.S_IXUSR))
+            if not can_enter:
+                ok, reason = run_setfacl(f'u:{console_user.pw_name}:--x', ancestor)
+                if not ok:
+                    return False, reason
+        spec = (f'u:{console_user.pw_name}:rwx,'
+                f'd:u:{console_user.pw_name}:rwx,'
+                f'd:u:{self.account.pw_name}:rwx,'
+                f'd:m:rwx')
+        return run_setfacl(spec, inbox_path)
+
+    def _desktop_links_for(self, home_dir, owner, inbox_path):
         for name in ('Desktop', '桌面'):
-            desktop = self.home / name
+            desktop = home_dir / name
             try:
                 info = os.lstat(desktop)
-            except FileNotFoundError:
+            except OSError:
                 continue
             if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 continue
@@ -261,16 +364,24 @@ class Installer:
                 existing = None
             if existing is not None and not stat.S_ISLNK(existing.st_mode):
                 continue
-            if existing is not None and os.readlink(link) == str(inbox_path):
+            if (existing is not None and os.readlink(link) == str(inbox_path)
+                    and (existing.st_uid, existing.st_gid) == owner):
                 continue
             temporary = desktop / ('.dataset-inbox-' + uuid.uuid4().hex)
             try:
                 os.symlink(str(inbox_path), temporary)
-                os.chown(temporary, *self.owner, follow_symlinks=False)
+                os.chown(temporary, *owner, follow_symlinks=False)
                 os.replace(temporary, link)
                 sync_directory(desktop)
             finally:
                 temporary.unlink(missing_ok=True)
+
+    def desktop_links(self, inbox_path, console_user=None):
+        if inbox_path is None:
+            return
+        self._desktop_links_for(self.home, self.owner, inbox_path)
+        if console_user is not None:
+            self._desktop_links_for(Path(console_user.pw_dir), (console_user.pw_uid, console_user.pw_gid), inbox_path)
 
     def stage(self, package):
         mounts = self.config['dataMountPoints']
@@ -338,7 +449,7 @@ class Installer:
         release; quota-ids.py sits beside it for the maintenance migration.
         """
         files = {str(self.libexec/name): (data, 0o644, (0, 0))
-                 for name, data in self.quota_programs.items() if name != 'mig-helper.py'}
+                 for name, data in self.quota_programs.items() if name not in ('mig-helper.py', 'local-import-helper.py')}
         roots = list(dict.fromkeys(str(Path(profile['root']).resolve(strict=True)) for profile in self.config['profiles'].values()))
         command = ['/usr/bin/python3', '-I', '-B', str(self.libexec/'quota-sample.py'), '--account', self.account.pw_name,
                    *[word for root in roots for word in ('--root', root)], *self.config['dataMountPoints']]
@@ -413,6 +524,55 @@ class Installer:
             files[str(self.mig_sudoers)] = (b'# STARGATE MIG helper: off\n', 0o440, (0, 0))
         return files
 
+    def local_import_helper(self, console_user, inbox_path):
+        """Local-import helper for nodes where the desktop console user differs
+        from the node account. Not installed when single-account."""
+        files = {}
+        if console_user is None:
+            if self.local_import_sudoers.exists():
+                files[str(self.local_import_sudoers)] = (b'# STARGATE local-import helper: off\n', 0o440, (0, 0))
+            if self.local_import_config.exists():
+                disabled = {
+                    'inboxPath': None,
+                    'inboxDevice': None,
+                    'inboxAvailable': False,
+                    'inboxUnavailableReason': None,
+                    'consoleUser': None,
+                    'consoleUid': None,
+                    'account': self.account.pw_name,
+                    'accountUid': self.account.pw_uid,
+                    'accountGid': self.account.pw_gid,
+                }
+                files[str(self.local_import_config)] = (encoded(disabled), 0o644, (0, 0))
+            return files
+        rule = f'{self.account.pw_name} ALL=(root) NOPASSWD: {self.local_import_program}\n'.encode()
+        with tempfile.NamedTemporaryFile(prefix='stargate-local-import-sudoers-') as candidate:
+            candidate.write(rule)
+            candidate.flush()
+            try:
+                checked = self.run([self.visudo, '-cqf', candidate.name], check=False)
+            except OSError:
+                checked = None
+        if checked is None or checked.returncode:
+            raise ValueError('本机导入小助手的 sudoers 规则没有通过 visudo 检查，未安装；请联系管理员。')
+        inbox_str = str(inbox_path) if inbox_path is not None else None
+        inbox_dev = os.stat(inbox_path).st_dev if inbox_path is not None and inbox_path.exists() else None
+        cfg = {
+            'inboxPath': inbox_str,
+            'inboxDevice': inbox_dev,
+            'inboxAvailable': inbox_path is not None,
+            'inboxUnavailableReason': None,
+            'consoleUser': console_user.pw_name,
+            'consoleUid': console_user.pw_uid,
+            'account': self.account.pw_name,
+            'accountUid': self.account.pw_uid,
+            'accountGid': self.account.pw_gid,
+        }
+        files[str(self.local_import_program)] = (self.quota_programs['local-import-helper.py'], 0o755, (0, 0))
+        files[str(self.local_import_config)] = (encoded(cfg), 0o644, (0, 0))
+        files[str(self.local_import_sudoers)] = (rule, 0o440, (0, 0))
+        return files
+
     def bindings(self, manifest, release=None):
         delegation = self.system_units / f'user@{self.owner[0]}.service.d/50-stargate-cpuset.conf'
         files = {str(delegation): (b'[Service]\nDelegate=cpu cpuset io memory pids\n', 0o644, (0, 0))}
@@ -472,6 +632,13 @@ class Installer:
         files.update(limits)
         units.append(unit)
         files.update(self.mig_helper())
+        pending = getattr(self, '_install_console', None)
+        if pending is not None:
+            console_user, inbox_path = pending
+        else:
+            console_user, _ = self.resolve_console_user()
+            inbox_path = self.primary_inbox()
+        files.update(self.local_import_helper(console_user, inbox_path))
         refresh, unit = self.cdi_refresh()
         files.update(refresh)
         units.append(unit)
@@ -576,18 +743,33 @@ class Installer:
 
     def install(self, package):
         release, manifest = self.stage(package)
-        files, units = self.bindings(manifest, release)
+        console_user, console_reason = self.resolve_console_user()
+        inbox = self.primary_inbox()
+        print(f'local-import: {console_reason}', file=sys.stderr)
+        self._install_console = (console_user, inbox)
+        try:
+            files, units = self.bindings(manifest, release)
+        finally:
+            self._install_console = None
         self.run(['/usr/bin/loginctl', 'enable-linger', self.account.pw_name])
         self.run(['/usr/bin/systemctl', 'start', f'user@{self.owner[0]}.service'])
         record = self.capture(files, units)
         atomic(release / 'rollback.json', encoded(record))
+        acl_ok, acl_reason = True, None
         try:
             self.stop(units)
             for name, (data, mode, owner) in files.items():
                 self.directory(Path(name).parent, owner=owner, mode=0o755 if owner == (0, 0) else 0o700)
                 atomic(name, data, mode, owner)
             self.select(str(release))
-            self.desktop_links(self.primary_inbox())
+            acl_ok, acl_reason = self.apply_inbox_acls(inbox, console_user)
+            if console_user is not None and inbox is not None and not acl_ok:
+                print(f'local-import: {acl_reason}', file=sys.stderr)
+                updated_cfg = json.loads(self.local_import_config.read_text())
+                updated_cfg['inboxAvailable'] = False
+                updated_cfg['inboxUnavailableReason'] = acl_reason
+                atomic(self.local_import_config, encoded(updated_cfg), 0o644, (0, 0))
+            self.desktop_links(inbox, console_user=console_user if acl_ok else None)
             self.reload(units)
             if not Path(self.config['gpuq']['db_path']).exists():
                 self.run([str(release / 'gpu'), '_init'], user=True)
@@ -601,7 +783,13 @@ class Installer:
         except BaseException:
             self.restore(record)
             raise
-        return dict(state='INSTALLED', release=str(release))
+        local_import = {'consoleUser': console_user.pw_name if console_user is not None else None,
+                        'note': console_reason}
+        if console_user is not None and inbox is not None:
+            local_import['inboxAvailable'] = acl_ok
+            if not acl_ok:
+                local_import['inboxUnavailableReason'] = acl_reason
+        return dict(state='INSTALLED', release=str(release), localImport=local_import)
 
     def rollback(self):
         record = json.loads((self.current.resolve(strict=True) / 'rollback.json').read_text())

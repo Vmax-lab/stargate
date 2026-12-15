@@ -1,5 +1,6 @@
 {
   "account": "nodeops",
+  "consoleUser": null,
   "releaseRoot": "/mnt/data/stargate/releases",
   "dataMountPoints": ["/mnt/data"],
   "gpuCommand": "/home/nodeops/bin/gpu",

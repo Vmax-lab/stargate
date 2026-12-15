@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
@@ -46,6 +47,11 @@ class LocalDatasetImportTests(unittest.TestCase):
         self.imports_mod = f.module('data-import')
         self.local_mod = f.module('local-import')
         self.jobs = self.imports_mod.DataImports(self.executor)
+        self.console_config_path = self.base / 'no-local-import.json'
+        for mod in (self.data, self.local_mod.module('local-data'), self.jobs.d):
+            p = patch.object(mod, 'LOCAL_IMPORT_CONFIG', self.console_config_path)
+            p.start()
+            self.addCleanup(p.stop)
         self.patch_usb(mounts={self.usb_drive.resolve()})
 
     def patch_usb(self, *, mounts=None, usb_dev=999999):
@@ -500,6 +506,195 @@ class LocalDatasetImportTests(unittest.TestCase):
             self.assertEqual(kernel.of(inbox / 'pending' / 'data.bin'), (mids[q.INBOX], False))
             self.assertFalse(kernel.of(inbox / '.trash')[1])
             self.assertEqual(kernel.of(inbox / '.trash' / (trash_key + '.data'))[0], mids[q.INBOX])
+
+    def _write_console_config(self, **overrides):
+        data = {
+            'inboxPath': str(self.inbox.resolve()),
+            'inboxDevice': os.stat(self.inbox).st_dev,
+            'inboxAvailable': True,
+            'inboxUnavailableReason': None,
+            'consoleUser': 'amax',
+            'consoleUid': 1000,
+            'account': 'stargate',
+            'accountUid': 2001,
+            'accountGid': 2001,
+            **overrides,
+        }
+        self.console_config_path.write_text(json.dumps(data))
+        return data
+
+    def test_single_account_mode_never_calls_root_helper(self):
+        folder = self.inbox / 'plain_ds'
+        folder.mkdir()
+        (folder / 'a.bin').write_bytes(b'hello')
+        with patch.object(self.local_mod, 'run_local_import_helper') as helper_call, self._module_loader():
+            self.jobs.process('datasets.import.sources', {})
+            res = self.jobs.process('datasets.import.start', {
+                'key': self.key(), 'sourceKind': 'inbox', 'mode': 'new',
+                'sourceName': 'plain_ds', 'dataset': 'plain_ds', 'userId': 'alice',
+            })
+        self.assertEqual(res['state'], 'SUCCEEDED')
+        helper_call.assert_not_called()
+
+    def test_console_user_inbox_new_and_merge_run_adopt_and_abort_untouched_on_failure(self):
+        self._write_console_config()
+        # 1. Adopt failure on inbox new -> raises Chinese error listing foreign paths, folder stays untouched.
+        bad = self.inbox / 'foreign_ds'
+        bad.mkdir()
+        (bad / 'root.bin').write_bytes(b'keep-me')
+        foreign_reply = subprocess.CompletedProcess(
+            [], 1,
+            json.dumps({
+                'ok': False, 'operation': 'adopt', 'folder': 'foreign_ds',
+                'adopted': 0, 'alreadyOwned': 0, 'otherOwnerCount': 2,
+                'otherOwnerPaths': ['foreign_ds/root.bin', 'foreign_ds/other.bin'],
+            }),
+            '',
+        )
+        with patch.object(self.local_mod, 'run_local_import_helper', return_value=foreign_reply) as helper_call, self._module_loader():
+            with self.assertRaisesRegex(ValueError, r'不属于桌面用户 amax.*foreign_ds/root\.bin'):
+                self.jobs.process('datasets.import.start', {
+                    'key': self.key(), 'sourceKind': 'inbox', 'mode': 'new',
+                    'sourceName': 'foreign_ds', 'dataset': 'foreign_ds', 'userId': 'alice',
+                })
+        helper_call.assert_called_once_with(['adopt', 'foreign_ds'], timeout=self.local_mod.ADOPT_TIMEOUT_SECONDS)
+        self.assertTrue((bad / 'root.bin').exists())
+        self.assertFalse((Path(self.config['datasetsRoot']) / 'foreign_ds').exists())
+
+        # 2. Adopt success on inbox new -> adopts first, then moves cleanly.
+        ok_reply = subprocess.CompletedProcess([], 0, json.dumps({'ok': True, 'operation': 'adopt', 'adopted': 2}), '')
+        with patch.object(self.local_mod, 'run_local_import_helper', return_value=ok_reply) as helper_call, self._module_loader():
+            res = self.jobs.process('datasets.import.start', {
+                'key': self.key(), 'sourceKind': 'inbox', 'mode': 'new',
+                'sourceName': 'foreign_ds', 'dataset': 'adopted_ds', 'userId': 'alice',
+            })
+        self.assertEqual(res['state'], 'SUCCEEDED')
+        helper_call.assert_called_once_with(['adopt', 'foreign_ds'], timeout=self.local_mod.ADOPT_TIMEOUT_SECONDS)
+        self.assertFalse(bad.exists())
+        self.assertEqual((Path(self.config['datasetsRoot']) / 'adopted_ds' / 'root.bin').read_bytes(), b'keep-me')
+
+        # 3. Adopt failure on inbox merge -> raises Chinese error, destination dataset and inbox untouched.
+        merge_src = self.inbox / 'merge_batch'
+        merge_src.mkdir()
+        (merge_src / 'extra.bin').write_bytes(b'new-data')
+        with patch.object(self.local_mod, 'run_local_import_helper', return_value=foreign_reply) as helper_call, self._module_loader():
+            with self.assertRaisesRegex(ValueError, '不属于桌面用户 amax'):
+                self.jobs.process('datasets.import.start', {
+                    'key': self.key(), 'sourceKind': 'inbox', 'mode': 'merge',
+                    'sourceName': 'merge_batch', 'dataset': 'adopted_ds', 'userId': 'bob',
+                })
+        self.assertTrue((merge_src / 'extra.bin').exists())
+        self.assertFalse((Path(self.config['datasetsRoot']) / 'adopted_ds' / 'extra.bin').exists())
+
+        # 4. Adopt success on inbox merge AND safe re-run on resume.
+        mkey = self.key()
+        (merge_src / 'second.bin').write_bytes(b'more')
+        orig_rename = os.rename
+        fail_once = {'triggered': False}
+
+        def fail_second_rename(*args, **kwargs):
+            if not fail_once['triggered'] and args[0] == 'second.bin':
+                fail_once['triggered'] = True
+                raise OSError(errno.EIO, 'transient')
+            return orig_rename(*args, **kwargs)
+
+        with patch.object(self.local_mod, 'run_local_import_helper', return_value=ok_reply) as helper_call, self._module_loader():
+            with patch('os.rename', side_effect=fail_second_rename):
+                with self.assertRaises(OSError):
+                    self.jobs.process('datasets.import.start', {
+                        'key': mkey, 'sourceKind': 'inbox', 'mode': 'merge',
+                        'sourceName': 'merge_batch', 'dataset': 'adopted_ds', 'userId': 'bob',
+                    })
+            resumed = self.jobs.process('datasets.import.resume', {'operationId': mkey})
+        self.assertEqual(resumed['state'], 'SUCCEEDED')
+        self.assertEqual(helper_call.call_count, 2)
+        self.assertEqual((Path(self.config['datasetsRoot']) / 'adopted_ds' / 'extra.bin').read_bytes(), b'new-data')
+        self.assertEqual((Path(self.config['datasetsRoot']) / 'adopted_ds' / 'second.bin').read_bytes(), b'more')
+
+    def test_console_user_usb_runs_usb_access_scans_console_roots_and_tolerates_helper_failure(self):
+        self._write_console_config()
+        console_media = self.base / 'fake-media-amax'
+        console_run = self.base / 'fake-run-amax'
+        console_media.mkdir()
+        console_run.mkdir()
+        console_drive = console_media / 'SANDISK'
+        console_drive.mkdir()
+        (console_drive / 'clip').mkdir()
+        (console_drive / 'clip' / 'sample.bin').write_bytes(b'usb-from-amax')
+        # Same volume label under both node user and console user must have distinct mountIds!
+        dup_drive = console_run / 'KINGSTON'
+        dup_drive.mkdir()
+
+        mounts = {self.usb_drive.resolve(), console_drive.resolve(), dup_drive.resolve()}
+        roots = [
+            ('media', self.usb_media),
+            ('run', self.usb_run),
+            ('media@amax', console_media),
+            ('run@amax', console_run),
+        ]
+        # Verify real usb_mount_roots() includes console user's /media/<user> and /run/media/<user>.
+        for p in self.usb_patches:
+            p.stop()
+        with patch.object(self.local_mod.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='stargate')):
+            computed_roots = self.local_mod.usb_mount_roots()
+        self.assertEqual(computed_roots, [
+            ('media', Path('/media/stargate')),
+            ('run', Path('/run/media/stargate')),
+            ('media@amax', Path('/media/amax')),
+            ('run@amax', Path('/run/media/amax')),
+        ])
+
+        ok_usb = subprocess.CompletedProcess([], 0, json.dumps({'ok': True, 'operation': 'usb-access', 'updated': ['/media/amax']}), '')
+        with patch.object(self.local_mod, 'usb_mount_roots', return_value=roots), \
+                patch.object(self.local_mod, 'mountinfo_points', return_value=mounts), \
+                patch.object(self.local_mod, 'is_valid_usb_mount', side_effect=lambda p, _r, ms: Path(p).exists() and not Path(p).is_symlink() and Path(p).is_dir() and Path(p).resolve() in ms), \
+                self._module_loader():
+            with patch.object(self.local_mod, 'run_local_import_helper', return_value=ok_usb) as helper_call:
+                sources = self.jobs.process('datasets.import.sources', {})
+            helper_call.assert_called_once_with(['usb-access'], timeout=self.local_mod.USB_ACCESS_TIMEOUT_SECONDS)
+            self.assertEqual([d['mountId'] for d in sources['usb']], [
+                'media:KINGSTON', 'media@amax:SANDISK', 'run@amax:KINGSTON',
+            ])
+
+            # Unknown user mountId is rejected.
+            with self.assertRaisesRegex(ValueError, 'U 盘标识无效'):
+                self.jobs.process('datasets.import.usb.list', {'usbMount': 'media@someoneelse:SANDISK', 'path': ''})
+
+            # Browse and copy from console user's USB drive succeed!
+            listed = self.jobs.process('datasets.import.usb.list', {'usbMount': 'media@amax:SANDISK', 'path': ''})
+            self.assertEqual([e['name'] for e in listed['entries']], ['clip'])
+            key = self.key()
+            self.jobs.process('datasets.import.start', {
+                'key': key, 'sourceKind': 'usb', 'mode': 'new',
+                'usbMount': 'media@amax:SANDISK', 'sourcePath': 'clip',
+                'dataset': 'from_console_usb', 'userId': 'carol',
+            })
+            self.assertEqual(self.jobs.worker(key), 0)
+            self.assertEqual((Path(self.config['datasetsRoot']) / 'from_console_usb' / 'sample.bin').read_bytes(), b'usb-from-amax')
+
+            # usb-access helper failure must NOT break USB listing!
+            with patch.object(self.local_mod, 'run_local_import_helper', side_effect=OSError('sudo failed')):
+                sources_after_fail = self.jobs.process('datasets.import.sources', {})
+            self.assertEqual([d['mountId'] for d in sources_after_fail['usb']], [
+                'media:KINGSTON', 'media@amax:SANDISK', 'run@amax:KINGSTON',
+            ])
+
+    def test_console_user_inbox_unavailable_reason_shown_in_sources_and_blocks_inbox_import(self):
+        self._write_console_config(
+            inboxAvailable=False,
+            inboxUnavailableReason='系统缺少 setfacl，机房桌面用户 amax 无法访问数据集入口；请安装 acl 工具后重新安装节点。',
+        )
+        with patch.object(self.local_mod, 'run_local_import_helper',
+                          return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', '')), self._module_loader():
+            sources = self.jobs.process('datasets.import.sources', {})
+            self.assertFalse(sources['inbox']['available'])
+            self.assertIn('缺少 setfacl', sources['inbox']['reason'])
+            self.assertEqual([d['mountId'] for d in sources['usb']], ['media:KINGSTON'])
+            with self.assertRaisesRegex(ValueError, '缺少 setfacl'):
+                self.jobs.process('datasets.import.start', {
+                    'key': self.key(), 'sourceKind': 'inbox', 'mode': 'new',
+                    'sourceName': 'any', 'dataset': 'any', 'userId': 'alice',
+                })
 
 
 if __name__ == '__main__':

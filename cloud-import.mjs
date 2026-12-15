@@ -5,7 +5,7 @@ import {assertMachineAccess} from './machine-access.mjs';
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 export function importPath(path){if(typeof path!=='string'||!path||Buffer.byteLength(path)>1024||/[\\\x00-\x1f\x7f]/.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..'||Buffer.byteLength(p)>255))fail('保存位置请填写所选目录内的相对文件名。');return path;}
 function directoryName(value,label='名称'){if(typeof value!=='string'||!value||value==='.'||value==='..'||value.startsWith('.')||Buffer.byteLength(value)>255||/[\/\\\x00-\x1f\x7f]/.test(value))fail(`${label}不能包含路径分隔符或隐藏目录。`);return value;}
-function usbMountId(value){if(typeof value!=='string'||!/^(?:media|run):/.test(value))fail('请选择列表中的 U 盘。');directoryName(value.slice(value.indexOf(':')+1),'U 盘名称');return value;}
+function usbMountId(value){if(typeof value!=='string'||!/^(?:media|run)(?:@[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})?:/.test(value))fail('请选择列表中的 U 盘。');directoryName(value.slice(value.indexOf(':')+1),'U 盘名称');return value;}
 function optionalSubpath(value){if(value===undefined||value===''||value==='.')return '';return importPath(value);}
 function decorateImport(service,row){
   if(!row||typeof row!=='object')return row;

@@ -90,6 +90,11 @@ previous 和已停止的 rejected 容器。镜像保留所有容器仍引用的�
 - 按需切分半张卡的 root 小助手 `/usr/local/sbin/stargate-mig` 和它的 sudoers 规则不用手工接线：
   私有安装配置列了 `gpuq.mig.auto_gpu_uuids` 时，节点安装器随发布一起装（见
   [节点发布包](../../docs/NODE_RELEASE_BUILD.md)），规则只允许平台账号运行这个小助手。
+- 本机导入适配独立机房桌面用户的 root 小助手 `/usr/local/sbin/stargate-local-import`、
+  root 配置 `/etc/stargate/local-import.json` 和 sudoers 规则 `/etc/sudoers.d/stargate-local-import`
+  也不用手工接线：节点安装器按私有配置 `consoleUser` 或自动识别结果随发布自动安装（见
+  [节点发布包](../../docs/NODE_RELEASE_BUILD.md)），规则只允许节点账号免密运行这个小助手；
+  单账号节点不安装，关闭时规则写成注释占位。
 - `/opt/stargate-release/nodes.json` 提供机器 ID 与 SSH 目标别名，例如：
 
   ```json

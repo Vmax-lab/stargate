@@ -1,7 +1,7 @@
 """Local node installation/rollback with real files and simulated host commands."""
 import copy
 import builtins
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -46,7 +46,12 @@ class Host(INSTALL.Installer):
         self.mig_program = base / 'usr/local/sbin/stargate-mig'
         self.mig_cards = base / 'etc/stargate/mig-cards.json'
         self.mig_sudoers = base / 'etc/sudoers.d/stargate-mig'
+        self.local_import_program = base / 'usr/local/sbin/stargate-local-import'
+        self.local_import_config = base / 'etc/stargate/local-import.json'
+        self.local_import_sudoers = base / 'etc/sudoers.d/stargate-local-import'
         self.visudo_refuses = False
+        self.setfacl_missing = False
+        self.setfacl_error = None
         self.states, self.calls = {}, []
         self.fail_start = self.fail_stop = None
         self.gpu_only_release = None
@@ -54,16 +59,22 @@ class Host(INSTALL.Installer):
     def run(self, argv, *, user=False, check=True, timeout=90):
         argv = list(map(str, argv))
         self.calls.append((user, argv))
-        code, output = 0, ''
+        code, output, stderr = 0, '', ''
         if argv[0] == '/usr/bin/nvidia-smi':
             code = int(self.gpu_only_release is not None and self.current.resolve() != self.gpu_only_release)
             output = '' if code else 'GPU-fixture\n'
         elif argv[0] == self.visudo:
             code = int(self.visudo_refuses)
             output = Path(argv[-1]).read_text()
+        elif argv[0] == self.setfacl:
+            if self.setfacl_missing:
+                raise FileNotFoundError(self.setfacl)
+            if self.setfacl_error:
+                code = 1
+                stderr = self.setfacl_error
         elif argv[-1] == '_init':
             Path(self.config['gpuq']['db_path']).write_bytes(b'existing jobs, attempts and settings')
-        result = subprocess.CompletedProcess(argv, code, output, '')
+        result = subprocess.CompletedProcess(argv, code, output, stderr)
         if check:
             result.check_returncode()
         return result
@@ -107,7 +118,17 @@ class InstallationTests(unittest.TestCase):
         self.home = self.base / 'home'
         self.home.mkdir()
         account = SimpleNamespace(pw_name='nodeops', pw_uid=os.geteuid(), pw_gid=os.getegid(), pw_dir=str(self.home))
-        for mock in (patch.object(INSTALL.pwd, 'getpwnam', return_value=account),
+        self.account = account
+        self.passwd_entries = [account]
+
+        def fake_getpwnam(name):
+            for entry in self.passwd_entries:
+                if entry.pw_name == name:
+                    return entry
+            raise KeyError(name)
+
+        for mock in (patch.object(INSTALL.pwd, 'getpwnam', side_effect=fake_getpwnam),
+                     patch.object(INSTALL.pwd, 'getpwall', side_effect=lambda: list(self.passwd_entries)),
                      patch.object(INSTALL.os, 'chown'), patch.object(INSTALL.os, 'fchown'),
                      patch.object(INSTALL, 'data_path', side_effect=lambda path, mounts: Path(path).resolve())):
             mock.start()
@@ -136,7 +157,7 @@ class InstallationTests(unittest.TestCase):
     def make_package(self, label):
         package = self.base / label
         (package/'node').mkdir(parents=True)
-        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py', 'mig-helper.py', 'cdi-refresh.py'):
+        for name in ('core-entry.py', 'core-service.py', 'node-probe.py', 'runtime-profile.py', 'quota-sample.py', 'quota-ids.py', 'quota-limits.py', 'mig-helper.py', 'cdi-refresh.py', 'local-import-helper.py'):
             (package/'node'/name).write_bytes((ROOT/'node'/name).read_bytes())
         with zipfile.ZipFile(package/'gpuq.pyz', 'w') as archive:
             archive.writestr('__main__.py', 'print("READY", flush=True)\ninput()\nimport late\nprint(late.VALUE)\n')
@@ -696,6 +717,184 @@ class InstallationTests(unittest.TestCase):
             self.host.install(self.make_package('diff-disk'))
         self.assertFalse((other / 'custom-inbox').exists())
         self.assertFalse((self.home / 'Desktop' / '数据集入口').exists())
+
+    def _add_local_user(self, name, uid, *, desktop=None, symlink_desktop=False):
+        home = self.base / 'users' / name
+        home.mkdir(parents=True, exist_ok=True)
+        if desktop:
+            target = home / desktop
+            if symlink_desktop:
+                real = self.base / 'users' / (name + '-real-desktop')
+                real.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(real)
+            else:
+                target.mkdir(exist_ok=True)
+        entry = SimpleNamespace(pw_name=name, pw_uid=uid, pw_gid=uid, pw_dir=str(home))
+        self.passwd_entries.append(entry)
+        return entry, home
+
+    def test_console_user_auto_detection_zero_one_and_multiple_candidates(self):
+        # 0 candidates: release account, system uid, nobody, symlinked Desktop, no-Desktop user are all excluded.
+        self._add_local_user('stargate-release', 1002, desktop='Desktop')
+        self._add_local_user('sysuser', 999, desktop='Desktop')
+        self._add_local_user('nobody', 65534, desktop='Desktop')
+        self._add_local_user('linkuser', 1003, desktop='Desktop', symlink_desktop=True)
+        self._add_local_user('headless', 1004, desktop=None)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            res0 = self.host.install(self.package)
+        self.assertIsNone(res0['localImport']['consoleUser'])
+        self.assertIn('未识别到独立机房桌面用户', stderr.getvalue())
+        self.assertFalse(self.host.local_import_program.exists())
+        self.assertFalse(self.host.local_import_config.exists())
+        self.assertFalse(self.host.local_import_sudoers.exists())
+        self.assertFalse((self.host.libexec / 'local-import-helper.py').exists())
+        self.assertFalse(any(argv[0] == self.host.setfacl for _, argv in self.host.calls))
+
+        # 1 candidate: amax with real Desktop + existing real file on 桌面 -> auto-detected!
+        amax, amax_home = self._add_local_user('amax', 1010, desktop='Desktop')
+        (amax_home / '桌面').mkdir()
+        keep_file = amax_home / '桌面' / '数据集入口'
+        keep_file.write_text('keep-real-file')
+        INSTALL.os.chown.reset_mock()
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            res1 = self.host.install(self.make_package('one-console'))
+        self.assertEqual(res1['localImport']['consoleUser'], 'amax')
+        self.assertIn('自动识别到机房桌面用户 amax', stderr.getvalue())
+        self.assertEqual(self.host.local_import_program.read_bytes(), (ROOT / 'node/local-import-helper.py').read_bytes())
+        self.assertEqual(stat.S_IMODE(self.host.local_import_program.stat().st_mode), 0o755)
+        self.assertFalse((self.host.libexec / 'local-import-helper.py').exists())
+        self.assertEqual(stat.S_IMODE(self.host.local_import_config.stat().st_mode), 0o644)
+        cfg = json.loads(self.host.local_import_config.read_text())
+        expected_inbox = (self.base / 'data' / '数据集入口').resolve()
+        self.assertEqual(cfg['inboxPath'], str(expected_inbox))
+        self.assertEqual(cfg['inboxDevice'], os.stat(expected_inbox).st_dev)
+        self.assertTrue(cfg['inboxAvailable'])
+        self.assertEqual((cfg['consoleUser'], cfg['consoleUid']), ('amax', 1010))
+        self.assertEqual((cfg['account'], cfg['accountUid'], cfg['accountGid']),
+                         ('nodeops', self.account.pw_uid, self.account.pw_gid))
+        self.assertEqual(self.host.local_import_sudoers.read_text(),
+                         f'nodeops ALL=(root) NOPASSWD: {self.host.local_import_program}\n')
+        self.assertEqual(stat.S_IMODE(self.host.local_import_sudoers.stat().st_mode), 0o440)
+        # Desktop shortcut placed on amax's Desktop and lchowned to amax; real file on 桌面 preserved.
+        link = amax_home / 'Desktop' / '数据集入口'
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(expected_inbox))
+        self.assertTrue(any(
+            call.args[1:] == (1010, 1010) and call.kwargs.get('follow_symlinks') is False
+            for call in INSTALL.os.chown.call_args_list
+        ))
+        self.assertFalse(keep_file.is_symlink())
+        self.assertEqual(keep_file.read_text(), 'keep-real-file')
+
+        # Multiple candidates (amax + bob): treated as none, reason logged, sudoers turned off!
+        self._add_local_user('bob', 1011, desktop='桌面')
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            res_multi = self.host.install(self.make_package('multi-console'))
+        self.assertIsNone(res_multi['localImport']['consoleUser'])
+        self.assertIn('识别到多个带桌面目录的本地普通账号', stderr.getvalue())
+        self.assertIn('amax', stderr.getvalue())
+        self.assertIn('bob', stderr.getvalue())
+        self.assertEqual(self.host.local_import_sudoers.read_text(), '# STARGATE local-import helper: off\n')
+        self.assertIsNone(json.loads(self.host.local_import_config.read_text())['consoleUser'])
+
+    def test_console_user_explicit_config_same_account_visudo_refusal_and_off_placeholder(self):
+        self._add_local_user('amax', 1010, desktop='Desktop')
+        self._add_local_user('bob', 1011, desktop='Desktop')
+        # Explicit consoleUser picks amax even when multiple desktop users exist.
+        self.config['consoleUser'] = 'amax'
+        res = self.host.install(self.package)
+        self.assertEqual(res['localImport']['consoleUser'], 'amax')
+        rule = self.host.local_import_sudoers.read_text()
+        self.assertEqual(rule, f'nodeops ALL=(root) NOPASSWD: {self.host.local_import_program}\n')
+        visudo_calls = [argv for _, argv in self.host.calls if argv[0] == self.host.visudo]
+        self.assertTrue(any(argv[:2] == [self.host.visudo, '-cqf'] for argv in visudo_calls))
+
+        # visudo refusal aborts install and preserves previous release and sudoers.
+        before = self.selected()
+        self.host.visudo_refuses = True
+        with self.assertRaisesRegex(ValueError, 'visudo'):
+            self.host.install(self.make_package('visudo-bad'))
+        self.assertEqual(self.selected(), before)
+        self.assertEqual(self.host.local_import_sudoers.read_text(), rule)
+
+        # Explicit consoleUser == node account turns off helper with comment placeholder.
+        self.host.visudo_refuses = False
+        self.config['consoleUser'] = 'nodeops'
+        res_same = self.host.install(self.make_package('same-account'))
+        self.assertIsNone(res_same['localImport']['consoleUser'])
+        self.assertEqual(self.host.local_import_sudoers.read_text(), '# STARGATE local-import helper: off\n')
+        self.assertIsNone(json.loads(self.host.local_import_config.read_text())['consoleUser'])
+
+        # Non-existent explicit consoleUser raises ValueError.
+        self.config['consoleUser'] = 'ghost-user'
+        with self.assertRaisesRegex(ValueError, '不存在'):
+            self.host.install(self.make_package('missing-user'))
+
+    def test_console_user_setfacl_calls_and_ancestors_only_get_execute_bit(self):
+        self._add_local_user('amax', 1010, desktop='Desktop')
+        self.config['consoleUser'] = 'amax'
+        data_mount = self.base / 'data'
+        open_dir = data_mount / 'shared_open'
+        priv_a = open_dir / 'stargate'
+        priv_b = priv_a / 'inner'
+        inbox = priv_b / '数据集入口'
+        open_dir.mkdir(parents=True, mode=0o755)
+        os.chmod(open_dir, 0o755)
+        priv_a.mkdir(mode=0o700)
+        os.chmod(priv_a, 0o700)
+        priv_b.mkdir(mode=0o750)
+        os.chmod(priv_b, 0o750)
+        for profile in self.config['profiles'].values():
+            profile['datasetsRoot'] = str(priv_b / 'datasets')
+            profile['datasetInboxRoot'] = str(inbox)
+
+        self.host.install(self.package)
+        facl_calls = [argv for _, argv in self.host.calls if argv[0] == self.host.setfacl]
+        self.assertEqual(facl_calls, [
+            [self.host.setfacl, '-m', 'u:amax:--x', str(priv_a.resolve())],
+            [self.host.setfacl, '-m', 'u:amax:--x', str(priv_b.resolve())],
+            [self.host.setfacl, '-m', 'u:amax:rwx,d:u:amax:rwx,d:u:nodeops:rwx,d:m:rwx', str(inbox.resolve())],
+        ])
+        # Mount point itself and world-traversable 0755 ancestor must NOT be touched.
+        targets = [argv[-1] for argv in facl_calls]
+        self.assertNotIn(str(data_mount.resolve()), targets)
+        self.assertNotIn(str(open_dir.resolve()), targets)
+
+    def test_missing_or_failed_setfacl_does_not_fail_install_and_exposes_reason_to_inbox_info(self):
+        amax, amax_home = self._add_local_user('amax', 1010, desktop='Desktop')
+        self.config['consoleUser'] = 'amax'
+        local_data = load('test_local_data_for_install', ROOT / 'node/local-data.py')
+
+        for label, setup_fn, expected_phrase in (
+            ('missing', lambda: setattr(self.host, 'setfacl_missing', True), '缺少 setfacl'),
+            ('failed', lambda: (setattr(self.host, 'setfacl_missing', False),
+                                setattr(self.host, 'setfacl_error', 'setfacl: Operation not supported\n')),
+             'Operation not supported'),
+        ):
+            with self.subTest(case=label):
+                setup_fn()
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    result = self.host.install(self.make_package('acl-' + label))
+                self.assertEqual(result['state'], 'INSTALLED')
+                self.assertFalse(result['localImport']['inboxAvailable'])
+                self.assertIn(expected_phrase, result['localImport']['inboxUnavailableReason'])
+                self.assertIn(expected_phrase, stderr.getvalue())
+                # Broken desktop shortcut was NOT created on amax's Desktop.
+                self.assertFalse((amax_home / 'Desktop' / '数据集入口').exists())
+                # Root config records unavailability and inbox_info surfaces the same reason to the web UI.
+                cfg = json.loads(self.host.local_import_config.read_text())
+                self.assertFalse(cfg['inboxAvailable'])
+                self.assertIn(expected_phrase, cfg['inboxUnavailableReason'])
+                profile = self.config['profiles']['7IM']
+                with patch.object(local_data, 'LOCAL_IMPORT_CONFIG', self.host.local_import_config), \
+                        patch.object(local_data, 'require_data_path', side_effect=lambda _c, p: Path(p).resolve()):
+                    info = local_data.inbox_info(profile)
+                self.assertFalse(info['available'])
+                self.assertIn(expected_phrase, info['reason'])
 
 
 class BoundaryTests(unittest.TestCase):
