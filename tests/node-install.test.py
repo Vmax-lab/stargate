@@ -777,16 +777,26 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(self.host.local_import_sudoers.read_text(),
                          f'nodeops ALL=(root) NOPASSWD: {self.host.local_import_program}\n')
         self.assertEqual(stat.S_IMODE(self.host.local_import_sudoers.stat().st_mode), 0o440)
-        # Desktop shortcut placed on amax's Desktop and lchowned to amax; real file on 桌面 preserved.
+        # Desktop shortcut placed on amax's Desktop via dir_fd and lchowned to amax; real file on 桌面 preserved.
         link = amax_home / 'Desktop' / '数据集入口'
         self.assertTrue(link.is_symlink())
         self.assertEqual(os.readlink(link), str(expected_inbox))
         self.assertTrue(any(
             call.args[1:] == (1010, 1010) and call.kwargs.get('follow_symlinks') is False
+            and isinstance(call.kwargs.get('dir_fd'), int)
             for call in INSTALL.os.chown.call_args_list
         ))
         self.assertFalse(keep_file.is_symlink())
         self.assertEqual(keep_file.read_text(), 'keep-real-file')
+
+        # Symlinked Desktop directory must be refused by O_DIRECTORY|O_NOFOLLOW without writing into target.
+        escape_dir = self.base / 'desktop-escape-target'
+        escape_dir.mkdir()
+        link_home = self.base / 'symlink-desktop-home'
+        link_home.mkdir()
+        (link_home / 'Desktop').symlink_to(escape_dir)
+        self.host._desktop_links_for(link_home, (1010, 1010), expected_inbox)
+        self.assertFalse((escape_dir / '数据集入口').exists())
 
         # Multiple candidates (amax + bob): treated as none, reason logged, sudoers turned off!
         self._add_local_user('bob', 1011, desktop='桌面')

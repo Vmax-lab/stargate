@@ -349,32 +349,37 @@ class Installer:
         return run_setfacl(spec, inbox_path)
 
     def _desktop_links_for(self, home_dir, owner, inbox_path):
+        dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        link_name = '数据集入口'
         for name in ('Desktop', '桌面'):
             desktop = home_dir / name
             try:
-                info = os.lstat(desktop)
+                dir_fd = os.open(desktop, dir_flags)
             except OSError:
                 continue
-            if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                continue
-            link = desktop / '数据集入口'
             try:
-                existing = os.lstat(link)
-            except FileNotFoundError:
-                existing = None
-            if existing is not None and not stat.S_ISLNK(existing.st_mode):
-                continue
-            if (existing is not None and os.readlink(link) == str(inbox_path)
-                    and (existing.st_uid, existing.st_gid) == owner):
-                continue
-            temporary = desktop / ('.dataset-inbox-' + uuid.uuid4().hex)
-            try:
-                os.symlink(str(inbox_path), temporary)
-                os.chown(temporary, *owner, follow_symlinks=False)
-                os.replace(temporary, link)
-                sync_directory(desktop)
+                try:
+                    existing = os.stat(link_name, dir_fd=dir_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    existing = None
+                if existing is not None and not stat.S_ISLNK(existing.st_mode):
+                    continue
+                if (existing is not None and os.readlink(link_name, dir_fd=dir_fd) == str(inbox_path)
+                        and (existing.st_uid, existing.st_gid) == owner):
+                    continue
+                temp_name = '.dataset-inbox-' + uuid.uuid4().hex
+                try:
+                    os.symlink(str(inbox_path), temp_name, dir_fd=dir_fd)
+                    os.chown(temp_name, *owner, dir_fd=dir_fd, follow_symlinks=False)
+                    os.replace(temp_name, link_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                    os.fsync(dir_fd)
+                finally:
+                    try:
+                        os.unlink(temp_name, dir_fd=dir_fd)
+                    except FileNotFoundError:
+                        pass
             finally:
-                temporary.unlink(missing_ok=True)
+                os.close(dir_fd)
 
     def desktop_links(self, inbox_path, console_user=None):
         if inbox_path is None:

@@ -31,6 +31,7 @@ TIMEOUT = 15
 MAX_OTHER_PATHS = 20
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+REG_OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
 USERNAME_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
 
 
@@ -134,7 +135,8 @@ def default_setfacl(argv):
         raise Refused('找不到 setfacl 命令，请联系管理员安装 acl 工具。') from error
 
 
-def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.fstat):
+def adopt(folder_name, cfg, *, chown_fn=os.chown, fchown_fn=os.fchown,
+          stat_fn=os.stat, fstat_fn=os.fstat, open_fn=os.open):
     valid_folder_name(folder_name)
     if cfg.get('inboxAvailable') is False:
         reason = cfg.get('inboxUnavailableReason') or '本节点的数据集入口暂未对桌面用户启用，请联系管理员。'
@@ -161,7 +163,7 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
             raise Refused('数据集入口所在设备与配置不一致，已拒绝。')
 
         try:
-            folder_fd = os.open(folder_name, DIR_FLAGS, dir_fd=inbox_fd)
+            folder_fd = open_fn(folder_name, DIR_FLAGS, dir_fd=inbox_fd)
         except FileNotFoundError as error:
             raise Refused(f'数据集入口里找不到文件夹 {folder_name}。') from error
         except OSError as error:
@@ -178,9 +180,27 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
         already_owned = 0
         other_owner_count = 0
         other_owner_paths = []
+        hardlinked_count = 0
+        hardlinked_paths = []
         skipped_cross_device = 0
+        skipped_special = 0
 
-        def handle_owner(uid, rel_path, entry_name, parent_fd):
+        def handle_fd_owner(uid, rel_path, target_fd):
+            nonlocal adopted, already_owned, other_owner_count
+            if uid == console_uid:
+                try:
+                    fchown_fn(target_fd, account_uid, account_gid)
+                except OSError as error:
+                    raise Refused(f'修改 {rel_path} 属主失败：{error.strerror or error}') from error
+                adopted += 1
+            elif uid == account_uid:
+                already_owned += 1
+            else:
+                other_owner_count += 1
+                if len(other_owner_paths) < MAX_OTHER_PATHS:
+                    other_owner_paths.append(rel_path)
+
+        def handle_symlink_owner(uid, rel_path, entry_name, parent_fd):
             nonlocal adopted, already_owned, other_owner_count
             if uid == console_uid:
                 try:
@@ -203,7 +223,7 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
             folder_info = fstat_fn(folder_fd)
             if folder_info.st_dev != inbox_device:
                 raise Refused('目标文件夹跨出了入口所在设备，已拒绝。')
-            handle_owner(folder_info.st_uid, folder_name, folder_name, inbox_fd)
+            handle_fd_owner(folder_info.st_uid, folder_name, folder_fd)
             stack.append((folder_fd, iter(sorted(os.listdir(folder_fd))), folder_name))
             folder_fd = -1
 
@@ -226,11 +246,11 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
                     skipped_cross_device += 1
                     continue
                 if stat.S_ISLNK(info.st_mode):
-                    handle_owner(info.st_uid, rel, entry_name, cur_fd)
+                    handle_symlink_owner(info.st_uid, rel, entry_name, cur_fd)
                     continue
                 if stat.S_ISDIR(info.st_mode):
                     try:
-                        child_fd = os.open(entry_name, DIR_FLAGS, dir_fd=cur_fd)
+                        child_fd = open_fn(entry_name, DIR_FLAGS, dir_fd=cur_fd)
                     except FileNotFoundError:
                         continue
                     except OSError as error:
@@ -239,18 +259,50 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
                         raise Refused(f'无法进入目录 {rel}：{error.strerror or error}') from error
                     try:
                         cinfo = fstat_fn(child_fd)
+                        if not stat.S_ISDIR(cinfo.st_mode):
+                            os.close(child_fd)
+                            continue
                         if cinfo.st_dev != inbox_device:
                             skipped_cross_device += 1
                             os.close(child_fd)
                             continue
-                        handle_owner(cinfo.st_uid, rel, entry_name, cur_fd)
+                        handle_fd_owner(cinfo.st_uid, rel, child_fd)
                         child_entries = iter(sorted(os.listdir(child_fd)))
                     except BaseException:
                         os.close(child_fd)
                         raise
                     stack.append((child_fd, child_entries, rel))
                     continue
-                handle_owner(info.st_uid, rel, entry_name, cur_fd)
+                if stat.S_ISREG(info.st_mode):
+                    try:
+                        file_fd = open_fn(entry_name, REG_OPEN_FLAGS, dir_fd=cur_fd)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as error:
+                        if error.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
+                            continue
+                        raise Refused(f'无法打开文件 {rel}：{error.strerror or error}') from error
+                    try:
+                        finfo = fstat_fn(file_fd)
+                        if finfo.st_dev != inbox_device:
+                            skipped_cross_device += 1
+                            continue
+                        if not stat.S_ISREG(finfo.st_mode):
+                            if not stat.S_ISDIR(finfo.st_mode):
+                                skipped_special += 1
+                            continue
+                        if finfo.st_nlink > 1:
+                            hardlinked_count += 1
+                            if len(hardlinked_paths) < MAX_OTHER_PATHS:
+                                hardlinked_paths.append(rel)
+                            continue
+                        handle_fd_owner(finfo.st_uid, rel, file_fd)
+                    finally:
+                        with contextlib.suppress(OSError):
+                            os.close(file_fd)
+                    continue
+                # FIFO, socket, block/char device: never chown; count and report.
+                skipped_special += 1
         finally:
             if folder_fd >= 0:
                 with contextlib.suppress(OSError):
@@ -263,23 +315,34 @@ def adopt(folder_name, cfg, *, chown_fn=os.chown, stat_fn=os.stat, fstat_fn=os.f
         with contextlib.suppress(OSError):
             os.close(inbox_fd)
 
+    failed = other_owner_count > 0 or hardlinked_count > 0
     summary = {
-        'ok': other_owner_count == 0,
+        'ok': not failed,
         'operation': 'adopt',
         'folder': folder_name,
         'adopted': adopted,
         'alreadyOwned': already_owned,
         'otherOwnerCount': other_owner_count,
         'otherOwnerPaths': other_owner_paths,
+        'hardlinkedCount': hardlinked_count,
+        'hardlinkedPaths': hardlinked_paths,
         'skippedCrossDevice': skipped_cross_device,
+        'skippedSpecial': skipped_special,
     }
-    if other_owner_count > 0:
-        sample = '、'.join(other_owner_paths[:5])
-        extra = f' 等共 {other_owner_count} 项' if other_owner_count > 5 else ''
-        summary['error'] = (
-            f'入口文件夹 {folder_name} 中有 {other_owner_count} 个条目不属于桌面用户 '
-            f'{cfg["consoleUser"]} 或节点账号 {cfg["account"]}，未修改它们（例如：{sample}{extra}）。'
-        )
+    if failed:
+        reasons = []
+        if hardlinked_count > 0:
+            sample = '、'.join(hardlinked_paths[:5])
+            extra = f' 等共 {hardlinked_count} 项' if hardlinked_count > 5 else ''
+            reasons.append(f'入口里有硬链接文件，已拒绝修改（例如：{sample}{extra}）')
+        if other_owner_count > 0:
+            sample = '、'.join(other_owner_paths[:5])
+            extra = f' 等共 {other_owner_count} 项' if other_owner_count > 5 else ''
+            reasons.append(
+                f'入口文件夹 {folder_name} 中有 {other_owner_count} 个条目不属于桌面用户 '
+                f'{cfg["consoleUser"]} 或节点账号 {cfg["account"]}，未修改它们（例如：{sample}{extra}）'
+            )
+        summary['error'] = '；'.join(reasons) + '。'
         return summary, 1
     return summary, 0
 
@@ -319,8 +382,9 @@ def usb_access(cfg, *, setfacl_fn=default_setfacl, lstat_fn=os.lstat, media_base
     return {'ok': True, 'operation': 'usb-access', 'updated': updated, 'skipped': skipped}, 0
 
 
-def run(argv, *, config_path=None, chown_fn=os.chown, setfacl_fn=default_setfacl,
-        stat_fn=os.stat, fstat_fn=os.fstat, lstat_fn=os.lstat, media_bases=MEDIA_BASES):
+def run(argv, *, config_path=None, chown_fn=os.chown, fchown_fn=os.fchown,
+        setfacl_fn=default_setfacl, stat_fn=os.stat, fstat_fn=os.fstat,
+        lstat_fn=os.lstat, open_fn=os.open, media_bases=MEDIA_BASES):
     if not argv:
         raise Refused('用法：adopt <文件夹名> | usb-access')
     operation, arguments = argv[0], argv[1:]
@@ -328,7 +392,8 @@ def run(argv, *, config_path=None, chown_fn=os.chown, setfacl_fn=default_setfacl
         if len(arguments) != 1:
             raise Refused('用法：adopt <文件夹名>')
         cfg = load_config(config_path, fstat_fn=fstat_fn)
-        return adopt(arguments[0], cfg, chown_fn=chown_fn, stat_fn=stat_fn, fstat_fn=fstat_fn)
+        return adopt(arguments[0], cfg, chown_fn=chown_fn, fchown_fn=fchown_fn,
+                     stat_fn=stat_fn, fstat_fn=fstat_fn, open_fn=open_fn)
     if operation == 'usb-access':
         if arguments:
             raise Refused('usb-access 不接受额外参数。')

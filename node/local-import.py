@@ -61,15 +61,23 @@ def adopt_inbox_folder(folder_name):
         raise ValueError('找不到本机导入小助手，请管理员重新安装节点。') from None
     payload = parse_helper_json(result.stdout)
     if result.returncode:
-        if payload and payload.get('otherOwnerCount'):
-            paths = [str(p) for p in (payload.get('otherOwnerPaths') or [])][:5]
-            count = payload.get('otherOwnerCount')
-            sample = '、'.join(paths)
-            extra = f' 等共 {count} 项' if isinstance(count, int) and count > len(paths) else ''
-            detail = f'（例如：{sample}{extra}）' if sample else ''
-            raise ValueError(
-                f'入口文件夹 {folder_name} 中包含不属于桌面用户 {console["consoleUser"]} 的文件，未导入{detail}；请处理属主后再试。'
-            )
+        if payload and (payload.get('hardlinkedCount') or payload.get('otherOwnerCount')):
+            reasons = []
+            if payload.get('hardlinkedCount'):
+                hpaths = [str(p) for p in (payload.get('hardlinkedPaths') or [])][:5]
+                hcount = payload.get('hardlinkedCount')
+                hsample = '、'.join(hpaths)
+                hextra = f' 等共 {hcount} 项' if isinstance(hcount, int) and hcount > len(hpaths) else ''
+                hdetail = f'（例如：{hsample}{hextra}）' if hsample else ''
+                reasons.append(f'入口里有硬链接文件，已拒绝修改{hdetail}')
+            if payload.get('otherOwnerCount'):
+                paths = [str(p) for p in (payload.get('otherOwnerPaths') or [])][:5]
+                count = payload.get('otherOwnerCount')
+                sample = '、'.join(paths)
+                extra = f' 等共 {count} 项' if isinstance(count, int) and count > len(paths) else ''
+                detail = f'（例如：{sample}{extra}）' if sample else ''
+                reasons.append(f'入口文件夹 {folder_name} 中包含不属于桌面用户 {console["consoleUser"]} 的文件，未导入{detail}')
+            raise ValueError('；'.join(reasons) + '；请处理后再试。')
         if payload and payload.get('error'):
             raise ValueError(str(payload['error']))
         raise ValueError('本机导入小助手没有权限或没有装好，请管理员重新安装节点。')

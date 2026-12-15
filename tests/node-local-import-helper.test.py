@@ -48,6 +48,7 @@ class FakeOwnershipFS:
         self.devs = {}
         self.config_mode = stat.S_IFREG | 0o644
         self.chown_calls = []
+        self.fchown_calls = []
 
     @staticmethod
     def _key(path):
@@ -73,10 +74,18 @@ class FakeOwnershipFS:
     def stat(self, path, *, dir_fd=None, follow_symlinks=True):
         return self._transform(os.stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks))
 
+    def fchown(self, fd, uid, gid):
+        assert isinstance(fd, int) and fd >= 0, 'fchown must operate on an open fd'
+        st = os.fstat(fd)
+        key = (st.st_dev, st.st_ino)
+        self.fchown_calls.append((fd, uid, gid, key))
+        self.owners[key] = uid
+
     def chown(self, path, uid, gid, *, dir_fd=None, follow_symlinks=True):
         assert follow_symlinks is False, 'chown must always pass follow_symlinks=False'
         assert dir_fd is not None, 'chown must always operate relative to dir_fd'
         st = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+        assert stat.S_ISLNK(st.st_mode), 'path-based lchown is only allowed for symlinks'
         key = (st.st_dev, st.st_ino)
         self.chown_calls.append((path, uid, gid, key))
         self.owners[key] = uid
@@ -106,14 +115,15 @@ class LocalImportHelperTests(unittest.TestCase):
         self.fs = FakeOwnershipFS(self.config_path, self.inbox)
 
     def run_helper(self, argv, **extra):
-        return helper.run(
-            argv,
+        defaults = dict(
             config_path=self.config_path,
             chown_fn=self.fs.chown,
+            fchown_fn=self.fs.fchown,
             stat_fn=self.fs.stat,
             fstat_fn=self.fs.fstat,
-            **extra,
         )
+        defaults.update(extra)
+        return helper.run(argv, **defaults)
 
     def test_folder_name_validation_and_unknown_arguments_are_refused(self):
         bad_names = ['', '.', '..', '.hidden', 'a/b', 'a\\b', 'bad\nname', 'bad\x00name', 'x' * 256, '中' * 86]
@@ -133,6 +143,7 @@ class LocalImportHelperTests(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(helper.Refused):
                 self.run_helper(argv)
         self.assertEqual(self.fs.chown_calls, [])
+        self.assertEqual(self.fs.fchown_calls, [])
 
     def test_config_must_be_root_owned_regular_file_not_writable_by_others(self):
         self.fs.owners[self.fs.config_key] = CONSOLE_UID
@@ -161,6 +172,7 @@ class LocalImportHelperTests(unittest.TestCase):
         with self.assertRaisesRegex(helper.Refused, '真实目录'):
             self.run_helper(['adopt', 'plain_file'])
         self.assertEqual(self.fs.chown_calls, [])
+        self.assertEqual(self.fs.fchown_calls, [])
 
         # Inbox with wrong owner uid is refused.
         (self.inbox / 'valid').mkdir()
@@ -174,6 +186,7 @@ class LocalImportHelperTests(unittest.TestCase):
         with self.assertRaisesRegex(helper.Refused, '设备'):
             self.run_helper(['adopt', 'valid'])
         self.assertEqual(self.fs.chown_calls, [])
+        self.assertEqual(self.fs.fchown_calls, [])
 
     def test_adopt_chowns_only_console_entries_preserves_modes_ignores_symlink_targets_and_cross_device(self):
         outside = self.base / 'outside_target'
@@ -211,12 +224,19 @@ class LocalImportHelperTests(unittest.TestCase):
         summary, code = self.run_helper(['adopt', 'dataset_a'])
         self.assertEqual(code, 0)
         self.assertTrue(summary['ok'])
-        # Adopted: folder, sub, f_console, link_inside (4 items).
+        # Adopted: folder, sub, f_console (via fchown), link_inside (via lchown) = 4 items.
         self.assertEqual(summary['adopted'], 4)
         self.assertEqual(summary['alreadyOwned'], 1)
         self.assertEqual(summary['otherOwnerCount'], 0)
         self.assertEqual(summary['otherOwnerPaths'], [])
+        self.assertEqual(summary['hardlinkedCount'], 0)
+        self.assertEqual(summary['hardlinkedPaths'], [])
         self.assertEqual(summary['skippedCrossDevice'], 1)
+        self.assertEqual(summary['skippedSpecial'], 0)
+        # Directories & regular file used fchown on open fds; only symlink used path lchown.
+        self.assertEqual(len(self.fs.fchown_calls), 3)
+        self.assertEqual(len(self.fs.chown_calls), 1)
+        self.assertEqual(self.fs.chown_calls[0][0], 'sym_to_outside')
 
         # Target of symlink and cross-device entries were NEVER touched.
         self.assertEqual(self.fs.owners[self.fs._key(outside)], CONSOLE_UID)
@@ -229,12 +249,130 @@ class LocalImportHelperTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.lstat(f_console).st_mode), 0o640)
         self.assertEqual(f_console.read_bytes(), b'abc')
 
-        # Second run is completely idempotent and issues zero chown calls.
+        # Second run is completely idempotent and issues zero chown/fchown calls.
         self.fs.chown_calls.clear()
+        self.fs.fchown_calls.clear()
         again, code2 = self.run_helper(['adopt', 'dataset_a'])
         self.assertEqual(code2, 0)
         self.assertEqual(again['adopted'], 0)
         self.assertEqual(again['alreadyOwned'], 5)
+        self.assertEqual(self.fs.chown_calls, [])
+        self.assertEqual(self.fs.fchown_calls, [])
+
+    def test_adopt_uses_fchown_on_open_fd_and_never_chowns_swapped_inode(self):
+        outside = self.base / 'outside_secret'
+        outside.write_text('secret')
+        self.fs.set_owner(outside, CONSOLE_UID)
+
+        folder = self.inbox / 'race_ds'
+        folder.mkdir()
+        self.fs.set_owner(folder, ACCOUNT_UID)
+
+        # Case 1: entry swapped from console-owned file to root-owned file between stat and open.
+        swap_to_root = folder / 'swap_root.bin'
+        swap_to_root.write_bytes(b'orig-console')
+        self.fs.set_owner(swap_to_root, CONSOLE_UID)
+        root_replacement = self.base / 'root_replacement.bin'
+        root_replacement.write_bytes(b'owned-by-root')
+        root_key = self.fs._key(root_replacement)
+        self.fs.owners[root_key] = 0
+
+        # Case 2: entry swapped from regular file to symlink between stat and open.
+        swap_to_link = folder / 'swap_link.bin'
+        swap_to_link.write_bytes(b'orig-regular')
+        self.fs.set_owner(swap_to_link, CONSOLE_UID)
+
+        # Case 3: entry swapped to a brand-new imposter inode AFTER open, before fchown.
+        swap_after_open = folder / 'swap_after_open.bin'
+        swap_after_open.write_bytes(b'original-opened')
+        orig_opened_key = self.fs._key(swap_after_open)
+        self.fs.set_owner(swap_after_open, CONSOLE_UID)
+        imposter = self.base / 'imposter.bin'
+        imposter.write_bytes(b'imposter-root')
+        imposter_key = self.fs._key(imposter)
+        self.fs.owners[imposter_key] = 0
+
+        # Case 4: subdirectory renamed and replaced AFTER open, before fchown.
+        raced_dir = folder / 'raced_dir'
+        raced_dir.mkdir()
+        raced_dir_key = self.fs._key(raced_dir)
+        self.fs.set_owner(raced_dir, CONSOLE_UID)
+        imposter_dir = self.base / 'imposter_dir'
+        imposter_dir.mkdir()
+        imposter_dir_key = self.fs._key(imposter_dir)
+        self.fs.owners[imposter_dir_key] = 0
+
+        def racing_open(path, flags, *args, **kwargs):
+            if path == 'swap_root.bin':
+                os.replace(root_replacement, swap_to_root)
+            elif path == 'swap_link.bin':
+                swap_to_link.unlink()
+                swap_to_link.symlink_to(outside)
+            fd = os.open(path, flags, *args, **kwargs)
+            if path == 'swap_after_open.bin':
+                os.replace(imposter, swap_after_open)
+            elif path == 'raced_dir':
+                os.rename(raced_dir, self.base / 'raced_dir_moved')
+                os.rename(imposter_dir, raced_dir)
+            return fd
+
+        summary, code = self.run_helper(['adopt', 'race_ds'], open_fn=racing_open)
+        # swap_root.bin was seen as root-owned after open -> refused and counted in otherOwnerCount.
+        self.assertEqual(code, 1)
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['otherOwnerCount'], 1)
+        self.assertEqual(summary['otherOwnerPaths'], ['race_ds/swap_root.bin'])
+        # None of the swapped-in / symlink-target inodes were ever chowned!
+        self.assertEqual(self.fs.owners[root_key], 0)
+        self.assertEqual(self.fs.owners[self.fs._key(outside)], CONSOLE_UID)
+        self.assertEqual(self.fs.owners[imposter_key], 0)
+        self.assertEqual(self.fs.owners[imposter_dir_key], 0)
+        # Only the originally opened fds were fchowned!
+        fchowned_keys = {key for _, _, _, key in self.fs.fchown_calls}
+        self.assertEqual(fchowned_keys, {orig_opened_key, raced_dir_key})
+
+    def test_adopt_refuses_hardlinked_regular_files_and_skips_special_files(self):
+        # Simulate a file owned by console user outside inbox, hardlinked into inbox (st_nlink == 2).
+        outside_bashrc = self.base / 'console_bashrc'
+        outside_bashrc.write_text('export SAFE=1\n')
+        self.fs.set_owner(outside_bashrc, CONSOLE_UID)
+
+        folder = self.inbox / 'hardlink_ds'
+        folder.mkdir()
+        self.fs.set_owner(folder, CONSOLE_UID)
+        linked = folder / 'bashrc_link'
+        os.link(outside_bashrc, linked)
+        normal = folder / 'normal.bin'
+        normal.write_bytes(b'ok')
+        self.fs.set_owner(normal, CONSOLE_UID)
+        pipe = folder / 'event.fifo'
+        os.mkfifo(pipe)
+        self.fs.set_owner(pipe, CONSOLE_UID)
+
+        summary, code = self.run_helper(['adopt', 'hardlink_ds'])
+        self.assertEqual(code, 1)
+        self.assertFalse(summary['ok'])
+        self.assertEqual(summary['hardlinkedCount'], 1)
+        self.assertEqual(summary['hardlinkedPaths'], ['hardlink_ds/bashrc_link'])
+        self.assertEqual(summary['skippedSpecial'], 1)
+        self.assertIn('硬链接', summary['error'])
+        # Neither the hardlinked file nor the FIFO was chowned!
+        self.assertEqual(self.fs.owners[self.fs._key(outside_bashrc)], CONSOLE_UID)
+        self.assertEqual(self.fs.owners[self.fs._key(pipe)], CONSOLE_UID)
+        # Normal file and folder were adopted via fchown.
+        self.assertEqual(self.fs.owners[self.fs._key(normal)], ACCOUNT_UID)
+        self.assertEqual(self.fs.owners[self.fs._key(folder)], ACCOUNT_UID)
+
+        # Removing the hardlink leaves only the FIFO + already-owned files -> succeeds and reports skippedSpecial!
+        linked.unlink()
+        self.fs.fchown_calls.clear()
+        self.fs.chown_calls.clear()
+        summary2, code2 = self.run_helper(['adopt', 'hardlink_ds'])
+        self.assertEqual(code2, 0)
+        self.assertTrue(summary2['ok'])
+        self.assertEqual(summary2['hardlinkedCount'], 0)
+        self.assertEqual(summary2['skippedSpecial'], 1)
+        self.assertEqual(self.fs.fchown_calls, [])
         self.assertEqual(self.fs.chown_calls, [])
 
     def test_adopt_reports_other_owner_entries_capped_at_20_and_exits_nonzero(self):

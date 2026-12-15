@@ -561,6 +561,25 @@ class LocalDatasetImportTests(unittest.TestCase):
         self.assertTrue((bad / 'root.bin').exists())
         self.assertFalse((Path(self.config['datasetsRoot']) / 'foreign_ds').exists())
 
+        # 1b. Adopt failure due to hardlinked regular file -> raises Chinese hardlink error and leaves data untouched.
+        hardlink_reply = subprocess.CompletedProcess(
+            [], 1,
+            json.dumps({
+                'ok': False, 'operation': 'adopt', 'folder': 'foreign_ds',
+                'adopted': 0, 'alreadyOwned': 0, 'otherOwnerCount': 0, 'otherOwnerPaths': [],
+                'hardlinkedCount': 1, 'hardlinkedPaths': ['foreign_ds/linked.bin'],
+            }),
+            '',
+        )
+        with patch.object(self.local_mod, 'run_local_import_helper', return_value=hardlink_reply), self._module_loader():
+            with self.assertRaisesRegex(ValueError, r'硬链接.*foreign_ds/linked\.bin'):
+                self.jobs.process('datasets.import.start', {
+                    'key': self.key(), 'sourceKind': 'inbox', 'mode': 'new',
+                    'sourceName': 'foreign_ds', 'dataset': 'foreign_ds', 'userId': 'alice',
+                })
+        self.assertTrue((bad / 'root.bin').exists())
+        self.assertFalse((Path(self.config['datasetsRoot']) / 'foreign_ds').exists())
+
         # 2. Adopt success on inbox new -> adopts first, then moves cleanly.
         ok_reply = subprocess.CompletedProcess([], 0, json.dumps({'ok': True, 'operation': 'adopt', 'adopted': 2}), '')
         with patch.object(self.local_mod, 'run_local_import_helper', return_value=ok_reply) as helper_call, self._module_loader():
