@@ -269,15 +269,18 @@ class LocalDatasetImportTests(unittest.TestCase):
     def test_inbox_on_different_disk_is_disabled_with_reason_while_usb_remains_available(self):
         other_inbox = self.base / 'other-disk-inbox'
         other_inbox.mkdir()
+        other_prefix = str(other_inbox.resolve())
         self.config['datasetInboxRoot'] = str(other_inbox)
         orig_stat = os.stat
 
         def diff_dev(path, *args, **kwargs):
             info = orig_stat(path, *args, **kwargs)
-            if not isinstance(path, int) and kwargs.get('dir_fd') is None and str(Path(path).resolve()).startswith(str(other_inbox.resolve())):
-                return os.stat_result([info.st_mode, info.st_ino, info.st_dev + 99, info.st_nlink,
-                                       info.st_uid, info.st_gid, info.st_size,
-                                       info.st_atime, info.st_mtime, info.st_ctime])
+            if not isinstance(path, int) and kwargs.get('dir_fd') is None:
+                text = os.path.abspath(os.fspath(path))
+                if text == other_prefix or text.startswith(other_prefix + os.sep):
+                    return os.stat_result([info.st_mode, info.st_ino, info.st_dev + 99, info.st_nlink,
+                                           info.st_uid, info.st_gid, info.st_size,
+                                           info.st_atime, info.st_mtime, info.st_ctime])
             return info
 
         with patch('os.stat', side_effect=diff_dev), self._module_loader():
