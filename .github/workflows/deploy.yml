@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
   workflow_run:
-    workflows: [gray]
+    workflows: [CI, gray]
     types: [completed]
     branches: [main]
 permissions:
@@ -22,15 +22,46 @@ permissions:
 concurrency:
   group: production
   cancel-in-progress: false
+  queue: max
 jobs:
-  deploy:
+  automatic-gate:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.event == 'push' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
-      !contains(github.event.workflow_run.head_commit.message, '【手动】'))
+      !contains(github.event.workflow_run.head_commit.message, '【手动】')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      ready: ${{ steps.checks.outputs.ready }}
+    steps:
+      - name: Check both main workflows for the same revision
+        id: checks
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const revision = context.payload.workflow_run.head_sha;
+            for (const workflow_id of ['ci.yml', 'gray.yml']) {
+              const {data} = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, head_sha: revision, branch: 'main', event: 'push', per_page: 100
+              });
+              const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
+                && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`);
+              if (run?.status === 'completed' && run.conclusion === 'success') continue;
+              core.info(`${workflow_id} 的同一提交尚未通过 main 检查，等待后续检查完成后重新触发`);
+              return;
+            }
+            core.setOutput('ready', 'true');
+  deploy:
+    needs: automatic-gate
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (needs.automatic-gate.result == 'success' && needs.automatic-gate.outputs.ready == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
@@ -52,21 +83,15 @@ jobs:
               if (!['ahead', 'identical'].includes(comparison.status)) {
                 throw new Error('指定提交尚未合入 main，不能发布');
               }
-            }
-            const workflows = manual ? ['ci.yml', 'gray.yml'] : ['ci.yml'];
-            const deadline = Date.now() + (manual ? 0 : 10 * 60 * 1000);
-            for (const workflow_id of workflows) {
-              for (;;) {
+              for (const workflow_id of ['ci.yml', 'gray.yml']) {
                 const {data} = await github.rest.actions.listWorkflowRuns({
                   ...context.repo, workflow_id, head_sha: revision, branch: 'main', event: 'push', per_page: 100
                 });
                 const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
                   && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`);
-                if (run?.status === 'completed' && run.conclusion === 'success') break;
-                if (run?.status === 'completed' || Date.now() >= deadline) {
+                if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
                   throw new Error(`${workflow_id} 的 main 检查尚未全部通过，不能发布`);
                 }
-                await new Promise(resolve => setTimeout(resolve, 15000));
               }
             }
             core.setOutput('revision', revision);
