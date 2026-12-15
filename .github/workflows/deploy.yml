@@ -14,6 +14,7 @@ on:
   workflow_run:
     workflows: [gray]
     types: [completed]
+    branches: [main]
 permissions:
   contents: read
   actions: read
@@ -25,7 +26,8 @@ jobs:
   deploy:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
       !contains(github.event.workflow_run.head_commit.message, '【手动】'))
@@ -50,15 +52,21 @@ jobs:
               if (!['ahead', 'identical'].includes(comparison.status)) {
                 throw new Error('指定提交尚未合入 main，不能发布');
               }
-              for (const workflow_id of ['ci.yml', 'gray.yml']) {
+            }
+            const workflows = manual ? ['ci.yml', 'gray.yml'] : ['ci.yml'];
+            const deadline = Date.now() + (manual ? 0 : 10 * 60 * 1000);
+            for (const workflow_id of workflows) {
+              for (;;) {
                 const {data} = await github.rest.actions.listWorkflowRuns({
                   ...context.repo, workflow_id, head_sha: revision, branch: 'main', event: 'push', per_page: 100
                 });
                 const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
                   && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`);
-                if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+                if (run?.status === 'completed' && run.conclusion === 'success') break;
+                if (run?.status === 'completed' || Date.now() >= deadline) {
                   throw new Error(`${workflow_id} 的 main 检查尚未全部通过，不能发布`);
                 }
+                await new Promise(resolve => setTimeout(resolve, 15000));
               }
             }
             core.setOutput('revision', revision);
