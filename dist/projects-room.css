@@ -18,7 +18,7 @@
 .sb .pr-room .personal-terminal{margin:0;padding:8px 10px 8px 16px;border:1px solid var(--line-2);border-bottom:0;border-radius:14px 14px 0 0;background:#060708;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .sb .pr-room .personal-terminal .terminal-heading{display:flex;align-items:baseline;gap:10px}
 .sb .pr-room .personal-terminal h3{font:12px var(--mono);color:var(--ink-3)}
-.sb .pr-room .personal-terminal .terminal-scope{margin:0;font-size:11px;color:var(--ink-4)}
+.sb .pr-room .personal-terminal .terminal-scope{margin:0;font-size:11px;color:var(--ink-3)}
 .sb .pr-room .personal-terminal>.ui-info{margin-right:auto}
 .sb .pr-room .personal-terminal .terminal-controls{display:flex;gap:6px;margin:0;margin-left:auto}
 .sb .pr-room .personal-terminal .terminal-controls .button{height:34px;min-height:34px;border-radius:999px;padding:0 14px;font-size:13px;background:none;border:1px solid var(--line-2);color:var(--ink-2)}
@@ -26,7 +26,7 @@
 .sb .pr-room #terminal-open{background:#F2F2EF;color:#0A0B0D;border-color:#F2F2EF}
 .sb .pr-room #terminal-open:hover{background:#fff;color:#0A0B0D}
 .sb #project-terminal-host:empty{min-height:320px;border:1px solid var(--line-2);border-radius:0 0 14px 14px;background:#060708 radial-gradient(420px 160px at 50% 0,rgba(255,255,255,.03),transparent);display:grid;place-items:center}
-.sb #project-terminal-host:empty::before{content:"新建开发终端后，在这里直接输入命令";font:12px var(--mono);color:var(--ink-4)}
+.sb #project-terminal-host:empty::before{content:"新建开发终端后，在这里直接输入命令";font:12px var(--mono);color:var(--ink-3)}
 .sb .pr-pane[data-pp=term]:has(.terminal-dialog.inline[open]) .personal-terminal{display:none}
 .sb #project-terminal-host .terminal-dialog.inline{position:static;inset:auto;width:100%;max-width:none;height:auto;max-height:none;margin:0;border:1px solid var(--line-2);border-radius:14px;background:#060708;box-shadow:none}
 .sb #project-terminal-host .terminal-dialog.inline .modal-head{flex-direction:row;align-items:center;padding:8px 10px 8px 16px;background:none;border-bottom:1px solid var(--line-2)}

@@ -22,6 +22,6 @@ Aliyun接口兼容参考[OpenList AliyunDrive Share驱动](https://github.com/Op
 
 GPUQ从实验室既有含源码zipapp整理，保留模块出处；不是将同名第三方项目改为原创，不据此承诺全部高级功能已完成门户授权集成。
 
-Archivo、Geist、Geist Mono自托管WOFF2及SIL OFL 1.1文件保留在`dist/vendor/fonts/`，固定上游提交/下载/轴范围/SHA见该目录README；字标的Archivo轮廓沿用OFL。为什么：字体与改作字标都有独立许可，不能当原创MIT资产删掉配套声明。
+Archivo、Geist、Geist Mono自托管WOFF2，Noto Sans SC按GB 2312切成的WOFF2分片，以及各自的SIL OFL 1.1文件保留在`dist/vendor/fonts/`，固定上游提交/下载/轴范围/SHA见该目录README；字标的Archivo轮廓沿用OFL。为什么：字体与改作字标都有独立许可，不能当原创MIT资产删掉配套声明。
 
 训练框架、发行版、NVIDIA驱动/CUDA、模型及数据由部署者另装并遵循其原条款，不包含在本仓库原创MIT声明内。为什么：源码集成不等于取得外部软件或数据的再许可权。

@@ -1,4 +1,6 @@
 // After signing out of this site only: say what ended, what did not, and the ways back.
+// Chinese font rules: see startup-ui.js.
+for(const sheet of document.querySelectorAll('link[data-chinese-fonts]'))sheet.media='all';
 const portal=globalThis.GPUQ_CENTRAL_IDENTITY?.portal||null,team=globalThis.GPUQ_OWN_ACCOUNTS===true;
 const site=typeof globalThis.GPUQ_SITE?.name==='string'?globalThis.GPUQ_SITE.name:null,$=selector=>document.querySelector(selector);
 // A team's page names the team; our own site keeps 「已退出 STARGATE」 and shows its name above it.

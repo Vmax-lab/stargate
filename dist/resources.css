@@ -221,7 +221,7 @@
 
 /* Prototype layout (Claude): labels under the rack, one line for the selected card. */
 .sb .resource-bay-value{display:none}
-.sb .resource-baylabels{display:grid;grid-template-columns:repeat(var(--gpu-count),minmax(0,1fr));gap:8px;margin:12px 44px 0;font:11px var(--mono);color:var(--ink-4);text-align:center}
+.sb .resource-baylabels{display:grid;grid-template-columns:repeat(var(--gpu-count),minmax(0,1fr));gap:8px;margin:12px 44px 0;font:11px var(--mono);color:var(--ink-3);text-align:center}
 .sb .resource-baylabels b{font-weight:400;color:var(--ink-2)}
 .sb .resource-gpuline{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--ink-2);flex-wrap:wrap}
 .sb .resource-gpuline>span:first-child{display:flex;align-items:baseline;gap:12px}
@@ -229,7 +229,7 @@
 .sb .resource-gpuline b{font:400 16px var(--sans);color:var(--ink);font-variant-numeric:tabular-nums}
 .sb .resource-gpuline .link{min-height:44px;color:var(--ink-2);background:none;border:0;padding:0 2px;font-size:13px;cursor:pointer;transition:color .2s}
 .sb .resource-gpuline .link:hover{color:var(--ink)}
-.sb .resource-mini-index{display:grid;grid-template-columns:repeat(var(--gpu-count),minmax(0,1fr));gap:5px;margin-top:4px;font:10px var(--mono);color:var(--ink-4);text-align:center}
+.sb .resource-mini-index{display:grid;grid-template-columns:repeat(var(--gpu-count),minmax(0,1fr));gap:5px;margin-top:4px;font:10px var(--mono);color:var(--ink-3);text-align:center}
 .sb .resource-mini .resource-bay-label{display:none}
 .sb .resource-mini .resource-fleet-state{display:flex;align-items:center;gap:8px}
 .sb .resource-live{position:relative;width:7px;height:7px;border-radius:50%;background:var(--run)}
@@ -301,7 +301,7 @@
 .sb .resource-mini .resource-towers{gap:5px;margin-top:12px}
 .sb .resource-mini .resource-tower-bar{height:46px;border:1px solid var(--line-3);background:#08090b}
 .sb .resource-mini .resource-tower-bar.unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
-.sb .resource-mini-index{gap:5px;margin-top:4px;font:10px var(--mono);color:var(--ink-4)}
+.sb .resource-mini-index{gap:5px;margin-top:4px;font:10px var(--mono);color:var(--ink-3)}
 .sb .resource-mini .resource-fleet-state{font-size:12px;color:var(--ink-3);margin-top:8px}
 .sb .resource-chassis-controls>svg.resource-slots{width:110px;height:20px;stroke-width:1.1}
 .sb .resource-disk.urgent .resource-disk-bar i{background:var(--err)}

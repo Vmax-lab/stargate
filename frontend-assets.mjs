@@ -1,5 +1,7 @@
 // Explicit frontend-only additions shared by the demo and the production portal.
 // Keep static asset registration separate from every API and execution route.
+// Noto Sans SC shards cut by scripts/build-noto-sc-shards.py; fonts-sc.css lists their ranges.
+export const NOTO_SC_SHARDS = 14;
 export const STARBASE_ASSETS = Object.fromEntries([
   'themes/aispace.css','themes/aispace.js',
   'workshop-flag.js','workshop-platform.js','workshop-native.js','workshop-package.js','workshop-ui.js','workshop-examples.js','workshop-runtime.js','workshop.css',
@@ -17,4 +19,6 @@ export const STARBASE_ASSETS = Object.fromEntries([
   'vendor/fonts/Archivo-Variable.woff2',
   'vendor/fonts/Geist-Variable.woff2',
   'vendor/fonts/GeistMono-Variable.woff2',
+  'fonts-sc.css',
+  ...Array.from({length: NOTO_SC_SHARDS}, (_, index) => `vendor/fonts/noto-sans-sc/noto-sans-sc-${String(index).padStart(2, '0')}.woff2`),
 ].map(file => ['/' + file, file]));

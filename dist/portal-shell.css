@@ -1,5 +1,5 @@
 /* Five rooms, one navigation and one command palette. Carbon tokens live in starbase. */
-.sb.root{--shell-ease:cubic-bezier(.16,1,.3,1);--shell-spring:cubic-bezier(.34,1.32,.5,1);--gutter:32px;--topbar-height:64px;--bottom-reserve:0px}
+.sb.root{--shell-ease:var(--ease-precise);--shell-spring:cubic-bezier(.34,1.32,.5,1);--gutter:32px;--topbar-height:64px;--bottom-reserve:0px}
 .sb [hidden]{display:none!important}
 .sb .shell-grain{position:fixed;inset:0;z-index:30;pointer-events:none;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 .sb #app-topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;height:64px;min-height:64px;gap:28px;padding:0 var(--edge);background:var(--bg);border-bottom:1px solid var(--line);backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -114,7 +114,7 @@
 
 /* Motion copied from the approved prototype. */
 .sb .seg-pill{position:absolute;top:7px;bottom:7px;left:0;width:0;border-radius:999px;background:var(--bg-4);z-index:-1;pointer-events:none;transition:transform .45s cubic-bezier(.34,1.32,.5,1),width .45s cubic-bezier(.34,1.32,.5,1)}
-.sb #app-topbar{background:rgba(10,11,13,.72);border-bottom:1px solid transparent;transition:border-color .3s cubic-bezier(.2,.8,.2,1)}
+.sb #app-topbar{background:color-mix(in srgb,var(--bg) 72%,transparent);border-bottom:1px solid transparent;transition:border-color .3s cubic-bezier(.2,.8,.2,1)}
 .sb #app-topbar.scrolled{border-bottom-color:var(--line-2)}
 .sb #room-nav .nav-indicator{bottom:-1px}
 .sb .button{transition:transform .18s cubic-bezier(.34,1.32,.5,1),background .2s,border-color .2s,color .2s}
@@ -137,9 +137,9 @@
 .sb .session-expired .button{min-height:44px;display:inline-flex;align-items:center}
 @media (prefers-reduced-motion:reduce){.sb .seg-pill,.sb #app-topbar,.sb .button,.sb #app-topbar .av{transition:none}.sb #account-menu[open] .account-popover{animation:none}}
 
-/* Typography (user feedback 2026-10-16: too thin and small). Brighter secondary text,
-   regular weight below display sizes, small labels one step up, normal smoothing. */
-.sb.root{--ink-2:#BBBDC2;--ink-3:#9C9EA5;--ink-4:#7A7C83;-webkit-font-smoothing:auto;-moz-osx-font-smoothing:auto}
+/* Typography (user feedback 2026-10-16: too thin and small). Regular weight below display
+   sizes, small labels one step up, normal smoothing. Secondary text colours live in starbase-tokens.css. */
+.sb.root{-webkit-font-smoothing:auto;-moz-osx-font-smoothing:auto}
 .sb{font-size:15px;line-height:1.6}
 .sb #page-title,.sb .pr-room .pr-name,.sb .jr-dr-name,.sb .jr-sheet-title,.sb .pr-sheet-title{font-weight:400}
 .sb .page-eyebrow,.sb .jr-eyebrow{font-size:12px;letter-spacing:.12em;color:var(--ink-3)}
