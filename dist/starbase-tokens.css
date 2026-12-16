@@ -14,24 +14,29 @@
 
 /* ── 01 tokens ─────────────────────────────────────────────────────────────────────── */
 .sb{
+  /* the only font stacks: Latin first, then the self-hosted Chinese shards, then system Chinese for rarer characters */
   --sans:"Geist","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
-  --display:"Archivo","Noto Sans SC","PingFang SC",sans-serif;
-  --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-  /* Carbon surfaces and ink. ink-4 is for non-text marks or type ≥ 24px only (3.5:1). */
-  --bg:#0A0B0D;--bg-1:#111215;--bg-2:#16171B;--bg-3:#1E2024;--bg-4:#26282D;
-  --line:#212328;--line-2:#2D2F35;--line-3:#3B3E45;
-  --ink:#F2F2EF;--ink-2:#A6A8AE;--ink-3:#878990;--ink-4:#66686F;
+  --display:"Archivo","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,"Noto Sans SC",monospace;
+  /* Carbon v2 surfaces and ink — the only place the ink levels are defined.
+     ink-3 is the faintest text colour (5.5:1 on bg-3); ink-4 is for non-text marks only. */
+  --void:#000000;--bg:var(--void);--bg-1:#0A0A0C;--bg-2:#111114;--bg-3:#18181C;--bg-4:#222227;
+  --grid:#141418; /* decorative column lines only */
+  --line:#1F1F24;--line-2:#2C2C33;--line-3:#44444C;
+  --line-ctl:#6C6E76; /* control borders: 3.7:1 on bg-2 */
+  --ink:#EDEEF0;--ink-2:#B4B6BB;--ink-3:#8E9097;--ink-4:#5F6167;
   /* state — the only colours in the product */
-  --run:#3DD68C;--queue:#F2B13C;--prep:#5BB8F5;--err:#FF6161;
-  --run-bg:rgba(61,214,140,.09);--queue-bg:rgba(242,177,60,.09);--prep-bg:rgba(91,184,245,.09);--err-bg:rgba(255,97,97,.08);
-  --hatch:rgba(255,255,255,.17);
-  --fill-mine:rgba(242,242,239,.16);--fill-other:rgba(242,242,239,.07);
-  --primary:#F2F2EF;--primary-hover:#FFFFFF;--on-primary:#0A0B0D;--on-danger:#0A0B0D;
+  --run:#3EDC97;--queue:#F2B33D;--prep:#62B6F2;--err:#FF6A5C;
+  --run-bg:rgba(62,220,151,.12);--queue-bg:rgba(242,179,61,.12);--prep-bg:rgba(98,182,242,.12);--err-bg:rgba(255,106,92,.12);
+  --hatch:rgba(237,238,240,.22);
+  --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
+  --fill-other:var(--fill-used); /* old name, removed once nothing uses it */
+  --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
 
-  --scrim:rgba(4,5,6,.62);
+  --scrim:rgba(0,0,0,.66);
   --shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.04);
   --shadow-pop:0 12px 32px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.03);
-  --seg-on:#2A2C31;
+  --seg-on:var(--bg-4);
   --code-bg:rgba(242,242,239,.08);
   --ring:var(--ink); /* focus ring colour of the page theme (survives re-scoped inks) */
   /* page grid: the top bar, notices and .wrap share one left/right line */
@@ -44,16 +49,34 @@
   --fs-meta:13px;     /* secondary lines, status words, tables, small buttons */
   --fs-small:12px;    /* labels, captions, legends — the smallest CJK size */
   --fs-micro:11px;    /* Geist Mono metadata only: ids, hashes, times, kbd */
+  --fs-h2:24px;--fs-h3:18px;
+  /* display numerals: Archivo at 125% width, tabular */
+  --num-hero:88px;--num-xl:64px;--num-l:36px;--num-m:22px;
+  /* four weights; nothing under 24px goes below 300 */
+  --w-thin:200;--w-light:300;--w-reg:400;--w-med:500;
+  /* spacing on a 4px base */
+  --s-1:4px;--s-1h:6px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;--s-10:40px;--s-12:48px;--s-16:64px;--s-24:96px;--s-32:128px;
+  --cols:12;--col-gap:24px;
+  /* corners: square panels, 2px marks, 4px controls */
+  --r-0:0;--r-xs:2px;--r-s:4px;--r-pill:999px;
   /* control heights */
-  --h-md:40px;
-  /* shell motion uses 160–550ms, ease-out and spring curves. */
+  --h-ctl:40px;--h-touch:44px;
+  --h-md:var(--h-ctl); /* old name, removed once nothing uses it */
+  --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
+  /* motion: transform and opacity only */
+  --t-instant:90ms;   /* press feedback */
   --t-quick:140ms;    /* hover, colour, small text swaps */
+  --t-base:220ms;--t-slow:420ms;--t-pulse:2400ms;
+  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);
   /* measured value, symmetric */
   font-family:var(--sans);color:var(--ink);background:var(--bg);
   font-size:var(--fs-body);line-height:1.6;letter-spacing:.005em;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
   font-feature-settings:"ss01" 1;
 }
+@media (max-width:1099px){.sb{--num-xl:44px}}
+@media (max-width:759px){.sb{--fs-h2:20px;--fs-h3:17px;--num-hero:52px;--num-xl:34px;--num-l:28px;--num-m:20px;--cols:4;--col-gap:12px}}
+@media (max-width:359px){.sb{--num-xl:32px}}
 .sb.light{
   --bg:#F3F3F0;--bg-1:#FFFFFF;--bg-2:#ECECE8;--bg-3:#E3E3DE;--bg-4:#D8D8D2;
   --line:#DEDED8;--line-2:#CDCDC6;--line-3:#B9B9B2;
@@ -96,7 +119,7 @@
 /* utilities — use these instead of var() inside inline style attributes (the canvas may drop them) */
 .ink-3{color:var(--ink-3)}
 .ghost{color:var(--ink-4)}
-.disp{font-family:var(--display);font-stretch:112%;font-weight:300}
+.disp{font-family:var(--display);font-stretch:125%;font-weight:300}
 .br{border-right:1px solid var(--line)}
 .legend .slot.mine{background:var(--ink)}.legend .slot.used{background:var(--ink-3)}
 

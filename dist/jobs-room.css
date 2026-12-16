@@ -163,7 +163,7 @@
 .sb .jr-tl .now i::after{inset:-1px;--ping:2.08;animation-timing-function:ease}
 .sb .jr-tl .now,.sb .jr-tl .past{color:var(--ink-2)}
 .sb .jr-tl .now{color:#F2F2EF}
-.sb .jr-tl small{font-family:var(--mono);font-size:10px;color:var(--ink-4);margin-top:2px}
+.sb .jr-tl small{font-family:var(--mono);font-size:10px;color:var(--ink-3);margin-top:2px}
 .sb .jr-tl .unk{color:var(--ink)}
 .sb .jr-tl .unk i{background:var(--bg-1) var(--jr-hatch-mark);border-color:var(--ink-2)}
 .sb .jr-tl .unk small{color:var(--ink-3)}

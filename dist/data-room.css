@@ -12,7 +12,7 @@
 .sb .dr-disk.warn .storage-bar i{background:var(--queue)}
 .sb .dr-disk.warn .storage-warning{color:var(--queue)}
 .sb .dr-disk .storage-bar.is-unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
-.sb .dr-disk.none{color:var(--ink-4)}
+.sb .dr-disk.none{color:var(--ink-3)}
 /* No granted server: nothing to measure or upload yet. */
 .sb .dr-none{background:var(--bg-1);border:1px solid var(--line-2);border-radius:14px;padding:28px 24px}
 .sb .dr-none h2{font-family:var(--display);font-weight:300;font-size:26px;margin:0;color:#F2F2EF}
@@ -23,7 +23,7 @@
 .sb .dr-toolbar h2{font-size:15px;font-weight:500;margin:0;color:#F2F2EF}
 .sb .dr-where{color:var(--ink-3);font-weight:400}
 .sb .dr-flex{flex:1}
-.sb .dr-caption{font-size:12px;color:var(--ink-4)}
+.sb .dr-caption{font-size:12px;color:var(--ink-3)}
 .sb .dr-toolbar .jr-link,.sb .dr-acts .jr-link{min-height:44px;display:inline-flex;align-items:center;text-decoration:none}
 .sb .dr-toolbar .jr-hint{margin:0}
 .sb .dr-rows{border-top:1px solid var(--line-2)}
@@ -59,7 +59,7 @@
 .sb .dr-mix-line,.sb .dr-mix-sub li{display:flex;align-items:center;gap:8px;min-width:0}
 .sb .dr-mix-line .num,.sb .dr-mix-sub .num{margin-left:auto}
 .sb .dr-mix-line b{width:8px;height:8px;border-radius:2px;flex:none}
-.sb .dr-mix-sub{margin:4px 0 0;padding:0 0 0 16px;list-style:none;display:grid;gap:3px;color:var(--ink-4)}
+.sb .dr-mix-sub{margin:4px 0 0;padding:0 0 0 16px;list-style:none;display:grid;gap:3px;color:var(--ink-3)}
 .sb .dr-mix-sub li>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .dr-mix [data-k=project] b,.sb .dr-mix i[data-k=project]{background:#F2F2EF}
 .sb .dr-mix [data-k=images] b,.sb .dr-mix i[data-k=images]{background:rgba(242,242,239,.62)}
@@ -112,7 +112,7 @@
 .sb .dr-local-block{border-top:1px solid var(--line-2);padding-top:16px;min-width:0}
 .sb .dr-local-block-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .sb .dr-local-block-head h3{margin:0;font-size:14px;font-weight:500;color:#F2F2EF}
-.sb .dr-local-path{font-size:12px;color:var(--ink-4);overflow-wrap:anywhere}
+.sb .dr-local-path{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .sb .dr-local-sources,.sb .dr-local-tasks,.sb .dr-local-usb-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .sb .dr-local-source,.sb .dr-local-task,.sb .dr-local-usb-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line-2);border-radius:10px;background:var(--bg-1);min-width:0}
 .sb .dr-local-task{align-items:flex-start}

@@ -3,8 +3,8 @@
    once one full cycle has played and the first room has rendered. Colours are literal: no tokens exist yet.
    Every intro animation moves only transform or opacity, so the compositor keeps it smooth while the page
    is busy parsing and rendering underneath; reveals are covers in the cover colour sliding away. */
-html,body{background:#0A0B0D}
-#startup-wordmark{position:fixed;inset:0;z-index:100;display:grid;place-items:center;width:100%;height:100%;margin:0;padding:24px;background:#0A0B0D;border:0;border-radius:0;color:#F2F2EF;cursor:pointer;-webkit-tap-highlight-color:transparent;animation:startup-fallback .3s 15s forwards}
+html,body{background:#000}
+#startup-wordmark{position:fixed;inset:0;z-index:100;display:grid;place-items:center;width:100%;height:100%;margin:0;padding:24px;background:#000;border:0;border-radius:0;color:#F2F2EF;cursor:pointer;-webkit-tap-highlight-color:transparent;animation:startup-fallback .3s 15s forwards}
 #startup-wordmark[hidden]{display:none}
 #startup-wordmark:focus{outline:none}
 #startup-wordmark .lift{position:relative;display:grid;place-items:center;width:min(560px,calc(100vw - 48px));height:340px}
@@ -17,8 +17,8 @@ html,body{background:#0A0B0D}
 #startup-wordmark .lift-ring b.r{left:50%;transform-origin:0 50%}
 #startup-wordmark .lift-ring b.l{left:0;transform-origin:100% 50%}
 #startup-wordmark .lift-ring i{position:absolute;top:16px;width:136px;height:136px;box-sizing:border-box;border:7px solid transparent;border-radius:50%;transform:rotate(45deg)}
-#startup-wordmark .lift-ring b.r i{left:-68px;border-top-color:#0A0B0D;border-right-color:#0A0B0D;animation:lift-ring-draw .06s linear forwards}
-#startup-wordmark .lift-ring b.l i{left:16px;border-bottom-color:#0A0B0D;border-left-color:#0A0B0D;animation:lift-ring-draw .49s .06s cubic-bezier(.12,.9,.3,1) both}
+#startup-wordmark .lift-ring b.r i{left:-68px;border-top-color:#000;border-right-color:#000;animation:lift-ring-draw .06s linear forwards}
+#startup-wordmark .lift-ring b.l i{left:16px;border-bottom-color:#000;border-left-color:#000;animation:lift-ring-draw .49s .06s cubic-bezier(.12,.9,.3,1) both}
 #startup-wordmark .lift-rocket{position:relative;width:56px;height:68px;opacity:0;animation:lift-rocket 1.04s .2s linear forwards}
 #startup-wordmark .lift-rocket svg{display:block;width:100%;height:100%;fill:none;stroke:#F2F2EF;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 #startup-wordmark .lift-flame{position:absolute;left:50%;top:92%;width:3px;height:140px;margin-left:-1.5px;border-radius:2px;background:linear-gradient(#F2F2EF,rgba(242,242,239,0));transform:scaleY(0);transform-origin:top;animation:lift-flame .55s .55s ease-out forwards}
@@ -29,7 +29,7 @@ html,body{background:#0A0B0D}
 #startup-wordmark .lift-word{position:relative;width:100%;overflow:hidden;opacity:0;transform:scaleX(.6);animation:lift-word .75s 1.25s cubic-bezier(.16,1,.3,1) forwards}
 #startup-wordmark .auth-r5-wordmark{display:block;width:100%;height:auto;aspect-ratio:9753/711;fill:#F2F2EF;overflow:visible}
 #startup-wordmark .auth-lambda{position:absolute;inset:0;animation:auth-lambda-ignite 600ms cubic-bezier(.2,.8,.2,1) 1.55s both}
-#startup-wordmark .lift-word>i{position:absolute;top:0;height:100%;background:#0A0B0D}
+#startup-wordmark .lift-word>i{position:absolute;top:0;height:100%;background:#000}
 #startup-wordmark .lift-shut{left:0;width:50%;animation:lift-part-l .75s 1.25s cubic-bezier(.16,1,.3,1) forwards}
 #startup-wordmark .lift-shut+.lift-shut{left:50%;animation-name:lift-part-r}
 #startup-wordmark .lift-veil{left:24.9%;width:9.2%;animation:lift-veil 600ms cubic-bezier(.2,.8,.2,1) 1.55s both}
