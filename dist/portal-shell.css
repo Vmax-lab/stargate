@@ -148,8 +148,8 @@
 .sb .jr-t,.sb .dr-t,.sb .pr-file-name{font-size:15px}
 .sb :is(.jr-s,.dr-s,.jr-hint,.pr-files-hint,.dr-disk,.dr-status,.jr-time,.pr-file-size,.pr-file-get){font-size:13px}
 .sb #page-resources :is(.resource-spec,.resource-disk-label,.resource-disk-label span,.resource-queue-row){font-size:13px}
-.sb .dr-nm,.sb .jr-ring b,.sb .resource-summary dd,.sb .jr-confirm-title{font-weight:400}
-.sb .resource-summary dt,.sb .jr-ring span{font-size:13px}
+.sb .dr-nm,.sb .resource-summary dd,.sb .jr-confirm-title{font-weight:400}
+.sb .resource-summary dt{font-size:13px}
 .sb #page-community .community-post-open h3{font-weight:500}
 .sb #page-community :is(.community-meta,.community-tag){font-size:13px}
 .sb #page-community .chat-message .community-body{font-size:15px}
@@ -158,7 +158,6 @@
 /* Polish after comparing with the prototype at 1440px. */
 @media (min-width:760px){.sb #main-content{padding-top:28px}.sb .page-heading{padding-top:0;padding-bottom:26px}}
 .sb .resource-metric-switch>button[aria-pressed=true]{background:none;border-color:transparent}
-.sb .jr-ring span{font-size:11px;letter-spacing:.06em}
 .sb .pr-room .personal-terminal h3{font:13px var(--mono);color:var(--ink-3)}
 .sb .pr-room .personal-terminal :is(.terminal-scope,.ui-info){display:none}
 .sb .pr-room .personal-terminal .terminal-controls .button{height:44px;min-height:44px;padding:0 4px;border:0;border-radius:0;background:none;color:var(--ink-2);font-size:13px}

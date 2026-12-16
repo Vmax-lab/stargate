@@ -1,6 +1,9 @@
-// New-task sheet: each card says what is on it, picking cards sets the count, the count stops at the
-// server's cards, one line says what will be submitted, and a free card on the resources page opens
-// the same sheet with that card chosen. The submit call and its checks are unchanged.
+// New-task sheet (v2): two columns on a wide screen, full screen on a phone. Each card says what is on
+// it and how full its memory is (unknown is hatched, never free); picking cards sets the count, a count
+// changed by hand keeps the chosen cards and the submit check asks to keep them equal (as in S3); the
+// count stops at the server's cards; the bottom line says what will be submitted, says when it will
+// queue, and says when the server is under maintenance while the button stays usable. A free card on
+// the resources page opens the same sheet with that card chosen. The submit call and its checks are unchanged.
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
@@ -8,19 +11,20 @@ import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
 const origin='https://submit-sheet.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'submit-sheet-ui-'));
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
-const machines=[{id:'node-a',cards:8,model:'Fixture 5090',memory:'32 GB'},{id:'node-b',cards:4,model:'Fixture 4090',memory:'24 GB'}];
+const machines=[{id:'node-a',cards:8,model:'Fixture 5090',memory:'32 GB'},{id:'node-b',cards:4,model:'Fixture 4090',memory:'24 GB'},{id:'node-c',cards:4,model:'Fixture 4090',memory:'24 GB'}];
 const checkedAt=new Date().toISOString(),userId='member-a',mineJob='job-mine';
 // node-a: 0–1 another member, 2 mine, 3 MIG, 4–6 free, 7 not reported (unknown).
 const gpu=(index,{task=null,mig=false}={})=>({index,model:'Fixture 5090',memoryUsedMiB:task?16384:0,memoryTotalMiB:32768,utilization:task?60:0,processesAvailable:true,processes:task?[{pid:null,memoryUsedMiB:16384,task}]:[],...(mig?{mig:{enabled:true}}:{})});
 const other={id:'job-other',source:'portal',name:'other-run',submitter:{name:'成员乙'}};
 const hostA={id:'node-a',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[]},tasks:[],disks:[],gpus:[gpu(0,{task:other}),gpu(1,{task:other}),gpu(2,{task:{id:mineJob,source:'portal',name:'mine-run'}}),gpu(3,{mig:true}),gpu(4),gpu(5),gpu(6)]};
 const hostB={id:'node-b',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[]},tasks:[],disks:[],gpus:[0,1,2,3].map(index=>gpu(index))};
+const hostC={...hostB,id:'node-c'};
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try{
- for(const width of [1440,390,320]){
+ for(const width of [1440,390,320])for(const motion of ['reduce','no-preference']){
   const calls=[],errors=[];
-  const users=[{id:userId,username:'alice',name:'成员甲',role:'member',enabled:true,approvedAt:checkedAt,total:6,limits:{'node-a':4,'node-b':2}}];
-  const state={machines,users,jobs:[{id:mineJob,userId,username:'alice',name:'mine-run',machine:'node-a',project:'vision',cards:1,state:'RUNNING',createdAt:checkedAt}],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{}},gpuq:{stale:false,checkedAt,hosts:[hostA,hostB]}};
+  const users=[{id:userId,username:'alice',name:'成员甲',role:'member',enabled:true,approvedAt:checkedAt,total:6,limits:{'node-a':4,'node-b':2,'node-c':2}}];
+  const state={machines,users,jobs:[{id:mineJob,userId,username:'alice',name:'mine-run',machine:'node-a',project:'vision',cards:1,state:'RUNNING',createdAt:checkedAt}],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{'node-c':{reason:'更换风扇',since:checkedAt}}},gpuq:{stale:false,checkedAt,hosts:[hostA,hostB,hostC]}};
   const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'成员甲',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
   async function rpc(op,args){
    calls.push({op,args});
@@ -35,10 +39,11 @@ try{
    if(op==='cloud.import.list')return {imports:[]};
    if(op==='transfers.list')return {transfers:[],nextCursor:null};
    if(op==='jobs.logs')return {text:''};
+   if(op==='jobs.submit'&&args.machine==='node-c')throw Object.assign(Error('机器维护状态已改变；未提交训练。'),{status:409});
    if(op==='jobs.submit')return {id:'job-new',state:'PENDING',key:args.key};
    throw Object.assign(Error('Unexpected RPC '+op),{status:404});
   }
-  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'}),page=await context.newPage();page.setDefaultTimeout(10000);
+  const context=await browser.newContext({viewport:{width,height:900},reducedMotion:motion}),page=await context.newPage();page.setDefaultTimeout(10000);
   page.on('pageerror',error=>errors.push(error.stack));
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url());if(url.origin!==origin)return route.abort();
@@ -48,34 +53,85 @@ try{
    const path=resolve(root,'.'+url.pathname);if(!path.startsWith(root+'/'))return route.abort();
    try{return route.fulfill({contentType:extname(path)==='.js'?'text/javascript':extname(path)==='.css'?'text/css':extname(path)==='.woff2'?'font/woff2':'application/octet-stream',body:await readFile(path)});}catch{return route.fulfill({status:404,body:''});}
   });
-  const sheet=page.locator('.jr-sheet.on'),chip=i=>sheet.locator(`[data-gpu="${i}"]`),summary=()=>sheet.locator('[data-summary]').textContent();
+  const sheet=page.locator('.jr-sheet.on'),chip=i=>sheet.locator(`[data-gpu="${i}"]`),summary=()=>sheet.locator('[data-summary]').textContent(),tone=()=>sheet.locator('[data-summary-tone]').getAttribute('class');
+  const count=()=>sheet.locator('[data-cards]').textContent(),pressed=()=>sheet.locator('[data-gpu][aria-pressed=true]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.gpu)));
+  const submit=sheet.locator('.jr-actions [type=submit]'),error=sheet.locator('[data-submit-error]');
+  const noSideways=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on .jr-sh-body,.jr-sheet.on .jr-card')].every(node=>node.scrollWidth<=node.clientWidth+1)),'no sideways scroll at '+width);
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
   // A free card on the resources page starts a task on that card.
   await page.locator('[data-resource-machine="node-a"] .resource-tower[data-resource-card="5"]').click();
   await page.locator('#resource-detail [data-new-job-server="node-a"][data-new-job-gpu="5"]').click();
   await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
-  assert.equal(await chip(5).getAttribute('aria-pressed'),'true');assert.equal(await sheet.locator('[data-cards]').textContent(),'1');
+  assert.deepEqual(await pressed(),[5]);assert.equal(await count(),'1');
+  // Each card: what is on it, whose, and its memory, read the same way as the resources page.
   assert.deepEqual(await sheet.locator('[data-gpus] [data-gpu]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
-    ['GPU 0 · 在用','GPU 1 · 在用','GPU 2 · 我的','GPU 3 · MIG','GPU 4 · 空闲','GPU 5 · 空闲','GPU 6 · 空闲','GPU 7 · 未知']);
-  assert.match(await sheet.locator('.jr-gpu-legend').textContent(),/空闲 3 · 我的 1 · 在用 2 · MIG 1 · 未知 1/);
-  assert.equal(await summary(),'将提交到 node-a · 1 张卡（GPU 5） · 普通优先级');
-  for(const box of await sheet.locator('[data-gpus] [data-gpu]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON())))assert.ok(box.width>=44&&box.height>=44,'card chip touch target '+JSON.stringify(box));
-  // Picking cards sets the count; a busy card is said to wait.
-  await chip(6).click();assert.equal(await sheet.locator('[data-cards]').textContent(),'2');
-  await chip(0).click();assert.equal(await sheet.locator('[data-cards]').textContent(),'3');
-  assert.equal(await summary(),'将提交到 node-a · 3 张卡（GPU 0、5、6） · 普通优先级。所选的卡现在不空，提交后排队等待。');
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
-  const submit=sheet.locator('.jr-actions [type=submit]'),box=await submit.boundingBox();assert.ok(box&&box.y+box.height<=900,'submit on screen at '+width);
-  await page.screenshot({path:join(shots,`submit-sheet-${width}.png`),animations:'disabled'});
-  await chip(0).click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+    ['GPU 0 · 在用 · 成员乙 · 16.0 / 32.0 GiB','GPU 1 · 在用 · 成员乙 · 16.0 / 32.0 GiB','GPU 2 · 我的 · 16.0 / 32.0 GiB','GPU 3 · 半卡 · 0.0 / 32.0 GiB',
+     'GPU 4 · 空闲 · 0.0 / 32.0 GiB','GPU 5 · 空闲 · 0.0 / 32.0 GiB','GPU 6 · 空闲 · 0.0 / 32.0 GiB','GPU 7 · 未知 · 读数未知']);
+  assert.equal(await sheet.locator('.jr-gpu-legend').textContent(),'空闲 3 · 我的 1 · 在用 2 · 半卡 1 · 未知 1。指定在用或未知的卡会排队等待。');
+  // A card without a reading is hatched and says 「未知」: never drawn as free.
+  const unknown=await chip(7).evaluate(node=>({text:node.innerText,cls:node.className,hatch:getComputedStyle(node).backgroundImage,tape:!!node.querySelector('.jr-tape.unknown')}));
+  assert.match(unknown.text,/未知[\s\S]*读数未知/);assert.doesNotMatch(unknown.text,/空闲/);assert.match(unknown.cls,/s-unknown/);assert.match(unknown.hatch,/repeating-linear-gradient/);assert.equal(unknown.tape,true);
+  assert.equal(await sheet.locator('.jr-card.s-free').count(),3);
+  assert.equal(await summary(),'将提交到 node-a · 1 张卡（GPU 5） · 普通优先级');assert.match(await tone(),/\brun\b/);
+  assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 node-a');
+  // Layout: two columns side by side on a wide screen; a full-screen single column on a phone; the buttons always on screen.
+  const [first,second]=await sheet.locator('.jr-sh-col').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
+  if(width>=1440)assert.ok(second.left>=first.right-1&&Math.abs(second.top-first.top)<1,'two columns at '+width);
+  else{assert.ok(second.top>=first.bottom-1,'one column at '+width);const box=await sheet.boundingBox();assert.ok(box.x===0&&box.width===width,'full screen at '+width);}
+  if(width<760)assert.deepEqual(await sheet.locator('.jr-card').evaluateAll(nodes=>[...new Set(nodes.map(node=>Math.round(node.getBoundingClientRect().top)))].length),2,'cards 4×2 at '+width);
+  const button=await submit.boundingBox();assert.ok(button&&button.y+button.height<=900,'submit on screen at '+width);
+  // Touch targets: cards, stepper, toggles, fields, close and the bottom buttons.
+  for(const box of await sheet.locator('[data-gpu],[data-step],.jr-toggle:not([hidden]),.jr-input,.jr-x,.jr-actions .jr-btn').evaluateAll(nodes=>nodes.map(node=>({name:node.dataset.gpu??node.id??node.className,...node.getBoundingClientRect().toJSON()}))))
+    assert.ok(Math.round(box.width)>=44&&Math.round(box.height)>=44,'touch target '+JSON.stringify(box));
+  // Focus is visible on fields and on cards when reached by keyboard.
+  await page.keyboard.press('Shift');
+  for(const target of ['#jr-command','#jr-project','[data-gpu="4"]']){await sheet.locator(target).focus();
+    const ring=await sheet.locator(target).evaluate(node=>({visible:node.matches(':focus-visible'),style:getComputedStyle(node).outlineStyle,width:parseFloat(getComputedStyle(node).outlineWidth)}));
+    assert.deepEqual([ring.visible,ring.style,ring.width>=2],[true,'solid',true],'focus ring on '+target+' '+JSON.stringify(ring));}
+  // Motion: only transform and opacity move, and nothing moves when the system asks for less motion.
+  const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
+  if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
+  else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
+  // As the v2 shell: square corners (at most 4px; only the status dot is round) and no blur on the sheet or behind it.
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
+    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>4);}).map(node=>node.className)),[],'radii at most 4px');
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');
+  await noSideways();
+  // Picking cards sets the count; a busy card is said to queue, an unknown one may queue.
+  await chip(6).click();assert.equal(await count(),'2');
+  await chip(0).click();assert.equal(await count(),'3');
+  assert.equal(await summary(),'将提交到 node-a · 3 张卡（GPU 0、5、6） · 普通优先级。GPU 0 在用，提交后排队等待。');assert.match(await tone(),/\bqueue\b/);
+  await chip(7).click();assert.match(await summary(),/GPU 7 读数未知，可能要排队。$/);
+  await page.screenshot({path:join(shots,`submit-sheet-${width}-${motion}.png`),animations:'disabled'});
+  await chip(7).click();await chip(0).click();assert.deepEqual(await pressed(),[5,6]);
+  // ⚑1 as in S3: a count changed by hand keeps the chosen cards, and the submit check asks to keep them equal.
+  await sheet.locator('[data-step="1"]').click();assert.equal(await count(),'3');assert.deepEqual(await pressed(),[5,6]);
+  await submit.click();await error.waitFor();assert.equal(await error.textContent(),'指定了 2 张 GPU，卡数是 3，请保持一致。');
+  assert.equal(calls.some(call=>call.op==='jobs.submit'),false);
+  await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
   const sent=calls.find(call=>call.op==='jobs.submit').args;
   assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
-  // The count stops at the server's own cards.
+  // Placed automatically, the cards stay in view but cannot be named.
   await page.goto(origin+'/#jobs');await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
-  const optionB=await sheet.locator('[name=project] option',{hasText:'node-b'}).getAttribute('value');await sheet.locator('[name=project]').selectOption(optionB);
+  await sheet.locator('[name=where]').selectOption('auto');
+  assert.equal(await sheet.locator('[data-gpu]:not([disabled])').count(),0);assert.equal(await sheet.locator('.jr-gpu-legend').textContent(),'自动选择服务器时不能指定 GPU。');
+  assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 自动选择');
+  await sheet.locator('[name=where]').selectOption('current');
+  // The count stops at the server's own cards.
+  const option=name=>sheet.locator('[name=project] option',{hasText:name}).getAttribute('value');
+  await sheet.locator('[name=project]').selectOption(await option('node-b'));
   for(let i=0;i<6;i++)await sheet.locator('[data-step="1"]').click();
-  assert.equal(await sheet.locator('[data-cards]').textContent(),'4');assert.match(await summary(),/^将提交到 node-b · 4 张卡 · 普通优先级$/);
-  await sheet.locator('[data-sheet-close]').click();
-  assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' PASS');
+  assert.equal(await count(),'4');assert.match(await summary(),/^将提交到 node-b · 4 张卡 · 普通优先级$/);
+  // ⚑2 not approved: a server under maintenance is named in the bottom line; nothing is blocked here, the server decides.
+  await sheet.locator('[name=project]').selectOption(await option('node-c'));
+  assert.equal(await summary(),'node-c 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。');assert.match(await tone(),/\bpause\b/);
+  assert.equal(await submit.isDisabled(),false);assert.equal(await sheet.locator('[data-gpu]:not([disabled])').count(),4);
+  assert.equal(await chip(0).getAttribute('aria-label'),'GPU 0 · 空闲 · 暂停 · 0.0 / 32.0 GiB','a free card on a server under maintenance says it is paused, as on the resources page');
+  await noSideways();await page.screenshot({path:join(shots,`submit-sheet-maintenance-${width}-${motion}.png`),animations:'disabled'});
+  await submit.click();await error.filter({hasText:'机器维护状态已改变'}).waitFor();
+  assert.equal(calls.filter(call=>call.op==='jobs.submit').at(-1).args.machine,'node-c');
+  // The close button in the head closes the sheet, as 取消 and Esc do.
+  await sheet.locator('[data-sheet-x]').click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+  assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' '+motion+' PASS');
  }
 }finally{await browser.close();if(!process.env.UI_SCREENSHOTS)await rm(temporary,{recursive:true,force:true});}

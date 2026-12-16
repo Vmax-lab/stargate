@@ -122,47 +122,74 @@
 .sb .jr-dr-b{overflow:auto;overscroll-behavior:contain;padding:var(--s-6) var(--s-8) var(--s-8);flex:1}
 .sb .jr-x{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--ink-3);border:1px solid var(--line-2);background:none;flex:none;cursor:pointer;transition:transform var(--t-base) var(--ease-precise)}
 .sb .jr-x:hover{color:var(--ink);transform:rotate(90deg)}
-.sb .jr-drawer :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
-.sb .jr-drawer :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
-.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(560px,calc(100% - 32px));max-height:calc(100% - 64px);overflow:auto;background:var(--bg-1);border:1px solid var(--line-2);border-radius:20px;z-index:62;transform:translate(-50%,-46%) scale(.97);opacity:0;pointer-events:none;visibility:hidden;transition:transform .45s var(--jr-spring),opacity .25s var(--jr-ease),visibility 0s .45s;box-shadow:0 30px 80px rgba(0,0,0,.55);color:#F2F2EF}
-.sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform .45s var(--jr-spring),opacity .25s var(--jr-ease)}
-.sb .jr-sheet-in{padding:28px}
-.sb .jr-sheet-title{font-family:var(--display);font-weight:300;font-size:30px;line-height:1.15;margin-top:6px}
-.sb .jr-field{display:grid;gap:8px;margin-top:18px;min-width:0}
-.sb .jr-field label{font-size:12px;color:var(--ink-3)}
-.sb .jr-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
-.sb .jr-input{height:42px;border-radius:10px;background:var(--bg-2);border:1px solid var(--line-2);padding:0 14px;outline:none;width:100%;color:var(--ink);font:inherit;font-size:14px}
-.sb .jr-input.mono{font-family:var(--mono);font-size:13px}
-.sb .jr-input:focus{border-color:var(--ink-3);box-shadow:0 0 0 4px rgba(242,242,239,.05)}
-.sb textarea.jr-input{height:auto;min-height:84px;padding:12px 14px;resize:vertical}
-.sb select.jr-input{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);background-position:calc(100% - 18px) 18px,calc(100% - 13px) 18px;background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
-.sb .jr-stepper{display:flex;align-items:center;border:1px solid var(--line-2);border-radius:10px;width:max-content}
-.sb .jr-stepper button{width:42px;height:40px;color:var(--ink-2);background:none;border:0;font-size:18px;cursor:pointer;transition:transform .15s}
-.sb .jr-stepper button:active{transform:scale(.9)}
-.sb .jr-stepper span{width:46px;text-align:center;font-family:var(--mono)}
-.sb .jr-gpus{display:flex;gap:8px;flex-wrap:wrap}
-.sb .jr-gpu{width:40px;height:40px;border-radius:10px;border:1px solid var(--line-2);background:none;color:var(--ink-3);font:13px var(--mono);cursor:pointer;transition:background .2s,color .2s,border-color .2s,transform .18s var(--jr-spring)}
-.sb .jr-gpu:active{transform:scale(.92)}
-.sb .jr-gpu[aria-pressed="true"]{background:#F2F2EF;color:#0A0B0D;border-color:#F2F2EF}
-.sb .jr-gpu.jr-half{width:auto;padding:0 12px;font-family:inherit}
-.sb .jr-gpu[hidden]{display:none}
-/* Card chips in the sheet: number and what is on the card now; 52×48 keeps them easy to hit. */
-.sb .jr-gpu.jr-card{width:52px;height:48px;display:grid;place-items:center;align-content:center;gap:1px;padding:0}
-.sb .jr-card b{font:500 var(--fs-meta)/1 var(--mono);color:var(--ink)}
-.sb .jr-card small{font-size:var(--fs-micro);line-height:1.2;color:var(--ink-3);font-family:var(--sans)}
-.sb .jr-card.s-free small{color:var(--run)}
-.sb .jr-card.s-mine small{color:var(--prep)}
-.sb .jr-card.s-used{background:var(--bg-2)}
-.sb .jr-card.s-unknown{background:var(--jr-hatch)}
-.sb .jr-card[aria-pressed="true"]{background:var(--primary);border-color:var(--primary)}
-.sb .jr-card[aria-pressed="true"] :is(b,small){color:var(--on-primary)}
-.sb .jr-gpu-legend{flex-basis:100%;margin:2px 0 0;font-size:var(--fs-small);color:var(--ink-3)}
-.sb .jr-summary{margin:20px 0 0;padding:10px 12px;border-radius:10px;background:var(--bg-2);font-size:var(--fs-meta);line-height:1.6;color:var(--ink-2)}
-.sb .jr-summary:empty{display:none}
-.sb .jr-summary+.jr-actions{margin-top:16px}
+.sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
+.sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
+.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg-1);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 12px));opacity:0;pointer-events:none;visibility:hidden;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out),visibility 0s var(--t-base)}
+.sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out)}
+/* New-task sheet: a head, two columns (01 the task, 02 the cards) and a bottom bar with the summary and the buttons. */
+.sb .jr-sheet-in{display:flex;flex-direction:column;flex:1;min-height:0}
+.sb .jr-sh{display:grid;grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0}
+.sb .jr-sh-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-4);padding:var(--s-6) var(--s-8) var(--s-5);border-bottom:1px solid var(--line)}
+.sb [data-sheet-where]{text-transform:none;letter-spacing:.04em}
+.sb .jr-sheet-title{font-family:var(--display);font-weight:var(--w-light);font-size:var(--num-l);line-height:1.15;margin:var(--s-2) 0 0;overflow-wrap:anywhere}
+.sb .jr-sh-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);overflow:auto;overscroll-behavior:contain}
+.sb .jr-sh-col{display:flex;flex-direction:column;gap:var(--s-5);min-width:0;padding:var(--s-6) var(--s-8) var(--s-8)}
+.sb .jr-sh-col+.jr-sh-col{border-left:1px solid var(--line)}
+.sb .jr-sh-col .jr-rule{margin-bottom:0}
+.sb .jr-field{display:grid;gap:var(--s-2);min-width:0}
+.sb .jr-field>label,.sb .jr-lab{font-size:var(--fs-small);color:var(--ink-2);letter-spacing:.04em}
+.sb .jr-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-4)}
+.sb .jr-pair.cards{grid-template-columns:auto minmax(0,1fr)}
+/* Inputs (also used by the admin and data rooms): 44px, a 3:1 edge, and a plain ring when focused. */
+.sb .jr-input{height:var(--h-touch);border-radius:var(--r-s);background:var(--bg-2);border:1px solid var(--line-ctl);padding:0 var(--s-3);width:100%;color:var(--ink);font:inherit;font-size:var(--fs-body)}
+.sb .jr-input::placeholder{color:var(--ink-3)}
+.sb .jr-input.mono{font-family:var(--mono);font-size:var(--fs-meta)}
+.sb .jr-input:focus-visible{outline:2px solid var(--ink);outline-offset:1px;border-color:var(--ink)}
+.sb textarea.jr-input{height:auto;min-height:88px;padding:var(--s-3);line-height:1.6;resize:vertical}
+.sb select.jr-input{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);background-position:calc(100% - 18px) calc(50% - 1px),calc(100% - 13px) calc(50% - 1px);background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
+.sb .jr-cards-row{display:flex;flex-wrap:wrap;gap:var(--s-2)}
+.sb .jr-stepper{display:grid;grid-template-columns:44px minmax(46px,auto) 44px;box-shadow:inset 0 0 0 1px var(--line-ctl);border-radius:var(--r-s);background:var(--bg-2)}
+.sb .jr-stepper button{width:44px;height:var(--h-touch);display:grid;place-items:center;color:var(--ink-2);background:none;border:0;font-size:18px;cursor:pointer}
+.sb .jr-stepper button:hover{color:var(--ink)}
 .sb .jr-stepper button:disabled{opacity:.35;cursor:default}
-.sb .jr-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:26px}
-.sb .jr-error{color:var(--err);font-size:13px;margin:14px 0 0;line-height:1.5}
+.sb .jr-stepper span{display:grid;place-items:center;font-family:var(--mono);border-inline:1px solid var(--line-2)}
+.sb .jr-toggle{display:inline-flex;align-items:center;gap:var(--s-2);min-height:var(--h-touch);padding:0 var(--s-3);border:1px solid var(--line-ctl);border-radius:var(--r-s);background:none;color:var(--ink-2);font:inherit;font-size:var(--fs-meta);white-space:nowrap;cursor:pointer}
+.sb .jr-toggle::before{content:"";width:14px;height:14px;border:1px solid var(--ink-2);border-radius:var(--r-xs)}
+.sb .jr-toggle[aria-pressed="true"]{color:var(--ink)}
+.sb .jr-toggle[aria-pressed="true"]::before{background:var(--ink);border-color:var(--ink)}
+/* Card cells: number, what is on the card, a memory band and the figures. Unknown is hatched, never free. */
+.sb .jr-gpus{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-2)}
+.sb .jr-card{position:relative;display:grid;grid-template-rows:auto auto 1fr auto;gap:var(--s-1);min-width:0;min-height:112px;padding:10px 12px 12px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:var(--r-xs);color:var(--ink);font:inherit;text-align:left;cursor:pointer;isolation:isolate}
+.sb .jr-card::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:0;pointer-events:none;z-index:-1;transition:opacity var(--t-quick) var(--ease-out)}
+.sb .jr-card:hover:not(:disabled)::after{opacity:.04}
+.sb .jr-card-i{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--display);font-stretch:125%;font-weight:var(--w-light);font-size:28px;line-height:1;font-variant-numeric:tabular-nums}
+.sb .jr-ck{width:18px;height:18px;flex:none;display:grid;place-items:center;border:1px solid var(--line-ctl);border-radius:var(--r-xs);color:var(--on-primary)}
+.sb .jr-ck svg{width:12px;height:12px;opacity:0;transform:scale(.6);transition:opacity var(--t-quick) var(--ease-out),transform var(--t-quick) var(--ease-precise)}
+.sb .jr-card-w{min-width:0;font-size:var(--fs-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .jr-who{color:var(--ink-3)}
+.sb .jr-card:is(.s-used,.s-split) .jr-card-w{color:var(--ink-2)}
+.sb .jr-card.s-unknown{background-image:var(--jr-hatch)}
+.sb .jr-card .jr-tape{min-width:0;height:10px}
+.sb .jr-card-m{align-self:end;font:var(--fs-micro)/1.4 var(--mono);color:var(--ink-3)}
+.sb .jr-card[aria-pressed="true"]{border-color:var(--ink);background-color:var(--bg-3)}
+.sb .jr-card[aria-pressed="true"] .jr-ck{background:var(--ink);border-color:var(--ink)}
+.sb .jr-card[aria-pressed="true"] .jr-ck svg{opacity:1;transform:none}
+.sb .jr-card:disabled{cursor:default}
+.sb .jr-card:disabled :is(.jr-card-i,.jr-card-w){color:var(--ink-3)}
+.sb .jr-gpu-legend{margin:var(--s-1) 0 0;font-size:var(--fs-small);color:var(--ink-2)}
+/* Bottom bar: what will be submitted (it informs; it is not another step), then the buttons. */
+.sb .jr-sh-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-3) var(--s-6);padding:var(--s-4) var(--s-8) calc(var(--s-4) + env(safe-area-inset-bottom));border-top:1px solid var(--line-2);background:var(--bg-1)}
+.sb .jr-sh-foot .jr-error{grid-column:1/-1;margin:0}
+.sb .jr-launch{display:flex;align-items:baseline;gap:var(--s-3);min-width:0;margin:0;font-size:var(--fs-meta);line-height:1.6;color:var(--ink)}
+.sb .jr-launch-k{flex:none;font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em}
+.sb .jr-launch-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--run);transform:translateY(-1px)}
+.sb .jr-launch-dot.queue{background:var(--queue)}
+.sb .jr-launch-dot.pause{border-radius:0;background:linear-gradient(to right,var(--ink-2) 0 2px,transparent 2px 6px,var(--ink-2) 6px 8px)}
+.sb .jr-launch-dot:not(.run,.queue,.pause){visibility:hidden}
+.sb .jr-sh-foot .jr-actions{display:flex;gap:var(--s-2);margin:0;min-width:0}
+.sb .jr-sheet .jr-actions .jr-btn{height:var(--h-touch);border-radius:var(--r-s);max-width:100%}
+.sb .jr-btn-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sb .jr-error{color:var(--err);font-size:var(--fs-meta);margin:14px 0 0;line-height:1.5}
 /* Next step after a failed or unconfirmed task: what happened, then where to look. */
 .sb .jr-next{display:grid;gap:4px;margin:var(--s-6) 0 0;padding:14px 16px;border:1px solid var(--line-2);border-left-width:2px;border-radius:var(--r-0);background:var(--bg-1)}
 .sb .jr-next.fail{border-left-color:var(--err)}
@@ -243,23 +270,36 @@
   .sb .jr-head{display:none}
   .sb .jr-tele{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));border-bottom:0}
   .sb .jr-tele li{margin:0;padding:12px 8px;border-right:0;border-bottom:1px solid var(--line-2)}
-  /* The submit button stays on screen however long the sheet is. */
-  .sb .jr-sheet .jr-actions{position:sticky;bottom:0;z-index:1;margin:16px -20px -22px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));background:var(--bg-1);border-top:1px solid var(--line-2)}
+  /* Full-screen sheet on a phone: one column, cards 4×2, the bottom bar stays at the bottom. */
+  .sb .jr-sheet{inset:0;width:100%;height:100%;max-height:none;border:0;transform:translateY(12px)}
+  .sb .jr-sheet.on{transform:none}
+  .sb .jr-sh-head{padding:calc(var(--s-3) + env(safe-area-inset-top)) var(--s-5) var(--s-4)}
+  .sb .jr-sheet-title{font-size:var(--num-m)}
+  .sb .jr-sh-col{padding:var(--s-5)}
+  .sb .jr-pair,.sb .jr-pair.cards{grid-template-columns:minmax(0,1fr)}
+  .sb .jr-sheet .jr-rule-meta{margin-left:0;width:100%;white-space:normal;overflow-wrap:anywhere}
+  .sb .jr-gpus{gap:6px}
+  .sb .jr-card{min-height:96px;padding:8px 8px 10px}
+  .sb .jr-card-i{font-size:22px}
+  .sb .jr-who,.sb .jr-launch-k{display:none}
+  .sb .jr-sh-foot{grid-template-columns:minmax(0,1fr);padding:var(--s-3) var(--s-5) calc(var(--s-3) + env(safe-area-inset-bottom))}
+  .sb .jr-sh-foot .jr-actions .jr-btn{flex:1;justify-content:center}
+  .sb .jr-sh-foot .jr-actions .jr-btn.ghost{flex:none;padding:0 var(--s-5)}
   .sb .jr-hide-m{display:none}
   /* Full-screen drawer on a phone. */
   .sb .jr-drawer{left:0;width:100%;border-left:0}
   .sb .jr-dr-h,.sb .jr-dr-b{padding-left:20px;padding-right:20px}
   .sb .jr-ros{gap:var(--s-5) var(--s-4)}
   .sb .jr-ro{padding-left:var(--s-3)}
-  .sb .jr-grid{grid-template-columns:1fr}
-  .sb .jr-sheet-in{padding:22px 20px}
   .sb .jr-search{max-width:none}
 }
+@media (max-width:900px){.sb .jr-sh-body{grid-template-columns:minmax(0,1fr)}.sb .jr-sh-col+.jr-sh-col{border-left:0;border-top:1px solid var(--line)}}
 @media (max-width:420px){.sb .jr-ro-v{font-size:var(--num-m)}}
+@media (max-width:360px){.sb .jr-card{padding:8px 6px 10px}.sb .jr-card-i{font-size:20px}.sb .jr-ck{width:16px;height:16px}}
 @media (prefers-reduced-motion:reduce){
   /* Still a halo, so running still differs from queued. */
   .sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{animation:none;transform:scale(2);opacity:.3}
-  .sb .jr-drawer,.sb .jr-sheet,.sb .jr-pill,.sb .jr-ul,.sb .jr-tape-tr i,.sb .jr-row::before,.sb .jr-row::after,.sb .jr-scrim,.sb .jr-btn{transition:none}
+  .sb .jr-drawer,.sb .jr-sheet,.sb .jr-pill,.sb .jr-ul,.sb .jr-tape-tr i,.sb .jr-row::before,.sb .jr-row::after,.sb .jr-scrim,.sb .jr-btn,.sb .jr-card::after,.sb .jr-ck svg{transition:none}
 }
 .sb .jr-file-acts{display:flex;gap:14px}
 .sb .jr-foot-r{display:flex;gap:18px;align-items:center;margin-left:auto}
