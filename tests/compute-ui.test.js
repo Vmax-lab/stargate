@@ -72,6 +72,8 @@ test('mixed ownership only paints the memory supported by my process evidence wh
 });
 test('disks follow observed inventory, merge known filesystems and keep missing samples unknown',()=>{
   const disk={mountPoint:'/fixture/ssd',media:'hdd',roles:['workspace','datasets'],totalBytes:1024**4,usedBytes:256*1024**3,availableBytes:768*1024**3};
+  assert.match(render({disks:[{...disk,usedBytes:disk.totalBytes*.90,availableBytes:disk.totalBytes*.1}]}),/已用 90.0%，请及时备份并清理/);
+  assert.match(render({disks:[{...disk,usedBytes:disk.totalBytes*.95,availableBytes:disk.totalBytes*.05}]}),/resource-disk measured low urgent/);
   const single=render({disks:[disk]});assert.equal((single.match(/class="resource-disk /g)||[]).length,1);assert.match(single,/HDD · 工作区与数据集共用/);assert.doesNotMatch(single,/SSD/);
   assert.equal((render({disks:[disk,{...disk,mountPoint:'/fixture/hdd'}]}).match(/class="resource-disk /g)||[]).length,2);
   // The node names the filesystem id `fs`; one filesystem behind two mounts is one disk.

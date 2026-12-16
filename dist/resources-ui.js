@@ -142,7 +142,8 @@ function disksHTML(view){
   return `<section class="resource-disks" aria-label="数据盘"><h3>${disks.length===1?'数据盘':disks.length?disks.length+' 块数据盘':'数据盘'}</h3>${disks.length?disks.map(disk=>{
     const label=diskLabel(disk);
     const measured=view.fresh&&known(disk.usedBytes)&&known(disk.availableBytes)&&known(disk.totalBytes)&&disk.totalBytes>0,low=measured&&disk.availableBytes<64*1024**3;
-    return `<div class="resource-disk ${measured?'measured':'unknown'}${low?' low':''}"><div class="resource-disk-label">${esc(label)}<span>${view.fresh?'':'上次采样 · '}可用 ${diskBytes(measured?disk.availableBytes:null)} / ${diskBytes(measured?disk.totalBytes:null)}</span></div><div class="resource-disk-bar" role="img" aria-label="${esc(label)} · 已用 ${diskBytes(measured?disk.usedBytes:null)} · 可用 ${diskBytes(measured?disk.availableBytes:null)}">${measured?`<i data-resource-disk-level="${Math.min(100,disk.usedBytes/disk.totalBytes*100)}"></i>`:''}</div>${low?'<p>空间不足，低于 64 GiB</p>':''}</div>`;
+    const usage=measured?disk.usedBytes/disk.totalBytes:0;
+    return `<div class="resource-disk ${measured?'measured':'unknown'}${low||usage>=.9?' low':''}${usage>=.95?' urgent':''}"><div class="resource-disk-label">${esc(label)}<span>${view.fresh?'':'上次采样 · '}可用 ${diskBytes(measured?disk.availableBytes:null)} / ${diskBytes(measured?disk.totalBytes:null)}</span></div><div class="resource-disk-bar" role="img" aria-label="${esc(label)} · 已用 ${diskBytes(measured?disk.usedBytes:null)} · 可用 ${diskBytes(measured?disk.availableBytes:null)}">${measured?`<i data-resource-disk-level="${Math.min(100,disk.usedBytes/disk.totalBytes*100)}"></i>`:''}</div>${low?'<p>空间不足，低于 64 GiB</p>':usage>=.9?`<p>已用 ${(usage*100).toFixed(1)}%，请及时备份并清理</p>`:''}</div>`;
   }).join(''):'<p class="muted">数据盘读数未知</p>'}</section>`;
 }
 function bayLabels(view){

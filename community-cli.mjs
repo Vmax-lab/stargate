@@ -26,6 +26,7 @@ export async function showCLIAnnouncements(call,pending,write=message=>process.s
       write(`\n========== 未读重要公告 ${visible(post.id)} · 第 ${post.revision} 版 ==========\n${visible(post.title)}\n\n${visible(post.body)}\n\n阅读处理后明确确认：gpuctl community ack ${visible(post.id)} --revision ${post.revision}\n未确认将继续提醒；公告不会被自动执行或标记已读。\n================================================\n`);
     }catch(error){write('未读公告读取失败，请运行 gpuctl community announcements：'+visible(error.message)+'\n');}
   }
+  return pending?.filter(post=>post.author?.id==='system:storage');
 }
 const common=['url','session-file','json','machines'];
 const fail=message=>{throw Error(message);};

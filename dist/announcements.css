@@ -27,3 +27,5 @@
 .sb .announcement-colors{display:flex;flex-wrap:wrap;gap:12px}
 .sb .announcement-colors label{flex:1;min-width:64px}
 .sb .announcement-colors input{display:block;width:100%;height:48px;padding:4px}
+.sb #storage-alerts{min-width:0;overflow-wrap:anywhere;padding:10px 14px;margin-bottom:12px;border:1px solid currentColor;border-radius:12px;color:var(--queue);background:var(--bg-1);font-size:14px;line-height:1.5}
+.sb #storage-alerts.urgent{color:var(--err)}

@@ -265,7 +265,7 @@ export class PortalService extends DemoService{
     })]);}
     finally{active.removeEventListener('abort',abort);if(!--entry.users&&!entry.settled)entry.controller.abort(Object.assign(Error('读取已取消。'),{status:499}));}
   }
-  async readState(token,args){
+  async readState(token,args,cli){
     // State uses the collector's local snapshot, never a live per-node RPC.
     // Do not wait behind an unrelated node operation on the mutation tail.
     if(!args||typeof args!=='object'||Array.isArray(args))throw Error('参数格式错误。');
@@ -289,7 +289,7 @@ export class PortalService extends DemoService{
       }
     }
     const current=check();
-    const state=args.view==='summary'||args.jobId!==undefined||args.jobKey!==undefined?this.stateSummary(current):this.state(current);
+    const state=args.view==='summary'||args.jobId!==undefined||args.jobKey!==undefined?this.stateSummary(current):this.state(current,cli);
     if(args.jobId!==undefined){
       const job=this.jobReference(args.jobId);
       if(!job)throw Object.assign(Error('任务不存在。'),{status:404});
@@ -426,7 +426,7 @@ export class PortalService extends DemoService{
   });}
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
-    if(operation==='state')return this.readState(token,args);
+    if(operation==='state')return this.readState(token,args,options.cli);
     if(operation==='settings.anonymous-busy.set')return this.enqueue(()=>{
       const principal=this.principal(token);
       if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -473,7 +473,7 @@ export class PortalService extends DemoService{
       'projects.list','projects.quota','projects.status','projects.retire.list','projects.retire.status','projects.catalog','projects.label.get','projects.group.get','terminal.status']);
     if(reads.has(operation))return this.remoteRead(token,operation,args,options);
     if(operation.startsWith('community.')){
-      const run=()=>{const principal=this.principal(token);return {result:communityCall(this,principal,operation,args),principal};};
+      const run=()=>{const principal=this.principal(token);return {result:communityCall(this,principal,operation,args,options.cli),principal};};
       return new Set(['community.info','community.posts.list','community.posts.get','community.comments.list','community.chat.list','community.chat.mentions','community.rooms.list','community.notes.list','community.announcements.pending']).has(operation)?run():this.enqueue(run);
     }
     if(operation.startsWith('workshop.')){
@@ -562,7 +562,7 @@ export class PortalService extends DemoService{
       operationalMaintenance:this.operationalMaintenance?.(principal),
 };
   }
-  state(principal){
+  state(principal,cli){
     const state={machines:this.visibleMachines(this.store.get(principal.userId)),users:this.store.users.map(user=>this.store.get(user.id))};
     const cached=this.gpuq||{checkedAt:null,stale:true,hosts:[]},age=Date.now()-Date.parse(cached.checkedAt);
     const stale=cached.stale!==false||!Number.isFinite(age)||age>180000||age< -30000;
@@ -591,12 +591,12 @@ export class PortalService extends DemoService{
     return structuredClone({...state,jobs,jobsTotal,jobsReturned:jobs.length,jobsTruncated:jobs.length<jobsTotal,jobsCompacted:true,
       taskMetadata:{version:1},operationalMaintenance:this.operationalMaintenance?.(principal),
       demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.displayMasked!==true&&h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
-      execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal),chatMentions:chatMentions(this,principal),
+      execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal,cli),chatMentions:chatMentions(this,principal),
       ...(principal.role==='admin'?{invitations:this.invitations(),anonymousBusyDisplay}:{}),
       // Our administrators may enter every team's site; there they can go back to ours.
       ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),
       ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});
   }
   communityImage(token,id){return chatImageFile(this,this.principal(token),id);}
-  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
+  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.noticeTimer);clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
 }

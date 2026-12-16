@@ -1,3 +1,4 @@
+import {startStorageNotices} from './storage-notices.mjs';
 import {clientUpgradeMessage} from './client-compatibility.mjs';
 import {validateFileLanEndpoints} from './campus-files.mjs';
 import http from 'node:http';
@@ -232,7 +233,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
           try{
             // CLI submissions consume the durable receipt only. Browser writes
             // retain their dashboard; this presentation hint grants nothing.
-            const options={...(controller?{signal:controller.signal}:{}),
+            const options={cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
               streamStorage:['storage.snapshot','storage.refresh'].includes(data.operation),
               ...(bearer&&!req.headers.origin&&data.operation==='jobs.submit'?{omitResponseState:true}:{})};
             const result=await service.invoke(bearer||fromCookie,data.operation,data.args,options);
@@ -336,7 +337,8 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   process.umask(0o077);
   const database=process.env.DATABASE_PATH||'/data/portal.sqlite';
-  const {server}=await createPortalServer({database,teams:await loadTeams(join(dirname(database),'teams.json')),bootstrap:process.env.BOOTSTRAP_FILE,origin:process.env.PUBLIC_ORIGIN,statusPath:process.env.GPUQ_STATUS_PATH,bridgeSocket:process.env.EXECUTOR_SOCKET,fileBridgeSocket:process.env.GPUQ_FILE_SOCKET,notificationConfigPath:process.env.GPUQ_NOTIFICATIONS_CONFIG,secure:true});
+  const {server,service}=await createPortalServer({database,teams:await loadTeams(join(dirname(database),'teams.json')),bootstrap:process.env.BOOTSTRAP_FILE,origin:process.env.PUBLIC_ORIGIN,statusPath:process.env.GPUQ_STATUS_PATH,bridgeSocket:process.env.EXECUTOR_SOCKET,fileBridgeSocket:process.env.GPUQ_FILE_SOCKET,notificationConfigPath:process.env.GPUQ_NOTIFICATIONS_CONFIG,secure:true});
+  for(const site of service.portals)startStorageNotices(site);
   server.listen(Number(process.env.PORT||8080),process.env.LISTEN_HOST||'0.0.0.0',()=>console.log('GPUQ portal ready.'));
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
 }
