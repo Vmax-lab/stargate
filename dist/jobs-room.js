@@ -10,7 +10,8 @@ import {reducedMotion} from './motion-ui.js';
 import {confirmSheet} from './sheet-ui.js';
 import {installJobHistory} from './job-history-ui.js';
 import {backfillText} from './job-progress.js';
-import {resourceServerView,cardState} from './resources-ui.js';
+import {resourceServerView,cardReading} from './resources-ui.js';
+import {maintenanceFor} from './maintenance-state.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter,jobProgress,jobCounts,JOB_COUNTS,ago} from './job-state-ui.js';
 import {isCpuOnly} from './gpu-allocation.js';
 
@@ -227,25 +228,32 @@ export function jobsRoom(store,{toast,machines,getPage}){
   // `pre` comes from a card on the resources page: that server, that card.
   async function openSheet(pre=null){
     if(!pre?.machine)pre=null;const me=store.principal?.userId,last=project();
-    sheet.querySelector('.jr-sheet-in').innerHTML='<div class="jr-eyebrow">新建任务</div><div class="jr-sheet-title">读取项目…</div>';
+    sheet.querySelector('.jr-sheet-in').innerHTML='<div class="jr-sh-head"><div><div class="jr-eyebrow">新建任务</div><div class="jr-sheet-title">读取项目…</div></div></div>';
     scrim.classList.add('on');sheet.classList.add('on');holdFocus(sheet);
     const options=await projectsFor(),mine=options.filter(p=>p.ownerId===me),list=mine.length?[...mine,...options.filter(p=>p.ownerId!==me)]:options;
     const remembered=list.find(p=>last&&p.machine===last.machine&&p.project===last.project&&p.ownerId===last.ownerId);
     const chosen=pre?(remembered?.machine===pre.machine?remembered:list.find(p=>p.machine===pre.machine&&p.ownerId===me)||list.find(p=>p.machine===pre.machine))||remembered||list[0]:remembered||list[0];
-    sheet.querySelector('.jr-sheet-in').innerHTML=`<div class="jr-eyebrow">新建任务</div><div class="jr-sheet-title">在 <span data-sheet-project>${esc(chosen?.project||'项目')}</span> 里训练</div>
-      <form data-submit-form>
-        <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
-        <div class="jr-field"><label for="jr-command">命令</label><input class="jr-input mono" id="jr-command" name="command" required value="python train.py --data /datasets --output /outputs"></div>
-        <div class="jr-grid"><div class="jr-field"><label>卡数</label><div class="jr-gpus"><div class="jr-stepper"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>1</span><button type="button" data-step="1" aria-label="增加">+</button></div><button type="button" class="jr-gpu jr-half" data-half aria-pressed="false" hidden title="一个 MIG 切片：显存和算力与另一半互不影响，算 0.5 张额度；多卡、指定 GPU 请用整卡">半张卡</button><button type="button" class="jr-gpu jr-half" data-cpu aria-pressed="false" title="不用显卡，不占卡数额度">仅 CPU</button></div></div>
-          <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动：选空闲最多的服务器</option></select></div></div>
-        <div class="jr-field" data-gpu-field><label>指定 GPU（可选）</label><div class="jr-gpus" data-gpus></div></div>
-        <div class="jr-grid"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
-          <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
-        <p class="jr-hint" data-yield-note hidden>被打断后自动重排，从头运行；可能覆盖同名输出。</p>
-        <p class="jr-error" data-submit-error hidden></p>
-        <p class="jr-summary" data-summary aria-live="polite"></p>
-        <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="submit" class="jr-btn primary">提交</button></div>
-      </form>`;
+    // Two columns on a wide screen (01 the task, 02 the cards), one on a phone; the bottom bar says what will happen.
+    sheet.querySelector('.jr-sheet-in').innerHTML=`<form class="jr-sh" data-submit-form>
+      <header class="jr-sh-head"><div><div class="jr-eyebrow">新建任务 · <span data-sheet-where>${chosen?esc(chosen.project)+' · '+esc(shortServer(chosen.machine)):''}</span></div><h2 class="jr-sheet-title">在 <span data-sheet-project>${esc(chosen?.project||'项目')}</span> 里训练</h2></div><button type="button" class="jr-x" data-sheet-x aria-label="关闭新建任务">✕</button></header>
+      <div class="jr-sh-body">
+        <section class="jr-sh-col" aria-labelledby="jr-sh-1"><div class="jr-rule"><span class="jr-rule-idx">01</span><h3 class="jr-rule-name" id="jr-sh-1">任务</h3></div>
+          <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
+          <div class="jr-field"><label for="jr-command">命令</label><textarea class="jr-input mono" id="jr-command" name="command" rows="3" required spellcheck="false">python train.py --data /datasets --output /outputs</textarea></div>
+          <div class="jr-pair cards"><div class="jr-field"><span class="jr-lab" id="jr-cards-l">卡数</span><div class="jr-cards-row"><div class="jr-stepper" role="group" aria-labelledby="jr-cards-l"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>1</span><button type="button" data-step="1" aria-label="增加">+</button></div><button type="button" class="jr-toggle" data-half aria-pressed="false" hidden title="一个 MIG 切片：显存和算力与另一半互不影响，算 0.5 张额度；多卡、指定 GPU 请用整卡">半张卡</button><button type="button" class="jr-toggle" data-cpu aria-pressed="false" title="不用显卡，不占卡数额度">仅 CPU</button></div></div>
+            <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动：选空闲最多的服务器</option></select></div></div>
+        </section>
+        <section class="jr-sh-col" aria-labelledby="jr-sh-2"><div class="jr-rule"><span class="jr-rule-idx">02</span><h3 class="jr-rule-name" id="jr-sh-2">指定 GPU（可选）</h3><span class="jr-rule-meta" data-gpu-meta></span></div>
+          <div class="jr-field" data-gpu-field><div class="jr-gpus" role="group" aria-labelledby="jr-sh-2" data-gpus></div><p class="jr-gpu-legend" data-gpu-note></p></div>
+          <div class="jr-pair"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
+            <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
+          <p class="jr-hint" data-yield-note hidden>被打断后自动重排，从头运行；可能覆盖同名输出。</p>
+        </section>
+      </div>
+      <footer class="jr-sh-foot"><p class="jr-error" data-submit-error hidden></p>
+        <p class="jr-launch" aria-live="polite"><span class="jr-launch-k">提交前摘要</span><i class="jr-launch-dot" data-summary-tone aria-hidden="true"></i><span data-summary></span></p>
+        <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="submit" class="jr-btn primary"><span class="jr-btn-t" data-submit-label>提交</span><span aria-hidden="true">→</span></button></div></footer>
+    </form>`;
     const form=sheet.querySelector('[data-submit-form]');let cards=1,gpus=new Set(pre&&chosen?.machine===pre.machine&&Number.isSafeInteger(pre.gpu)?[pre.gpu]:[]),half=false,cpu=false;
     const current=()=>list[Number(form.project.value)];
     // The most cards follows the server: its own card count, or the largest opened server when placed automatically.
@@ -262,32 +270,45 @@ export function jobsRoom(store,{toast,machines,getPage}){
       sheet.querySelector('[data-cpu]').setAttribute('aria-pressed',cpu);
       if(cpu){gpus.clear();sheet.querySelector('[data-cards]').textContent='无';}else if(half){cards=1;gpus.clear();sheet.querySelector('[data-cards]').textContent='½';}else sheet.querySelector('[data-cards]').textContent=cards;
       for(const step of sheet.querySelectorAll('[data-step]'))step.disabled=half||cpu;};
-    // Each card says what is on it now, from the same reading as the resources page.
-    const WORD={free:'空闲',mine:'我的',used:'在用',split:'MIG',unknown:'未知'};let states=new Map();
-    const drawGpus=()=>{drawHalf();const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),auto=form.where.value==='auto';field.hidden=auto||!machine||half||cpu;states=new Map();if(field.hidden)return;
+    // Each card says what is on it now and how full its memory is, read the same way as the resources page.
+    // Automatic placement, CPU only and half a card name no GPU: the cards stay in view, greyed, with the reason.
+    const WORD={free:'空闲',mine:'我的',used:'在用',split:'半卡',unknown:'未知'};let states=new Map();
+    const check='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    const drawGpus=()=>{drawHalf();const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),meta=sheet.querySelector('[data-gpu-meta]'),auto=form.where.value==='auto',off=auto||half||cpu;
+      field.hidden=!machine;meta.textContent='';states=new Map();if(!machine)return;
       const user=store.users.find(row=>row.id===store.principal?.userId),view=resourceServerView(machine,{limits:user?.limits||{},snapshot:store.data?.gpuq,admin:store.principal?.role==='admin',production:store.production,maintenance:store.data?.operationalMaintenance});
       const mine=new Set(store.jobs.filter(job=>job.userId===store.principal?.userId).map(job=>job.id)),count={};
-      const chips=Array.from({length:machine.cards},(_,i)=>{const gpu=view.gpus.find(g=>g.index===i),state=gpu?cardState(gpu,view,mine):'unknown';states.set(i,state);count[state]=(count[state]||0)+1;
-        return `<button type="button" class="jr-gpu jr-card s-${state}" data-gpu="${i}" aria-pressed="${gpus.has(i)}" aria-label="GPU ${i} · ${WORD[state]}"><b>${i}</b><small aria-hidden="true">${WORD[state]}</small></button>`;}).join('');
+      meta.textContent=shortServer(machine.id)+' · 采样 '+clockS(view.checkedAt);
+      sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>{const card=cardReading(view,i,mine),word=card.state==='free'&&view.maintenance?'空闲 · 暂停':WORD[card.state],memory=card.memory?`${card.memory.used.toFixed(1)} / ${card.memory.total.toFixed(1)} GiB`:'读数未知';states.set(i,card.state);count[card.state]=(count[card.state]||0)+1;
+        return `<button type="button" class="jr-gpu jr-card s-${card.state}" data-gpu="${i}" aria-pressed="${!off&&gpus.has(i)}"${off?' disabled':''} aria-label="GPU ${i} · ${word}${card.who?' · '+esc(card.who):''} · ${memory}"><span class="jr-card-i"><span>${String(i).padStart(2,'0')}</span><span class="jr-ck">${check}</span></span><span class="jr-card-w">${word}${card.who?`<span class="jr-who"> · ${esc(card.who)}</span>`:''}</span>${card.memory?tape(card.memory.used/card.memory.total,{label:'显存占用',dim:card.state!=='free'}):unknownTape('显存')}<span class="jr-card-m">${memory}</span></button>`;}).join('');
+      fillTapes(sheet.querySelector('[data-gpus]'));
       const legend=Object.keys(WORD).filter(key=>count[key]).map(key=>WORD[key]+' '+count[key]).join(' · ');
-      sheet.querySelector('[data-gpus]').innerHTML=chips+`<p class="jr-gpu-legend">${legend}${count.used||count.mine||count.unknown||count.split?'。选在用或未知的卡会排队等待。':''}</p>`;};
+      sheet.querySelector('[data-gpu-note]').textContent=auto?'自动选择服务器时不能指定 GPU。':cpu?'仅 CPU 时不占显卡。':half?'半张卡由服务器分一个 MIG 切片，不指定 GPU。':legend+(count.used||count.mine||count.unknown||count.split?'。指定在用或未知的卡会排队等待。':'');};
     // One line of what will happen; it informs, it is not another step.
     const PRIORITY={normal:'普通优先级',high:'高优先级',idle:'最低优先级 · 可中断'};
-    const summarize=()=>{const p=current(),auto=form.where.value==='auto',picked=[...gpus].sort((a,b)=>a-b),waiting=!auto&&picked.some(i=>states.get(i)!=='free');
-      const what=cpu?'仅 CPU，不占卡数额度':half?'半张卡（一个 MIG 切片）':cards+' 张卡'+(picked.length&&!auto?`（GPU ${picked.join('、')}）`:'');
-      sheet.querySelector('[data-summary]').textContent=p?`将提交到 ${auto?'空闲最多的服务器（自动）':shortServer(p.machine)} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${waiting?'。所选的卡现在不空，提交后排队等待。':''}`:'';};
+    // A server under maintenance takes no new task: the line says so, the button stays (the server decides, as before).
+    const summarize=()=>{const p=current(),auto=form.where.value==='auto',picked=auto||half||cpu?[]:[...gpus].sort((a,b)=>a-b),server=shortServer(p?.machine);
+      const pause=store.data?.operationalMaintenance,global=!!pause?.global,paused=!!p&&(global||!auto&&!!maintenanceFor(pause,p.machine));
+      const busy=picked.filter(i=>!['free','unknown'].includes(states.get(i))),unread=picked.filter(i=>states.get(i)==='unknown');
+      const what=cpu?'仅 CPU，不占卡数额度':half?'半张卡（一个 MIG 切片）':cards+' 张卡'+(picked.length?`（GPU ${picked.join('、')}）`:'');
+      const wait=(busy.length?`。GPU ${busy.join('、')} 在用，提交后排队等待`:'')+(unread.length?`。GPU ${unread.join('、')} 读数未知，可能要排队`:'');
+      sheet.querySelector('[data-summary]').textContent=!p?'':paused?(global?'平台维护中，暂不接新任务。等维护结束再提交。':`${server} 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。`):`将提交到 ${auto?'空闲最多的服务器（自动）':server} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${wait}${wait?'。':''}`;
+      sheet.querySelector('[data-summary-tone]').className='jr-launch-dot '+(paused?'pause':wait?'queue':'run');
+      // A long server name is cut short on a phone; the whole name stays in the tooltip and the summary.
+      const label=p?'提交到 '+(auto?'自动选择':server):'提交';sheet.querySelector('[data-submit-label]').textContent=label;form.querySelector('[type=submit]').title=label;};
     const setCards=value=>{cards=Math.max(1,Math.min(most(),value));if(!half&&!cpu)sheet.querySelector('[data-cards]').textContent=cards;};
     if(gpus.size)setCards(gpus.size);
     drawGpus();summarize();
-    form.addEventListener('change',event=>{if(event.target.name==='project'){gpus.clear();sheet.querySelector('[data-sheet-project]').textContent=current()?.project||'项目';}borrowNote();setCards(cards);drawGpus();summarize();});
+    form.addEventListener('change',event=>{if(event.target.name==='project'){gpus.clear();sheet.querySelector('[data-sheet-project]').textContent=current()?.project||'项目';sheet.querySelector('[data-sheet-where]').textContent=current()?current().project+' · '+shortServer(current().machine):'';}borrowNote();setCards(cards);drawGpus();summarize();});
     form.addEventListener('click',event=>{
-      const step=event.target.closest('[data-step]');if(step&&!step.disabled){setCards(cards+Number(step.dataset.step));const v=sheet.querySelector('[data-cards]');if(!reducedMotion())v.animate([{transform:'scale(1)'},{transform:'scale(1.35)'},{transform:'scale(1)'}],{duration:350,easing:'cubic-bezier(.34,1.32,.5,1)'});}
+      // The count changes in place: numbers are not animated.
+      const step=event.target.closest('[data-step]');if(step&&!step.disabled)setCards(cards+Number(step.dataset.step));
       if(event.target.closest('[data-half]')){half=!half;drawGpus();}
       if(event.target.closest('[data-cpu]')){cpu=!cpu;drawGpus();}
       // Picking cards sets the count, so the two never disagree.
       const gpu=event.target.closest('[data-gpu]');if(gpu){const i=Number(gpu.dataset.gpu);gpus.has(i)?gpus.delete(i):gpus.add(i);gpu.setAttribute('aria-pressed',gpus.has(i));if(gpus.size)setCards(gpus.size);}
       summarize();
-      if(event.target.closest('[data-sheet-close]'))close();
+      if(event.target.closest('[data-sheet-close],[data-sheet-x]'))close();
     });
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(busy)return;const error=sheet.querySelector('[data-submit-error]');error.hidden=true;

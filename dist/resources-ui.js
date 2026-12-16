@@ -113,6 +113,11 @@ export function cardState(gpu,view,mine){
   if(!gpu.processes.length)return 'free';
   return gpu.processes.every(process=>process.task&&mine.has(process.task.id))?'mine':'used';
 }
+// One card as the new-task sheet shows it: the state and memory read the same way as this page, and who uses it.
+export function cardReading(view,index,mine){
+  const {gpu,tasks}=gpuFacts(view,index,mine),state=gpu?cardState(gpu,view,mine):'unknown',level=state==='unknown'?null:gpuLevel(gpu),task=tasks[0];
+  return {state,memory:level===null?null:{used:gpu.memoryUsedMiB/1024,total:gpu.memoryTotalMiB/1024},who:task&&['used','split'].includes(state)?nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'':''};
+}
 function gpuTaskSummary(tasks,mine,gpu,view){
   if(!tasks.length)return processEvidence(gpu,view);
   const task=tasks[0],submitter=nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'未知提交者';

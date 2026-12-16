@@ -76,7 +76,9 @@ try{
   await page.locator('#jr-project').selectOption(String(labels.findIndex(text=>!text.includes('其他团队'))));assert.equal(await half.isVisible(),false);
   await page.locator('#jr-project').selectOption(String(borrowed));
   assert.equal(await half.isVisible(),true);await half.click();
-  assert.deepEqual([await half.getAttribute('aria-pressed'),await page.locator('.jr-sheet [data-cards]').innerText(),await page.locator('.jr-sheet [data-gpu-field]').isVisible()],['true','½',false]);
+  // Half a card names no GPU: the cards stay in view, greyed, with the reason.
+  assert.deepEqual([await half.getAttribute('aria-pressed'),await page.locator('.jr-sheet [data-cards]').innerText(),await page.locator('.jr-sheet [data-gpu]:not([disabled])').count()],['true','½',0]);
+  if(await page.locator('.jr-sheet [data-gpu]').count())assert.match(await page.locator('.jr-sheet .jr-gpu-legend').innerText(),/半张卡由服务器分一个 MIG 切片/);
   assert.equal(await page.locator('.jr-sheet [data-step="1"]').isDisabled(),true);
   assert.equal(await page.locator('#jr-priority').isDisabled(),true);assert.equal(await page.locator('#jr-priority').inputValue(),'idle');
   assert.match(await page.locator('[data-yield-note]').innerText(),/立即让出/);
