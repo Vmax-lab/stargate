@@ -9,6 +9,19 @@ export async function loadTeams(path){
   try{return JSON.parse(await readFile(path,'utf8'));}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
 }
+// Our own site may show a display name: site.json next to the database, {"name":"示例课题组"}.
+// No file means no name. A file that cannot be read or has no usable name is logged and
+// treated as no name, so the portal always starts.
+export async function loadSiteName(path){
+  let text;
+  try{text=await readFile(path,'utf8');}
+  catch(error){if(error.code!=='ENOENT')console.error(`读不了 ${path}，本站不显示名字：${error.message}`);return null;}
+  try{
+    const name=JSON.parse(text)?.name;
+    if(typeof name==='string'&&name.trim()&&name.trim().length<=40)return name.trim();
+    throw Error('name 要写 1 到 40 个字');
+  }catch(error){console.error(`${path} 格式不对，本站不显示名字：${error.message}`);return null;}
+}
 // Every team has a host of its own (https://vision.amax.example.com); our host
 // is ours alone. A row that does not say so stops the portal rather than put a
 // team where another site lives. Browsers keep cookies per host name, not per
