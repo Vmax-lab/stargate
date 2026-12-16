@@ -75,7 +75,7 @@ func TestLANProbeDeadlineStopsHangingHairpinTLS(t *testing.T) {
 }
 func TestLANDialAndProbeBounds(t *testing.T) {
 	s, g, _, _ := fixture(t, func(http.ResponseWriter, *http.Request) {})
-	for _, endpoint := range []string{"https://100.64.0.9", "https://127.0.0.1", "https://8.8.8.8", "http://192.168.50.7", "https://user@192.168.50.7", "https://192.168.50.7/path"} {
+	for _, endpoint := range []string{"https://100.64.0.9", "https://127.0.0.1", "https://203.0.113.10", "http://192.168.50.7", "https://user@192.168.50.7", "https://192.168.50.7/path"} {
 		f := put(g, 0, nil, true)
 		f.DialEndpoint = endpoint
 		if validate(f) == nil {

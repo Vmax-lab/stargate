@@ -9,7 +9,7 @@ export async function loadTeams(path){
   try{return JSON.parse(await readFile(path,'utf8'));}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
 }
-// Every team has a host of its own (https://vision.amax.example.edu); our host
+// Every team has a host of its own (https://vision.amax.example.com); our host
 // is ours alone. A row that does not say so stops the portal rather than put a
 // team where another site lives. Browsers keep cookies per host name, not per
 // port, so a name is taken whatever port a row adds.
@@ -22,7 +22,7 @@ export function checkTeams(rows,home,secure=true){
     if(typeof row?.id!=='string'||!/^[\w-]{1,64}$/.test(row.id)||ids.has(row.id))throw Error(`teams.json 里的 ${label}：id 要写，只用字母、数字、_ 和 -，且不能重复。`);
     let origin;try{origin=new URL(row.origin);}catch{origin=null;}
     if(!origin||!(secure?['https:']:['https:','http:']).includes(origin.protocol)||origin.username||origin.password||origin.pathname!=='/'||origin.search||origin.hash)
-      throw Error(`teams.json 里的 ${label}：origin 只写团队自己的 https 域名，不带路径，例如 https://vision.amax.example.edu。`);
+      throw Error(`teams.json 里的 ${label}：origin 只写团队自己的 https 域名，不带路径，例如 https://vision.amax.example.com。`);
     if(hosts.has(origin.hostname))throw Error(`teams.json 里的 ${label}：${origin.hostname} 已是主站或另一个团队的域名。`);
     hosts.add(origin.hostname);ids.add(row.id);
     return {...row,origin:origin.origin};

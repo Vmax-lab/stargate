@@ -26,7 +26,7 @@ function nativeFactory(handle){
 }
 test('authenticated routes skip unusable entries and retain the primary and private LAN alias',()=>{
   assert.deepEqual(approvedCampusEndpoints(base).map(e=>e.id),['node-lan','primary']);
-  for(const endpoint of ['http://192.168.50.7','https://100.64.0.1','https://127.0.0.1','https://8.8.8.8','https://user@192.168.50.7','https://192.168.50.7/path']){
+  for(const endpoint of ['http://192.168.50.7','https://100.64.0.1','https://127.0.0.1','https://203.0.113.10','https://user@192.168.50.7','https://192.168.50.7/path']){
     assert.equal(privateLanOrigin(endpoint),false);assert.deepEqual(approvedCampusEndpoints({...base,routes:[routes[0],{...routes[1],endpoint}]}),[routes[0]]);
   }
   assert.equal(approvedCampusEndpoints({...base,routes:[...routes,{id:'other',kind:'campus-direct',endpoint:'https://extra.invalid'}]}).length,3);

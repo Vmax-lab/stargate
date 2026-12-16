@@ -2,6 +2,10 @@
 import {confirmSheet} from './sheet-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const ownAccounts=()=>globalThis.GPUQ_OWN_ACCOUNTS===true;
+export function identityPortalLink(path){
+  const portal=globalThis.GPUQ_CENTRAL_IDENTITY?.portal;
+  return !ownAccounts()&&portal?new URL(path,portal).href:null;
+}
 export const accountButtons=user=>ownAccounts()?`<button type="button" class="jr-link" data-account="role">${user.role==='admin'?'取消管理员':'设为管理员'}</button>
   <button type="button" class="jr-link" data-account="reset">重置密码</button> <button type="button" class="jr-link" data-account="enabled">${user.enabled?'停用':'启用'}</button>`:'';
 export const inviteLine=code=>`<p class="jr-hint adm-lede">邀请码：${code?`<span class="mono">${esc(code)}</span>`:'未启用'} <button type="button" class="jr-link" data-invite>${code?'换一个':'生成'}</button></p>`;
