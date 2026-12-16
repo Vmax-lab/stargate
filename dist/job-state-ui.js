@@ -76,7 +76,7 @@ export function ago(secondsAgo){
 
 // The progress a running task reported. Old progress keeps its last value, greyed, with the time
 // of that report from the node; without that time it is not drawn as old, only described.
-export function jobProgress(job,now=Date.now()/1000){
+export function jobProgress(job){
   if(jobUnknown(job))return {kind:'unknown'};
   if(job.state!=='RUNNING'||job.cancelRequested)return {kind:'na'};
   const p=job.progress,s=p?.snapshot;
@@ -85,6 +85,8 @@ export function jobProgress(job,now=Date.now()/1000){
   if(!(Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(done)))return {kind:'none',text:p.stale?'进度停滞':s.phase||'未上报'};
   const number=value=>value.toLocaleString('en-US'),percent=Math.max(0,Math.min(100,Math.floor(100*done/total))),count=`${steps?'step':'epoch'} ${number(done)} / ${number(total)}`;
   if(!p.stale)return {kind:'fresh',percent,count};
-  const at=Number.isFinite(s.updatedAt)&&s.updatedAt>0?s.updatedAt:null;
-  return at===null?{kind:'none',text:'进度停滞'}:{kind:'stale',percent,count,at,age:now-at};
+  // updated_at moves with every heartbeat; progress stopped at the last advance. Both ages share the
+  // server's clock, so the advance time is exact and the age needs no browser clock.
+  const at=s.updatedAt,beat=p.heartbeatAgeSeconds,age=p.progressAgeSeconds,known=value=>Number.isFinite(value)&&value>=0;
+  return known(at)&&at>0&&known(beat)&&known(age)?{kind:'stale',percent,count,at:at+beat-age,age}:{kind:'none',text:'进度停滞'};
 }

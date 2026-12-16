@@ -62,13 +62,18 @@ test('the submitter shows the saved display name before account names',()=>{
 
 const reported=(snapshot,extra={})=>({state:'RUNNING',progress:{reported:true,stale:false,error:null,snapshot:{phase:'train',epochsCompleted:null,epochsTotal:null,stepsCompleted:null,stepsTotal:null,metrics:{},etaSeconds:null,updatedAt:1000,...snapshot},...extra}});
 
-test('the progress column shows the reported count, greys old progress with the time of its report, never invents one',()=>{
+test('the progress column shows the reported count, greys stopped progress with the time it last advanced, never invents one',()=>{
   assert.deepEqual(jobProgress(reported({epochsCompleted:12,epochsTotal:50})),{kind:'fresh',percent:24,count:'epoch 12 / 50'});
   assert.deepEqual(jobProgress(reported({stepsCompleted:42000,stepsTotal:100000,epochsCompleted:1,epochsTotal:3})),{kind:'fresh',percent:42,count:'step 42,000 / 100,000'});
-  // Old progress keeps its last value and says when it was reported.
-  assert.deepEqual(jobProgress(reported({stepsCompleted:1800,stepsTotal:6000,updatedAt:1000},{stale:true}),2800),{kind:'stale',percent:30,count:'step 1,800 / 6,000',at:1000,age:1800});
-  // Without a report time it is not drawn as old progress, only described.
-  assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10,updatedAt:null},{stale:true})),{kind:'none',text:'进度停滞'});
+  // A hung loop whose reporter still beats: updated_at is the last heartbeat (5 s ago), but progress last
+  // advanced 1805 s ago. The stopped time and age come from the advance, not from the heartbeat.
+  const hung={stale:true,heartbeatAgeSeconds:5,progressAgeSeconds:1805};
+  assert.deepEqual(jobProgress(reported({stepsCompleted:1800,stepsTotal:6000,updatedAt:10000},hung)),{kind:'stale',percent:30,count:'step 1,800 / 6,000',at:8200,age:1805});
+  // Without the report time or either age it is not drawn as stopped progress, only described.
+  for(const missing of [{updatedAt:null},{}])assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10,...missing},{stale:true})),{kind:'none',text:'进度停滞'});
+  assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10},{...hung,heartbeatAgeSeconds:null})),{kind:'none',text:'进度停滞'});
+  assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10},{...hung,progressAgeSeconds:null})),{kind:'none',text:'进度停滞'});
+  assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10,updatedAt:null},hung)),{kind:'none',text:'进度停滞'});
   assert.deepEqual(jobProgress({state:'RUNNING'}),{kind:'none',text:'未上报'});
   assert.deepEqual(jobProgress({state:'RUNNING',progress:{reported:false,error:'invalid progress snapshot'}}),{kind:'none',text:'进度上报无效'});
   // Unconfirmed is unknown, never 0 %; queued, ended and stopping tasks have no progress to show.
