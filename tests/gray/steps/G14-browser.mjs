@@ -75,27 +75,27 @@ export default {features:["网页和 CLI 打开项目终端，断开重连、接
                 await page.locator('#dr-import-sheet [data-sheet-close]').click();await page.locator('#dr-import-sheet').waitFor({state:'hidden'});
               }
               if(label==='resources'){
-                const summaryCount=await page.locator('[data-summary=free],[data-summary=busy],[data-summary=queued]').count(),legacyQueue=await page.locator('.resource-queue details').count();
-                checks.push([title+'/compute-data',async()=>{ctx.check('空闲、使用中、排队汇总已接线',summaryCount===3);ctx.check('本机队列使用简洁列表',legacyQueue===0);}]);
+                const summaryCount=await page.locator('[data-summary=free],[data-summary=busy],[data-summary=unknown],[data-summary=queued]').count(),legacyQueue=await page.locator('.resource-queue details').count();
+                checks.push([title+'/compute-data',async()=>{ctx.check('空闲、使用中、读数未知、排队汇总已接线',summaryCount===4);ctx.check('本机队列使用简洁列表',legacyQueue===0);}]);
                 await page.locator('[data-resource-metric=utilization]').click();
                 const metricSelected=await page.locator('[data-resource-metric=utilization]').getAttribute('aria-pressed')==='true';
-                const bays=page.locator('.resource-chassis-bays [data-resource-card]'),targets=await bays.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height};}));
-                await bays.first().click();await page.locator('#resource-sheet[open]').waitFor();
-                const picker=page.locator('[data-resource-gpu-picker]'),last=await picker.locator('option').last().getAttribute('value');await picker.selectOption(last);
-                const selected=await page.locator('#resource-sheet [data-resource-gpu]').getAttribute('data-resource-gpu'),drawerOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
+                const bays=page.locator('[data-resource-machine]').first().locator('[data-resource-card]'),targets=await bays.evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {width:r.width,height:r.height};}));
+                const last=String(await bays.count()-1);await bays.last().click();await page.locator('#resource-detail').waitFor();
+                const selected=await page.locator('#resource-detail [data-resource-gpu]').getAttribute('data-resource-gpu'),drawerOverflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
                 await page.screenshot({path:join(screens,role+'-'+width+'-resource-gpu.png'),animations:'disabled'});
-                await page.keyboard.press('Escape');await page.locator('#resource-sheet').waitFor({state:'hidden'});
-                const focusReturned=await bays.first().evaluate(node=>node===document.activeElement);
-                const other=page.locator('.resource-mini [data-resource-select]').first();let switched=true;
+                await page.keyboard.press('Escape');await page.locator('#resource-detail').waitFor({state:'detached'});
+                const focusReturned=await bays.last().evaluate(node=>node===document.activeElement);
+                const other=page.locator('[data-resource-machine]').nth(1).locator('[data-resource-select]');let switched=true;
                 if(await other.count()){
                   const id=await other.getAttribute('data-resource-select');await other.click();
-                  switched=await page.locator('.resource-portrait').getAttribute('data-resource-machine')===id;
+                  switched=await page.locator(`[data-resource-machine="${id}"] #resource-detail`).count()===1;
                   await page.screenshot({path:join(screens,role+'-'+width+'-resource-switched.png'),fullPage:true,animations:'disabled'});
+                  await other.click();
                 }
                 await page.locator('[data-resource-metric=memory]').click();
                 checks.push([title+'/compute',async()=>{
-                  ctx.check('算力指标可以切换',metricSelected);ctx.check('每个卡槽触控区域至少44px',targets.length>0&&targets.every(r=>r.width>=44&&r.height>=44),targets);
-                  ctx.check('GPU详情可切换到最后一张卡',selected===last);ctx.check('GPU抽屉无横向页面滚动',!drawerOverflow);ctx.check('关闭GPU抽屉返回原卡槽',focusReturned);ctx.check('其他服务器可切换为主角',switched);
+                  ctx.check('算力指标可以切换',metricSelected);ctx.check('每个卡位触控区域至少44px',targets.length>0&&targets.every(r=>r.width>=44&&r.height>=44),targets);
+                  ctx.check('GPU详情可切换到最后一张卡',selected===last);ctx.check('GPU详情无横向页面滚动',!drawerOverflow);ctx.check('收起读数返回原卡位',focusReturned);ctx.check('其他服务器可展开读数',switched);
                 }]);
               }
             }catch(error){checks.push([title,async()=>{throw error;}]);}

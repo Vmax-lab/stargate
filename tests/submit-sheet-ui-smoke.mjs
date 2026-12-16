@@ -51,10 +51,9 @@ try{
   const sheet=page.locator('.jr-sheet.on'),chip=i=>sheet.locator(`[data-gpu="${i}"]`),summary=()=>sheet.locator('[data-summary]').textContent();
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
   // A free card on the resources page starts a task on that card.
-  await page.locator('.resource-chassis-bays .resource-tower[data-resource-card="5"]').click();
-  await page.locator('#resource-sheet[open] [data-new-job-server="node-a"][data-new-job-gpu="5"]').click();
+  await page.locator('[data-resource-machine="node-a"] .resource-tower[data-resource-card="5"]').click();
+  await page.locator('#resource-detail [data-new-job-server="node-a"][data-new-job-gpu="5"]').click();
   await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
-  assert.equal(await page.locator('#resource-sheet[open]').count(),0,'the card detail closes first');
   assert.equal(await chip(5).getAttribute('aria-pressed'),'true');assert.equal(await sheet.locator('[data-cards]').textContent(),'1');
   assert.deepEqual(await sheet.locator('[data-gpus] [data-gpu]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),
     ['GPU 0 · 在用','GPU 1 · 在用','GPU 2 · 我的','GPU 3 · MIG','GPU 4 · 空闲','GPU 5 · 空闲','GPU 6 · 空闲','GPU 7 · 未知']);

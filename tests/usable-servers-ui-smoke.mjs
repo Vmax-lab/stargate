@@ -57,28 +57,27 @@ try{
   const shot=async(label,fullPage=true)=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,`${name}-${width}-${label}.png`),fullPage,animations:'disabled',timeout:30000});};
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
   // 算力: every server stays visible; the ones this account cannot use carry 未开通.
-  await page.locator('.resource-mini').first().waitFor();
+  await page.locator('[data-resource-machine] .resource-tower').first().waitFor();
   const closed=machines.filter(row=>!scenario.usable.includes(row.id)).map(row=>row.id);
   for(const machine of machines)assert.equal(await page.locator(`[data-resource-machine="${machine.id}"] .resource-closed`).count(),closed.includes(machine.id)?1:0,machine.id);
   await noScroll(page);await shot('compute');
   if(name==='none'){
    assert.equal(await page.locator('#open-submit').isVisible(),false);
-   await page.locator('.resource-chassis-bays [data-resource-card="0"]').click();
-   const detail=page.locator('#resource-sheet[open]');
+   await page.locator(`[data-resource-machine="${machines[0].id}"] [data-resource-card="0"]`).click();
+   const detail=page.locator('#resource-detail');
    await detail.locator('.resource-redacted-processes').waitFor();
    assert.deepEqual(await detail.locator('tbody td').allInnerTexts(),['使用中','16384']);
-   assert.match(await detail.locator('.resource-card-metrics').innerText(),/61 °C/);
+   assert.match(await detail.locator('.resource-card-metrics').innerText(),/温度\s+61\s+°C/);
    assert.equal(await detail.getByText('PID',{exact:true}).count(),0);
    await noScroll(page);await shot('compute-redacted',false);
-   await detail.locator('[data-resource-back]').click();
-   await page.locator(`[data-resource-select="${machines[1].id}"]`).click();
-   await page.locator('.resource-chassis-bays [data-resource-card="0"]').click();
+   await detail.locator('[data-resource-collapse]').click();await detail.waitFor({state:'detached'});
+   await page.locator(`[data-resource-machine="${machines[1].id}"] [data-resource-card="0"]`).click();
    await detail.getByText('状态未知，请稍后刷新。',{exact:true}).waitFor();
    assert.doesNotMatch(await detail.innerText(),/空闲|使用中/);
    await noScroll(page);await shot('compute-unknown',false);
-   await detail.locator('[data-resource-back]').click();
+   await detail.locator('[data-resource-collapse]').click();await detail.waitFor({state:'detached'});
   }
-  if(closed.length&&name==='two'){await page.locator(`[data-resource-select="${closed[0]}"]`).click();await page.locator(`.resource-portrait[data-resource-machine="${closed[0]}"] .resource-closed`).waitFor();await noScroll(page);await shot('compute-closed');}
+  if(closed.length&&name==='two'){await page.locator(`[data-resource-select="${closed[0]}"]`).click();await page.locator(`[data-resource-machine="${closed[0]}"] #resource-detail`).waitFor();await noScroll(page);await shot('compute-closed');}
   // 项目: only usable servers are offered and listed; none means a plain empty state.
   await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();
   if(scenario.usable.length){
