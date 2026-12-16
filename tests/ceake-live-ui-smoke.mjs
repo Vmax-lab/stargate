@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {renderWorkshopFrame} from '../workshop-frame.mjs';
+import {WORKSHOP_ON} from './workshop-flag.mjs';
 const dir=await mkdtemp(join(tmpdir(),'ceake-live-')),bundle=join(dir,'package.json'),origin='https://ceake-live.test',root=resolve(import.meta.dirname,'../dist');
 execFileSync(process.execPath,['scripts/package-ceake-live.mjs',bundle]);const pkg=JSON.parse(await readFile(bundle,'utf8'));
 const item={id:'11111111-1111-4111-8111-111111111111',version:1,kind:'plugin',presentation:'interface',name:pkg.name,description:pkg.description,author:{name:'fixture'},canEdit:true};
@@ -57,6 +58,7 @@ try{
  await page.route('**/*',async route=>{const u=new URL(route.request().url());assert.equal(u.origin,origin);
   if(u.pathname==='/'){let html=await readFile(join(root,'index.html'),'utf8');html=html.replace('globalThis.GPUQ_LOCAL_API=false;','globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_HAS_SESSION=true;');html=html.replace('<head>','<head><meta name="gpuq-style-nonce" content="ceakeLiveFixtureNonce12345">');return route.fulfill({contentType:'text/html',body:html});}
   if(u.pathname.startsWith('/workshop/frame/')){const frame=renderWorkshopFrame(pkg,{origin,nonce:'ceakeLiveFixtureNonce12345'});return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':frame.csp},body:frame.html});}
+  if(u.pathname==='/workshop-flag.js')return route.fulfill({contentType:'text/javascript',body:WORKSHOP_ON});
   if(u.pathname==='/machines.js')return route.fulfill({contentType:'text/javascript',body:'export const MACHINES='+JSON.stringify(state.machines)});
   if(u.pathname.startsWith('/api/')){const body=route.request().postDataJSON();try{const result=await rpc(body.operation,body.args||{});return route.fulfill({contentType:'application/json',body:JSON.stringify(body.operation==='state'?result:{ok:true,result})});}catch(e){return route.fulfill({status:e.status||500,contentType:'application/json',body:JSON.stringify({error:e.message})});}}
   const path=resolve(root,'.'+u.pathname);assert.ok(path.startsWith(root+'/'));return route.fulfill({contentType:extname(path)==='.js'?'text/javascript':extname(path)==='.css'?'text/css':'application/octet-stream',body:await readFile(path)});

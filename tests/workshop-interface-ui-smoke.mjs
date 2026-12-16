@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {workshopTestServer} from './workshop-test-server.mjs';
+import {enableWorkshop} from './workshop-flag.mjs';
 const f=await workshopTestServer();let browser;
 try{
  const pkg={apiVersion:1,kind:'plugin',presentation:'interface',name:'整站演示测试',description:'安装后替换整个可见界面',permissions:[],html:'<h1>示例整站界面</h1><button id="action">模拟创建</button><p id="result"></p>',css:'body{background:#eef5ff;color:#234}',script:'document.querySelector("#action").onclick=()=>document.querySelector("#result").textContent="模拟创建成功";'};
  const published=(await f.call(f.alice.token,'workshop.publish',{key:randomUUID(),package:pkg})).body.result;
- browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000}});
+ browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:1000}});await enableWorkshop(context);
  await context.addCookies([{name:'team_session',value:f.alice.token,url:f.origin,httpOnly:true,sameSite:'Strict'}]);
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(f.origin+'/#workshop');await page.locator('#startup-wordmark').waitFor({state:'hidden'});

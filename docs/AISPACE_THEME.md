@@ -1,5 +1,7 @@
 # AISpace 参考主题
 
+> 创意工坊的前端入口已下线（`WORKSHOP_ENABLED=false`，见 `docs/WORKSHOP_INTERFACE.md`），这套布局目前不会被套用；代码保留。
+
 打开「工坊」→「AISpace 参考布局」→ 安装。仅改变本人界面，刷新后保留；
 恢复入口见[使用指南](USER_GUIDE.md#workshop)。不会创建任务或改变训练。
 

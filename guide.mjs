@@ -7,7 +7,6 @@ export const chapters=[
   {id:'data',title:'数据目录',description:'直接读取本机数据，独立上传和跨机复制。'},
   {id:'results',title:'日志与结果',description:'查询进度，设置通知与留言，下载结果。'},
   {id:'queue',title:'排队与协作',description:'分清等级、抢占、保存让位与自动恢复。'},
-  {id:'workshop',title:'创意工坊',description:'预览和安装主题、小组件，发布共享作品或恢复默认。'},
   {id:'troubleshooting',title:'常见问题',description:'容器网络诊断、排查故障与反馈问题。'},
 ];
 // Team websites get a short guide of their own, without our portal, borrowing or admin tools.
@@ -15,7 +14,7 @@ export const teamChapters=[
   {id:'start',title:'开始使用'},{id:'development',title:'项目与代码'},{id:'training',title:'提交训练'},
   {id:'data',title:'数据集'},{id:'results',title:'日志与结果'},{id:'troubleshooting',title:'常见问题'},
 ];
-const aliases={'/guide/':'/guide','/guide/user':'/guide/start','/guide/projects':'/guide/development','/guide/datasets':'/guide/data','/guide/community':'/guide/queue','/guide/terminal-sessions':'/guide/development','/guide/diagnostics':'/guide/results','/guide/ray-resources':'/guide/troubleshooting','/guide/project-network':'/guide/troubleshooting'};
+const aliases={'/guide/':'/guide','/guide/user':'/guide/start','/guide/projects':'/guide/development','/guide/datasets':'/guide/data','/guide/community':'/guide/queue','/guide/terminal-sessions':'/guide/development','/guide/diagnostics':'/guide/results','/guide/ray-resources':'/guide/troubleshooting','/guide/project-network':'/guide/troubleshooting','/guide/workshop':'/guide'};
 const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
 // The guide supports a deliberately small Markdown subset. Raw HTML is always
