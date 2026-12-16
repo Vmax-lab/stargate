@@ -79,7 +79,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   function holdFocus(panel){
     const active=document.activeElement;if(!opener&&active instanceof HTMLElement&&!layer.contains(active)){opener=active;openerJob=active.closest('[data-job]')?.dataset.job||null;}
     // Dialogs (command palette, confirm sheets) and the toast stay reachable.
-    if(!muted.length)for(const el of document.body.children)if(el!==layer&&!['DIALOG','SCRIPT'].includes(el.tagName)&&el.id!=='toast'&&!el.inert){el.inert=true;muted.push(el);}
+    if(!muted.length)for(const el of document.body.children)if(el!==layer&&!['DIALOG','SCRIPT'].includes(el.tagName)&&!['toast','session-expired'].includes(el.id)&&!el.inert){el.inert=true;muted.push(el);}
     if(!panel.contains(document.activeElement))panel.focus({preventScroll:true});
   }
   function giveBack(){
@@ -88,7 +88,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     back?.focus({preventScroll:true});
   }
   function openDrawer(){scrim.classList.add('on');drawer.classList.add('on');document.body.classList.add('jr-locked');holdFocus(drawer);}
-  function close(){const wasOpen=drawer.classList.contains('on')||sheet.classList.contains('on');scrim.classList.remove('on');drawer.classList.remove('on');sheet.classList.remove('on');document.body.classList.remove('jr-locked');openId=null;clearInterval(logTimer);clearInterval(clockTimer);if(wasOpen)giveBack();}
+  function close(){const wasOpen=drawer.classList.contains('on')||sheet.classList.contains('on');scrim.classList.remove('on');drawer.classList.remove('on');sheet.classList.remove('on');document.body.classList.remove('jr-locked');openId=null;clearInterval(logTimer);clearInterval(clockTimer);if(/^#jobs\//.test(location.hash))globalThis.history.replaceState(null,'','#jobs');if(wasOpen)giveBack();}
   // A failed or unconfirmed task says what happened and where to look next, in the drawer itself.
   function nextStepHTML(job){
     const actions=(...tabs)=>`<div class="jr-next-acts">${tabs.map(([key,label])=>`<button type="button" class="jr-btn ghost" data-goto-tab="${key}">${label}</button>`).join('')}`;
@@ -165,6 +165,8 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const r=rank(job);
     drawer.querySelector('.jr-dr-title').innerHTML=`<div class="jr-eyebrow mono">${esc(String(job.id).slice(0,8))} · ${esc(shortServer(job.machine))} · ${job.cpuOnly?'仅 CPU':Number.isSafeInteger(job.cards)?job.cards+' 张':'—'}${r!==null?' · P'+r:''}</div><div class="jr-dr-name">${esc(job.name||'训练')}</div><div class="jr-dr-meta"><span class="jr-chip ${dotClass(job)}">${esc(stateWord(job))}</span><span class="jr-hint">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span></div>`;
     drawer.querySelector('.jr-dr-b').innerHTML=drawerHTML(job);openDrawer();animateDrawer(job);loadTab(job);
+    // The address names this task, so it can be shared or reopened.
+    if(getPage?.()==='jobs'&&location.hash!=='#jobs/'+id)globalThis.history.replaceState(null,'','#jobs/'+id);
     clearInterval(logTimer);clearInterval(clockTimer);
     if(LIVE.includes(job.state)){logTimer=setInterval(()=>{if(tab==='log'&&openId===id&&!document.hidden)loadLog(id);},3000);clockTimer=setInterval(()=>{const current=store.jobs.find(item=>item.id===id),t=drawer.querySelector('[data-tplus]');if(current&&t)t.textContent=elapsedTraining(current)||'—';},1000);}
   }
@@ -293,7 +295,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     try{await store.call('community.notes.create',{body,jobId:openId,key:noteKey});noteKey=crypto.randomUUID();event.target.body.value='';loadNotes(openId);toast('留言已发布');}catch(error){toast(error.message);}
   });
   addEventListener('resize',()=>{placePill();placeTabs();});
-  document.addEventListener('sg-open-job',event=>{const id=event.detail?.id;if(id){tab='log';openJob(id);}});
+  document.addEventListener('sg-open-job',event=>{const id=event.detail?.id;if(!id)return;if(!store.jobs.some(job=>job.id===id)){toast(`列表里没有任务 ${String(id).slice(0,8)}：可能已移进记录回收站，或在你没开通的服务器上。`);return;}tab='log';openJob(id);});
 
   function render(){
     const on=getPage()==='jobs'&&!!store.principal;newButton.hidden=!on;history.sync(on);if(!on)return;

@@ -2,6 +2,9 @@ import * as oidc from 'openid-client';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 
 const denied=()=>{throw Object.assign(Error('登录验证已失效，请重新从登录入口开始。'),{status:401});};
+// After signing in, go back to the page the person was on. Only an in-app hash is kept,
+// so the address after the callback is always this site's own root.
+export const returnRoute=value=>typeof value==='string'&&/^#[a-z][a-z0-9/_-]{0,127}$/i.test(value)?value:'';
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 
 export function centralLogin(service,origin,secure){
@@ -32,7 +35,7 @@ export function centralLogin(service,origin,secure){
       const redirectTo=oidc.buildAuthorizationUrl(config,{redirect_uri:origin+'/auth/callback',scope:'openid profile portal',
         state,nonce,code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',
         ...(current.searchParams.get('prompt')==='login'?{prompt:'login'}:{})});
-      transactions.set(state,{browser,nonce,verifier,expires:Date.now()+300000});
+      transactions.set(state,{browser,nonce,verifier,next:returnRoute(current.searchParams.get('next')),expires:Date.now()+300000});
       return redirect(redirectTo.href,[transactionCookie(browser)]);
     }
     const state=current.searchParams.get('state'),transaction=transactions.get(state);
@@ -42,6 +45,6 @@ export function centralLogin(service,origin,secure){
     const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
     const token=service.accounts.oidcSession(tokens.claims());
     service.refreshAccounts();service.save();
-    return redirect('/',[cookie(token),transactionCookie('')]);
+    return redirect('/'+transaction.next,[cookie(token),transactionCookie('')]);
   };
 }

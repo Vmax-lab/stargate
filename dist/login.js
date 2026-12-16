@@ -21,6 +21,8 @@ form.addEventListener('submit',async event=>{
   try{
     if(registering){await post('register',{username,password,name,invite});toggle.click();}
     await post('login',{username,password,client:'browser'});
-    location.replace('/');
+    // Back to the page that sent us here; only an in-app hash is kept, so it never leaves this site.
+    const next=new URLSearchParams(location.search).get('next');
+    location.replace('/'+(/^#[a-z][a-z0-9/_-]{0,127}$/i.test(next||'')?next:''));
   }catch(error){problem.textContent=error.message;problem.hidden=false;submit.disabled=false;}
 });
