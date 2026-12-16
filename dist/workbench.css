@@ -293,3 +293,68 @@
 
 .sb .job-result-entry{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:8px;min-width:0}
 .sb .job-result-entry>.button{min-height:44px;white-space:nowrap}
+
+/* From the retired workspace.css and styles.css: spacing of the project terminal strip. */
+:where(.sb) .execution-workspace{margin-bottom:28px}
+:where(.sb) .terminal-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+:where(.sb) .terminal-controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin:16px 0}
+:where(.sb) .execution-workspace .terminal-controls{padding:4px 0}
+:where(.sb) .execution-workspace .button{white-space:normal}
+@media(max-width:700px){:where(.sb) .terminal-controls>.button{flex:1;min-height:44px}}
+/* The project panes' form layout, also from workspace.css: only what still showed through the .pr-room rules above.
+   Its light-theme colours stay behind; text inherits the ink and lines use the tokens. */
+:where(.sb) .workspace-context{min-width:0;margin-bottom:22px}
+:where(.sb) .workspace-context-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}
+:where(.sb) .workspace-context-heading h2{margin-top:6px;font-size:17px;font-weight:600;letter-spacing:-.3px}
+:where(.sb) :is(.workspace-context-grid,.file-location-grid,.output-run-fields){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+:where(.sb) :is(.workspace-context,.execution-panel) label{display:grid;gap:8px;font-weight:500}
+:where(.sb) :is(.workspace-context,.execution-panel) :is(input,select,textarea){min-width:0;width:100%;line-height:1.5}
+:where(.sb) .execution-panel textarea{font:13px/1.8 var(--mono);resize:vertical}
+:where(.sb) .workspace-context .muted{margin:12px 0;font-size:12px;line-height:1.8}
+:where(.sb) .workspace-context summary{cursor:pointer;font-size:13px}
+:where(.sb) .workspace-context #project-create{margin-top:16px}
+:where(.sb) .workspace-context #project-create summary{display:list-item;min-height:32px;line-height:32px}
+:where(.sb) .workspace-context #project-create-form{display:flex;align-items:flex-end;gap:12px;margin-top:16px}
+:where(.sb) .workspace-context #project-create-form label{flex:1}
+:where(.sb) .workspace-status{min-height:22px;margin-top:14px;font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+:where(.sb) .project-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:20px;padding-top:20px;border-top:1px solid var(--line)}
+:where(.sb) .project-actions .muted{margin:0}
+:where(.sb) .execution-panel{margin:17px 0;padding:22px 27px}
+:where(.sb) .execution-panel summary{cursor:pointer;font-weight:650;margin-bottom:14px}
+:where(.sb) .execution-panel>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px;margin:0;list-style:none;font-size:14px;font-weight:600}
+:where(.sb) .execution-panel>summary::-webkit-details-marker{display:none}
+:where(.sb) .execution-panel>summary::after{content:"";flex-shrink:0;width:6px;height:6px;margin:0 4px 4px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(45deg)}
+:where(.sb) .execution-panel[open]>summary{margin-bottom:20px;padding-bottom:17px;border-bottom:1px solid var(--line)}
+:where(.sb) .execution-panel[open]>summary::after{margin-bottom:0;transform:rotate(225deg)}
+:where(.sb) .train-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:16px 0}
+:where(.sb) .execution-workspace .train-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:0}
+:where(.sb) .execution-workspace :is(input,select,textarea){min-width:0}
+:where(.sb) .execution-workspace label small{font-weight:400;font-size:12px;line-height:1.8}
+:where(.sb) .execution-workspace #train-form>label{margin-top:16px}
+:where(.sb) .execution-workspace #train-form>p{margin:10px 0;font-size:12px;line-height:1.8}
+:where(.sb) .execution-workspace #train-form>[type=submit]{margin-top:8px}
+:where(.sb) .execution-workspace .section-kicker{margin-top:30px;font-size:13px}
+:where(.sb) .execution-workspace .file-actions input[type=file]{max-width:100%;min-height:42px;padding:5px;font-size:12px}
+:where(.sb) .file-result{max-height:60vh;overflow:auto;margin:16px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-s);white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.8 var(--mono)}
+:where(.sb) .priority-choice{display:grid;grid-template-columns:minmax(160px,230px) minmax(0,1fr);align-items:center;gap:18px;margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:var(--r-s)}
+:where(.sb) .priority-note{margin:0;font-size:12px;line-height:1.8;overflow-wrap:anywhere}
+:where(.sb) .section-kicker{display:flex;justify-content:space-between;gap:12px;margin-bottom:12px;font-size:12px}
+:where(.sb) .section-kicker span:first-child{font-weight:650;letter-spacing:.3px}
+:where(.sb) .eyebrow{margin-bottom:9px;font-size:10px;font-weight:650;letter-spacing:1.5px}
+:where(.sb) input[type=checkbox]{flex-shrink:0;width:17px;height:17px;margin:0;cursor:pointer}
+@media(max-width:800px){:where(.sb) .train-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:700px){
+ :where(.sb) .workspace-context-heading{align-items:flex-start;gap:12px;margin-bottom:18px}
+ :where(.sb) .workspace-context-heading h2{font-size:16px}
+ :where(.sb) :is(.workspace-context-grid,.file-location-grid,.output-run-fields){grid-template-columns:minmax(0,1fr);gap:12px}
+ :where(.sb) .workspace-context .muted{margin:13px 0}
+ :where(.sb) .workspace-context #project-create-form{flex-direction:column;align-items:stretch}
+ :where(.sb) .execution-workspace .train-grid{grid-template-columns:minmax(0,1fr);gap:14px}
+ :where(.sb) .project-actions{align-items:stretch}
+ :where(.sb) .project-actions>:is(.button,.muted){flex:1 1 100%}
+ :where(.sb) .execution-panel{margin:14px 0;padding:21px 18px}
+ :where(.sb) .execution-panel[open]>summary{margin-bottom:18px}
+ :where(.sb) .file-result{padding:12px}
+ :where(.sb) .priority-choice{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px}
+ :where(.sb) .section-kicker{flex-wrap:wrap;font-size:11px}
+}

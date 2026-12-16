@@ -21,3 +21,13 @@
 .job-recovery-help{position:static}.job-recovery-help summary{position:relative;cursor:pointer;list-style:none}.job-recovery-help summary::before{content:'';position:absolute;inset:-15px}
 .job-recovery-help p{position:absolute;top:28px;left:0;z-index:2;box-sizing:border-box;width:min(300px,100%);padding:16px;background:var(--bg-3);border:1px solid var(--line);font-size:12px}
 @media(max-width:600px){.job-recovery-actions .button{min-height:44px}}
+/* From the retired workspace.css and styles.css: the log keeps its own scroll; the label editor keeps its touch sizes. */
+:where(.sb) .job-log-dialog pre{max-height:60vh;overflow:auto;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.8 var(--mono)}
+:where(.sb) .task-label-editor{margin-block:12px;max-width:100%;overflow-wrap:anywhere}
+:where(.sb) .task-label-editor summary{cursor:pointer;min-height:44px}
+:where(.sb) .task-label-editor form:not([hidden]){display:grid;gap:10px;margin-block:12px}
+:where(.sb) .task-label-editor label{display:grid;gap:6px}
+:where(.sb) .task-label-editor :is(input,textarea){min-width:0;width:100%;padding:9px;border:1px solid var(--line);background:var(--bg-1);color:inherit}
+:where(.sb) .task-label-editor textarea{resize:vertical}
+:where(.sb) .task-label-editor :is(button,input){height:48px}
+:where(.sb) .task-label-editor p{font-size:13px;line-height:1.6}

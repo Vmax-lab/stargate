@@ -1,7 +1,8 @@
 // Shell v2: the top bar, phone tab bar, account menu, command palette, toast, sign-in-expired bar,
 // sign-in page and signed-out page use the token scale — corners 0–4, no blur, and only transform
 // and opacity ever move. Checked at 1440/390/320 with reduced motion on and off: nothing scrolls
-// sideways, controls are at least 44px on phones (40px tall on desktop), the focus ring shows. Real portal, no node contacted.
+// sideways, controls are at least 44px on phones (40px tall on desktop), the focus ring shows, and (V2-F2) nothing falls
+// back to browser defaults. Real portal, no node contacted.
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -32,6 +33,24 @@ const issues=({roots,still})=>{
   if(still)for(const animation of document.getAnimations())out.push('animation '+(animation.animationName||animation.constructor.name));
   return out;
 };
+// Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
+// their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —
+// screen-reader text, the skip link until it has focus, the empty toast, anything marked hidden.
+const unstyled=roots=>{
+  const out=[],name=el=>el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(typeof el.className==='string'&&el.className.trim()?'.'+el.className.trim().split(/\s+/).join('.'):'');
+  // The guide is a light document of its own (no .sb); the app page must keep its dark ground.
+  const page=getComputedStyle(document.body).backgroundColor;if(document.body.matches('.sb')&&['rgb(255, 255, 255)','rgba(0, 0, 0, 0)'].includes(page))out.push('page background '+page);
+  for(const button of roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[node,...node.querySelectorAll('.button,.jr-btn')]).filter(node=>node.matches('.button,.jr-btn'))){
+    const r=button.getBoundingClientRect(),s=getComputedStyle(button);if(!r.width||!r.height||s.visibility==='hidden')continue;
+    if(r.height<32||['outset','inset'].includes(s.borderTopStyle))out.push(name(button)+' unstyled '+Math.round(r.height)+'px '+s.borderTopStyle);
+  }
+  for(const dialog of document.querySelectorAll('dialog:modal'))if(/^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(dialog,'::backdrop').backgroundColor))out.push(name(dialog)+' no scrim');
+  for(const helper of document.querySelectorAll('.sr-only')){const r=helper.getBoundingClientRect();if(r.width>1||r.height>1)out.push(name(helper)+' shows '+Math.round(r.width)+'×'+Math.round(r.height));}
+  const skip=document.querySelector('.skip-link');if(skip&&document.activeElement!==skip&&skip.getBoundingClientRect().bottom>0)out.push('skip link shows');
+  const toast=document.querySelector('#toast');if(toast&&!toast.classList.contains('visible')&&getComputedStyle(toast).opacity!=='0')out.push('empty toast shows');
+  for(const hidden of document.querySelectorAll('body [hidden]'))if(hidden.getClientRects().length)out.push(name(hidden)+' hidden but drawn');
+  return out;
+};
 // Phones: every target 44×44. Desktop: the 40px control height (DESIGN-V2 §6).
 const small=({root,phone})=>[...document.querySelectorAll(root)].flatMap(node=>[...node.querySelectorAll('button,a[href],summary,input,select')]).filter(node=>{
   const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&!node.classList.contains('skip-link')&&(phone?r.width<44||r.height<44:r.height<40);
@@ -49,6 +68,7 @@ try{
     const context=await browser.newContext({viewport:{width,height:820},reducedMotion:motion}),page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));
     const check=async(roots,what)=>{
       assert.deepEqual(await page.evaluate(issues,{roots,still}),[],`${what} ${label}`);
+      assert.deepEqual(await page.evaluate(unstyled,roots),[],`${what} unstyled ${label}`);
       assert.deepEqual(await page.evaluate(small,{root:roots.join(','),phone:width<760}),[],`${what} targets ${label}`);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,`${what} overflow ${label}`);
     };

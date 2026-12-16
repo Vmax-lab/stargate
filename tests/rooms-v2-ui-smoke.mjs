@@ -2,7 +2,8 @@
 // 协作 (posts and chat), 管理 (every section), the announcement dialog, a job's diagnostics and the guide.
 // At 1440/390/320 with reduced motion on and off: corners stay within 0–4, nothing blurs, only transform and
 // opacity move (and nothing moves under reduced motion), nothing scrolls sideways, every control is at least
-// 44×44 on phones (one known gap in the chat, below) and the keyboard focus ring shows. Fixture data only.
+// 44×44 on phones (one known gap in the chat, below) and the keyboard focus ring shows. Since the old light layer is
+// gone (V2-F2) it also checks that nothing falls back to browser defaults, on these rooms and on 算力 and 任务. Fixture data only.
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
@@ -37,6 +38,24 @@ const issues=({roots,still})=>{
 const small=roots=>{const gap='#community-chat>.chat-topline [data-copy-help],#chat-refresh,#chat-room-settings,.chat-tool,.chat-send';return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),select,a[href].jr-btn,a[href].button')]).filter(node=>{
   const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&!node.matches(gap)&&(r.width<44||r.height<44);
 }).map(node=>(node.id||node.getAttribute('aria-label')||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));};
+// Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
+// their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —
+// screen-reader text, the skip link until it has focus, the empty toast, anything marked hidden.
+const unstyled=roots=>{
+  const out=[],name=el=>el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(typeof el.className==='string'&&el.className.trim()?'.'+el.className.trim().split(/\s+/).join('.'):'');
+  // The guide is a light document of its own (no .sb); the app page must keep its dark ground.
+  const page=getComputedStyle(document.body).backgroundColor;if(document.body.matches('.sb')&&['rgb(255, 255, 255)','rgba(0, 0, 0, 0)'].includes(page))out.push('page background '+page);
+  for(const button of roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[node,...node.querySelectorAll('.button,.jr-btn')]).filter(node=>node.matches('.button,.jr-btn'))){
+    const r=button.getBoundingClientRect(),s=getComputedStyle(button);if(!r.width||!r.height||s.visibility==='hidden')continue;
+    if(r.height<32||['outset','inset'].includes(s.borderTopStyle))out.push(name(button)+' unstyled '+Math.round(r.height)+'px '+s.borderTopStyle);
+  }
+  for(const dialog of document.querySelectorAll('dialog:modal'))if(/^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(dialog,'::backdrop').backgroundColor))out.push(name(dialog)+' no scrim');
+  for(const helper of document.querySelectorAll('.sr-only')){const r=helper.getBoundingClientRect();if(r.width>1||r.height>1)out.push(name(helper)+' shows '+Math.round(r.width)+'×'+Math.round(r.height));}
+  const skip=document.querySelector('.skip-link');if(skip&&document.activeElement!==skip&&skip.getBoundingClientRect().bottom>0)out.push('skip link shows');
+  const toast=document.querySelector('#toast');if(toast&&!toast.classList.contains('visible')&&getComputedStyle(toast).opacity!=='0')out.push('empty toast shows');
+  for(const hidden of document.querySelectorAll('body [hidden]'))if(hidden.getClientRects().length)out.push(name(hidden)+' hidden but drawn');
+  return out;
+};
 const ringOn=()=>{const s=getComputedStyle(document.activeElement);return document.activeElement!==document.body&&s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>=2;};
 
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -108,6 +127,7 @@ try{
     const check=async(roots,what)=>{
       await page.evaluate(()=>document.fonts.ready);await settled();
       assert.deepEqual(await page.evaluate(issues,{roots,still}),[],`${what} ${label}`);
+      assert.deepEqual(await page.evaluate(unstyled,roots),[],`${what} unstyled ${label}`);
       if(phone)assert.deepEqual(await page.evaluate(small,roots),[],`${what} targets ${label}`);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,`${what} overflow ${label}`);
       if(still)await page.screenshot({path:join(shots,`${what.replace(/\W+/g,'-')}-${width}.png`)});
@@ -123,6 +143,13 @@ try{
     const notice=page.locator('dialog.announcement-dialog[open]');await notice.waitFor();await page.locator('#announcement-ack:not([disabled])').waitFor();
     await check(['dialog.announcement-dialog'],'announcement');await ring('dialog.announcement-dialog','announcement');
     await page.locator('#announcement-later').click();await notice.waitFor({state:'hidden'});
+    // 算力 with a server card open, then 任务 and its new-task sheet (the job drawer is checked below as diagnostics).
+    await page.locator('#page-resources:not([hidden])').waitFor();await check(['#page-resources'],'resources');await ring('#page-resources','resources');
+    const card=page.locator('[data-resource-server][data-resource-card]').first();
+    if(await card.isVisible()){await card.click();await page.waitForTimeout(400);await check(['#page-resources','dialog[open]'],'resource card');await page.keyboard.press('Escape');await page.waitForTimeout(200);}
+    await page.locator('[data-nav=jobs]').click();await page.locator('#page-jobs:not([hidden])').waitFor();await check(['#page-jobs'],'jobs');await ring('#page-jobs','jobs');
+    await page.locator('#jobs-new').click();await page.locator('.jr-sheet.on form').waitFor();await check(['.jr-sheet.on'],'new task');
+    await page.keyboard.press('Escape');await page.locator('.jr-sheet.on').waitFor({state:'detached'}).catch(()=>{});
     // 数据, the local import dialog, 传输.
     await page.locator('[data-nav=datasets]').click();await page.locator('#page-datasets:not([hidden])').waitFor();await page.locator(`[data-storage-machine=${machine}] [data-storage-local-import]`).waitFor();
     await check(['#page-datasets'],'data');await ring('#page-datasets','data');

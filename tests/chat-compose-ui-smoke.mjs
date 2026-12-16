@@ -20,7 +20,7 @@ for(const width of [1440,390,320])for(const name of ['alice','bob']){
 for(let n=1;n<=8;n++)seedAccounts(service,{...admin,id:'demo-user-crew-'+n,username:'crew-'+n,name:'组员 '+n,role:'member'});
 const token=user=>service.issueSession({userId:user.id,username:user.username,role:user.role});
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{padding:16px;max-width:1280px;margin:auto;box-sizing:border-box}</style>
 <body class="sb"><p id="fake-nav"><a href="#community" data-nav="community">协作</a></p><main><section id="page-community"></section></main><script type="module">
 import {createCommunityUI,renderChatMentionBadge} from '/community-ui.js';

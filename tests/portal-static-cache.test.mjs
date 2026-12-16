@@ -21,5 +21,8 @@ test('static files revalidate to an empty 304 while the page itself is never cac
  assert.equal((await fetch(origin+'/splash.css',{headers:{'If-None-Match':'W/'+tag.replace(/"$/,'-gzip"')}})).status,304);
  assert.equal((await fetch(origin+'/splash.css',{headers:{'If-None-Match':'"0-0"'}})).status,200,'a changed file downloads again');
  const media=await fetch(origin+'/disk-media.js');assert.equal(media.status,200);assert.match(media.headers.get('content-type'),/javascript/);assert.match(await media.text(),/export function diskLabel/);
+ // The retired light layer (V2-F2) is not served: the same plain 404 as any file the portal does not know.
+ const unknown=await fetch(origin+'/no-such-sheet.css');assert.equal(unknown.status,404);
+ for(const name of ['styles.css','workspace.css']){const res=await fetch(origin+'/'+name);assert.equal(res.status,unknown.status,name);assert.equal(await res.text(),await (await fetch(origin+'/no-such-sheet.css')).text(),name);}
  const page=await fetch(origin+'/');assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store');assert.equal(page.headers.get('etag'),null);
 });

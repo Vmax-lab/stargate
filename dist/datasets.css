@@ -211,3 +211,13 @@
   #page-datasets .storage-heading p{font-size:13px;gap:4px}
   #page-datasets #dataset-upload-form{grid-template-columns:minmax(0,1fr)}
 }
+
+/* From the retired workspace.css: the transfer list's spacing; its text colours now come from the page tokens. */
+:where(.sb) #page-transfers>p{max-width:960px;overflow-wrap:anywhere}
+:where(.sb) #transfer-copy-form h3{grid-column:1/-1}
+:where(.sb) #transfer-list{display:grid;gap:14px;margin:22px 0}
+:where(.sb) #transfer-list article{overflow-wrap:anywhere}
+:where(.sb) #transfer-list h3{line-height:1.7}
+:where(.sb) #transfer-list p{margin:7px 0}
+:where(.sb) #transfer-list p:empty{display:none}
+:where(.sb) #transfer-list button{margin:12px 6px 0 0}

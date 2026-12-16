@@ -119,3 +119,49 @@ html{background:#000}.sb>.shell{margin:0;width:100%;padding:0;background:var(--b
 /* This follows the phone defaults so zoomed narrow panels keep their scale. */
 
 .sb #main-content{padding-bottom:max(80px,var(--bottom-reserve));scroll-padding-bottom:var(--bottom-reserve)}
+
+/* What every page still took from the retired light layer (styles.css, workspace.css). Element and helper rules
+   keep zero specificity, as they did there, so any page rule still wins; values come from the tokens. */
+html{font-synthesis:none}
+body{margin:0}
+[hidden]{display:none!important}
+:where(.sb) :where(button,a,input,select){-webkit-tap-highlight-color:transparent}
+:where(.sb) :where(h2,h3){letter-spacing:-.2px}
+:where(.sb) h2{font-weight:650}
+:where(.sb) h3{font-size:16px}
+:where(.sb) footer{display:flex;justify-content:space-between;gap:15px;line-height:1.7;margin-top:20px}
+:where(.sb) dialog{width:480px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 40px);overflow-y:auto;padding:30px;border:1px solid var(--line-2);border-radius:var(--r-s);color:var(--ink)}
+:where(.sb) .button{white-space:nowrap}
+:where(.sb) .muted{font-size:14px;line-height:1.7}
+:where(.sb) .form-error{font-size:13px;line-height:1.7;margin-top:10px}
+:where(.sb) .form-error:empty{display:none}
+:where(.sb) .page-heading{display:flex;justify-content:space-between}
+:where(.sb) .heading-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+:where(.sb) .modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:15px;margin-bottom:16px}
+:where(.sb) .modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:25px}
+:where(.sb) [data-page]{min-height:420px}
+:where(.sb) .panel{overflow:hidden}
+:where(.sb) .field{display:flex;flex-direction:column;gap:8px;margin-top:22px;font-size:14px;font-weight:550}
+:where(.sb) .field small{font-size:12px;font-weight:400;line-height:1.7}
+:where(.sb) .field :is(input,select){width:100%;min-height:44px}
+:where(.sb) .file-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+:where(.sb) .file-actions input{width:auto;max-width:320px}
+:where(.sb) .topbar{font-size:11px;color:var(--ink-3)}
+:where(.sb) .topbar #current-account{align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0}
+:where(.sb) .topbar .current-account-name{overflow-wrap:anywhere;min-width:0}
+:where(.sb) .topbar .current-account-role{white-space:nowrap}
+.sb .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.sb .skip-link{position:fixed;top:12px;left:12px;z-index:100;padding:12px 18px;transform:translateY(-200%)}
+.sb .skip-link:focus{transform:none}
+.sb .toast{opacity:0;pointer-events:none}
+.sb .toast.visible{opacity:1}
+@media(max-width:700px){
+ :where(.sb) footer{flex-direction:column;gap:5px}
+ :where(.sb) .page-heading{display:block}
+ :where(.sb) .page-heading .heading-actions{flex-direction:row;flex-shrink:0;width:100%;margin-top:20px}
+ :where(.sb) .file-actions>.button{flex:1;min-height:44px}
+ :where(.sb) .file-actions input[type=file]{flex:1 1 100%;width:100%;font-size:13px}
+ :where(.sb) .topbar{font-size:12px}
+ :where(.sb) .topbar #current-account{max-width:35%;font-size:10px}
+}
+@media(max-width:360px){:where(.sb) .page-heading{flex-direction:column}}
