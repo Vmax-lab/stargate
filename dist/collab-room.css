@@ -188,8 +188,30 @@
  .sb #page-community *,.sb #page-community *::before,.sb #page-community *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
 
-/* These compact chat controls have explicit sizes, including on touch screens. */
-.sb #page-community :is(#chat-room-settings,#chat-refresh,.chat-room){min-height:32px!important}
-.sb #page-community #community-chat>.chat-topline [data-copy-help]{min-height:32px!important;min-width:32px;height:32px;width:32px}
-.sb #page-community .chat-send{min-height:36px!important}
-.sb #page-community .chat-message .community-text-button{min-height:32px!important}
+/* Wider screens keep the compact chat controls at their explicit sizes. */
+@media (min-width:760px){
+ .sb #page-community :is(#chat-room-settings,#chat-refresh,.chat-room){min-height:32px!important}
+ .sb #page-community #community-chat>.chat-topline [data-copy-help]{min-height:32px!important;min-width:32px;height:32px;width:32px}
+ .sb #page-community .chat-send{min-height:36px!important}
+ .sb #page-community .chat-message .community-text-button{min-height:32px!important}
+}
+/* Phones: every chat control is a 44px touch target (DESIGN-V2 §6). The composer takes two rows, the text box on top,
+   so the box keeps its width at 320. */
+@media (max-width:759px){
+ .sb #page-community #community-chat>.chat-topline{padding:4px 4px 4px 14px}
+ .sb #page-community .chat-topline-actions{gap:0}
+ .sb #page-community #chat-refresh{width:44px;height:44px;min-height:44px}
+ .sb #page-community #chat-room-settings{justify-content:center;min-width:44px;height:44px;min-height:44px}
+ .sb #page-community .chat-room{height:44px;min-height:44px}
+ .sb #page-community .chat-message .community-text-button,.sb .chat-room-member-actions .community-text-button{min-width:44px;height:44px;min-height:44px}
+ .sb #page-community :is(.chat-history button,.chat-new){min-height:44px}
+ .sb #page-community .chat-compose-box{flex-wrap:wrap;gap:4px}
+ .sb #page-community #community-chat-body{order:-1;flex:1 0 100%;min-height:44px;padding:11px 8px}
+ .sb #page-community .chat-tool{width:44px;min-width:44px;height:44px;min-height:44px!important}
+ .sb #page-community .chat-send{width:44px;min-width:44px;height:44px;min-height:44px;margin-left:auto}
+ .sb #page-community .chat-emoji-panel{grid-template-columns:repeat(6,44px);max-height:min(244px,38dvh);overflow-y:auto;overscroll-behavior:contain}
+ .sb #page-community .chat-emoji{width:44px;height:44px}
+ .sb #page-community .chat-mention-option{align-items:center;min-height:44px}
+}
+@media (max-width:759px) and (hover:none){.sb #page-community .chat-message.is-grouped .community-meta:has(button){height:44px}}
+@media (max-width:359px){.sb #page-community .chat-emoji-panel{grid-template-columns:repeat(5,44px)}}

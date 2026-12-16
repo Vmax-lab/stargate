@@ -55,12 +55,23 @@ try{
   await page.locator('[data-message-id="8"]').waitFor();await page.waitForTimeout(1000);
   const fit=await page.evaluate(()=>{const c=document.querySelector('#community-chat').getBoundingClientRect(),m=document.querySelector('#community-messages').getBoundingClientRect();return {width:innerWidth,height:innerHeight,top:c.top,card:c.height,messages:m.height,bottom:c.bottom,overflow:document.documentElement.scrollWidth>innerWidth};});
   assert.ok(await page.locator('#community-chat>.chat-topline').evaluate(n=>n.getBoundingClientRect().height<=54));
-  assert.ok((await page.locator('.chat-room').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height))).every(h=>h===32));
+  // Desktop keeps the compact 32px room tabs; phones make every chat control a 44px target (DESIGN-V2 §6).
+  assert.ok((await page.locator('.chat-room').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height))).every(h=>h===(width<760?44:32)));
+  const smallTargets=()=>page.locator('#community-chat').evaluate(card=>[...card.querySelectorAll('button,textarea,input:not([type=hidden]),select,summary,a[href]')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&(r.width<44||r.height<44);}).map(n=>(n.getAttribute('aria-label')||n.textContent.trim()||n.className)+' '+Math.round(n.getBoundingClientRect().width)+'×'+Math.round(n.getBoundingClientRect().height)));
   metrics.push(fit);assert.ok(fit.messages/fit.card>=ratio,JSON.stringify(fit));assert.equal(fit.overflow,false);if(width>=900)assert.ok(fit.bottom<=height,JSON.stringify(fit));
   assert.equal(await page.locator('#community-chat #community-task-notes').count(),0);assert.equal(await page.locator('#community-forum #community-task-notes').count(),1);
   const input=page.locator('#community-chat-body'),send=page.getByRole('button',{name:'发送消息',exact:true});
-  const inputRow=await page.locator('#community-chat-form').evaluate(form=>['.chat-tools button:first-child','.chat-tools button:nth-child(2)','textarea','[type=submit]'].map(s=>{const r=form.querySelector(s).getBoundingClientRect();return {top:r.top,width:r.width};}));
-  assert.ok(Math.max(...inputRow.map(r=>r.top))-Math.min(...inputRow.map(r=>r.top))<4,JSON.stringify(inputRow));if(width===320)assert.ok(inputRow[2].width>=140,JSON.stringify(inputRow));
+  const inputRow=await page.locator('#community-chat-form').evaluate(form=>['.chat-tools button:first-child','.chat-tools button:nth-child(2)','textarea','[type=submit]'].map(s=>{const r=form.querySelector(s).getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:r.width};}));
+  const [,,textRow]=inputRow,buttonRow=inputRow.filter(r=>r!==textRow),spread=rows=>Math.max(...rows.map(r=>r.top))-Math.min(...rows.map(r=>r.top));
+  // Desktop: one row. Phones: the text box on top at full width, the emoji, picture and send buttons below it.
+  if(width<760)assert.ok(spread(buttonRow)<4&&buttonRow.every(r=>r.top>=textRow.bottom)&&textRow.width>=width-80,JSON.stringify(inputRow));else assert.ok(spread(inputRow)<4,JSON.stringify(inputRow));
+  if(width===320)assert.ok(textRow.width>=140,JSON.stringify(inputRow));
+  // Phones: the emoji picker scrolls inside the chat card instead of running past its top (checked at the card's first, smallest height).
+  if(width<760){
+   const emoji=page.locator('.chat-tool[aria-label="插入表情"]');await emoji.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
+   const picker=await page.locator('#community-chat').evaluate(card=>{const p=card.querySelector('.chat-emoji-panel').getBoundingClientRect(),c=card.getBoundingClientRect(),first=card.querySelector('.chat-emoji'),f=first.getBoundingClientRect();return {top:p.top,card:c.top,bottom:p.bottom,cardBottom:c.bottom,reachable:first.contains(document.elementFromPoint(f.left+f.width/2,f.top+f.height/2))};});
+   assert.ok(picker.top>=picker.card&&picker.bottom<=picker.cardBottom&&picker.reachable,'emoji picker stays inside the chat card '+JSON.stringify(picker));await page.locator('#chat-room-title').click();await page.locator('.chat-emoji-panel').waitFor({state:'hidden'});
+  }
   assert.ok(Number(await send.evaluate(n=>getComputedStyle(n).opacity))<.5);
   assert.deepEqual(await page.locator('.chat-day').allTextContents(),['昨天','今天']);
   for(const id of [2,6]){assert.equal(await page.locator(`[data-message-id="${id}"] .chat-author`).count(),1);assert.equal(await page.locator(`[data-message-id="${id}"] .chat-avatar`).count(),1);}
@@ -73,7 +84,7 @@ try{
    assert.equal(await own.locator('button:focus').count(),1);
   }else assert.equal(await actions.evaluate(n=>getComputedStyle(n).opacity),'1','touch actions remain visible');
   await input.focus();await page.mouse.move(0,0);await page.waitForTimeout(1000);
-  const shot=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:join(shots,`chat-${name}-${width}.png`),animations:'disabled'});};
+  const shot=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(width<760)assert.deepEqual(await smallTargets(),[],name+': every chat control is a 44px target on phones');await page.screenshot({path:join(shots,`chat-${name}-${width}.png`),animations:'disabled'});};
   await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);await shot('lab');await page.locator('#community-messages').evaluate(n=>n.scrollTop=n.scrollHeight);await shot('lab-bottom');
   await page.evaluate(()=>{window.chatAnimations=[];document.querySelector('#community-messages').addEventListener('animationstart',event=>{window.chatAnimations.push({name:event.animationName,id:event.target.dataset.messageId,active:document.querySelector('#community-messages').getAnimations({subtree:true}).filter(a=>a.playState==='running').map(a=>({id:a.effect.target.closest('[data-message-id]')?.dataset.messageId,name:a.animationName}))});});});
   // Capture animationstart in the browser so a slow runner cannot miss a 240ms animation.
@@ -102,6 +113,17 @@ try{
   await page.emulateMedia({reducedMotion:'reduce'});await page.locator('.chat-room[data-room-id="1"]').click();await page.locator('[data-message-id="100"]').waitFor();
   assert.equal(await page.locator('#community-messages').evaluate(n=>n.getAnimations({subtree:true}).length),0);
   for(const selector of ['.chat-room','.chat-tool','.chat-send','#community-chat-body','.community-item-actions'])assert.ok((await page.locator(selector).evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).transitionDuration))).every(d=>d==='0s'),selector);
+  if(width<760){
+   // Phones: three lines grow the text box, and the send button stays on screen above the bottom tab bar.
+   await input.click();const single=await input.evaluate(n=>n.getBoundingClientRect().height);
+   await input.pressSequentially('第一行');await input.press('Shift+Enter');await input.pressSequentially('第二行');await input.press('Shift+Enter');await input.pressSequentially('第三行');
+   const grown=await page.evaluate(()=>{const send=document.querySelector('.chat-send'),r=send.getBoundingClientRect(),nav=document.querySelector('#room-nav').getBoundingClientRect();return {single:0,box:document.querySelector('#community-chat-body').getBoundingClientRect().height,top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:innerWidth,height:innerHeight,nav:nav.top,hit:send.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))};});
+   grown.single=single;assert.ok(grown.box>=single+40,'three lines grow the text box '+JSON.stringify(grown));
+   assert.ok(grown.top>=0&&grown.left>=0&&grown.right<=grown.width&&grown.bottom<=Math.min(grown.nav,grown.height)&&grown.hit,'send stays visible above the tab bar '+JSON.stringify(grown));
+   await shot('three-lines');const before=calls.filter(c=>c.op==='community.chat.send').length;await send.click();
+   await page.waitForFunction(()=>document.querySelector('#community-chat-body').value==='');const sends=calls.filter(c=>c.op==='community.chat.send');
+   assert.equal(sends.length,before+1);assert.equal(sends.at(-1).args.body,'第一行\n第二行\n第三行');assert.equal(await input.evaluate(n=>n.getBoundingClientRect().height),single,'sending returns the box to one line');
+  }
   assert.deepEqual(errors,[]);console.log('PASS chat layout '+width+'x'+height+': '+JSON.stringify(fit));await context.close();
  }
  await writeFile(join(shots,'chat-layout-metrics.json'),JSON.stringify(metrics,null,2)+'\n');

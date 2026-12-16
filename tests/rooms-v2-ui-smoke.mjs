@@ -2,7 +2,7 @@
 // 协作 (posts and chat), 管理 (every section), the announcement dialog, a job's diagnostics and the guide.
 // At 1440/390/320 with reduced motion on and off: corners stay within 0–4, nothing blurs, only transform and
 // opacity move (and nothing moves under reduced motion), nothing scrolls sideways, every control is at least
-// 44×44 on phones (one known gap in the chat, below) and the keyboard focus ring shows. Since the old light layer is
+// 44×44 on phones and the keyboard focus ring shows. Since the old light layer is
 // gone (V2-F2) it also checks that nothing falls back to browser defaults, on these rooms and on 算力 and 任务. Fixture data only.
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -32,11 +32,8 @@ const issues=({roots,still})=>{
   if(still)for(const animation of document.getAnimations())if(animation.playState==='running')out.push('animation '+(animation.animationName||animation.constructor.name));
   return out;
 };
-// Known gap, left to the owner: the chat header (ⓘ, refresh, room settings) and composer (emoji, image, send) stay at
-// 32–36px on phones. 44px there squeezes the text box under 150px at 320 and makes the header taller than the
-// compact header chat-layout/chat-compose hold, so it needs a layout decision rather than a token swap.
-const small=roots=>{const gap='#community-chat>.chat-topline [data-copy-help],#chat-refresh,#chat-room-settings,.chat-tool,.chat-send';return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),select,a[href].jr-btn,a[href].button')]).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&!node.matches(gap)&&(r.width<44||r.height<44);
+const small=roots=>{return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),textarea,select,a[href].jr-btn,a[href].button')]).filter(node=>{
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&(r.width<44||r.height<44);
 }).map(node=>(node.id||node.getAttribute('aria-label')||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));};
 // Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
 // their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —

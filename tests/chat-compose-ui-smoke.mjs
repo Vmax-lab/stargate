@@ -76,11 +76,12 @@ try{
     await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').isVisible(),false,'an e-mail address is not a mention');await input.fill('');
     // @ suggests members; Enter picks one instead of sending.
     await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});
-    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
+    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
     await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.isVisible(),false);
     await input.pressSequentially('看下');
     await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
+    if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
     await page.locator('.chat-emoji',{hasText:'👍'}).click();assert.equal(await input.inputValue(),`@bob-${width} 看下👍`);
     await input.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
     assert.equal(service.db.prepare('SELECT count(*) AS n FROM community_chat_mentions_v2 WHERE user_id=?').get(actors['bob-'+width].id).n,1);
@@ -90,7 +91,7 @@ try{
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),files=new DataTransfer();files.items.add(new File([blob],'shot.png',{type:'image/png'}));
       input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));
     });
-    await page.locator('.chat-attachment img').waitFor({state:'visible'});await input.press('Enter');
+    await page.locator('.chat-attachment img').waitFor({state:'visible'});if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=44,'the remove-picture button is a 44px target on phones');await input.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.chat-message:last-child .chat-image img')?.naturalWidth>0);
     const picture=(await sent(page)).at(-1).image;assert.equal(picture.width,1600);assert.equal(picture.height,800);assert.ok(['image/webp','image/jpeg'].includes(picture.type));
     assert.equal(await page.locator('.chat-attachment').isVisible(),false);
