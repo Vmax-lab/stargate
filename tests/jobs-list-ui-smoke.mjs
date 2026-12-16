@@ -26,13 +26,16 @@ try{
   await service.invoke(admin.token,'policy.save',{userId:user.id,policyVersion,limits:{'gpu-1':2},total:2});
   const at=minutes=>new Date(Date.now()-minutes*60000).toISOString();
   const job=(name,state,extra={})=>{const id=randomUUID();return {id,userId:user.id,username:'alice',name,machine:'gpu-1',project:'vision',cards:1,state,createdAt:at(90),spec:{id,argv:['python','train.py']},...extra};};
-  service.store.jobs.push(
-    job('long-running-name-that-would-push-columns-around',"RUNNING",{startedAt:at(40)}),
+  const jobs=[
+    job('long-running-name-that-would-push-columns-around',"RUNNING",{startedAt:at(40),latestAttempt:{id:'A1',ordinal:1,state:'RUNNING',startedAt:Date.now()/1000-2400,finishedAt:null,exitCode:null,failureReason:null}}),
     job('queued',"PENDING",{queueReason:'等待 1 张空闲显卡。'}),
     job('finished',"SUCCEEDED",{startedAt:at(60),finishedAt:at(30)}),
     job('failed',"FAILED",{startedAt:at(60),finishedAt:at(10),error:'CUDA out of memory',exitCode:137}),
-    job('unconfirmed',"UNKNOWN",{startedAt:at(20)}));
-  service.save();
+    job('unconfirmed',"UNKNOWN",{startedAt:at(20)})];
+  service.store.jobs.push(...jobs);service.save();const failedId=jobs[3].id;
+  // Only transform and opacity move (visibility only flips at the end of the drawer's slide).
+  const movingProperties=()=>[...document.querySelectorAll('#jobs-room *,.jr-layer *,#jobs-new')].flatMap(el=>[getComputedStyle(el),getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]
+    .flatMap(style=>{const durations=style.transitionDuration.split(', ');return style.transitionProperty.split(', ').filter((name,i)=>parseFloat(durations[i%durations.length])>0&&!['transform','opacity','visibility'].includes(name));}).map(name=>String(el.className||el.tagName)+': '+name));
   browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   for(const width of [1440,390,320]){
     const context=await browser.newContext({viewport:{width,height:820}}),page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
@@ -53,12 +56,43 @@ try{
     }else assert.equal(await page.locator('.jr-head').isVisible(),false);
     assert.match(await page.locator('.jr-row',{hasText:'finished'}).innerText(),/用时 30:00/);
     assert.match(await page.locator('.jr-row',{hasText:'unconfirmed'}).locator('.jr-word').innerText(),/状态待核对/);
+    // Count band: one number per state mark, over every task in the list.
+    const band=()=>page.locator('.jr-tele li').evaluateAll(items=>items.map(item=>item.innerText.replace(/\s+/g,' ').trim()));
+    assert.deepEqual(await band(),['1 运行中','1 排队中','1 待核对','1 失败','1 已完成','0 取消 · 让位']);
+    // A search narrows the rows, not the band.
+    await page.locator('.jr-search').fill('queued');await page.waitForFunction(()=>document.querySelectorAll('.jr-row').length===1);
+    assert.deepEqual(await band(),['1 运行中','1 排队中','1 待核对','1 失败','1 已完成','0 取消 · 让位']);
+    await page.locator('.jr-search').fill('');await page.waitForFunction(()=>document.querySelectorAll('.jr-row').length===5);
+    // Progress column: unconfirmed is hatched and says 未知, never 0 %; a task that reports nothing says so; queued has none.
+    const progress=label=>page.locator('.jr-row',{hasText:label}).locator('.jr-progress');
+    assert.match(await progress('unconfirmed').innerText(),/未知/);assert.equal(await progress('unconfirmed').locator('.jr-tape.unknown').count(),1);
+    assert.match(await progress('long-running').innerText(),/未上报/);
+    assert.equal(await progress('queued').evaluate(node=>node.classList.contains('na')),true);
+    assert.match(await page.locator('.jr-row',{hasText:'long-running'}).locator('.jr-when').innerText(),/^T\+00:40:\d\d$/);
+    // Key controls are at least 44px at every width; the run pulse is running.
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#jobs-room .jr-seg button,#jobs-room .jr-search,#jobs-new,#jobs-history-trash,#jobs-room .jr-row')].filter(el=>el.offsetParent&&(el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44)).map(el=>el.textContent.trim()||el.className)),[],'small targets at '+width);
+    assert.equal(await page.locator('.jr-row .jr-dot.run').evaluate(node=>getComputedStyle(node,'::after').animationName),'jr-ping');
     // Keyboard: the row shows a ring, Enter opens the drawer with focus inside and the page behind inert; Escape gives focus back.
     const row=page.locator('.jr-row',{hasText:'failed'});await row.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
     assert.match(await row.evaluate(node=>getComputedStyle(node).boxShadow),/2px/);
     await page.keyboard.press('Enter');await page.locator('.jr-drawer.on').waitFor();
     assert.ok(await page.evaluate(()=>document.querySelector('.jr-drawer').contains(document.activeElement)),'focus moves into the drawer');
     assert.equal(await page.evaluate(()=>document.querySelector('.shell').inert),true);
+    // Drawer: readouts and a track instead of arcs (no SVG circles), a plain scrim, 44px controls, only transform and opacity move.
+    const drawer=page.locator('.jr-drawer.on');await page.waitForTimeout(300);
+    assert.equal(await drawer.locator('circle').count(),0);assert.equal(await drawer.locator('.jr-ro').count(),4);
+    assert.match(await drawer.locator('.jr-trk li.end-err').innerText(),/结束 · 失败/);
+    assert.equal(await page.locator('.jr-scrim').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
+    assert.deepEqual(await drawer.evaluate(node=>[...node.querySelectorAll('.jr-dr-acts button,.jr-tabs button,.jr-next button')].filter(el=>el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44).map(el=>el.textContent.trim()||el.getAttribute('aria-label'))),[]);
+    assert.deepEqual([...new Set(await page.evaluate(movingProperties))],[]);
+    assert.equal(await drawer.evaluate(node=>getComputedStyle(node).transitionProperty),'transform');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll with the drawer open at '+width);
+    // The copy-link button is first in the drawer, shows a focus ring, and copies the task's own address.
+    await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>'copyLink' in (document.activeElement?.dataset||{})),true);
+    assert.match(await page.evaluate(()=>{const style=getComputedStyle(document.activeElement);return style.outlineStyle+' '+style.outlineWidth;}),/solid 2px/);
+    await page.evaluate(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:text=>{window.copied.push(text);return Promise.resolve();}}});});
+    await page.keyboard.press('Enter');await page.waitForFunction(()=>window.copied?.length===1);
+    assert.equal(await page.evaluate(()=>window.copied[0]),origin+'/#jobs/'+failedId);
     await page.keyboard.press('Escape');await page.locator('.jr-drawer.on').waitFor({state:'detached'}).catch(()=>{});
     await page.waitForFunction(()=>!document.querySelector('.jr-drawer.on'));
     assert.equal(await page.evaluate(()=>document.activeElement?.closest('.jr-row')?.textContent.includes('failed')),true,'focus returns to the row');
@@ -70,7 +104,16 @@ try{
     await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'jobs-new','focus returns to the new-task button');
     await context.close();
+    // Reduced motion: the run pulse stands still as a faint halo and the drawer arrives without a transition.
+    const still=await browser.newContext({viewport:{width,height:820},reducedMotion:'reduce'}),quiet=await still.newPage();quiet.on('pageerror',error=>errors.push(error.message));
+    assert.equal((await quiet.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:'alice',password,client:'browser'}})).ok(),true);
+    await quiet.goto(origin+'/#jobs');await quiet.locator('.jr-row').nth(4).waitFor();
+    assert.deepEqual(await quiet.locator('.jr-row .jr-dot.run').evaluate(node=>{const style=getComputedStyle(node,'::after');return [style.animationName,style.opacity];}),['none','0.3']);
+    await quiet.locator('.jr-row',{hasText:'failed'}).click();await quiet.locator('.jr-drawer.on').waitFor();
+    assert.equal(await quiet.locator('.jr-drawer').evaluate(node=>getComputedStyle(node).transitionDuration),'0s');
+    assert.ok(await quiet.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll, reduced motion, at '+width);
+    await still.close();
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS jobs list 1440/390/320: aligned columns, fixed state column, eyebrow follows filter, focus into drawer and back, inert page, submit on screen');
+  console.log('PASS jobs list 1440/390/320: count band, progress column, aligned columns, fixed state column, eyebrow follows filter, 44px targets, readout drawer and copy link, focus into drawer and back, inert page, submit on screen, motion on and reduced');
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});}
