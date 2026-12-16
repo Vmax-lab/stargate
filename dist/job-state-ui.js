@@ -82,11 +82,18 @@ export function jobProgress(job){
   const p=job.progress,s=p?.snapshot;
   if(!p||p.error||p.reported!==true||!s)return {kind:'none',text:p?.error?'进度上报无效':'未上报'};
   const steps=Number.isSafeInteger(s.stepsTotal)&&s.stepsTotal>0,total=steps?s.stepsTotal:s.epochsTotal,done=steps?s.stepsCompleted:s.epochsCompleted;
-  if(!(Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(done)))return {kind:'none',text:p.stale?'进度停滞':s.phase||'未上报'};
+  if(!(Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(done)))return {kind:'none',text:p.stale?(p.observationStale===true?'进度快照已过期':'进度停滞'):s.phase||'未上报'};
   const number=value=>value.toLocaleString('en-US'),percent=Math.max(0,Math.min(100,Math.floor(100*done/total))),count=`${steps?'step':'epoch'} ${number(done)} / ${number(total)}`;
   if(!p.stale)return {kind:'fresh',percent,count};
-  // updated_at moves with every heartbeat; progress stopped at the last advance. Both ages share the
-  // server's clock, so the advance time is exact and the age needs no browser clock.
-  const at=s.updatedAt,beat=p.heartbeatAgeSeconds,age=p.progressAgeSeconds,known=value=>Number.isFinite(value)&&value>=0;
-  return known(at)&&at>0&&known(beat)&&known(age)?{kind:'stale',percent,count,at:at+beat-age,age}:{kind:'none',text:'进度停滞'};
+  const known=value=>Number.isFinite(value)&&value>=0;
+  // The Portal's last check is old: whether training still advances is unknown, even if the node had also
+  // seen a stall, so time it from that check (checked:true).
+  if(p.observationStale===true){
+    const seen=job.progressObservation,at=Date.parse(seen?.checkedAt)/1000,age=seen?.ageSeconds;
+    return known(at)&&at>0&&known(age)?{kind:'stale',checked:true,percent,count,at,age}:{kind:'none',text:'进度快照已过期'};
+  }
+  // The node saw a stall. updated_at moves with every heartbeat; progress stopped at the last advance.
+  // Both ages share the server's clock, so the advance time is exact and the age needs no browser clock.
+  const at=s.updatedAt,beat=p.heartbeatAgeSeconds,age=p.progressAgeSeconds;
+  return known(at)&&at>0&&known(beat)&&known(age)?{kind:'stale',checked:false,percent,count,at:at+beat-age,age}:{kind:'none',text:'进度停滞'};
 }

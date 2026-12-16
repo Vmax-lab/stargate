@@ -68,12 +68,20 @@ test('the progress column shows the reported count, greys stopped progress with 
   // A hung loop whose reporter still beats: updated_at is the last heartbeat (5 s ago), but progress last
   // advanced 1805 s ago. The stopped time and age come from the advance, not from the heartbeat.
   const hung={stale:true,heartbeatAgeSeconds:5,progressAgeSeconds:1805};
-  assert.deepEqual(jobProgress(reported({stepsCompleted:1800,stepsTotal:6000,updatedAt:10000},hung)),{kind:'stale',percent:30,count:'step 1,800 / 6,000',at:8200,age:1805});
+  assert.deepEqual(jobProgress(reported({stepsCompleted:1800,stepsTotal:6000,updatedAt:10000},hung)),{kind:'stale',checked:false,percent:30,count:'step 1,800 / 6,000',at:8200,age:1805});
   // Without the report time or either age it is not drawn as stopped progress, only described.
   for(const missing of [{updatedAt:null},{}])assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10,...missing},{stale:true})),{kind:'none',text:'进度停滞'});
   assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10},{...hung,heartbeatAgeSeconds:null})),{kind:'none',text:'进度停滞'});
   assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10},{...hung,progressAgeSeconds:null})),{kind:'none',text:'进度停滞'});
   assert.deepEqual(jobProgress(reported({epochsCompleted:3,epochsTotal:10,updatedAt:null},hung)),{kind:'none',text:'进度停滞'});
+  // The Portal's last check is 5 minutes old: whether progress still advances is unknown, so it is timed from
+  // the check, never called stopped, even when the node had also reported a stall (both set stale).
+  const expired=(extra,observation={checkedAt:new Date(9000*1000).toISOString(),ageSeconds:300})=>({...reported({stepsCompleted:1800,stepsTotal:6000,updatedAt:10000},{stale:true,observationStale:true,heartbeatAgeSeconds:305,progressAgeSeconds:310,...extra}),progressObservation:observation});
+  assert.deepEqual(jobProgress(expired()),{kind:'stale',checked:true,percent:30,count:'step 1,800 / 6,000',at:9000,age:300});
+  assert.deepEqual(jobProgress(expired({progressAgeSeconds:2105})),{kind:'stale',checked:true,percent:30,count:'step 1,800 / 6,000',at:9000,age:300});
+  for(const observation of [null,{checkedAt:null,ageSeconds:300},{checkedAt:new Date(9000*1000).toISOString(),ageSeconds:null}])
+    assert.deepEqual(jobProgress(expired({},observation)),{kind:'none',text:'进度快照已过期'});
+  assert.deepEqual(jobProgress({...expired(),progress:{...expired().progress,snapshot:{...expired().progress.snapshot,stepsTotal:null}}}),{kind:'none',text:'进度快照已过期'});
   assert.deepEqual(jobProgress({state:'RUNNING'}),{kind:'none',text:'未上报'});
   assert.deepEqual(jobProgress({state:'RUNNING',progress:{reported:false,error:'invalid progress snapshot'}}),{kind:'none',text:'进度上报无效'});
   // Unconfirmed is unknown, never 0 %; queued, ended and stopping tasks have no progress to show.

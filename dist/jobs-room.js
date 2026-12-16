@@ -76,7 +76,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(p.kind==='na')return `<span class="jr-progress na">${NA}</span>`;
     if(p.kind==='unknown')return `<span class="jr-progress"><span class="jr-pl"><span>进度</span><b>未知</b></span>${unknownTape('训练进度')}</span>`;
     if(p.kind==='none')return `<span class="jr-progress"><span class="jr-pl"><span>${esc(p.text)}</span></span></span>`;
-    if(p.kind==='stale')return `<span class="jr-progress"><span class="jr-pl"><span>${esc(p.count)}</span></span>${tape(p.percent/100,{dim:true,label:`训练进度 ${p.percent}%，从 ${dayClock(p.at)}（${ago(p.age)}）起没有前进`})}<span class="jr-stale">${clockIcon}${esc(ago(p.age))}停住</span></span>`;
+    if(p.kind==='stale')return `<span class="jr-progress"><span class="jr-pl"><span>${esc(p.count)}</span></span>${tape(p.percent/100,{dim:true,label:`训练进度 ${p.percent}%，`+(p.checked?`上次核验 ${dayClock(p.at)}（${ago(p.age)}），之后是否前进未知`:`从 ${dayClock(p.at)}（${ago(p.age)}）起没有前进`)})}<span class="jr-stale">${clockIcon}${esc(ago(p.age))}${p.checked?'核验':'停住'}</span></span>`;
     return `<span class="jr-progress"><span class="jr-pl"><span>${esc(p.count)}</span><b class="jr-pct">${p.percent}%</b></span>${tape(p.percent/100,{role:'progressbar',label:'训练进度'})}</span>`;
   }
   function rowHTML(job){
@@ -146,9 +146,9 @@ export function jobsRoom(store,{toast,machines,getPage}){
       rest=ro('GPU 利用率',util===null?{state:gauge}:{value:util,unit:'%',sub:tape(util/100,{role:'meter',label:'GPU 利用率'})})
         +ro('显存',mem===null?{state:gauge}:{value:mem.toFixed(1),unit:'/ '+memTotal.toFixed(1)+' GiB',sub:tape(memTotal?mem/memTotal:0,{role:'meter',label:'显存',text:mem.toFixed(1)+' / '+memTotal.toFixed(1)+' GiB'})})
         +(progress.kind==='fresh'?ro('进度',{value:progress.percent,unit:'%',sub:tape(progress.percent/100,{role:'progressbar',label:'训练进度'})+esc([progress.count,...metrics,readout.eta].filter(Boolean).join(' · '))})
-          :progress.kind==='stale'?ro('进度',{value:progress.percent,unit:'%',state:'stale',sub:tape(progress.percent/100,{dim:true,label:`训练进度 ${progress.percent}%，从 ${dayClock(progress.at)} 起没有前进`})+`<span class="jr-stale">${clockIcon}进度停在 ${dayClock(progress.at)} · ${ago(progress.age)}</span>`})
+          :progress.kind==='stale'?ro('进度',{value:progress.percent,unit:'%',state:'stale',sub:tape(progress.percent/100,{dim:true,label:`训练进度 ${progress.percent}%，`+(progress.checked?`上次核验 ${dayClock(progress.at)}，之后是否前进未知`:`从 ${dayClock(progress.at)} 起没有前进`)})+`<span class="jr-stale">${clockIcon}${progress.checked?'上次核验':'进度停在'} ${dayClock(progress.at)} · ${ago(progress.age)}</span>`})
           :ro('进度',{state:'na',sub:esc(progress.kind==='none'?readout.description||progress.text:'')}));
-      if(progress.kind==='stale')note=`进度从 ${dayClock(progress.at)} 起没有前进${known?'；显卡读数仍在刷新':''}。卡住与否看日志末尾。`;
+      if(progress.kind==='stale')note=progress.checked?`节点 ${dayClock(progress.at)} 之后没有更新进度快照；进度是否仍在前进未知。`:`进度从 ${dayClock(progress.at)} 起没有前进${known?'；显卡读数仍在刷新':''}。卡住与否看日志末尾。`;
     }
     const meta=live&&Number.isFinite(sampled)?`<span class="jr-rule-meta">采样 ${clockS(sampled)} · ${ago(now-sampled)}</span>`:'';
     return `<section class="jr-sec jr-hud" aria-labelledby="jr-s1"><div class="jr-rule"><span class="jr-rule-idx">01</span><h3 class="jr-rule-name" id="jr-s1">读数</h3>${meta}</div><div class="jr-ros">${first}${rest}</div>${note?`<p class="jr-dr-note">${note}</p>`:''}</section>`;
