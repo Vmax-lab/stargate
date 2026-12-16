@@ -56,7 +56,7 @@
 @media(min-width:760px) and (max-width:1160px){.sb #app-topbar .brand{max-width:150px}.sb #room-nav .nav-item{padding-inline:6px;font-size:12px}}
 @media(max-width:759px){
   .sb[data-workshop-theme] #room-nav{background:var(--bg-1);border-color:var(--line-2)}
-  .sb #room-nav{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .sb #room-nav:has([data-nav=workshop]){grid-template-columns:repeat(6,minmax(0,1fr))}
   .sb #room-nav .nav-item{font-size:12px;padding-inline:0;white-space:nowrap}
   .sb .workshop-toolbar{gap:12px}
   .sb .workshop-toolbar>label{flex:1 1 100%}

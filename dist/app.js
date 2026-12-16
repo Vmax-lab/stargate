@@ -7,6 +7,7 @@ import {resourcesUI,monitorSummary} from './resources-ui.js';
 import {datasetsUI} from './datasets-ui.js';
 import {createCommunityUI,renderChatMentionBadge} from './community-ui.js';
 import {createWorkshopUI} from './workshop-ui.js';
+import {WORKSHOP_ENABLED} from './workshop-flag.js';
 import {mount as mountAISpace} from './themes/aispace.js';
 import {createAnnouncementUI} from './announcement-ui.js';
 import {createMentionPopup} from './mention-popup-ui.js';
@@ -22,6 +23,8 @@ import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
 import {renderPass} from './pass-menu-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
+// The workshop's place in the top bar and phone bar goes before the shell measures the bar.
+if(!WORKSHOP_ENABLED)$('#room-nav [data-nav=workshop]')?.remove();
 // The portal only exists with central identity, and never for a team's own site.
 const identityPortal=identityPortalLink('/'),siteName=typeof globalThis.GPUQ_SITE?.name==='string'?globalThis.GPUQ_SITE.name:null;
 const aispace=mountAISpace({store});
@@ -38,7 +41,8 @@ const adminConsole=createAdminUI(store,{navigate:choosePage,getPage:()=>page,toa
 const renderExecution=executionUI(store,()=>render(true),toast);
 const renderDatasets=datasetsUI(store,toast);
 const renderCommunity=createCommunityUI(store,toast);
-const workshop=createWorkshopUI(store,{navigate:choosePage,toast,openProject:detail=>renderExecution.openProject(detail)});
+// With the workshop switched off nothing installed from it is applied: no theme, widget or full-site interface.
+const workshop=WORKSHOP_ENABLED?createWorkshopUI(store,{navigate:choosePage,toast,openProject:detail=>renderExecution.openProject(detail)}):null;
 const renderAnnouncements=createAnnouncementUI(store,{toast});
 const renderMentionPopup=createMentionPopup(store,{openChat:place=>{choosePage('community');renderCommunity.showChat(place);},chatOpen:()=>page==='community'&&renderCommunity.chatOpen()});
 const renderOperationalMaintenance=operationalMaintenanceUI(store);
@@ -97,7 +101,7 @@ function render(preserve=false){
   $('.demo-note').hidden=!note&&!monitorNotice;
   renderOperationalMaintenance();
   renderTransfers(page==='transfers');renderResources();renderExecution();renderJobsRoom();renderDatasets();renderCommunity(page==='community');renderChatMentionBadge(store);renderAnnouncements();renderMentionPopup();
-  workshop.render(page==='workshop');
+  workshop?.render(page==='workshop');
   $('#open-submit').hidden=true;
   shell.update();
   adminConsole.update();
@@ -140,7 +144,7 @@ if(store.principal)defaultPage();render();openPendingJob();if(store.principal)sh
 onAdminSectionsChange(()=>render(true));
 const poll=setInterval(()=>{if(!document.hidden)refresh();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
-document.addEventListener('gpuq-open-project',async event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||detail.authGeneration!==store.authGeneration)return;try{const native=workshop.openNativeProject(detail);if(native){await native;return;}await choosePage('work');await renderExecution.openProject(detail);}catch(error){toast(error.message);}});
+document.addEventListener('gpuq-open-project',async event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||detail.authGeneration!==store.authGeneration)return;try{const native=workshop?.openNativeProject(detail);if(native){await native;return;}await choosePage('work');await renderExecution.openProject(detail);}catch(error){toast(error.message);}});
 addEventListener('hashchange',()=>choosePage(location.hash));
 // Back from signing in on another tab: check right away instead of waiting for the next poll.
 addEventListener('focus',()=>{if(!expiredBar.hidden)refresh();});

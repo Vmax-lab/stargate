@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {workshopTestServer,pluginPackage} from './workshop-test-server.mjs';
+import {enableWorkshop} from './workshop-flag.mjs';
 import {inspectGeometry} from './layout-geometry.mjs';
 const f=await workshopTestServer(),screenshots=process.env.UI_SCREENSHOTS||'/tmp/stargate-workshop-lean';
 await mkdir(screenshots,{recursive:true});
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const errors=[];
 try{
-  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});await enableWorkshop(context);
   await context.addCookies([{name:'team_session',value:f.alice.token,url:f.origin,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
   await page.goto(f.origin+'/#workshop');
