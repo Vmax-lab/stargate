@@ -272,6 +272,28 @@ class LocalDatasetImportTests(unittest.TestCase):
         self.assertEqual(res2['conflicts'][0]['savedAs'], 'diff.conflict-2.bin')
         self.assertEqual((ds_root / 'diff.conflict-2.bin').read_bytes(), b'third-version-bytes')
 
+    def test_merge_conflict_names_fit_the_utf8_component_budget(self):
+        target = self.base / 'conflict-names'
+        target.mkdir()
+        for name, saved_as in (
+            ('样' * 84 + '.ab', '样' * 80 + '.conflict-1.ab'),
+            ('字.' + '节' * 83 + 'ab', '字.' + '节' * 80 + '.conflict-1'),
+            ('数' * 85, '数' * 81 + '.conflict-1'),
+        ):
+            with self.subTest(extension=name.endswith('.ab'), stem=name[:2]):
+                self.assertEqual(len(name.encode('utf-8')), 255)
+                (target / name).write_bytes(b'old')
+                outcome, fd, leaf, rel, existing_size = self.local_mod.resolve_merge_destination(target, name, 4)
+                try:
+                    self.assertEqual((outcome, leaf, rel, existing_size), ('conflict', saved_as, saved_as, 3))
+                    self.assertLessEqual(len(leaf.encode('utf-8')), 255)
+                    self.assertEqual(self.data.relative(rel), rel)
+                    (target / leaf).write_bytes(b'new!')
+                finally:
+                    os.close(fd)
+                self.assertEqual((target / name).read_bytes(), b'old')
+                self.assertEqual((target / saved_as).read_bytes(), b'new!')
+
     def test_inbox_on_different_disk_is_disabled_with_reason_while_usb_remains_available(self):
         other_inbox = self.base / 'other-disk-inbox'
         other_inbox.mkdir()

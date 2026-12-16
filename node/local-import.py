@@ -355,17 +355,16 @@ def list_sources(config, *, now=None):
 
 
 def conflict_candidate(name, index):
-    """Build non-overwriting conflict filename: stem.conflict-N.ext or name.conflict-N."""
+    """Build a conflict filename within the 255-byte component limit."""
+    suffix = f'.conflict-{index}'
     if '.' in name and not name.startswith('.'):
         stem, ext = name.rsplit('.', 1)
-        suffix = f'.conflict-{index}.{ext}'
-    else:
-        stem, suffix = name, f'.conflict-{index}'
+        with_extension = f'{suffix}.{ext}'
+        # Keep the extension only when at least one whole stem character fits.
+        if len(with_extension.encode()) + len(stem[0].encode()) <= 255:
+            name, suffix = stem, with_extension
     limit = 255 - len(suffix.encode())
-    raw = stem.encode()
-    if len(raw) > limit:
-        stem = raw[:limit].decode('utf-8', 'ignore')
-    return stem + suffix
+    return name.encode()[:limit].decode('utf-8', 'ignore') + suffix
 
 
 def resolve_merge_destination(dest_root, rel_path, source_size):

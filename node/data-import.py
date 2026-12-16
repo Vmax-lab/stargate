@@ -210,9 +210,13 @@ class DataImports:
                         module('data-uploads').Uploads(self.e.CONFIG,row['userId'],root=root).process('cancel',{'key':key})
                 with contextlib.suppress(FileNotFoundError):file.unlink()
                 return {'operationId':key,'discarded':True,'state':row['state']}
-        row=self.s.read_json(file)
         if action=='cancel':
-            with self.locked(key):row=self.s.read_json(file);row['state']='CANCELED';self.s.atomic_json(file,row)
+            with self.locked(key):
+                row=self.s.read_json(file)
+                # TAGGING has already moved the inbox directory. Keep its recovery path available.
+                if row['state'] not in ('SUCCEEDED','TAGGING','CANCELED'):
+                    row['state']='CANCELED'
+                    self.s.atomic_json(file,row)
         elif action in ('resume','continue'):
             with self.locked(key):
                 row=self.s.read_json(file)
@@ -237,6 +241,8 @@ class DataImports:
                     row=self.s.read_json(file)
                     if row['state']=='PENDING':row.update(state=previous,error=str(error)[:400]);self.s.atomic_json(file,row)
                 raise
+        else:
+            row=self.s.read_json(file)
         return self.view(row)
 
     def worker(self,key):
