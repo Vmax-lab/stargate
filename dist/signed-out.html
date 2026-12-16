@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>已退出 · STARGATE</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=stargate-2">
+  <link rel="stylesheet" href="/fonts.css" />
+  <link rel="stylesheet" href="/starbase-tokens.css" />
+  <link rel="stylesheet" href="/signed-out.css" />
+  <script src="/runtime.js"></script>
+  <script type="module" src="/signed-out.js"></script>
+</head>
+<body class="sb">
+  <main class="so" id="main-content">
+    <p class="so-mark" aria-hidden="true">STARGATE</p>
+    <h1 id="so-title">已退出 STARGATE</h1>
+    <p class="so-scope" id="so-scope">只退出了这个网站。</p>
+    <div class="so-actions">
+      <a class="so-button primary" href="/auth/login">重新登录</a>
+      <a class="so-button" id="so-switch" href="/auth/login?prompt=login" hidden>换个账号</a>
+      <a class="so-button" id="so-portal" href="/" hidden>回到入口</a>
+    </div>
+    <p class="so-more" id="so-all" hidden>要退出全部网站，请到<a id="so-account" href="/">门户账号页</a>。</p>
+  </main>
+</body>
+</html>

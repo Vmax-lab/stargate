@@ -52,6 +52,7 @@ try{
   await page.goto(team+'/');
   await page.waitForURL(team+'/auth/login');
   assert.doesNotMatch(await page.content(),/换个团队|gpu\.example/);
+  assert.equal(await page.locator('h1 #site').textContent(),'视觉组','the team login names its team');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     await fits(page,width,'team login');
@@ -66,9 +67,13 @@ try{
   assert.deepEqual((await context.cookies(team)).map(cookie=>cookie.name),['team_session'],'only the team session, kept by the team host');
   assert.deepEqual(await context.cookies(home),[],'nothing of the team reaches our host');
   assert.equal(await page.locator('a.guide-top').evaluate(link=>link.href),team+'/guide');
+  assert.equal(await page.locator('#brand-site').textContent(),'视觉组','the team site names its team next to the wordmark');
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
   assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
+  assert.equal(await page.locator('#current-account .current-account-role').textContent(),'视觉组 · 成员');
+  assert.equal(await page.locator('#pass-portal').isHidden(),true,'no way to our portal from a team site');
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出视觉组。');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     const geometry=await inspectGeometry(page,{roots:['#room-nav']});
@@ -93,7 +98,8 @@ try{
     await link.click();await admin.waitForURL(team+'/');
     await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
     await admin.locator('#account-menu-toggle').click();
-    assert.match(await admin.locator('#current-account').textContent(),/^admin管理员$/,'signed in on the team host as its first account');
+    assert.equal(await admin.locator('#current-account .current-account-user').textContent(),'@admin','signed in on the team host as its first account');
+    assert.equal(await admin.locator('#current-account .current-account-role').textContent(),'视觉组 · 管理员');
   };
   await enterTeam();
   const back=admin.locator('#site-links a',{hasText:'返回主站'});

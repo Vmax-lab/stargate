@@ -91,7 +91,7 @@ try{
     if(url.pathname.startsWith('/v1/files/')){const parts=url.pathname.split('/'),args=grants.get(parts[3]),offset=Number(url.searchParams.get('offset'));assert.ok(args);if(parts[4]==='put'){const bytes=request.postDataBuffer(),row=uploads.get(args.uploadId);assert.equal(offset,row.offset);assert.ok(bytes.length<=1024**2);row.bytes=Buffer.concat([row.bytes,bytes]);row.offset+=bytes.length;return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,result:{key:row.key,offset:row.offset,state:'UPLOADING'}})});}const bytes=files.get(resource(args))||Buffer.from('abc');return route.fulfill({contentType:'application/octet-stream',headers:{'x-gpuq-file-metadata':Buffer.from(JSON.stringify({size:bytes.length,offset})).toString('base64url')},body:bytes.subarray(offset)});}
     const path=resolve(root,'.'+url.pathname);if(!path.startsWith(root+'/'))throw Error('Outside static root');
     if(process.env.AISPACE_THEME==='1'&&url.pathname==='/app.js')return route.fulfill({contentType:'text/javascript',body:(await readFile(path,'utf8'))+'\nwindow.mountAISpace=()=>mountAISpace({store});window.aispaceAdapter=aispace;'});
-    return route.fulfill({contentType:extname(path)==='.js'?'text/javascript':extname(path)==='.css'?'text/css':extname(path)==='.woff2'?'font/woff2':'application/octet-stream',body:await readFile(path)});
+    return route.fulfill({contentType:extname(path)==='.js'?'text/javascript':extname(path)==='.css'?'text/css':extname(path)==='.html'?'text/html; charset=utf-8':extname(path)==='.woff2'?'font/woff2':'application/octet-stream',body:await readFile(path)});
    }catch(error){errors.push(error.stack);console.error(error.stack);await route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:error.message})});}
   });
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();await page.locator('[data-nav=work]').click();await page.locator('[name=workspace-project] option[data-owner-id="member-b"]').waitFor({state:'attached'}).catch(async error=>{console.error(JSON.stringify({errors,calls,requests,body:(await page.locator('body').innerText()).slice(0,500)}));throw error;});
@@ -253,7 +253,13 @@ try{
   await page.route(identityOrigin+'/**',route=>route.fulfill({contentType:'text/html',body:'统一门户'}));
   await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
   await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account');
-  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 AMAX');await page.locator('#switch-account').click();await page.waitForURL(identityOrigin+'/');assert.equal(calls.filter(row=>row.op==='logout').length,1);
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 STARGATE');
+  // The menu leads back to the portal and names what signing out leaves signed in; it lands on our own signed-out page.
+  assert.equal(await page.locator('#pass-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-logout-all').getAttribute('href'),identityOrigin+'/account');
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。');
+  await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);
+  await page.locator('#so-portal').waitFor();assert.equal(await page.locator('#so-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#so-account').getAttribute('href'),identityOrigin+'/account');
+  assert.equal(await page.locator('#so-switch').getAttribute('href'),'/auth/login?prompt=login');await page.screenshot({path:join(shots,role+'-'+width+'-signed-out.png'),fullPage:true,animations:'disabled'});
   if(role==='admin'&&width===1440){
    identityConfigured=false;
    for(const demo of [false,true]){
@@ -261,6 +267,7 @@ try{
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
     assert.equal(await page.getByRole('link',{name:'统一门户管理'}).count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
+    assert.ok(await page.locator('#pass-portal').isHidden());assert.ok(await page.locator('#pass-logout-all').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
     assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
    }

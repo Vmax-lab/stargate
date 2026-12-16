@@ -257,7 +257,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         // A delayed read-only hint from another tab must not clear a newer
         // login cookie. Explicit logout remains the cookie-clearing operation.
         res.writeHead(200,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.js});
-        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_OWN_ACCOUNTS=${!!team};globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};`);
+        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_OWN_ACCOUNTS=${!!team};globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};globalThis.GPUQ_SITE=${team&&service.site?.name?JSON.stringify({name:service.site.name}):'null'};`);
       }
       if(path==='/gpuctl.mjs'){
         watchClientDownload(res);

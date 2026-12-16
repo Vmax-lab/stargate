@@ -309,6 +309,8 @@ test('our root is our own site: no entrance, no team code, no remembered site',a
     assert.doesNotMatch(page.text,/action="\/enter"|团队代码|vision|team\.test/,path);assert.equal(page.headers['set-cookie'],undefined,path);
   }
   assert.match((await f.request(home.host,'/runtime.js')).text,/GPUQ_HAS_SESSION=false/,'not signed in: the page goes on to our sign-in');
+  assert.match((await f.request(home.host,'/runtime.js')).text,/GPUQ_SITE=null;/,'our own site names no team');
+  assert.match((await f.request(team.host,'/runtime.js')).text,/GPUQ_SITE=\{"name":"视觉组"\};/,'a team site names its team, even before sign-in');
   for(const path of ['/enter?team=vision','/vision','/vision/','/xz','/entrance.html'])assert.equal((await f.request(home.host,path)).status,404,path);
   const signedIn=await f.post(home.host,'/api/login',{username:'admin',password,client:'browser'},{Origin:'http://home.test'});
   assert.deepEqual(signedIn.headers['set-cookie'].map(cookie=>cookie.split('=')[0]),['team_session'],'only the session, no site hint');
