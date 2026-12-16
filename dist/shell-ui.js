@@ -18,7 +18,6 @@ export function shellUI(store,{navigate,getPage,toast}){
   function update(){
     const page=getPage(),room=roomForPage(page);document.body.dataset.room=room;
     for(const item of nav.querySelectorAll('[data-nav]')){const active=item.dataset.nav===room;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
-    q('#account-avatar').textContent=(store.users.find(user=>user.id===store.principal?.userId)?.name||store.principal?.username||'S').slice(0,1);
     q('[data-shell-action=quota]').hidden=!store.principal;q('.help-links').hidden=true;
     if(page==='me')q('#me-content').innerHTML=store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>';
     control.update();updateIndicator();
