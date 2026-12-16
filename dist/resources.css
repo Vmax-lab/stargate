@@ -92,6 +92,7 @@
 .sb .resource-gpu-model{font-size:13px;margin-bottom:8px;color:var(--ink-3)}
 .sb .resource-gpu-owner{font-size:13px;line-height:1.7;color:var(--ink-2);overflow-wrap:anywhere}
 .sb .resource-gpu-owner :is(strong,span){display:block;font-weight:400}
+.sb .resource-use-card{margin-top:14px;min-height:44px}
 .sb .resource-card-metrics{display:grid;grid-template-columns:1fr 1fr;gap:28px 20px;margin:28px 0}
 .sb .resource-card-metrics dd{font:300 32px/1.4 var(--display);color:var(--ink);font-variant-numeric:tabular-nums}
 .sb .resource-card-metrics dd small{font:12px var(--mono);color:var(--ink-3)}

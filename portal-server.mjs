@@ -19,7 +19,7 @@ import {directUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
-import {loadTeams,teamBootstrap,checkTeams} from './teams.mjs';
+import {loadTeams,loadSiteName,teamBootstrap,checkTeams} from './teams.mjs';
 import {dirname,join} from 'node:path';
 
 const files={'/':'index.html','/index.html':'index.html','/styles.css':'styles.css','/workspace.css':'workspace.css','/app.js':'app.js','/model.js':'model.js','/machines.js':'machines.js','/client.js':'client.js','/execution-ui.js':'execution-ui.js','/terminal-ui.js':'terminal-ui.js','/resources-ui.js':'resources-ui.js','/xterm.js':'vendor/xterm.js','/xterm.css':'vendor/xterm.css','/addon-fit.js':'vendor/addon-fit.js'};
@@ -61,6 +61,9 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   // A wrong row stops the portal before anything opens.
   const rows=team?[]:checkTeams(teams,origin,secure);
   const config=await loadTelegramNotifications(notificationConfigPath);
+  // The name members see: a team's from teams.json, ours from the optional site.json.
+  const ownName=team?null:await loadSiteName(join(dirname(database),'site.json'));
+  const shownName=()=>team?service.site?.title||null:ownName;
   const executor=bridgeSocket?bridgeClient(bridgeSocket):undefined;
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
@@ -107,7 +110,8 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       if(!row.bridge&&!row.bridgeSocket)throw Error('bridgeSocket is missing');
       const site=await createPortalServer({database:join(directory,'portal.sqlite'),bootstrap:await teamBootstrap(directory),origin:row.origin,secure,statusPath,bridge:row.bridge||bridgeClient(row.bridgeSocket),
         fileLanEndpoints:row.fileLanEndpoints||'{}',directUploadOrigins:row.directUploadOrigins||'[]',team:{machines:own,home:{origin:url.origin,admin:adminSession,take:takeEntry}}});
-      site.service.site={id:row.id,name:row.name||row.id,origin:row.origin,enter:url.origin+'/auth/enter/'+encodeURIComponent(row.id)};
+      // `name` falls back to the id for our administrators' list; members only see a name teams.json sets.
+      site.service.site={id:row.id,name:row.name||row.id,title:typeof row.name==='string'&&row.name.trim()?row.name.trim():null,origin:row.origin,enter:url.origin+'/auth/enter/'+encodeURIComponent(row.id)};
       site.service.portals=service.portals;service.portals.push(site.service);sites.set(new URL(row.origin).host,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
   }
@@ -257,7 +261,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         // A delayed read-only hint from another tab must not clear a newer
         // login cookie. Explicit logout remains the cookie-clearing operation.
         res.writeHead(200,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.js});
-        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_OWN_ACCOUNTS=${!!team};globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};globalThis.GPUQ_SITE=${team&&service.site?.name?JSON.stringify({name:service.site.name}):'null'};`);
+        return res.end(req.method==='HEAD'?undefined:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_OWN_ACCOUNTS=${!!team};globalThis.GPUQ_HAS_SESSION=${authenticated};globalThis.GPUQ_CENTRAL_IDENTITY=${central?JSON.stringify({portal:service.accounts.config.portalOrigin}):'null'};globalThis.GPUQ_SITE=${shownName()?JSON.stringify({name:shownName()}):'null'};`);
       }
       if(path==='/gpuctl.mjs'){
         watchClientDownload(res);

@@ -16,25 +16,25 @@ function paintIdent(node,seed){
 }
 
 // What this account is here: a team site names the team; ours says how many servers are open.
-export function siteRole(store,{site=null}={}){
-  const admin=store.principal?.role==='admin';
-  if(site)return `${site} · ${admin?'管理员':'成员'}`;
-  if(admin)return 'STARGATE · 管理员';
+export function siteRole(store,{site=null,team=false}={}){
+  const admin=store.principal?.role==='admin',label=site||'STARGATE';
+  if(team&&site)return `${site} · ${admin?'管理员':'成员'}`;
+  if(admin)return label+' · 管理员';
   const opened=usableMachines(store).length;
-  return 'STARGATE · 成员 · '+(opened?`已开通 ${opened} 台`:'未开通服务器');
+  return label+' · 成员 · '+(opened?`已开通 ${opened} 台`:'未开通服务器');
 }
 
 // Signing out here ends this site's session only; the line under the button says so.
 export function signOutScope({portal=null,team=false,site=null,operator=false}={}){
   if(operator)return '退出后回到主站。';
-  if(team)return `只退出${site||'这个团队'}。`;
+  if(team)return site?`只退出${site}。`:'只退出这个团队站。';
   return portal?'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。':'只退出这个网站。';
 }
 
 export function renderPass(store,{portal=null,team=false,site=null}={}){
   const q=selector=>document.querySelector(selector),logged=!!store.principal;
   const user=store.users.find(row=>row.id===store.principal?.userId),name=logged?user?.name||store.principal.username:'未登录';
-  const role=logged?siteRole(store,{site}):'',operator=logged&&typeof store.data?.platformHome==='string',home=logged&&!!portal&&!team;
+  const role=logged?siteRole(store,{site,team}):'',operator=logged&&typeof store.data?.platformHome==='string',home=logged&&!!portal&&!team;
   paintIdent(q('#account-avatar'),logged?store.principal.username:'');paintIdent(q('#pass-avatar'),logged?store.principal.username:'');
   q('#current-account').innerHTML=logged?`<span class="current-account-name">${esc(name)}</span><span class="current-account-user">@${esc(store.principal.username)}</span><span class="current-account-role">${esc(role)}</span>`:'尚未登录';
   q('#profile-name').textContent=name;q('#profile-name').title=name;q('#profile-role').textContent=role;

@@ -18,9 +18,10 @@ const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.i
 const gpus=machine=>Array.from({length:machine.cards},(_,index)=>({index,uuid:'GPU-'+index,model:machine.model,memoryTotalMiB:24576,memoryUsedMiB:index?0:9000,utilization:index?0:80,
   processesAvailable:true,processes:index?[]:[{pid:4242,name:'home-secret-process',owner:'home-os-user',memoryUsedMiB:9000,scheduling:{jobId:'J0123456789ab',priority:2}}]}));
 
-async function fixture(t){
+async function fixture(t,{site}={}){
   const dir=await mkdtemp(join(tmpdir(),'teams-')),bootstrap=join(dir,'bootstrap'),status=join(dir,'status.json'),calls=[];
   await writeFile(bootstrap,JSON.stringify({username:'admin',password}));
+  if(site!==undefined)await writeFile(join(dir,'site.json'),site);
   const bridge=async(machine,operation,args)=>{calls.push({machine,operation,args});
     if(operation==='projects.list')return {projects:[{project:'home-secret-project',ownerId:home.member.id}]};
     if(operation==='datasets.list')return {datasets:[{name:'home-secret-data',ownerId:home.member.id}]};
@@ -311,6 +312,8 @@ test('our root is our own site: no entrance, no team code, no remembered site',a
   assert.match((await f.request(home.host,'/runtime.js')).text,/GPUQ_HAS_SESSION=false/,'not signed in: the page goes on to our sign-in');
   assert.match((await f.request(home.host,'/runtime.js')).text,/GPUQ_SITE=null;/,'our own site names no team');
   assert.match((await f.request(team.host,'/runtime.js')).text,/GPUQ_SITE=\{"name":"视觉组"\};/,'a team site names its team, even before sign-in');
+  // A team without a name in teams.json shows no name at all, never its id.
+  const unnamed=(await f.request(f.audio.host,'/runtime.js')).text;assert.match(unnamed,/GPUQ_SITE=null;/);assert.doesNotMatch(unnamed,/audio/);
   for(const path of ['/enter?team=vision','/vision','/vision/','/xz','/entrance.html'])assert.equal((await f.request(home.host,path)).status,404,path);
   const signedIn=await f.post(home.host,'/api/login',{username:'admin',password,client:'browser'},{Origin:'http://home.test'});
   assert.deepEqual(signedIn.headers['set-cookie'].map(cookie=>cookie.split('=')[0]),['team_session'],'only the session, no site hint');
@@ -329,6 +332,19 @@ test('our root is our own site: no entrance, no team code, no remembered site',a
   assert.equal(login.status,200);assert.doesNotMatch(login.text,/other-team|换个团队|home\.test/);
   const member=await f.post(team.host,'/api/login',{username:'team-member',password,client:'browser'},{Origin:'http://team.test'});
   assert.deepEqual(member.headers['set-cookie'].map(cookie=>cookie.split('=')[0]),['team_session']);
+});
+
+test('our own site shows a display name from site.json; a broken file is logged and ignored',async t=>{
+  const named=await fixture(t,{site:JSON.stringify({name:' 示例课题组 '})});
+  assert.match((await named.request(named.home.host,'/runtime.js')).text,/GPUQ_SITE=\{"name":"示例课题组"\};/);
+  assert.match((await named.request(named.team.host,'/runtime.js')).text,/GPUQ_SITE=\{"name":"视觉组"\};/,'a team keeps its own name');
+  assert.match((await named.request(named.audio.host,'/runtime.js')).text,/GPUQ_SITE=null;/,'and an unnamed team still shows none');
+  const logged=t.mock.method(console,'error',()=>{});
+  for(const broken of ['{"name":',JSON.stringify({name:42}),JSON.stringify({name:'  '})]){
+    const f=await fixture(t,{site:broken});
+    assert.match((await f.request(f.home.host,'/runtime.js')).text,/GPUQ_SITE=null;/,'the portal starts without a name: '+broken);
+  }
+  assert.equal(logged.mock.callCount(),3,'each broken file is logged once');
 });
 
 test('our administrator enters a team host with a one-time code and lands signed in as its first account',async t=>{

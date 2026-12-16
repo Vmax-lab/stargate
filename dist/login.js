@@ -1,5 +1,5 @@
 // Sign-in page of a portal that keeps its own accounts.
-// A team's site says which team this is before anyone signs in.
+// A site with a display name (a team's, or ours from site.json) says so before anyone signs in.
 const site=typeof globalThis.GPUQ_SITE?.name==='string'?globalThis.GPUQ_SITE.name:null;
 if(site){const label=document.querySelector('#site');label.textContent=site;label.hidden=false;document.title=`登录 · ${site} · STARGATE`;}
 const form=document.querySelector('#login'),toggle=document.querySelector('#switch'),submit=form.querySelector('button'),problem=form.querySelector('[role=alert]');

@@ -10,6 +10,7 @@ import {reducedMotion} from './motion-ui.js';
 import {confirmSheet} from './sheet-ui.js';
 import {installJobHistory} from './job-history-ui.js';
 import {backfillText} from './job-progress.js';
+import {resourceServerView,cardState} from './resources-ui.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter} from './job-state-ui.js';
 
 const rank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriority:null;
@@ -173,12 +174,14 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const rows=[];await Promise.all(usableMachines(store).map(async machine=>{try{const result=await store.call('projects.list',{machine:machine.id});for(const p of result.projects||[])if(!p.archived)rows.push({machine:machine.id,project:p.project,ownerId:p.ownerId||p.userId,ownerName:p.ownerName||'',shared:p.shared===true});}catch{}}));
     return rows.sort((a,b)=>a.project.localeCompare(b.project)||a.machine.localeCompare(b.machine));
   }
-  async function openSheet(){
-    const me=store.principal?.userId,last=project();
+  // `pre` comes from a card on the resources page: that server, that card.
+  async function openSheet(pre=null){
+    if(!pre?.machine)pre=null;const me=store.principal?.userId,last=project();
     sheet.querySelector('.jr-sheet-in').innerHTML='<div class="jr-eyebrow">新建任务</div><div class="jr-sheet-title">读取项目…</div>';
     scrim.classList.add('on');sheet.classList.add('on');holdFocus(sheet);
     const options=await projectsFor(),mine=options.filter(p=>p.ownerId===me),list=mine.length?[...mine,...options.filter(p=>p.ownerId!==me)]:options;
-    const chosen=list.find(p=>last&&p.machine===last.machine&&p.project===last.project&&p.ownerId===last.ownerId)||list[0];
+    const remembered=list.find(p=>last&&p.machine===last.machine&&p.project===last.project&&p.ownerId===last.ownerId);
+    const chosen=pre?(remembered?.machine===pre.machine?remembered:list.find(p=>p.machine===pre.machine&&p.ownerId===me)||list.find(p=>p.machine===pre.machine))||remembered||list[0]:remembered||list[0];
     sheet.querySelector('.jr-sheet-in').innerHTML=`<div class="jr-eyebrow">新建任务</div><div class="jr-sheet-title">在 <span data-sheet-project>${esc(chosen?.project||'项目')}</span> 里训练</div>
       <form data-submit-form>
         <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
@@ -190,10 +193,13 @@ export function jobsRoom(store,{toast,machines,getPage}){
           <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
         <p class="jr-hint" data-yield-note hidden>被打断后自动重排，从头运行；可能覆盖同名输出。</p>
         <p class="jr-error" data-submit-error hidden></p>
+        <p class="jr-summary" data-summary aria-live="polite"></p>
         <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="submit" class="jr-btn primary">提交</button></div>
       </form>`;
-    const form=sheet.querySelector('[data-submit-form]');let cards=1,gpus=new Set(),half=false,cpu=false;
+    const form=sheet.querySelector('[data-submit-form]');let cards=1,gpus=new Set(pre&&chosen?.machine===pre.machine&&Number.isSafeInteger(pre.gpu)?[pre.gpu]:[]),half=false,cpu=false;
     const current=()=>list[Number(form.project.value)];
+    // The most cards follows the server: its own card count, or the largest opened server when placed automatically.
+    const most=()=>form.where.value==='auto'?Math.max(1,...usableMachines(store).map(m=>Number(m.cards)||0)):Math.max(1,Number(machines.find(m=>m.id===current()?.machine)?.cards)||8);
     // A project on another team's server is borrowed: lowest priority, no choice to make.
     const borrowNote=()=>{const borrow=form.where.value!=='auto'&&borrowedMachine(store,current()?.machine),note=sheet.querySelector('[data-yield-note]');
       if(borrow)form.priority.value='idle';form.priority.disabled=borrow;note.hidden=!borrow&&form.priority.value!=='idle';
@@ -206,15 +212,31 @@ export function jobsRoom(store,{toast,machines,getPage}){
       sheet.querySelector('[data-cpu]').setAttribute('aria-pressed',cpu);
       if(cpu){gpus.clear();sheet.querySelector('[data-cards]').textContent='无';}else if(half){cards=1;gpus.clear();sheet.querySelector('[data-cards]').textContent='½';}else sheet.querySelector('[data-cards]').textContent=cards;
       for(const step of sheet.querySelectorAll('[data-step]'))step.disabled=half||cpu;};
-    const drawGpus=()=>{drawHalf();const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),auto=form.where.value==='auto';field.hidden=auto||!machine||half||cpu;if(field.hidden)return;
-      sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>`<button type="button" class="jr-gpu" data-gpu="${i}" aria-pressed="${gpus.has(i)}">${i}</button>`).join('');};
-    drawGpus();
-    form.addEventListener('change',event=>{if(event.target.name==='project'){gpus.clear();sheet.querySelector('[data-sheet-project]').textContent=current()?.project||'项目';}borrowNote();drawGpus();});
+    // Each card says what is on it now, from the same reading as the resources page.
+    const WORD={free:'空闲',mine:'我的',used:'在用',split:'MIG',unknown:'未知'};let states=new Map();
+    const drawGpus=()=>{drawHalf();const p=current(),machine=machines.find(m=>m.id===p?.machine),field=sheet.querySelector('[data-gpu-field]'),auto=form.where.value==='auto';field.hidden=auto||!machine||half||cpu;states=new Map();if(field.hidden)return;
+      const user=store.users.find(row=>row.id===store.principal?.userId),view=resourceServerView(machine,{limits:user?.limits||{},snapshot:store.data?.gpuq,admin:store.principal?.role==='admin',production:store.production,maintenance:store.data?.operationalMaintenance});
+      const mine=new Set(store.jobs.filter(job=>job.userId===store.principal?.userId).map(job=>job.id)),count={};
+      const chips=Array.from({length:machine.cards},(_,i)=>{const gpu=view.gpus.find(g=>g.index===i),state=gpu?cardState(gpu,view,mine):'unknown';states.set(i,state);count[state]=(count[state]||0)+1;
+        return `<button type="button" class="jr-gpu jr-card s-${state}" data-gpu="${i}" aria-pressed="${gpus.has(i)}" aria-label="GPU ${i} · ${WORD[state]}"><b>${i}</b><small aria-hidden="true">${WORD[state]}</small></button>`;}).join('');
+      const legend=Object.keys(WORD).filter(key=>count[key]).map(key=>WORD[key]+' '+count[key]).join(' · ');
+      sheet.querySelector('[data-gpus]').innerHTML=chips+`<p class="jr-gpu-legend">${legend}${count.used||count.mine||count.unknown||count.split?'。选在用或未知的卡会排队等待。':''}</p>`;};
+    // One line of what will happen; it informs, it is not another step.
+    const PRIORITY={normal:'普通优先级',high:'高优先级',idle:'最低优先级 · 可中断'};
+    const summarize=()=>{const p=current(),auto=form.where.value==='auto',picked=[...gpus].sort((a,b)=>a-b),waiting=!auto&&picked.some(i=>states.get(i)!=='free');
+      const what=cpu?'仅 CPU，不占卡数额度':half?'半张卡（一个 MIG 切片）':cards+' 张卡'+(picked.length&&!auto?`（GPU ${picked.join('、')}）`:'');
+      sheet.querySelector('[data-summary]').textContent=p?`将提交到 ${auto?'空闲最多的服务器（自动）':shortServer(p.machine)} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${waiting?'。所选的卡现在不空，提交后排队等待。':''}`:'';};
+    const setCards=value=>{cards=Math.max(1,Math.min(most(),value));if(!half&&!cpu)sheet.querySelector('[data-cards]').textContent=cards;};
+    if(gpus.size)setCards(gpus.size);
+    drawGpus();summarize();
+    form.addEventListener('change',event=>{if(event.target.name==='project'){gpus.clear();sheet.querySelector('[data-sheet-project]').textContent=current()?.project||'项目';}borrowNote();setCards(cards);drawGpus();summarize();});
     form.addEventListener('click',event=>{
-      const step=event.target.closest('[data-step]');if(step&&!step.disabled){cards=Math.max(1,Math.min(8,cards+Number(step.dataset.step)));const v=sheet.querySelector('[data-cards]');v.textContent=cards;if(!reducedMotion())v.animate([{transform:'scale(1)'},{transform:'scale(1.35)'},{transform:'scale(1)'}],{duration:350,easing:'cubic-bezier(.34,1.32,.5,1)'});}
+      const step=event.target.closest('[data-step]');if(step&&!step.disabled){setCards(cards+Number(step.dataset.step));const v=sheet.querySelector('[data-cards]');if(!reducedMotion())v.animate([{transform:'scale(1)'},{transform:'scale(1.35)'},{transform:'scale(1)'}],{duration:350,easing:'cubic-bezier(.34,1.32,.5,1)'});}
       if(event.target.closest('[data-half]')){half=!half;drawGpus();}
       if(event.target.closest('[data-cpu]')){cpu=!cpu;drawGpus();}
-      const gpu=event.target.closest('[data-gpu]');if(gpu){const i=Number(gpu.dataset.gpu);gpus.has(i)?gpus.delete(i):gpus.add(i);gpu.setAttribute('aria-pressed',gpus.has(i));}
+      // Picking cards sets the count, so the two never disagree.
+      const gpu=event.target.closest('[data-gpu]');if(gpu){const i=Number(gpu.dataset.gpu);gpus.has(i)?gpus.delete(i):gpus.add(i);gpu.setAttribute('aria-pressed',gpus.has(i));if(gpus.size)setCards(gpus.size);}
+      summarize();
       if(event.target.closest('[data-sheet-close]'))close();
     });
     form.addEventListener('submit',async event=>{
@@ -244,7 +266,8 @@ export function jobsRoom(store,{toast,machines,getPage}){
   $('.jr-search').addEventListener('input',event=>{search=event.target.value;limit=PAGE;renderRows();});
   // 本项目 follows the project open in the project room.
   document.addEventListener('gpuq-workspace-context',event=>{const {machine,project:name,ownerId}=event.detail||{};if(machine&&name)remember({machine,project:name,ownerId});});
-  newButton.addEventListener('click',openSheet);
+  newButton.addEventListener('click',()=>openSheet());
+  document.addEventListener('sg-new-job',event=>openSheet(event.detail));
   scrim.addEventListener('click',close);drawer.querySelector('.jr-x').addEventListener('click',close);
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!document.querySelector('dialog[open]')&&(drawer.classList.contains('on')||sheet.classList.contains('on')))close();});
   drawer.addEventListener('click',async event=>{
