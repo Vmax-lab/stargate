@@ -15,7 +15,7 @@ import {transfersUI} from './transfers-ui.js';
 import {shellUI} from './shell-ui.js';
 import {reducedMotion} from './motion-ui.js';
 import {copyHelp} from './copy-help-ui.js';
-import {pageForRoute,hashForPage} from './navigation.js';
+import {pageForRoute,hashForPage,jobForRoute,returnRoute} from './navigation.js';
 import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} from './admin-ui.js';
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
@@ -52,11 +52,21 @@ store.onAuthChange(()=>{MACHINES.length=0;});
 const placeToast=toastPosition($('#toast'));
 const rocket='<svg class="toast-rocket" width="12" height="18" viewBox="0 0 12 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 1c2.2 2 3 4.5 3 7v5H3V8c0-2.5.8-5 3-7z"/><path d="M3 13l-2 3M9 13l2 3M6 13v4"/></svg>';
 function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?rocket:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:450,easing:'cubic-bezier(.34,1.32,.5,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
-function report(error){toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
+// When the sign-in runs out while someone is typing (a form field or text box, not search or the terminal), the page stays put: a bar offers signing in
+// in a new tab, and this tab carries on once the session is back. Nothing typed is thrown away.
+const typed=new Set(),expiredBar=$('#session-expired');
+document.addEventListener('input',event=>{const el=event.target;if(event.isTrusted&&el.matches?.('textarea:not(.xterm-helper-textarea),form input:not([type=search],[type=hidden],[type=password],[type=checkbox],[type=radio],[type=file],[type=range])'))typed.add(el);},true);
+function hasDraft(){for(const el of typed)if(!el.isConnected||!el.value.trim()||!(el.checkVisibility?el.checkVisibility({visibilityProperty:true}):el.getClientRects().length))typed.delete(el);return typed.size>0;}
+function sessionExpired(){const next=returnRoute(location.hash);expiredBar.querySelector('a').href='/auth/login'+(next?'?next='+encodeURIComponent(next):'');expiredBar.hidden=false;}
+function report(error){if(error.status===401&&hasDraft()){sessionExpired();return;}toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
 // A site with a display name shows it next to the wordmark, so nobody acts on the wrong site.
 if(siteName){const label=$('#brand-site');label.textContent=siteName;label.hidden=false;label.closest('.brand')?.setAttribute('aria-label',`STARGATE · ${siteName} 算力`);}
-function openLogin(){location.replace('/auth/login');}
-function choosePage(route){const next=pageForRoute(route);if(!next)return;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();});}
+// Signing in again comes back to this page.
+function openLogin(){const next=returnRoute(location.hash);location.replace('/auth/login'+(next?'?next='+encodeURIComponent(next):''));}
+// A `#jobs/<id>` link opens that task once the tasks page is showing.
+let pendingJob=jobForRoute(location.hash);
+function openPendingJob(){if(!pendingJob||page!=='jobs'||!store.principal)return;const id=pendingJob;pendingJob=null;document.dispatchEvent(new CustomEvent('sg-open-job',{detail:{id}}));}
+function choosePage(route){const next=pageForRoute(route);if(!next)return;const job=jobForRoute(route);if(job)pendingJob=job;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();openPendingJob();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();openPendingJob();});}
 function defaultPage(){const route=pendingRoute||'resources';page=pageForRoute(route)||'resources';pendingRoute=null;history.replaceState(null,'',page==='admin'?adminHashForRoute(route):hashForPage(page));}
 function render(preserve=false){
   const logged=!!store.principal,admin=isAdmin(),u=own();
@@ -107,7 +117,7 @@ function renderResources(){
   $('#monitor-status').title=store.data?.gpuq?.checkedAt||'';
   renderResourceView();
 }
-async function refresh(){if(refreshing||!store.principal)return;refreshing=true;shell.syncStatus('syncing');try{await store.refresh();render(true);shell.syncStatus('ready',Date.now());}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
+async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button,a[data-nav]');if(!b||b.disabled)return;
   if(b.dataset.nav){event.preventDefault();choosePage(b.dataset.nav);return;}
@@ -126,10 +136,13 @@ document.addEventListener('click',async event=>{
 $('#edit-profile').addEventListener('click',()=>{const link=identityPortalLink('/account');if(link)location.assign(link);});
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 adminRoomUI(store,{machines:MACHINES,refresh:()=>render(true)});
-if(store.principal)defaultPage();render();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();
+if(store.principal)defaultPage();render();openPendingJob();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();
 onAdminSectionsChange(()=>render(true));
 const poll=setInterval(()=>{if(!document.hidden)refresh();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 document.addEventListener('gpuq-open-project',async event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||detail.authGeneration!==store.authGeneration)return;try{const native=workshop.openNativeProject(detail);if(native){await native;return;}await choosePage('work');await renderExecution.openProject(detail);}catch(error){toast(error.message);}});
 addEventListener('hashchange',()=>choosePage(location.hash));
+// Back from signing in on another tab: check right away instead of waiting for the next poll.
+addEventListener('focus',()=>{if(!expiredBar.hidden)refresh();});
+$('[data-expired-here]').addEventListener('click',()=>{typed.clear();report(Object.assign(Error('请重新登录。'),{status:401}));});
 addEventListener('pagehide',()=>clearInterval(poll),{once:true});

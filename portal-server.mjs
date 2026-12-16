@@ -16,7 +16,7 @@ import {guideTarget,guidePage} from './guide.mjs';
 import {LOGIN_POLICY} from './login-sessions.mjs';
 import {STARBASE_ASSETS} from './frontend-assets.mjs';
 import {directUploadConnectSources} from './direct-upload-policy.mjs';
-import {centralLogin} from './accounts/oidc.mjs';
+import {centralLogin,returnRoute} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
 import {loadTeams,loadSiteName,teamBootstrap,checkTeams} from './teams.mjs';
@@ -175,7 +175,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         res.writeHead(302,{...headers,Location:'/','Content-Length':'0',...(kept?{}:{'Set-Cookie':[cookie(token)]})});return res.end();
       }
       // Already signed in to our site: go there instead of signing in again.
-      if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved('/');
+      if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved('/'+returnRoute(search.get('next')));
       if(loginHandler&&await loginHandler(req,res,headers,cookie))return;
       if(path==='/healthz'){
         if(service.accounts.central)service.accounts.sessions.assertIdentityFresh();
