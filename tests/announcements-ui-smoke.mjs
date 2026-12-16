@@ -29,7 +29,7 @@ window.calls=[];window.toasts=[];window.refreshes=0;const callbacks=[],initial=a
 const store={...initial,authGeneration:1,jobs:[],onAuthChange(fn){callbacks.push(fn);},async call(op,args={}){calls.push({op,args});return get('/call',{op,args});},async refresh(){refreshes++;const value=await get('/state');this.data=value.data;this.users=value.users;renderAnnouncements();}};
 window.store=store;window.logout=()=>{store.principal=null;store.authGeneration++;for(const fn of callbacks)fn();};
 const renderAnnouncements=createAnnouncementUI(store,{toast:text=>toasts.push(text)}),renderCommunity=createCommunityUI(store,text=>toasts.push(text));
-renderCommunity(true);renderAnnouncements();window.ready=true;
+window.renderAnnouncements=renderAnnouncements;renderCommunity(true);renderAnnouncements();window.ready=true;
 </script></html>`;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),user=actors[url.searchParams.get('actor')];
@@ -90,6 +90,12 @@ try{
       assert.deepEqual(created.args.audience,{type:'users',userIds:['demo-user-110']});assert.equal(created.args.appearance.layout,'centered');assert.equal(created.args.popup,true);
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await page.evaluate(()=>{store.data.announcements.alerts=[{level:98,summary:'test-'+'x'.repeat(80)+' 严重不足'},{level:90,summary:'test-b 空间不足'}];renderAnnouncements();});
+    const banner=page.locator('#storage-alerts.urgent');await banner.waitFor();
+    assert.match(await banner.textContent(),/严重不足；test-b 空间不足/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.evaluate(()=>{store.data.announcements.alerts=[];renderAnnouncements();});
+    await page.locator('#storage-alerts').waitFor({state:'hidden'});
     await page.evaluate(()=>{logout();});assert.equal(await dialog.isVisible(),false);assert.equal(await page.locator('#announcement-body').textContent(),'');
     assert.deepEqual(errors,[]);await page.close();console.log('PASS announcement '+role+'/'+width+': native dialog, defer/ack, older edition ack shows updated edition without error or refresh, plain text, targeting/editor, account isolation');
   }

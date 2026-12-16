@@ -17,6 +17,13 @@ export default {features:["网页和 CLI 打开项目终端，断开重连、接
         const login=await context.request.post(ctx.stack.origin+'/api/login',{headers:{Origin:ctx.stack.origin},data:{username:account.username,password:account.password,client:'browser'}});ctx.check(role+' 测试会话登录成功',login.ok(),{status:login.status()});
         const cookieName=login.headers()['set-cookie']?.split('=',1)[0];
         ctx.check(role+' 浏览器收到会话 cookie',!!cookieName&&(await context.cookies()).some(cookie=>cookie.name===cookieName));
+        // Calendar reminders can arrive before the targeted test popup.
+        const actor=role==='admin'?admin:member;
+        for(const post of (await call(ctx,actor,'community.announcements.pending')).posts){
+          if(post.author.id!=='system:storage')continue;
+          ctx.check('系统存储提醒含清理边界',post.body.includes('不得删除任何文件'));
+          await call(ctx,actor,'community.announcements.ack',{id:post.id,revision:post.revision});
+        }
         await page.goto(ctx.stack.origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
         ctx.check('不再显示本地登录注册表单',await page.locator('#login-dialog,#register-dialog').count()===0);
         if(role==='admin'){

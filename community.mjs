@@ -1,3 +1,4 @@
+import {systemAuthor} from './storage-notices.mjs';
 import {selectFields} from './portal-request-validation.mjs';
 import {normalizeAppearance,defaultAppearance} from './dist/announcement-appearance.js';
 import {CHAT_IMAGE,mentionedUsers} from './dist/chat-content.js';
@@ -18,7 +19,7 @@ function id(value){if(typeof value!=='string'||!/^[1-9][0-9]{0,14}$/.test(value)
 function key(value){if(typeof value!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value))fail('提交须带有效 UUID key；重试请沿用原 key。');return value.toLowerCase();}
 function page(value,max=100){if(value===undefined)return Math.min(50,max);if(!Number.isInteger(value)||value<1||value>max)fail(`每页数量须为 1–${max}。`);return value;}
 function choice(value,values,label){if(!values.includes(value))fail(`${label}无效。`);return value;}
-function author(service,userId){const user=service.store.users.find(u=>u.id===userId);return {id:userId,name:user?.name||'已删除账号',username:user?.username||null};}
+function author(service,userId){if(userId===systemAuthor)return {id:userId,name:'STARGATE 系统',username:null};const user=service.store.users.find(u=>u.id===userId);return {id:userId,name:user?.name||'已删除账号',username:user?.username||null};}
 function editable(row,actor){return row.kind!=='announcement'||actor.role==='admin';}
 function deletable(row,actor){return actor.role==='admin'||editable(row,actor);}
 function view(service,row,actor,type){
@@ -61,11 +62,12 @@ function readablePost(service,actor,value){
 const audienceSQL=`(json_extract(audience_json,'$.type')='all' OR
   (json_extract(audience_json,'$.type')='role' AND json_extract(audience_json,'$.role')=?) OR
   (json_extract(audience_json,'$.type')='users' AND EXISTS (SELECT 1 FROM json_each(audience_json,'$.userIds') WHERE value=?)))`;
-export function announcementState(service,actor){
+export function announcementState(service,actor,cli=false){
+  const alerts=service.db.prepare('SELECT summary,active AS level,post FROM storage_notices WHERE active>0 ORDER BY active DESC').all();
   const rows=service.db.prepare(`SELECT id,revision FROM community_posts_v2 p WHERE kind='announcement' AND popup=1 AND ${audienceSQL}
-    AND NOT EXISTS (SELECT 1 FROM announcement_acknowledgements_v2 a WHERE a.user_id=? AND a.post_id=p.id AND a.revision=p.revision)
-    ORDER BY pinned DESC,id DESC LIMIT 10`).all(actor.role,actor.userId,actor.userId);
-  return {version:1,pending:rows.map(r=>({id:String(r.id),revision:r.revision}))};
+    AND NOT EXISTS (SELECT 1 FROM announcement_acknowledgements_v2 a WHERE a.user_id=CASE WHEN p.author_id=? THEN ? ELSE ? END AND a.post_id=p.id AND a.revision=p.revision)
+    ORDER BY pinned DESC,id DESC LIMIT 10`).all(actor.role,actor.userId,systemAuthor,cli?'cli:'+actor.userId:actor.userId,actor.userId);
+  return {version:1,...(alerts.length?{alerts}:{}),pending:rows.map(r=>({id:String(r.id),revision:r.revision}))};
 }
 function prune(db,now){
   const before=now-COMMUNITY_LIMITS.retentionDays*DAY;
@@ -164,6 +166,9 @@ export function maintainTaskNotes(service){
 }
 export function installCommunity(service){
   service.db.exec(`
+    CREATE TABLE IF NOT EXISTS storage_notices (
+      key TEXT PRIMARY KEY,stamp INTEGER,sample INTEGER,post INTEGER,sent INTEGER,active INTEGER,summary TEXT
+    );
     CREATE TABLE IF NOT EXISTS community_posts_v2 (
       id INTEGER PRIMARY KEY AUTOINCREMENT, author_id TEXT NOT NULL,
       kind TEXT NOT NULL CHECK(kind IN ('feedback','discussion','announcement')),
@@ -304,18 +309,18 @@ function change(service,actor,operation,args,type,remove,now){
   }
   service.audit(actor.username,operation,String(row.id),'ok');return {[type]:view(service,get(service,type,row.id),actor,type)};
 }
-function dispatch(service,actor,operation,args,now){
+function dispatch(service,actor,operation,args,now,cli){
   const db=service.db;
   if(operation==='community.announcements.pending'){
-    args=selectFields(args,[]);return {posts:announcementState(service,actor).pending.map(p=>view(service,required(service,'post',p.id),actor,'post'))};
+    args=selectFields(args,[]);return {posts:announcementState(service,actor,cli).pending.map(p=>view(service,required(service,'post',p.id),actor,'post'))};
   }
   if(operation==='community.announcements.ack'){
     args=selectFields(args,['id','revision']);const row=readablePost(service,actor,args.id);
     if(!Number.isSafeInteger(args.revision)||args.revision<1)fail('公告版本无效。');
     if(row.kind!=='announcement'||!receives(row,actor))fail('公告不面向当前账号。',404);
     db.prepare(`INSERT INTO announcement_acknowledgements_v2(user_id,post_id,revision,acknowledged_at) VALUES(?,?,?,?)
-      ON CONFLICT(user_id,post_id) DO UPDATE SET revision=excluded.revision,acknowledged_at=excluded.acknowledged_at`).run(actor.userId,row.id,args.revision,now);
-    return {acknowledged:true,id:String(row.id),revision:args.revision,announcements:announcementState(service,actor)};
+      ON CONFLICT(user_id,post_id) DO UPDATE SET revision=excluded.revision,acknowledged_at=excluded.acknowledged_at`).run(cli&&row.author_id===systemAuthor?'cli:'+actor.userId:actor.userId,row.id,args.revision,now);
+    return {acknowledged:true,id:String(row.id),revision:args.revision,announcements:announcementState(service,actor,cli)};
   }
   if(operation==='community.notes.get'){args=selectFields(args,['id']);return {note:view(service,required(service,'note',args.id),actor,'note')};}
   if(operation==='community.notes.list'){
@@ -435,10 +440,10 @@ function dispatch(service,actor,operation,args,now){
   }
   fail('未知社区操作。');
 }
-export function communityCall(service,principal,operation,args){
+export function communityCall(service,principal,operation,args,cli){
   const user=service.store.users.find(u=>u.id===principal.userId);
   if(!user?.enabled)fail('账号已暂停或不存在。',403);
   const now=Date.now();service.db.exec('BEGIN IMMEDIATE');
-  try{pruneTaskNotes(service);const result=dispatch(service,principal,operation,args,now);service.db.exec('COMMIT');return {...result,serverTime:nowISO(now)};}
+  try{pruneTaskNotes(service);const result=dispatch(service,principal,operation,args,now,cli);service.db.exec('COMMIT');return {...result,serverTime:nowISO(now)};}
   catch(error){service.db.exec('ROLLBACK');throw error;}
 }

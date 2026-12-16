@@ -287,7 +287,7 @@ async function main() {
   let targetOwnerId;
   const call = (operation, args2 = {}, signal) => post("call", { operation, args: {...(targetOwnerId&&/^(projects\.|files\.|data\.|datasets\.|cloud\.|terminal\.|jobs\.submit$)/.test(operation)?{ownerId:targetOwnerId}:{}),...args2} }, signal);
   let command = positionals[0];
-  let result, available=[], mode = { demo: true, gpuqConnected: false };
+  let result, storageNotices, available=[], mode = { demo: true, gpuqConnected: false };
   if (command === "register") {
     if (positionals.length !== 2) fail9("Usage: register USERNAME");
     if (options["password-stdin"]) fail9("Use --credentials-stdin with JSON {invite,password} for registration.");
@@ -334,7 +334,7 @@ async function main() {
       :pulling&&options.job?(await call('state',{view:'summary',jobId:options.job})).state
       :ownerUsername!==undefined||options.job&&!outputDelete?(await call('state',pulling?{view:'summary'}:{})).state:outputDelete?{machines:[],users:[]}:await readCLIState(call,command,{selectMachine});
     if(ownerUsername!==undefined){const owner=state.users?.find(user=>user.username===ownerUsername);if(!owner)fail9('没有这个用户名：'+ownerUsername);targetOwnerId=owner.id;}
-    if(!(command==='community'&&['announcements','ack'].includes(positionals[1])))await showCLIAnnouncements(call,state.announcements?.pending);
+    if(!(command==='community'&&['announcements','ack'].includes(positionals[1])))storageNotices=await showCLIAnnouncements(call,state.announcements?.pending);
     const machineName = (value) => {
       const exact = state.machines.find((m) => m.id === value);
       if (exact) return exact.id;
@@ -760,7 +760,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     }     else fail9("Unknown command. Use --help.");
   }
   if (options.json) {
-    console.log((command === "community" ? communityJSON : maintenanceJSON)({ ok: true, ...mode, data: result }));
+    console.log((command === "community" ? communityJSON : maintenanceJSON)({ ok: true, ...mode, ...(storageNotices?.length?{storageNotices}:{}), data: result }));
     return;
   }
   if (!["logs", "maintenance", "community"].includes(command)) result = terminalMetadata(result);
