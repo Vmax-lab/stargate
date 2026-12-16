@@ -1,6 +1,7 @@
 // Layout only: existing job buttons and controllers retain every operation/RPC.
 // Mount once after the platform store exists; no navigation or backend adapter.
 import {stateWord,elapsedTraining} from '../workbench-ui.js';
+import {jobSubmitter,jobTimes,jobDuration} from '../job-state-ui.js';
 
 export function mount({store}) {
   const labels=['运行名称','状态','项目','服务器 / GPU','运行时间','运行时长','创建人','创建时间','操作'];
@@ -35,9 +36,8 @@ export function mount({store}) {
       }
       for(const row of rows?.querySelectorAll('[data-job]')||[]) {
         const job=store.jobs?.find(item=>item.id===row.dataset.job);if(!job)continue;
-        const member=store.users?.find(user=>user.id===job.userId);
-        const creator=job.submitter?.name||job.submitter?.username||member?.name||member?.username||job.username||'成员未知';
-        const values=[job.name||'训练',stateWord(job),job.project||'默认项目',`${job.machine||'未知'} / ${Number.isSafeInteger(job.cards)?job.cards+' 张':'未知'}`,date(job.latestAttempt?.startedAt),elapsedTraining(job)||'未知',creator,date(job.createdAt),'查看详情'];
+        const creator=jobSubmitter(job,store.users);
+        const values=[job.name||'训练',stateWord(job),job.project||'默认项目',`${job.machine||'未知'} / ${Number.isSafeInteger(job.cards)?job.cards+' 张':'未知'}`,date(jobTimes(job).startedAt),elapsedTraining(job)||jobDuration(job)||'未知',creator,date(job.createdAt),'查看详情'];
         let cells=row.querySelector('.aispace-cells');
         if(!cells){cells=add('span','aispace-cells');for(let i=0;i<labels.length;i++){const cell=document.createElement('span');cell.className='aispace-cell';cell.dataset.label=labels[i];cells.append(cell);}row.append(cells);}
         for(const [i,cell] of [...cells.children].entries()) {

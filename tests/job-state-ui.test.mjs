@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {jobDot,jobStage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter} from '../dist/job-state-ui.js';
+
+test('an unconfirmed task keeps its own mark and is never drawn as finished',()=>{
+  assert.equal(jobDot({state:'UNKNOWN'}),'unknown');
+  assert.equal(jobDot({state:'SOMETHING_NEW'}),'unknown');
+  assert.equal(jobDot({state:'SUCCEEDED'}),'done');
+  assert.equal(jobDot({state:'CANCELED'}),'cancel');
+  assert.equal(jobDot({state:'PREEMPTED'}),'cancel');
+  assert.equal(jobDot({state:'FAILED'}),'fail');
+  assert.equal(jobDot({state:'RUNNING'}),'run');
+  assert.equal(jobDot({state:'QUEUED'}),'queue');
+  assert.equal(jobDot({state:'RUNNING',cancelRequested:true}),'cancel');
+  assert.ok(jobUnknown({state:'UNKNOWN'}));assert.ok(!jobUnknown({state:'FAILED'}));
+});
+
+test('the timeline of an unconfirmed task stops at the last stage its record proves',()=>{
+  assert.equal(jobStage({state:'UNKNOWN'}),1);
+  assert.equal(jobStage({state:'UNKNOWN',latestAttempt:{startedAt:1700000000}}),3);
+  assert.equal(jobStage({state:'UNKNOWN',startedAt:'2026-12-15T13:57:00Z'}),3);
+  assert.equal(jobStage({state:'QUEUED'}),1);
+  assert.equal(jobStage({state:'STARTING'}),2);
+  assert.equal(jobStage({state:'RUNNING'}),3);
+  for(const state of ['SUCCEEDED','FAILED','CANCELED'])assert.equal(jobStage({state}),4);
+});
+
+test('ended tasks in the compact view keep their start, end and duration',()=>{
+  const job={state:'FAILED',startedAt:'2026-12-15T13:57:00Z',finishedAt:'2026-12-15T14:47:30Z',latestAttempt:null};
+  const times=jobTimes(job);
+  assert.equal(times.startedAt,Date.parse('2026-12-15T13:57:00Z')/1000);
+  assert.equal(times.finishedAt,Date.parse('2026-12-15T14:47:30Z')/1000);
+  assert.equal(jobDuration(job),'50:30');
+  assert.equal(jobDuration({state:'SUCCEEDED',latestAttempt:{startedAt:1000,finishedAt:1000+3725}}),'1:02:05');
+  assert.equal(jobDuration({state:'RUNNING',startedAt:1000}),null);
+  assert.equal(jobDuration({state:'FAILED',startedAt:2000,finishedAt:1000}),null);
+  assert.deepEqual(jobTimes({state:'QUEUED'}),{startedAt:null,finishedAt:null});
+});
+
+test('the failure reason the server kept is shown with its exit code',()=>{
+  assert.equal(jobFailure({state:'FAILED',reason:'进程被内存上限结束（OOM），退出码 137',exitCode:137}),'进程被内存上限结束（OOM），退出码 137');
+  assert.equal(jobFailure({state:'FAILED',reason:'进程退出。',exitCode:2}),'进程退出，退出码 2');
+  assert.equal(jobFailure({state:'FAILED',error:'镜像拉取失败'}),'镜像拉取失败');
+  assert.equal(jobFailure({state:'FAILED',failure:{message:'节点断开'}}),'节点断开');
+  assert.equal(jobFailure({state:'FAILED'}),'');
+});
+
+test('gauges only claim "unknown" while a task may hold cards',()=>{
+  assert.equal(jobReadoutApplies({state:'RUNNING'}),true);
+  assert.equal(jobReadoutApplies({state:'UNKNOWN'}),true);
+  for(const state of ['QUEUED','SUCCEEDED','FAILED','CANCELED','PREEMPTED'])assert.equal(jobReadoutApplies({state}),false);
+});
+
+test('the submitter shows the saved display name before account names',()=>{
+  const users=[{id:'u1',name:'成员乙',username:'peer'}];
+  assert.equal(jobSubmitter({submitter:{name:'成员甲',username:'member'},username:null,userId:'u1'},users),'成员甲');
+  assert.equal(jobSubmitter({submitter:{name:null,username:'member'},userId:'u1'},users),'member');
+  assert.equal(jobSubmitter({submitter:null,userId:'u1',username:'peer'},users),'成员乙');
+  assert.equal(jobSubmitter({userId:'gone',username:'job-account'},users),'job-account');
+  assert.equal(jobSubmitter({userId:'gone'},undefined),'成员未知');
+});
