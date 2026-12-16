@@ -227,8 +227,25 @@ class DirectoryContract(unittest.TestCase):
             def getheader(_,name):return '6' if name=='Content-Length' else None
             def read(_,size):jobs.process('datasets.import.cancel',{'operationId':key});return b'abc'
         with patch.object(imports,'open_download',return_value=(SimpleNamespace(close=lambda:None),Reply())):self.assertEqual(jobs.worker(key),0)
-        self.assertEqual(jobs.process('datasets.import.status',{'operationId':key})['state'],'CANCELED')
+        canceled=jobs.process('datasets.import.status',{'operationId':key})
+        self.assertEqual(canceled['state'],'CANCELED')
+        self.assertTrue(canceled['canResume'])
+        with patch.object(jobs.s,'atomic_json',wraps=jobs.s.atomic_json) as write:
+            self.assertEqual(jobs.process('datasets.import.cancel',{'operationId':key}),canceled)
+            write.assert_not_called()
         self.assertFalse(Path(self.config['datasetsRoot'],'shared/late.bin').exists())
+
+    def test_late_cancel_preserves_completed_import_and_pending_inbox_tagging(self):
+        imports=module('data-import');jobs=imports.DataImports(SimpleNamespace(CONFIG=self.config))
+        for state,source,can_resume in (('SUCCEEDED','usb',False),('TAGGING','inbox',True)):
+            with self.subTest(state=state):
+                key=self.key()
+                row={'operationId':key,'dataset':'shared','sourceKind':source,'state':state,'bytes':6,'totalBytes':6}
+                jobs.s.atomic_json(jobs.path(key),row)
+                result=jobs.process('datasets.import.cancel',{'operationId':key})
+                self.assertEqual(result,jobs.view(row))
+                self.assertEqual(result['canResume'],can_resume)
+                self.assertEqual(jobs.s.read_json(jobs.path(key)),row)
 
     def test_cloud_download_publishes_real_bytes_by_size_and_original_key(self):
         import sys
