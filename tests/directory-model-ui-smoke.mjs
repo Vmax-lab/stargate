@@ -7,11 +7,13 @@ import {chromium} from 'playwright';
 import {guidePage} from '../guide.mjs';
 import {refreshVisible} from './starbase-workflows.mjs';
 const origin='https://c3-offline.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'c3-directory-ui-'));
+const identityOrigin='https://identity.example.test';
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try{
  for(const role of ['member','admin'])for(const width of [1440,390,320]){
   const owner='member-a',peer='member-b',machine='fixture-node-a',jobId='11111111-1111-4111-8111-111111111111';
+  let identityConfigured=true,sessionActive=true,staticDemo=false;
   let imports=[],cloudConnected=false,campusReachable=true,probes=0,searchDataset='images';const calls=[],errors=[],requests=[],files=new Map(),uploads=new Map(),grants=new Map(),trash=[];let datasets=[{dataset:'images',name:'images',size:3,ownerId:peer,ownerName:'成员乙',uploadedBy:'成员乙',modifiedAt:1700000000}];
   const users=[{id:owner,username:'alice',name:'成员甲',role,enabled:true,approvedAt:'2026-10-14T11:00:00.000Z',total:4,limits:{[machine]:4}},{id:peer,username:'bob',name:'成员乙',role:'member',enabled:true,total:2,limits:{[machine]:2}},{id:'pending-member',username:'pending',name:'待审批成员',role:'member',enabled:true,total:0,limits:{}}];
   const projects=[{project:'vision',ownerId:peer,ownerName:'成员乙',displayName:'共享实验',environmentMode:'oci',lifecycle:{state:'ACTIVE'},git:{url:'https://example.test/team/repo.git',branch:'main',commit:'abc123'}}];
@@ -69,7 +71,11 @@ try{
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url());if(url.origin!==origin){requests.push(url.href);return route.abort();}
    try{
-    if(url.pathname==='/'){let html=await readFile(join(root,'index.html'),'utf8');html=html.replace('globalThis.GPUQ_LOCAL_API=false;','globalThis.GPUQ_LOCAL_API=true;');html=html.replace('<head>','<head><script>window.GPUQ_LOCAL_API=true;window.GPUQ_PRODUCTION=true;window.GPUQ_HAS_SESSION=true;</script>');return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"style-src 'self'"},body:html});}
+    if(url.pathname==='/'){
+     const html=await readFile(join(root,'index.html'),'utf8');
+     return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"style-src 'self'"},body:staticDemo?html:html.replace('<script>globalThis.GPUQ_LOCAL_API=false;</script>','<script src="/runtime.js"></script>')});
+    }
+    if(url.pathname==='/runtime.js')return route.fulfill({contentType:'text/javascript',body:`globalThis.GPUQ_LOCAL_API=true;globalThis.GPUQ_PRODUCTION=true;globalThis.GPUQ_HAS_SESSION=${sessionActive};globalThis.GPUQ_CENTRAL_IDENTITY=${JSON.stringify(identityConfigured?{portal:identityOrigin}:null)};`});
     if(url.pathname==='/auth/login')return route.fulfill({contentType:'text/html; charset=utf-8',body:'统一门户登录'});
     if(url.pathname==='/guide')return route.fulfill({contentType:'text/html',body:await guidePage(null,origin)});
     if(url.pathname==='/machines.js')return route.fulfill({contentType:'text/javascript',body:'export const MACHINES='+JSON.stringify(state.machines)});
@@ -183,6 +189,7 @@ try{
   assert.deepEqual(await page.locator('#admin-content>[data-admin-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminSection)),role==='admin'?['members','maintenance','cloud','server-display']:[],'members see no console sections');
   if(role==='admin'){
    await page.evaluate(()=>{location.hash='#admin/members';});await page.locator('[data-adm-user="'+peer+'"]').waitFor();
+   assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
    const peerRow=page.locator('[data-adm-user="'+peer+'"]');await peerRow.locator('[data-adm-edit]').click();const quotaSheet=page.locator('dialog.adm-sheet[aria-label="服务器额度"]');await quotaSheet.waitFor();
    await quotaSheet.locator('[data-adm-limit]').fill('1');await quotaSheet.locator('[data-adm-total]').fill('2');await quotaSheet.locator('[data-adm-save]').click();await quotaSheet.waitFor({state:'hidden'});
@@ -243,9 +250,23 @@ try{
   await page.locator('.command-trigger').click();await page.locator('#control-command').fill(searchDataset);await page.locator('[data-command-id="dataset:'+machine+':'+searchDataset+'"]').click();await page.locator('[data-nav=datasets][aria-current=page]').waitFor();await page.locator('[data-dataset-current]').filter({hasText:searchDataset}).waitFor();await page.locator('[data-dataset-files]').waitFor({state:'visible'});await page.locator('[data-file-path="sample.bin"]').waitFor();assert.equal(await page.locator('[name=dataset-machine]').inputValue(),machine);
   assert.ok(await page.evaluate(()=>document.getAnimations().every(animation=>animation.playState!=='running')),'reduced motion disables animation');
   await page.goto(origin+'/guide');await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-guide.png'),fullPage:true,animations:'disabled'});
-  await page.route('https://www.j4rv1s.xyz/',route=>route.fulfill({contentType:'text/html',body:'统一门户首页'}));
-  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 AMAX');await page.locator('#switch-account').click();await page.waitForURL('https://www.j4rv1s.xyz/');assert.equal(calls.filter(row=>row.op==='logout').length,1);
-  await page.route(origin+'/',async route=>{let html=await readFile(join(root,'index.html'),'utf8');html=html.replace('globalThis.GPUQ_LOCAL_API=false;','globalThis.GPUQ_LOCAL_API=true;');html=html.replace('<head>','<head><script>window.GPUQ_PRODUCTION=true;window.GPUQ_HAS_SESSION=false;</script>');await route.fulfill({contentType:'text/html',body:html});});
+  await page.route(identityOrigin+'/**',route=>route.fulfill({contentType:'text/html',body:'统一门户'}));
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
+  await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account');
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 AMAX');await page.locator('#switch-account').click();await page.waitForURL(identityOrigin+'/');assert.equal(calls.filter(row=>row.op==='logout').length,1);
+  if(role==='admin'&&width===1440){
+   identityConfigured=false;
+   for(const demo of [false,true]){
+    staticDemo=demo;
+    await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
+    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).count(),0);
+    await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
+    await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
+    assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
+   }
+   staticDemo=false;
+  }
+  sessionActive=false;
   await page.goto(origin);await page.waitForURL(origin+'/auth/login');assert.equal(await page.locator('#login-dialog,#register-dialog').count(),0);await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-login.png'),fullPage:true,animations:'disabled'});
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await context.close();console.log(role+' '+width+' PASS');
  }

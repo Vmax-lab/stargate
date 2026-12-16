@@ -2,7 +2,7 @@
 
 每个团队有自己的域名、账号、额度和数据，只看到分给它的服务器。所有团队和我们的主站由同一个门户进程提供，浏览器按域名把它们完全分开（登录、存储和页面互不相通）；主站只属于我们自己。分给团队的服务器对我们只能借用：只有我们的平台管理员看得到，用 `gpuctl borrow` 或网页的“其他团队”分组提交，普通成员看不到。
 
-示例：我们的主站 `https://gpu.example.edu`，团队名 `vision`，团队网址 `https://vision.amax.example.edu`，服务器 `gpu-9`。泛域名和证书只配一次（第 3 节），以后每加一个团队只改节点档案、执行桥和 `teams.json` 一行。
+示例：我们的主站 `https://gpu.example.com`，团队名 `vision`，团队网址 `https://vision.amax.example.com`，服务器 `node-example`。泛域名和证书只配一次（第 3 节），以后每加一个团队只改节点档案、执行桥和 `teams.json` 一行。
 
 ## 0. 服务器还没接入平台时
 
@@ -28,8 +28,8 @@
 - `bind`、`port`：监听地址和端口，端口不能和这台上我们的文件通道重复；
 - `endpoint`：团队成员电脑能直连的 `https://` 地址，带端口；
 - `certificate`、`privateKey`：这个地址的证书和私钥，证书要浏览器认；
-- `allowedOrigins`：`["https://vision.amax.example.edu"]`，即团队网址；
-- `personalFiles`：`{"portalOrigin": "https://vision.amax.example.edu"}`，也是团队网址，通道凭它核对登录。
+- `allowedOrigins`：`["https://vision.amax.example.com"]`，即团队网址；
+- `personalFiles`：`{"portalOrigin": "https://vision.amax.example.com"}`，也是团队网址，通道凭它核对登录。
 
 再加一个服务 `{"name": "team-vision-files.service", "profile": "team-vision", "action": "--direct-upload-daemon"}`。没配 `directUpload` 时，团队网站的上传下载会提示“这台服务器还没开直连文件通道”。
 
@@ -43,7 +43,7 @@
 
 ## 3. 域名与证书（只做一次）
 
-- DNS 加一条泛域名 `*.amax.example.edu`，指向主站所在的反向代理（和主站同一个地址）。团队域名要和主站在同一个主域名下（都在 `example.edu` 下）：团队的登录 cookie 只在同一主域名内跳转时带上，否则「进入团队」后第一次打开会像没登录。
+- DNS 加一条泛域名 `*.amax.example.com`，指向主站所在的反向代理（和主站同一个地址）。团队域名要和主站在同一个主域名下（都在 `example.com` 下）：团队的登录 cookie 只在同一主域名内跳转时带上，否则「进入团队」后第一次打开会像没登录。
 - Caddy 按需签证书：有人第一次打开某个团队域名时才申请，申请前先问门户这个名字是不是主站或 `teams.json` 里的团队，不是就不签。在全局配置加 `on_demand_tls`，再把泛域名加进主站现有的站点块，块里加 `tls { on_demand }`，原有的 `reverse_proxy` 不动：
 
 ```caddyfile
@@ -53,7 +53,7 @@
 	}
 }
 
-gpu.example.edu, *.amax.example.edu {
+gpu.example.com, *.amax.example.com {
 	tls {
 		on_demand
 	}
@@ -68,8 +68,8 @@ gpu.example.edu, *.amax.example.edu {
 在门户数据目录（`/data`）的 `teams.json` 加一行，重启门户：
 
 ```json
-[{"id": "vision", "name": "视觉组", "origin": "https://vision.amax.example.edu", "machines": ["gpu-9"], "bridgeSocket": "/executor/team-vision.sock",
-  "directUploadOrigins": ["https://gpu-9.vision.example.edu:8443"]}]
+[{"id": "vision", "name": "视觉组", "origin": "https://vision.amax.example.com", "machines": ["node-example"], "bridgeSocket": "/executor/team-vision.sock",
+  "directUploadOrigins": ["https://node-example.vision.example.com:8443"]}]
 ```
 
 - `id`：只用字母、数字、`_` 和 `-`，不能重复；数据放在 `/data/teams/<id>/`，以后不要改。
@@ -80,7 +80,7 @@ gpu.example.edu, *.amax.example.edu {
 
 `origin` 不是 `https://`、带路径、和主站或别的团队同名、`id` 不合规定，或者某一行带 `home`，门户直接拒绝启动并在日志里说明是哪一行；自动上线因此停在上一版，改好 `teams.json` 再上线。只缺 `bridgeSocket` 或团队门户自己启动失败时，只跳过这个团队并写日志，不影响我们的门户。
 
-团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.edu`。
+团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.com`。
 
 主站根地址只给我们自己的成员：没登录就进我们的统一登录；有团队时我们的 `/guide` 也只给登录后的成员看。统一门户上 AMAX 图标的入口地址设为主站的 `/auth/login`，已登录直接进，没登录走统一登录。
 
@@ -104,9 +104,9 @@ gpu.example.edu, *.amax.example.edu {
 
 ## 7. 挂在主站路径下的团队搬到独立域名
 
-以前的版本可以把团队挂在主站下的一段路径（`https://gpu.example.edu/vision`），现在不再认。已经在用的团队按下面的顺序搬，`id` 不变，`/data/teams/<id>/` 里的账号、任务记录和聊天原样沿用：
+以前的版本可以把团队挂在主站下的一段路径（`https://gpu.example.com/vision`），现在不再认。已经在用的团队按下面的顺序搬，`id` 不变，`/data/teams/<id>/` 里的账号、任务记录和聊天原样沿用：
 
 1. 照第 3 节加 DNS 泛域名和 Caddy 配置。这一版上线前 Caddy 问不到 `/internal/tls-ask`，团队域名暂时没有证书，上线后第一次打开时自动补上。
-2. 这一版上线前改好 `teams.json`：这个团队的 `origin` 改成 `https://vision.amax.example.edu`，`id` 不改；删掉带 `home` 的那一行。没改的话新版拒绝启动，自动上线停在上一版。
+2. 这一版上线前改好 `teams.json`：这个团队的 `origin` 改成 `https://vision.amax.example.com`，`id` 不改；删掉带 `home` 的那一行。没改的话新版拒绝启动，自动上线停在上一版。
 3. 节点档案 `team-vision` 的 `directUpload.allowedOrigins` 和 `personalFiles.portalOrigin` 都改成团队域名，重新安装节点。没改的话团队网站的上传下载会被拒，节点提示 `portalOrigin` 不能带路径。
-4. 把新网址告诉团队成员，旧网址和书签不再能用。命令行从新网址重新安装 gpuctl，或运行 `gpuctl login NAME --url https://vision.amax.example.edu`；旧 gpuctl 还连着旧地址，会报 `GET required` 之类的错。
+4. 把新网址告诉团队成员，旧网址和书签不再能用。命令行从新网址重新安装 gpuctl，或运行 `gpuctl login NAME --url https://vision.amax.example.com`；旧 gpuctl 还连着旧地址，会报 `GET required` 之类的错。

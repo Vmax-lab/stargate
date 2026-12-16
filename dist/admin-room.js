@@ -4,14 +4,12 @@
 import {registerAdminSection} from './admin-ui.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {infoHTML} from './workbench-ui.js';
-import {ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
+import {identityPortalLink,ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
 const roleLabel=u=>!u.enabled?'已暂停':u.role==='admin'?'管理员':pending(u)?'待审批':'成员';
 const short=id=>String(id||'').replace(/^amax-/,'');
 const when=value=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';};
-
-const portal=()=>new URL('/manage',globalThis.GPUQ_CENTRAL_IDENTITY?.portal||'https://www.j4rv1s.xyz').href;
 
 export function adminRoomUI(store,{machines,refresh}){
   // Another team's server is borrowed by administrators only; members are never granted it.
@@ -27,9 +25,10 @@ export function adminRoomUI(store,{machines,refresh}){
     el.className='adm-sec';
     function rows(){return [...store.users].filter(u=>filter!=='pending'||pending(u)).sort((a,b)=>Number(pending(b))-Number(pending(a))||a.username.localeCompare(b.username,'zh-CN'));}
     function render(){
-      const list=rows(),waiting=store.users.filter(pending).length;
+      const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage');
+      const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">统一门户管理</a>。</p>`:'';
       el.innerHTML=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
-        ${ownAccounts()?inviteLine(invite):`<p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(portal())}" target="_blank" rel="noopener">统一门户管理</a>。</p>`}
+        ${accounts}
         <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th></th></tr></thead><tbody>${list.map(u=>{
           const admin=u.role==='admin',limits=Object.entries(u.limits||{}).filter(([,n])=>n>0);
           return `<tr data-adm-user="${esc(u.id)}"><td><div class="adm-name">${esc(u.name||u.username)}</div><div class="adm-sub mono">${esc(u.username)}</div></td><td class="adm-sub">${roleLabel(u)}</td>

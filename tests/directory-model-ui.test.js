@@ -131,7 +131,7 @@ test('CLI report reads the same snapshot row as the web and lists every project 
 
 test('a shared project shows as 共用 in pickers and with its creator in storage views',async()=>{
  const {projectSelectHTML}=await import('../dist/project-management-ui.js'),{projectOwnerText}=await import('../dist/workbench-ui.js');
- const own={project:'mine',ownerName:'甲',machine:'amax-5090'},team={project:'team',ownerName:'乙',shared:true,machine:'amax-5090'};
+ const own={project:'mine',ownerName:'甲',machine:'node-example'},team={project:'team',ownerName:'乙',shared:true,machine:'node-example'};
  assert.equal(projectOwnerText(own),'甲');assert.equal(projectOwnerText(team),'共用');
  const options=projectSelectHTML([own,team]);assert.match(options,/mine · 甲/);assert.match(options,/team · 共用/);assert.doesNotMatch(options,/乙/);
  // Storage views keep the creator of a shared project visible.

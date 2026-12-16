@@ -18,7 +18,7 @@ import {copyHelp} from './copy-help-ui.js';
 import {pageForRoute,hashForPage} from './navigation.js';
 import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} from './admin-ui.js';
 import {adminRoomUI} from './admin-room.js';
-import {ownAccounts} from './team-accounts-ui.js';
+import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
 const aispace=mountAISpace({store});
@@ -50,7 +50,6 @@ const placeToast=toastPosition($('#toast'));
 const rocket='<svg class="toast-rocket" width="12" height="18" viewBox="0 0 12 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 1c2.2 2 3 4.5 3 7v5H3V8c0-2.5.8-5 3-7z"/><path d="M3 13l-2 3M9 13l2 3M6 13v4"/></svg>';
 function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?rocket:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:450,easing:'cubic-bezier(.34,1.32,.5,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
 function report(error){toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
-const identityPortal=globalThis.GPUQ_CENTRAL_IDENTITY?.portal||'https://www.j4rv1s.xyz';
 function openLogin(){location.replace('/auth/login');}
 function choosePage(route){const next=pageForRoute(route);if(!next)return;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();});}
 function defaultPage(){const route=pendingRoute||'resources';page=pageForRoute(route)||'resources';pendingRoute=null;history.replaceState(null,'',page==='admin'?adminHashForRoute(route):hashForPage(page));}
@@ -64,7 +63,7 @@ function render(preserve=false){
   $('#current-account').innerHTML=logged?`<span class="current-account-name">${esc(store.principal.username)}</span><span class="current-account-role">${admin?'管理员':'普通用户'}</span>`:'尚未登录';
   $('#profile-name').textContent=logged?u?.name||store.principal.username:'未登录';$('#profile-role').textContent=admin?'管理员':'个人工作空间';
   $('#profile-name').title=$('#profile-name').textContent;
-  $('#edit-profile').hidden=!logged||ownAccounts();
+  $('#edit-profile').hidden=!logged||!identityPortalLink('/account');
   $('#switch-account').textContent=logged?ownAccounts()?'退出':'退出 AMAX':'登录';renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:['管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
@@ -120,10 +119,10 @@ document.addEventListener('click',async event=>{
   const action=b.dataset.action||b.id;
   try{switch(action){
     case 'refresh-state':await refresh();toast('已更新');break;
-    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(ownAccounts()||!was?'/auth/login':new URL('/',identityPortal).href));break;}
+    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(was&&identityPortalLink('/'))||'/auth/login');break;}
   }}catch(e){report(e);}
 });
-$('#edit-profile').addEventListener('click',()=>location.assign(new URL('/account',identityPortal).href));
+$('#edit-profile').addEventListener('click',()=>{const link=identityPortalLink('/account');if(link)location.assign(link);});
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 adminRoomUI(store,{machines:MACHINES,refresh:()=>render(true)});
 if(store.principal)defaultPage();render();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();

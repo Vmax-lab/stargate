@@ -68,12 +68,14 @@ try{
   assert.equal(await page.locator('a.guide-top').evaluate(link=>link.href),team+'/guide');
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
+  assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     const geometry=await inspectGeometry(page,{roots:['#room-nav']});
     assert.deepEqual(geometry.failures,[],JSON.stringify(geometry));
     await page.screenshot({path:join(screenshots,`team-host-workspace-${width}.png`)});
   }
+  await page.locator('#switch-account').click();await page.waitForURL(team+'/auth/login');
   assert.deepEqual([...hosts],[new URL(team).host],'the team page only asks its own host');
   await context.close();
 
