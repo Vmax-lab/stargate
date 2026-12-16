@@ -3,6 +3,7 @@ import contextlib
 import fcntl
 import functools
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,8 @@ import uuid
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 SYS_DEV_BLOCK = Path('/sys/dev/block')
 INBOX_NAME = '数据集入口'
+LOCAL_IMPORT_CONFIG = Path('/etc/stargate/local-import.json')
+CONSOLE_USERNAME_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$')
 
 @functools.lru_cache(maxsize=None)
 def module(name):
@@ -106,6 +109,19 @@ def parent(root,path,create=False,*,datasets_root=None):
 def root(config,field):
     return require_data_path(config,config[field])
 
+def local_import_console_config():
+    try:data=json.loads(LOCAL_IMPORT_CONFIG.read_text())
+    except (OSError,ValueError):return None
+    if not isinstance(data,dict):return None
+    console_user=data.get('consoleUser');account=data.get('account')
+    if (not isinstance(console_user,str) or not CONSOLE_USERNAME_RE.fullmatch(console_user)
+            or not isinstance(account,str) or not CONSOLE_USERNAME_RE.fullmatch(account)
+            or console_user==account):
+        return None
+    console_uid=data.get('consoleUid');account_uid=data.get('accountUid')
+    if type(console_uid) is int and type(account_uid) is int and console_uid==account_uid:return None
+    return data
+
 def inbox_configured_path(config):
     configured=config.get('datasetInboxRoot')
     if configured is not None:
@@ -147,6 +163,12 @@ def inbox_info(config):
         return {'available':False,'path':str(resolved),'resolved':None,'reason':'数据集入口与数据集库不在同一块数据盘上，无法同盘直接移动；本节点暂不提供入口。'}
     if resolved==datasets_root or datasets_root in resolved.parents or resolved in datasets_root.parents:
         return {'available':False,'path':str(resolved),'resolved':None,'reason':'数据集入口不能与数据集库重叠，请配置为数据集库同盘的独立目录。'}
+    console=local_import_console_config()
+    if console is not None and console.get('inboxAvailable') is False:
+        configured_inbox=console.get('inboxPath')
+        if configured_inbox is None or Path(configured_inbox)==resolved:
+            reason=console.get('inboxUnavailableReason') or f'数据集入口暂未对桌面用户 {console["consoleUser"]} 开放访问权限，请重新安装节点或联系管理员。'
+            return {'available':False,'path':str(resolved),'resolved':None,'reason':reason}
     return {'available':True,'path':str(resolved),'resolved':resolved,'reason':None}
 
 def inbox_root(config):

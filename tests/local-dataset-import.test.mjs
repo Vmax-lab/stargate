@@ -117,3 +117,19 @@ test('maintenance mode allows reading local sources and canceling but blocks sta
   assert.equal(sources.inbox.available,true);
   await assert.rejects(f.call('cloud.import.start',{machine:allowed,area:'dataset',dataset:'d1',mode:'new',key:randomUUID(),sourceKind:'inbox',sourceName:'d1'}),err=>err.status===503&&err.code==='MAINTENANCE_ACTIVE');
 });
+
+test('portal accepts console-user usbMount IDs and rejects malformed user prefixes',async t=>{
+  const f=await fixture(t),key=randomUUID();
+  f.setHandler((_m,op,args)=>{
+    if(op==='datasets.import.usb.list')return {mountId:args.usbMount,name:'SANDISK',path:args.path,entries:[]};
+    if(op==='datasets.import.start')return {operationId:args.key,state:'PENDING',sourceKind:'usb',mode:args.mode,dataset:args.dataset,userId:args.userId,usbMount:args.usbMount};
+    return {};
+  });
+  const listed=await f.call('cloud.import.usb.list',{machine:allowed,usbMount:'media@amax:SANDISK',path:''});
+  assert.equal(listed.mountId,'media@amax:SANDISK');
+  const started=await f.call('cloud.import.start',{machine:allowed,area:'dataset',dataset:'usb_amax',mode:'new',key,sourceKind:'usb',usbMount:'run@amax:DATA:1',sourcePath:'sub'});
+  assert.equal(started.usbMount,'run@amax:DATA:1');
+  for(const bad of ['media@:USB','media@..:USB','media@a/b:USB','other@amax:USB','media@amax:../etc','media@amax:.hidden']){
+    await assert.rejects(f.call('cloud.import.usb.list',{machine:allowed,usbMount:bad,path:''}),err=>err.status===400,bad);
+  }
+});
