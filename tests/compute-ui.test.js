@@ -95,7 +95,7 @@ test('disk labels use roles and measured media even when the mount name says oth
 });
 test('all cards stay inspectable with no personal quota and selected drawer contains only that card processes',()=>{
   const html=render({gpus:[gpu(0,{processes:[{pid:123,memoryUsedMiB:1024,task:{id:'peer',name:'peer task'}}]}),gpu(1)],selectedGPU:1});
-  assert.equal((html.match(/class="resource-tower /g)||[]).length,2);assert.match(html,/data-resource-card="1"/);assert.match(html,/data-resource-gpu="1"/);assert.match(html,/class="resource-gpuline"/);
+  assert.equal((html.match(/class="resource-tower /g)||[]).length,2);assert.match(html,/data-resource-card="1"/);assert.match(html,/data-resource-gpu="1"/);assert.match(html,/class="resource-card-metrics/);
   assert.doesNotMatch(html.slice(html.indexOf('<section class="resource-detail"')),/peer task/);
   assert.match(render({admin:true,management:true,selectedGPU:0,gpus:[gpu(0,{processes:[{pid:123,name:'python',owner:'fixture-user'}]}),gpu(1)]}),/系统用户/);
   assert.doesNotMatch(render({selectedGPU:0,gpus:[gpu(0,{processes:[{pid:123,name:'python',owner:'fixture-user'}]}),gpu(1)]}),/fixture-user/);
@@ -130,10 +130,12 @@ test('fleet summary totals free, busy and queued independently and preserves unk
   const snapshot={stale:false,hosts:[{id:machine.id,reachable:true,gpus:[gpu(0,{processes:[{pid:1}]}),gpu(1)],tasks:[{state:'QUEUED'},{state:'PENDING'},{state:'RUNNING'}]}]};
   const view=resourceServerView(machine,{production:true,snapshot});assert.deepEqual(resourceTotals([view]),{free:1,busy:1,queued:2});
   const partial=resourceServerView(machine,{production:true,snapshot:{...snapshot,hosts:[{...snapshot.hosts[0],gpus:[gpu(0)]}]}});
-  assert.deepEqual(resourceTotals([partial]),{free:null,busy:null,queued:null});
-  assert.deepEqual(resourceTotals([view,partial]),{free:1,busy:1,queued:2},'an unread server is not counted');
+  // D3: only confirmed cards count; a card without a reading is counted apart, never as free.
+  assert.deepEqual(resourceTotals([partial]),{free:1,busy:0,unknown:1,queued:2});
+  assert.deepEqual(resourceTotals([view,partial]),{free:2,busy:1,unknown:1,queued:4},'a card without a reading is unknown, not free');
+  assert.deepEqual(resourceTotals([view,partial],{usable:[]}),{free:null,busy:null,queued:null},'servers not opened to the member are left out');
   const uncertain=resourceServerView(machine,{production:true,snapshot:{...snapshot,hosts:[{...snapshot.hosts[0],tasks:[...snapshot.hosts[0].tasks,{state:'UNKNOWN'}]}]}});
   assert.deepEqual(resourceTotals([uncertain]),{free:1,busy:1,queued:null},'partial task states are not a confirmed total or zero');
-  assert.deepEqual(resourceTotals([resourceServerView(machine)]),{free:null,busy:null,queued:null});
+  assert.deepEqual(resourceTotals([resourceServerView(machine)]),{free:null,busy:null,unknown:machine.cards,queued:null});
   assert.deepEqual(resourceTotals([]),{free:null,busy:null,queued:null});
 });

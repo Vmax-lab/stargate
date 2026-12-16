@@ -48,8 +48,8 @@ test('the resource page names split cards, never counts them free and shows no s
     assert.match(html,new RegExp(`aria-label="GPU 0 · [^"]*${EMPTY}`));
     assert.match(html,/aria-label="GPU 1 · [^"]*这张卡已切分成 2 个实例（MIG），暂不参与整卡调度/);
     assert.match(html,/<span class="resource-tower-bar split"[^>]*aria-label="GPU 0/);
-    assert.match(html,/resource-bay-value">切分</);assert.doesNotMatch(html,/aria-label="GPU 1 · [^"]*占用未知/);
-    assert.match(html,new RegExp(`resource-gpuline-who">${EMPTY}<`));
+    assert.match(html,/resource-bay-word" aria-hidden="true">半卡</);assert.doesNotMatch(html,/aria-label="GPU 1 · [^"]*占用未知/);
+    assert.match(html,new RegExp(`resource-gpu-owner">${EMPTY}`));
   }
   const view=resourceServerView(machine,{production:true,snapshot});
   assert.deepEqual(resourceTotals([view]),{free:2,busy:0,queued:0});

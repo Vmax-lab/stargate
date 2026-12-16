@@ -58,7 +58,7 @@ try{
   const shot=async(label,fullPage=true)=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,`borrowed-${width}-${label}.png`),fullPage,animations:'disabled',timeout:30000});};
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
   // 算力: the borrowed server carries its mark; our own server none.
-  await page.locator('.resource-mini').first().waitFor();
+  await page.locator('[data-resource-machine] .resource-tower').first().waitFor();
   assert.equal(await page.locator(`[data-resource-machine="${team.id}"] .resource-closed`).first().innerText(),'其他团队 · 借用');
   assert.equal(await page.locator(`[data-resource-machine="${own.id}"] .resource-closed`).count(),0);
   await noScroll(page);await shot('compute');

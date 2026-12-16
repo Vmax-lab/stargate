@@ -1,20 +1,23 @@
 import {priorityLabel,taskIdentityHTML,nativeOwnerLabel} from './execution-ui.js';
-import {revealSheet,dismissSheet,reducedMotion,captureObject,sharedObject,segPill} from './motion-ui.js';
-import {resourceOrbits} from './resource-orbits.js';
+import {reducedMotion} from './motion-ui.js';
 import {transferBytes} from './data-route.js';
 import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
-import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
+import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices} from './gpu-allocation.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
 function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/></svg></summary><div class="resource-info-content" role="note">${text}</div></details>`;}
-const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未检测到进程不等于能立即开始训练。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'提交者只在服务器确认进程所属任务后显示，其他显示未知。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。'};
-function clock(value){return Number.isFinite(Date.parse(value))?new Date(value).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit'}):'—';}
-function maintenanceBand(view){return view.maintenance?`<div class="maintenance-lock-band"><span class="maintenance-pause" aria-hidden="true"></span>维护中 · 自 ${esc(maintenanceTime(view.maintenance.since))}</div>`:'';}
-function maintenanceReason(view){return view.maintenance?`<p class="maintenance-resource-reason">${esc(view.maintenance.reason)} ${maintenanceInfoHTML('暂停新操作；监控与运行任务继续。维护结束后由管理员恢复。','维护说明')}</p>`:'';}
+const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未检测到进程不等于能立即开始训练。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'提交者只在服务器确认进程所属任务后显示，其他显示未知。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
+function clock(value,seconds=false){return Number.isFinite(Date.parse(value))?new Date(value).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{})}):'—';}
+// Each server says in one line why its cards are not offered as free.
+function rowBand(view,open,production){
+  if(!open)return `<p class="resource-band"><i class="resource-swatch closed" aria-hidden="true"></i>还没给你开通：只显示${view.host?.displayMasked?'匿名占用':'读数'}，不计入页头合计。</p>`;
+  if(view.maintenance)return `<p class="resource-band"><i class="resource-swatch pause" aria-hidden="true"></i>维护中 · 自 ${esc(maintenanceTime(view.maintenance.since))} · ${esc(view.maintenance.reason)}。暂停新操作，监控和运行中的任务继续，维护结束后由管理员恢复。</p>`;
+  return production&&!view.observed?'<p class="resource-band"><span class="resource-unknown"><span>未知</span></span>节点暂时没有回报；不代表空闲或停机。</p>':'';
+}
 function processPriority(process,admin){
   const s=process.scheduling;
   if(!s||!Number.isInteger(s.priority)||s.priority<0||s.priority>4)return '<span class="muted">未确认</span>';
@@ -42,15 +45,23 @@ function queuedTasks(view){
   if(!rows)return null;
   return {waiting:rows.filter(row=>waitingStates.has(row.state)),unconfirmed:rows.filter(row=>!row.state||row.state==='UNKNOWN').length};
 }
-// Totals cover the servers read right now; an offline server simply is not
-// counted, and a server under maintenance has no free cards to offer.
-export function resourceTotals(views){
-  const seen=views.filter(view=>view.processesComplete),queues=seen.filter(view=>!view.host?.metricsOnly).map(queuedTasks);
+// D3: only servers open to this member count, and only cards whose reading is
+// confirmed. Cards that cannot be read are counted apart and never as free;
+// free cards on a server under maintenance are paused, not free.
+export function resourceTotals(views,{usable,mine=new Set()}={}){
+  const counted=usable?views.filter(view=>usable.includes(view.machine.id)):views,sum={free:0,busy:0,mine:0,unknown:0,paused:0,read:0};
+  for(const view of counted)for(let index=0;index<view.count;index++){
+    const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine);
+    if(state==='unknown'){sum.unknown++;continue;}
+    sum.read++;
+    if(state==='free')sum[view.maintenance?'paused':'free']++;
+    else if(gpu.processes.length){sum.busy++;if(state==='mine')sum.mine++;}
+  }
   // Free half cards (MIG slices) are counted apart, never as a fraction of a card.
-  const slices=seen.reduce((sum,view)=>sum+(view.maintenance?0:hostSlices(view.host).filter(slice=>slice.state==='free').length),0);
-  return {free:seen.length?seen.reduce((sum,view)=>sum+(view.maintenance?0:view.count-view.busy-view.split),0):null,busy:seen.length?seen.reduce((sum,view)=>sum+view.busy,0):null,
-    ...(slices?{slices}:{}),
-    queued:queues.length&&queues.every(reading=>reading!==null&&!reading.unconfirmed)?queues.reduce((sum,reading)=>sum+reading.waiting.length,0):null};
+  const slices=counted.reduce((n,view)=>n+(view.maintenance||!view.fresh?0:hostSlices(view.host).filter(slice=>slice.state==='free').length),0);
+  const queues=counted.filter(view=>view.fresh&&!view.host?.metricsOnly&&!view.host?.displayMasked).map(queuedTasks);
+  return {free:sum.read?sum.free:null,busy:sum.read?sum.busy:null,...(sum.mine?{mine:sum.mine}:{}),...(sum.unknown?{unknown:sum.unknown}:{}),...(sum.paused?{paused:sum.paused}:{}),...(slices?{slices}:{}),
+    queued:queues.length&&queues.every(reading=>reading!==null&&!reading.unconfirmed)?queues.reduce((n,reading)=>n+reading.waiting.length,0):null};
 }
 const QUEUE_PREVIEW=5;
 function queue(view){
@@ -107,10 +118,13 @@ function gpuTaskSummary(tasks,mine,gpu,view){
   const task=tasks[0],submitter=nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'未知提交者';
   return `<strong title="${esc(task.name)}">${esc(task.name)}</strong><span title="${esc(submitter)}">${esc(submitter)}${mine.has(task.id)?' · 我':''}</span>${tasks.length>1?`<span>另 ${tasks.length-1} 个任务 · 详见进程</span>`:''}`;
 }
-function towers(view,mine,{portrait=false,selectedGPU=0,metricMode='memory',drawer=true}={}){
-  const byIndex=new Map(view.gpus.map(gpu=>[gpu.index,gpu]));
-  return `<div class="resource-towers ${portrait?'resource-chassis-bays':''}" data-resource-towers="${esc(view.machine.id)}" data-resource-card-count="${view.count}" role="group" aria-label="${esc(view.machine.id)} 每张显卡的${metricMode==='utilization'?'利用率':'显存'}">${Array.from({length:view.count},(_,index)=>{
-    const gpu=byIndex.get(index),memory=gpuLevel(gpu),value=metricMode==='utilization'?(known(gpu?.utilization)&&gpu.utilization<=100?gpu.utilization:null):memory;
+const WORDS={mine:'我的',used:'在用',free:'空闲',unknown:'未知'};
+// One strip per server. Every card is a button that shows the chosen metric
+// with its unit and, in words, what is on it; fills are scaled, never resized.
+function towers(view,mine,{selectedGPU=null,metricMode='memory'}={}){
+  const byIndex=new Map(view.gpus.map(gpu=>[gpu.index,gpu])),slices=hostSlices(view.host),id=view.machine.id;
+  return `<div class="resource-towers" data-resource-towers="${esc(id)}" data-resource-card-count="${view.count}" role="group" aria-label="${esc(id)} 每张显卡的${metricMode==='utilization'?'利用率':'显存'}">${Array.from({length:view.count},(_,index)=>{
+    const gpu=byIndex.get(index),memory=gpuLevel(gpu),util=known(gpu?.utilization)&&gpu.utilization<=100?gpu.utilization:null,value=metricMode==='utilization'?util:memory;
     // A MIG card has no whole-card utilization; it still shows as split.
     const state=value===null&&!gpu?.available&&gpu?.mig?.enabled!==true?'unknown':cardState(gpu,view,mine),chosen=index===selectedGPU;
     // Only colour memory backed by this user's linked process evidence. GPU
@@ -119,16 +133,16 @@ function towers(view,mine,{portrait=false,selectedGPU=0,metricMode='memory',draw
     const own=state==='mine'?100:metricMode==='memory'&&known(gpu?.memoryUsedMiB)&&gpu.memoryUsedMiB>0?Math.min(100,ownMemory/gpu.memoryUsedMiB*100):0;
     const tasks=[...new Map((gpu?.processes||[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
     const label=!gpu?'占用未知':gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
-    const inside=`<span class="resource-tower-bar ${state}" role="img" aria-label="GPU ${index} · ${esc(label)}">${value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(view.machine.id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`}<span class="resource-bay-label">${String(index).padStart(2,'0')}</span>${portrait?`<span class="resource-bay-value">${state==='unknown'?'未知':gpu?.available?'空闲':state==='split'?'切分':metric(value,'%')}</span>`:''}</span>`;
-    return portrait?`<button type="button" class="resource-tower ${chosen?'selected':''}" data-resource-card="${index}" data-resource-server="${esc(view.machine.id)}" ${drawer?'aria-haspopup="dialog"':''} aria-label="查看 GPU ${index} · ${esc(label)}">${inside}</button>`:`<span class="resource-tower">${inside}</span>`;
+    const free=slices.filter(slice=>slice.card===index&&slice.state==='free').length;
+    const word=state==='split'?'半卡'+(free?` · ${free} 空`:''):state==='free'&&view.maintenance?'空闲 · 暂停':view.host?.displayMasked&&state==='used'?'使用中':WORDS[state];
+    const reading=state==='unknown'?'未知':metricMode==='utilization'?(util===null?'—':`${util}<small>%</small>`):known(gpu?.memoryUsedMiB)?`${gib(gpu.memoryUsedMiB)}<small>GiB</small>`:'—';
+    const fill=value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`;
+    return `<button type="button" class="resource-tower ${state}${chosen?' selected':''}" data-resource-card="${index}" data-resource-server="${esc(id)}" aria-pressed="${chosen}" aria-label="查看 GPU ${index} · ${esc(label)}"><span class="resource-bay-label" aria-hidden="true">${String(index).padStart(2,'0')}</span><span class="resource-tower-bar ${state}" role="img" aria-label="GPU ${index} · ${esc(label)}">${fill}</span><span class="resource-bay-value" aria-hidden="true">${reading}</span><span class="resource-bay-word" aria-hidden="true">${esc(word)}</span></button>`;
   }).join('')}</div>`;
 }
 function gpuFacts(view,index,mine){
   const gpu=view.gpus.find(row=>row.index===index),tasks=[...new Map((Array.isArray(gpu?.processes)?gpu.processes:[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
   return {gpu,tasks,owner:tasks.length?gpuTaskSummary(tasks,mine,gpu,view):processEvidence(gpu,view)};
-}
-function chassis(view,mine,index,metricMode,drawer){
-  return `<div class="resource-chassis"><div class="resource-chassis-ear" aria-hidden="true"><i></i><b></b><i></i></div><div class="resource-chassis-face">${towers(view,mine,{portrait:true,selectedGPU:index,metricMode,drawer})}<div class="resource-chassis-controls" aria-hidden="true"><span class="resource-led ${view.fresh?'online':''}"></span><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg><svg class="resource-slots" width="110" height="20" viewBox="0 0 110 20"><rect x="1" y="3" width="30" height="14" rx="1"/><path d="M6 8h20M6 12h20"/><rect x="37" y="3" width="30" height="14" rx="1"/><path d="M42 8h20M42 12h20"/><rect x="74" y="2" width="16" height="16" rx="1"/><path d="M78 2v5h8V2"/><path d="M99 5v10M104 5v10"/></svg><span class="resource-vents"></span><span class="mono">${view.count} GPU</span></div></div><div class="resource-chassis-ear" aria-hidden="true"><i></i><b></b><i></i></div></div>`;
 }
 const diskBytes=value=>known(value)?transferBytes(value):'未知';
 function disksHTML(view){
@@ -146,39 +160,61 @@ function disksHTML(view){
     return `<div class="resource-disk ${measured?'measured':'unknown'}${low||usage>=.9?' low':''}${usage>=.95?' urgent':''}"><div class="resource-disk-label">${esc(label)}<span>${view.fresh?'':'上次采样 · '}可用 ${diskBytes(measured?disk.availableBytes:null)} / ${diskBytes(measured?disk.totalBytes:null)}</span></div><div class="resource-disk-bar" role="img" aria-label="${esc(label)} · 已用 ${diskBytes(measured?disk.usedBytes:null)} · 可用 ${diskBytes(measured?disk.availableBytes:null)}">${measured?`<i data-resource-disk-level="${Math.min(100,disk.usedBytes/disk.totalBytes*100)}"></i>`:''}</div>${low?'<p>空间不足，低于 64 GiB</p>':usage>=.9?`<p>已用 ${(usage*100).toFixed(1)}%，请及时备份并清理</p>`:''}</div>`;
   }).join(''):'<p class="muted">数据盘读数未知</p>'}</section>`;
 }
-function bayLabels(view){
-  const byIndex=new Map(view.gpus.map(gpu=>[gpu.index,gpu]));
-  return `<div class="resource-baylabels" data-resource-card-count="${view.count}" aria-hidden="true">${Array.from({length:view.count},(_,index)=>{const gpu=byIndex.get(index);return `<span>${String(index).padStart(2,'0')} <b>${view.fresh&&known(gpu?.utilization)?gpu.utilization+'%':view.fresh&&gpu?.available?'空闲':view.fresh&&gpu?.mig?.enabled===true?'切分':'—'}</b></span>`;}).join('')}</div>`;
+// A reading: label, value and unit. Unknown is a hatched 「未知」, not-applicable a 「—」, never 0.
+function readout(label,value,unit='',under=''){
+  const shown=value===null?'<span class="resource-unknown"><span>未知</span></span>':value==='—'?'<span class="resource-na" aria-label="不适用">—</span>':`<span class="resource-num">${esc(value)}</span>${unit?` <small>${esc(unit)}</small>`:''}`;
+  return `<div><dt>${label}</dt><dd class="resource-ro-v">${shown}</dd>${under?`<dd class="resource-ro-t">${under}</dd>`:''}</div>`;
 }
-function gpuLine(view,mine,index,drawer){
-  const {gpu,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
-  const reading=state==='unknown'?'读数未知':gpu?.available?gib(gpu.memoryTotalMiB)+' GiB':`${gib(gpu?.memoryUsedMiB)} / ${gib(gpu?.memoryTotalMiB)} GiB`;
-  const who=state==='unknown'?'':state==='free'?'空闲':state==='split'?sliceCardNote(gpu,view.host)||migCardNote(gpu):`${owner.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim()} · ${metric(gpu?.utilization,'%')} · ${metric(gpu?.temperatureC,'°C')}`;
-  return `<div class="resource-gpuline"><span><span class="mono">GPU ${index}</span><b>${esc(reading)}</b></span><span class="resource-gpuline-who">${esc(who)}</span><button type="button" class="link" data-resource-card="${index}" data-resource-server="${esc(view.machine.id)}" ${drawer?'aria-haspopup="dialog"':''}>显卡详情 ↓</button></div>`;
+// Band gauge: the script sets --p through CSSOM and the fill is scaled with transform.
+function tape(fraction,label){
+  const p=Math.max(0,Math.min(1,fraction));
+  return `<span class="resource-tape" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p*100)}" data-resource-tape="${p.toFixed(3)}"><i></i></span>`;
+}
+// Temperature and power come from the node probe; a card that did not report them says 「未知」.
+function cardReadouts(gpu,view){
+  const util=known(gpu?.utilization)&&gpu.utilization<=100?gpu.utilization:null,used=gpu?.memoryUsedMiB,total=gpu?.memoryTotalMiB,temp=gpu?.temperatureC,draw=gpu?.powerDrawW,limit=gpu?.powerLimitW;
+  const memory=known(used)&&known(total)&&total>0&&used<=total,capped=known(draw)&&known(limit)&&limit>0;
+  return `<dl class="resource-card-metrics${view.fresh?'':' stale'}">${[
+    gpu?.mig?.enabled===true&&util===null?readout('利用率','—','','<small>MIG 卡没有整卡利用率</small>'):readout('利用率',util===null?null:String(util),'%',util===null?'':tape(util/100,'利用率')),
+    readout('显存',memory?gib(used):null,memory?`/ ${gib(total)} GiB`:'',memory?tape(used/total,'显存占用'):''),
+    readout('温度',known(temp)?String(Math.round(temp)):null,'°C',known(temp)?`<small class="mono">采样 ${clock(view.checkedAt,true)}</small>`:''),
+    readout('功率',known(draw)?String(Math.round(draw)):null,capped?`/ ${Math.round(limit)} W`:'W',capped?tape(draw/limit,'功率'):'')].join('')}</dl>`;
 }
 function selectedDetail(view,{admin,mine,production,index,idPrefix='',usable=[]},jobs){
-  const m=view.machine,h=view.host,{gpu,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
+  const m=view.machine,h=view.host,{gpu,tasks,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
   // A free card on an opened server can start a task right here, with this card chosen.
   const startHere=state==='free'&&!view.maintenance&&m.borrowed!==true&&usable.includes(m.id);
+  const job=tasks.map(task=>task.source==='portal'&&jobs.get(task.id)).find(Boolean);
+  const action=startHere?`<button type="button" class="button primary resource-use-card" data-new-job-server="${esc(m.id)}" data-new-job-gpu="${index}">用这张卡新建任务</button>`:job?`<a class="button quiet resource-open-job" href="#jobs/${encodeURIComponent(job.id)}">打开任务 →</a>`:'';
   const warning=!production?'演示模式，无真实采集。':!view.observed?'状态未知，请稍后刷新。':!view.fresh?'上次采样 · '+clock(view.checkedAt):!view.validInventory?'卡号异常，请刷新。':!view.complete?`已采集 ${view.gpus.length} / ${view.count} 张`:'',issue=view.fresh&&h?.gpuq?.health==='degraded'?h.gpuq.healthIssue:null;
   const diagnosis=issue?.kind==='managed-gpu-missing'?'部分 GPU 不可用；调度状态异常。':view.fresh&&h?.gpuq?.health==='degraded'?'调度状态异常；不能据此判断任务可启动。':'';
-  return `<section class="resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head"><h2 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h2></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}"><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><div class="resource-gpu-owner">${owner}</div>${gpu?.available?'':`<dl class="resource-card-metrics"><div><dd ${view.fresh&&known(gpu?.utilization)?`data-resource-reading="${gpu.utilization}" data-resource-reading-key="${esc(m.id)}:${index}" data-resource-sample="${esc(view.checkedAt)}"`:""}>${metric(gpu?.utilization,'%')}</dd><dt>利用率</dt></div><div><dd>${gib(gpu?.memoryUsedMiB)} <small>/ ${gib(gpu?.memoryTotalMiB)} GiB</small></dd><dt>显存</dt></div><div><dd>${metric(gpu?.temperatureC,' °C')}</dd><dt>温度</dt></div><div><dd>${metric(gpu?.powerDrawW,' W')} <small>/ ${metric(gpu?.powerLimitW,' W')}</small></dd><dt>功率</dt></div></dl>`}</article>${startHere?`<button type="button" class="button resource-use-card" data-new-job-server="${esc(m.id)}" data-new-job-gpu="${index}">用这张卡新建任务</button>`:''}${maintenanceBand(view)}${maintenanceReason(view)}${gpu?.available?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}</section>`;
+  return `<section class="resource-detail" id="${esc(idPrefix)}resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head"><p>选中卡位</p><h3 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h3><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><button type="button" class="button quiet resource-collapse" data-resource-collapse>收起</button></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}">${gpu?.available?'':cardReadouts(gpu,view)}<div class="resource-gpu-who"><div class="resource-gpu-owner">${owner}</div>${action}</div></article>${gpu?.available?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}${h?.metricsOnly?'':`<div class="resource-below">${disksHTML(view)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(view)}</section></div>`}</section>`;
 }
-export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',drawer=true,usable=[]}={}){
-  const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance})),selected=views.find(view=>view.machine.id===selectedMachine)||views[0];
-  // Servers outside the member's grants stay visible and are marked as not open to them.
-  // Another team's server is shown to our administrators only, marked as borrowed.
-  const closed=view=>view.machine.borrowed===true?'<span class="resource-closed">其他团队 · 借用</span>':usable.includes(view.machine.id)?'':'<span class="resource-closed">未开通</span>';
-  if(!selected)return '<div class="monitor-empty">暂无服务器，请联系管理员。<button type="button" class="button" data-resource-contact>去协作区</button></div>';
-  const jobsById=new Map(jobs.map(job=>[job.id,job]));
-  const mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id)),m=selected.machine,index=Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0;
-  const scheduler=!production||!selected.fresh||selected.host?.metricsOnly?'':selected.host.gpuq?.observeOnly?'仅观察':selected.host.gpuq?.connected!==true?'训练连接不可用':selected.host.gpuq?.health==='degraded'?'调度异常':'';
-  const status=[...new Set([selected.status,scheduler].filter(Boolean))].join(' · ');
-  const capacity=selected.gpus.length&&selected.gpus.every(gpu=>gpu.memoryTotalMiB===selected.gpus[0].memoryTotalMiB)&&known(selected.gpus[0].memoryTotalMiB)&&selected.gpus[0].memoryTotalMiB>0?gib(selected.gpus[0].memoryTotalMiB)+' GiB':m.memory||'未知';
-  const readings=selected.host?.metricsOnly?'':`<div class="resource-below">${disksHTML(selected)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(selected)}</section></div>`;
-  return `<section class="resource-fleet hero-frame" aria-label="服务器显卡"><div class="resource-hardware-layout"><article class="resource-card resource-portrait fleet-server selected${selected.maintenance?' maintenance-resource':''}" data-resource-machine="${esc(m.id)}"><canvas class="resource-orbit" aria-hidden="true"></canvas><div class="resource-hardware-caption"><div class="resource-metric-switch" role="group" aria-label="卡槽显示指标"><button type="button" data-resource-metric="memory" aria-pressed="${metricMode==='memory'}">显存</button><button type="button" data-resource-metric="utilization" aria-pressed="${metricMode==='utilization'}">利用率</button>${info('memory','了解卡槽读数',help.memory)}</div><span>采样于 ${clock(selected.checkedAt)} ${info('sample','了解采样细线',help.sample)}</span></div><h2 class="resource-identity" id="${esc(idPrefix)}resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-label="查看 ${esc(m.id)} 显卡详情" ${drawer?'aria-haspopup="dialog"':''}><span class="resource-id-label" title="${esc(m.id)}">${esc(m.id)}</span></button></h2><div class="resource-portrait-meta"><span class="resource-spec">${m.cards} × ${esc(m.model)} · ${esc(capacity)} / 卡</span><span class="resource-status">${closed(selected)}${selected.fresh?'<i class="resource-live" aria-hidden="true"></i>':''}${esc(status)}</span></div><div class="maintenance-resource-body"><div class="maintenance-resource-metrics">${chassis(selected,mine,index,metricMode,drawer)}</div>${maintenanceBand(selected)}</div>${maintenanceReason(selected)}${bayLabels(selected)}${gpuLine(selected,mine,index,drawer)}${readings}</article><aside class="resource-mini-fleet" aria-label="其他服务器">${views.filter(view=>view!==selected).map(view=>`<article class="resource-card resource-mini fleet-server${view.maintenance?' maintenance-resource':''}" data-resource-machine="${esc(view.machine.id)}"><h2><button type="button" class="resource-select" data-resource-select="${esc(view.machine.id)}" data-resource-swap="true" aria-label="选择 ${esc(view.machine.id)}"><span class="resource-id-label" title="${esc(view.machine.id)}">${esc(view.machine.id)}</span><span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${view.machine.cards} × ${esc(view.machine.model)}</p><div class="maintenance-resource-body"><div class="maintenance-resource-metrics">${towers(view,mine,{metricMode})}</div>${maintenanceBand(view)}</div>${maintenanceReason(view)}<div class="resource-mini-index" data-resource-card-count="${view.count}" aria-hidden="true">${Array.from({length:view.count},(_,i)=>`<span>${i}</span>`).join('')}</div><p class="resource-fleet-state">${closed(view)}${view.fresh?'<i class="resource-live" aria-hidden="true"></i>':''}${esc(view.status)}</p></article>`).join('')}</aside></div></section>${selectedDetail(selected,{admin:management,mine,production,index,idPrefix,usable},jobsById)}`;
+// One row per server: name, spec and sampling; why its cards are not free; its
+// card strip; free and queued counts. The chosen card's readings open under it.
+function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idPrefix}){
+  const m=view.machine,totals=resourceTotals([view],{mine}),reading=queuedTasks(view);
+  const capacity=view.gpus.length&&view.gpus.every(gpu=>gpu.memoryTotalMiB===view.gpus[0].memoryTotalMiB)&&known(view.gpus[0].memoryTotalMiB)&&view.gpus[0].memoryTotalMiB>0?gib(view.gpus[0].memoryTotalMiB)+' GiB':m.memory||'未知';
+  const scheduler=!production||!view.fresh||view.host?.metricsOnly||view.host?.displayMasked?'':view.host.gpuq?.observeOnly?'仅观察':view.host.gpuq?.connected!==true?'训练连接不可用':view.host.gpuq?.health==='degraded'?'调度异常':'';
+  const status=[...new Set([view.status,scheduler].filter(Boolean))].join(' · ');
+  const tag=m.borrowed===true?'<span class="resource-closed">其他团队 · 借用</span>':open?'':'<span class="resource-closed">未开通</span>';
+  const free=!open?readout('使用中',totals.busy===null?null:String(totals.busy),`/ ${view.count} 张`,'<small>未开通 · 不计入合计</small>'):view.maintenance?readout('空闲','—','','<small>维护中不接新任务</small>')
+    :readout('空闲',totals.free===null?null:String(totals.free),`/ ${view.count} 张`,`<small>${totals.free===null?'读数未知':totals.unknown?`另 ${totals.unknown} 张未知`:'已确认'}</small>`);
+  const queued=!open||view.host?.displayMasked||view.host?.metricsOnly?'':readout('排队',reading===null?null:String(reading.waiting.length),'个',reading?.unconfirmed?`<small>另 ${reading.unconfirmed} 项待核对</small>`:'');
+  return `<article class="resource-row${chosen?' selected':''}${open?'':' closed'}${view.maintenance?' maintenance':''}${open&&totals.free===null?' unread':''}" data-resource-machine="${esc(m.id)}"><div class="resource-row-id"><h2 class="resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-expanded="${chosen}"${chosen?` aria-controls="${esc(idPrefix)}resource-detail"`:''} aria-label="${esc(m.id)} · ${chosen?'收起':'展开'}卡位读数">${serverIdHTML(m.id)}<span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${m.cards} × ${esc(m.model)} · ${esc(capacity)} / 卡</p><p class="resource-state"><span class="resource-status">${tag}${view.fresh?'<i class="resource-live" aria-hidden="true"></i>':''}${esc(status)}</span>${view.observed&&view.checkedAt?`<span class="mono">采样 ${clock(view.checkedAt,true)}</span>`:''}</p></div>${rowBand(view,open,production)}${towers(view,mine,{selectedGPU:chosen?index:null,metricMode})}<dl class="resource-row-stats">${free}${queued}</dl>${chosen?detail:''}</article>`;
 }
-
+export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',usable=[]}={}){
+  const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance}));
+  if(!views.length)return '<div class="monitor-empty">暂无服务器，请联系管理员。<button type="button" class="button" data-resource-contact>去协作区</button></div>';
+  // No choice given opens the first server; null keeps every server folded.
+  const selected=selectedMachine===null?null:views.find(view=>view.machine.id===selectedMachine)||views[0];
+  const jobsById=new Map(jobs.map(job=>[job.id,job])),mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id));
+  const index=selected&&Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0,open=view=>usable.includes(view.machine.id);
+  // Phones get a strip to jump between servers; it says why a server offers nothing.
+  const jump=view=>{const totals=resourceTotals([view],{mine});return !open(view)?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
+  return `<nav class="resource-switch" aria-label="跳到服务器">${views.map(view=>`<button type="button" data-resource-jump="${esc(view.machine.id)}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}</span></button>`).join('')}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
+    detail:view===selected?selectedDetail(view,{admin:management,mine,production,index,idPrefix,usable},jobsById):''})).join('')}`;
+}
 export function monitorSummary(snapshot,production){
   if(!production)return '演示模式';
   if(!snapshot?.checkedAt)return '暂无采集';
@@ -187,176 +223,102 @@ export function monitorSummary(snapshot,production){
   return snapshot.stale?'采集已过期':'更新于 '+clock(snapshot.checkedAt);
 }
 
-// Keep the final two ID segments: adjacent servers often differ only there.
-// The inventory value and accessible button name remain the complete ID.
-export function compactResourceId(id,fits){
-  id=String(id);
-  if(fits(id))return id;
-  const parts=id.split('-'),suffix=parts.slice(parts.length>2?-2:-1).join('-');
-  const prefix=id.slice(0,id.length-suffix.length);
-  for(let length=prefix.length-1;length>=0;length--){
-    const candidate=prefix.slice(0,length)+'…'+suffix;
-    if(fits(candidate))return candidate;
-  }
-  return '…'+suffix;
+// Where the cards that cannot be read are: a whole server, or single cards.
+function unknownWhere(views,mine){
+  const where=views.map(view=>{
+    const cards=Array.from({length:view.count},(_,index)=>index).filter(index=>cardState(view.gpus.find(gpu=>gpu.index===index),view,mine)==='unknown');
+    return !cards.length?'':cards.length===view.count?view.machine.id+' 整台':`${view.machine.id} GPU ${cards.join('、')}`;
+  }).filter(Boolean);
+  return where.slice(0,2).join(' · ')+(where.length>2?` 等 ${where.length} 台`:'');
 }
-
-export function fitResourceNames(root){
-  function fit(label,compact=false){
-    const button=label.parentElement,full=label.title,heading=button?.closest('.resource-identity');
-    if(!button?.clientWidth)return true;
-    label.textContent=full;label.classList.remove('resource-id-wrap');
-    button.style.removeProperty('font-size');heading?.style.removeProperty('font-size');
-    const arrow=button.querySelector('.resource-swap-arrow');
-    const available=button.clientWidth-(arrow?arrow.getBoundingClientRect().width+parseFloat(getComputedStyle(arrow).marginLeft):0)-1;
-    const range=label.ownerDocument.createRange();
-    const width=()=>{range.selectNodeContents(label);return range.getBoundingClientRect().width;};
-    let size=parseFloat(getComputedStyle(heading||button).fontSize);
-    button.style.fontSize=size+'px';
-    size=Math.max(20,Math.min(size,Math.floor(size*available/Math.max(1,width()))));
-    button.style.fontSize=size+'px';
-    while(size>20&&width()>available)button.style.fontSize=--size+'px';
-    // Keep the heading's line box in sync with the visible fitted text.
-    if(heading)heading.style.fontSize=size+'px';
-    if(width()<=available)return true;
-    if(compact){
-      label.textContent=compactResourceId(full,value=>{label.textContent=value;return width()<=available;});
-      // Exceptionally long suffixes wrap rather than clipping their identity.
-      label.classList.toggle('resource-id-wrap',width()>available);
-    }
-    return false;
-  }
-  for(const fleet of root.querySelectorAll('.resource-fleet')){
-    fleet.classList.remove('resource-names-below');
-    const labels=[...fleet.querySelectorAll('.resource-id-label')];
-    const overflow=labels.map(label=>!fit(label));
-    if(labels.some((label,index)=>overflow[index]&&label.closest('.resource-mini')))fleet.classList.add('resource-names-below');
-    for(const label of labels)fit(label,true);
-  }
-}
-
-// Fleet totals roll from the shown value to the new one; unknown stays a word.
-function rollNumber(element,value){
-  const from=Number(element.dataset.value),text=metric(value);
-  element.dataset.value=Number.isFinite(value)?String(value):'';
-  if(!Number.isFinite(value)||!Number.isFinite(from)||from===value||reducedMotion()){element.textContent=text;return;}
-  const start=performance.now();
-  const step=now=>{const k=Math.min(1,(now-start)/700),eased=1-Math.pow(1-k,3);element.textContent=k<1?String(Math.round(from+(value-from)*eased)):text;if(k<1&&element.isConnected)requestAnimationFrame(step);};
-  requestAnimationFrame(step);
-}
+const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
+const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
 export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
-  const orbit=document.createElement('canvas');orbit.className='resource-orbit';orbit.setAttribute('aria-hidden','true');
-  const updateOrbit=resourceOrbits(orbit,()=>!!store.principal&&getPage()==='resources');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
-  const summary=document.createElement('dl');summary.className='resource-summary';summary.hidden=true;summary.setAttribute('aria-label','平台显卡与排队任务');
-  summary.innerHTML=[['free','空闲','张'],['busy','使用中','张'],['queued','排队任务','个']].map(([key,label,unit])=>`<div><dt>${label}</dt><dd><span data-summary="${key}">未知</span> <small>${unit}</small>${key==='free'?'<small data-summary-slices hidden></small>':''}</dd></div>`).join('');
+  const summary=document.createElement('div');summary.className='resource-summary';summary.hidden=true;
+  summary.innerHTML=`<dl aria-label="平台显卡与排队任务">${SUMMARY.map(([key,label,unit])=>`<div><dt>${label}</dt><dd class="resource-ro-v"><span class="resource-num" data-summary="${key}">未知</span> <small>${unit}</small></dd><dd class="resource-ro-t" data-summary-note="${key}"></dd></div>`).join('')}</dl><div class="resource-summary-note"><span data-summary-excluded></span><span class="mono" data-summary-sample></span>${info('totals','了解合计口径',help.totals)}</div>`;
   document.querySelector('.heading-actions').append(summary);
-  const sheet=document.createElement('dialog');sheet.className='work-sheet resource-sheet';sheet.id='resource-sheet';sheet.setAttribute('aria-labelledby','resource-sheet-title');
-  sheet.innerHTML='<header class="sheet-header glass"><h2 id="resource-sheet-title">服务器详情</h2><select data-resource-gpu-picker aria-label="选择显卡"></select><button type="button" class="button quiet" data-resource-back>返回算力</button></header><div class="sheet-scroll"></div>';
-  document.body.append(sheet);
-  let actor=null,selected=null,metricMode='memory',returnFocus=null,resourceHTML='',levels=new Map(),readings=new Map();const expanded=new Map(),selectedGPUs=new Map();
-  const fitIdentity=()=>fitResourceNames(grid);
-  const identityResize=new ResizeObserver(()=>fitIdentity());identityResize.observe(grid);
-  document.fonts?.addEventListener('loadingdone',()=>fitIdentity(true));
+  const chrome=document.createElement('div');chrome.className='resource-chrome';chrome.hidden=true;
+  chrome.innerHTML=`<div class="resource-rule"><span class="mono">01</span><h2>服务器与卡位</h2><span class="mono" data-resource-rule-meta></span></div><div class="resource-tools"><div class="resource-metric-switch" role="group" aria-label="卡位读数"><button type="button" data-resource-metric="memory" aria-pressed="true">显存</button><button type="button" data-resource-metric="utilization" aria-pressed="false">利用率</button></div>${info('memory','了解卡位读数',help.memory+help.sample)}<ul class="resource-legend" aria-label="图例">${LEGEND.map(([key,label])=>`<li><i class="resource-swatch ${key}" aria-hidden="true"></i>${label}</li>`).join('')}</ul></div>`;
+  grid.before(chrome);
+  let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map();const expanded=new Map(),selectedGPUs=new Map();
   const identity=()=>store.principal?store.principal.userId+'|'+store.principal.role:null;
-  function restoreDetail(){const detail=sheet.querySelector('.resource-detail');if(detail)grid.append(detail);}
-  function close(animate=true){
-    if(!sheet.open)return;
-    if(animate)dismissSheet(sheet,{drilldown:true});else sheet.close();
-    restoreDetail();
-    const target=returnFocus?.card!==undefined?grid.querySelector(`.resource-chassis-bays .resource-tower[data-resource-card="${CSS.escape(returnFocus.card)}"]`):grid.querySelector(`[data-resource-select="${CSS.escape(selected||'')}"]`);target?.focus({preventScroll:true});
-  }
+  const row=id=>grid.querySelector(`[data-resource-machine="${CSS.escape(id)}"]`);
   function applyMeasurements(){
-    const nextLevels=new Map(),nextReadings=new Map(),visible=getPage()==='resources'&&!document.hidden;
-    for(const root of [grid,sheet]){
-      for(const towers of root.querySelectorAll('[data-resource-card-count]'))towers.style.setProperty('--gpu-count',String(Number(towers.dataset.resourceCardCount)||1));
-      for(const disk of root.querySelectorAll('[data-resource-disk-level]'))disk.style.width=disk.dataset.resourceDiskLevel+'%';
-      for(const fill of root.querySelectorAll('[data-resource-level]')){
-        const value=Number(fill.dataset.resourceLevel),key=fill.dataset.resourceFillKey,sample=fill.dataset.resourceSample,confirmed=fill.dataset.resourceConfirmed==='true',previous=levels.get(key);
-        const newSample=Number.isFinite(Date.parse(sample))&&Date.parse(sample)>Date.parse(previous?.sample),trusted=confirmed&&previous?.confirmed,prior=trusted?newSample?previous.value:sample===previous.sample?previous.prior:null:null;
-        fill.style.height=value+'%';nextLevels.set(key,{value,sample,confirmed,prior});
-        const line=fill.parentElement.querySelector('.resource-previous'),delta=fill.parentElement.querySelector('.resource-delta'),edge=fill.parentElement.querySelector('.resource-sample-edge');
-        if(line){line.hidden=prior===null||prior===undefined;if(!line.hidden)line.style.bottom=prior+'%';}
-        if(visible&&fill.getClientRects().length&&trusted&&newSample&&value!==previous.value){
-          fill.animate(reducedMotion()?[{opacity:.6},{opacity:1}]:[{height:previous.value+'%'},{height:value+'%'}],{duration:reducedMotion()?0:480,easing:'cubic-bezier(.2,0,0,1)'});
-          if(!reducedMotion()&&delta&&edge){delta.style.bottom=Math.min(value,previous.value)+'%';delta.style.height=Math.abs(value-previous.value)+'%';edge.style.bottom=value+'%';for(const element of [delta,edge])element.animate([{opacity:0},{opacity:element===edge?1:.45,offset:.2},{opacity:0}],{duration:480,easing:'cubic-bezier(.2,0,0,1)'});}
-        }
-      }
-      for(const readout of root.querySelectorAll('[data-resource-reading]')){
-        const value=Number(readout.dataset.resourceReading),key=readout.dataset.resourceReadingKey,sample=readout.dataset.resourceSample,previous=readings.get(key);nextReadings.set(key,{value,sample});
-        if(visible&&readout.getClientRects().length&&previous&&Date.parse(sample)>Date.parse(previous.sample)&&value!==previous.value)readout.animate(reducedMotion()?[{opacity:.6},{opacity:1}]:[{opacity:.6,transform:`translateY(${value>previous.value?3:-3}px)`},{opacity:1,transform:'none'}],{duration:reducedMotion()?0:220,easing:'cubic-bezier(.2,0,0,1)'});
+    const nextLevels=new Map(),visible=getPage()==='resources'&&!document.hidden,still=reducedMotion();
+    for(const towers of grid.querySelectorAll('[data-resource-card-count]'))towers.style.setProperty('--gpu-count',String(Number(towers.dataset.resourceCardCount)||1));
+    for(const disk of grid.querySelectorAll('[data-resource-disk-level]'))disk.style.setProperty('--p',String(Number(disk.dataset.resourceDiskLevel)/100));
+    for(const tape of grid.querySelectorAll('[data-resource-tape]'))tape.style.setProperty('--p',tape.dataset.resourceTape);
+    for(const fill of grid.querySelectorAll('[data-resource-level]')){
+      const value=Number(fill.dataset.resourceLevel),key=fill.dataset.resourceFillKey,sample=fill.dataset.resourceSample,confirmed=fill.dataset.resourceConfirmed==='true',previous=levels.get(key);
+      const newSample=Number.isFinite(Date.parse(sample))&&Date.parse(sample)>Date.parse(previous?.sample),trusted=confirmed&&previous?.confirmed,prior=trusted?newSample?previous.value:sample===previous.sample?previous.prior:null:null;
+      fill.style.setProperty('--m',String(value/100));nextLevels.set(key,{value,sample,confirmed,prior});
+      const line=fill.parentElement.querySelector('.resource-previous'),delta=fill.parentElement.querySelector('.resource-delta'),edge=fill.parentElement.querySelector('.resource-sample-edge');
+      if(line){line.hidden=prior===null||prior===undefined;if(!line.hidden)line.style.bottom=prior+'%';}
+      if(visible&&fill.getClientRects().length&&trusted&&newSample&&value!==previous.value){
+        fill.animate(still?[{opacity:.6},{opacity:1}]:[{transform:`scaleY(${previous.value/100})`},{transform:`scaleY(${value/100})`}],{duration:still?0:420,easing:'cubic-bezier(.16,1,.3,1)'});
+        if(!still&&delta&&edge){delta.style.bottom=Math.min(value,previous.value)+'%';delta.style.height=Math.abs(value-previous.value)+'%';edge.style.bottom=value+'%';for(const element of [delta,edge])element.animate([{opacity:0},{opacity:element===edge?1:.45,offset:.2},{opacity:0}],{duration:420,easing:'cubic-bezier(.2,0,0,1)'});}
       }
     }
-    levels=nextLevels;readings=nextReadings;
+    levels=nextLevels;
   }
   function render(){
-    if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();readings.clear();expanded.clear();selectedGPUs.clear();close(false);}
-    if(sheet.open&&getPage()!=='resources')close(false);
-    const focused=document.activeElement,focusDetail=focused?.closest('details[data-resource-detail]')?.dataset.resourceDetail,focusInfo=focused?.closest('details[data-resource-info]')?.dataset.resourceInfo,focusSelect=focused?.dataset.resourceSelect,focusCard=focused?.dataset.resourceCard,focusMetric=focused?.dataset.resourceMetric,scrollPositions=new Map();
-    const regionKey=region=>region.closest('[data-resource-detail]')?.dataset.resourceDetail||region.closest('[data-resource-machine]')?.dataset.resourceMachine+':chassis';
-    for(const root of [grid,sheet])for(const region of root.querySelectorAll('.gpu-table-scroll,.process-content')){
-      const key=regionKey(region);
-      if(key)scrollPositions.set(key,{top:region.scrollTop,left:region.scrollLeft});
-    }
-    for(const root of [grid,sheet])for(const detail of root.querySelectorAll('details[data-resource-detail],details[data-resource-info]'))expanded.set(detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo,detail.open);
+    if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();expanded.clear();selectedGPUs.clear();}
+    const focused=document.activeElement,focusDetail=focused?.closest('details[data-resource-detail]')?.dataset.resourceDetail,focusInfo=focused?.closest('#machine-grid details[data-resource-info]')?.dataset.resourceInfo,focusSelect=focused?.dataset.resourceSelect,focusJump=focused?.dataset.resourceJump,focusCard=focused?.dataset.resourceCard!==undefined?focused.dataset.resourceServer+':'+focused.dataset.resourceCard:null,focusCollapse=focused?.hasAttribute?.('data-resource-collapse'),scrollPositions=new Map();
+    const regionKey=region=>region.closest('[data-resource-detail]')?.dataset.resourceDetail;
+    for(const region of grid.querySelectorAll('.process-content')){const key=regionKey(region);if(key)scrollPositions.set(key,{top:region.scrollTop,left:region.scrollLeft});}
+    for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]'))expanded.set(detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo,detail.open);
     const user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,machines).map(row=>row.id)};
-    const views=machines.map(machine=>resourceServerView(machine,options));
-    if(!views.some(view=>view.machine.id===selected))selected=(views[0])?.machine.id||null;
-    const view=views.find(view=>view.machine.id===selected);
-    const remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
+    const views=machines.map(machine=>resourceServerView(machine,options)),mine=new Set(store.jobs.filter(job=>store.principal&&job.userId===store.principal.userId).map(job=>job.id));
+    if(!views.some(view=>view.machine.id===selected))selected=null;
+    const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
     const html=resourceCards({machines,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
-    if(html!==resourceHTML){resourceHTML=html;grid.innerHTML=html;grid.querySelector('.resource-orbit')?.replaceWith(orbit);}
-    segPill(grid.querySelector('.resource-metric-switch'),'resource-metric');
-    updateOrbit();
-    if(sheet.open){const detail=grid.querySelector('.resource-detail');if(detail)sheet.querySelector('.sheet-scroll').replaceChildren(detail);sheet.querySelector('#resource-sheet-title').textContent=selected;sheet.querySelector('#resource-sheet-title').title=selected;}
-    summary.hidden=!store.principal||getPage()!=='resources';
-    const totals=resourceTotals(views),halves=summary.querySelector('[data-summary-slices]');halves.hidden=!totals.slices;halves.textContent=totals.slices?` · 另有半卡 ${totals.slices} 个`:'';for(const number of summary.querySelectorAll('[data-summary]')){const value=totals[number.dataset.summary];rollNumber(number,value);number.classList.toggle('hatch',value===null);}
-    const picker=sheet.querySelector('[data-resource-gpu-picker]');picker.innerHTML=Array.from({length:view?.count||0},(_,number)=>`<option value="${number}">GPU ${number}</option>`).join('');picker.value=String(index);
-    for(const root of [grid,sheet])for(const detail of root.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);if(focusDetail&&focusDetail===detail.dataset.resourceDetail||focusInfo&&focusInfo===detail.dataset.resourceInfo)detail.querySelector('summary')?.focus({preventScroll:true});}
-    for(const root of [grid,sheet])for(const region of root.querySelectorAll('.gpu-table-scroll,.process-content')){
-      const previous=scrollPositions.get(regionKey(region));
-      if(previous){region.scrollTop=previous.top;region.scrollLeft=previous.left;}
-    }
-    if(focusMetric)grid.querySelector(`[data-resource-metric="${focusMetric}"]`)?.focus({preventScroll:true});
-    if(!sheet.open&&focusSelect)grid.querySelector(`[data-resource-select="${CSS.escape(focusSelect)}"]`)?.focus({preventScroll:true});
-    if(!sheet.open&&focusCard!==undefined)grid.querySelector(`.resource-chassis-bays .resource-tower[data-resource-card="${CSS.escape(focusCard)}"]`)?.focus({preventScroll:true});
-    fitIdentity();applyMeasurements();
+    if(html!==resourceHTML){resourceHTML=html;grid.innerHTML=html;const jumps=grid.querySelector(':scope>.resource-switch');chrome.querySelector('.resource-switch')?.remove();if(jumps)chrome.querySelector('.resource-rule').after(jumps);}
+    chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
+    chrome.querySelector('[data-resource-rule-meta]').textContent='卡位读数：'+(metricMode==='utilization'?'利用率 %':'显存 GiB');
+    for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
+    // D3: the header counts only servers open to this member; the rest are named beside it.
+    const counted=views.filter(view=>options.usable.includes(view.machine.id)),totals=resourceTotals(views,{usable:options.usable,mine}),left=views.filter(view=>!counted.includes(view));
+    for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);}
+    const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:totals.mine?`含我的 ${totals.mine} 张`:'',unknown:unknownWhere(counted,mine),queued:''};
+    for(const node of summary.querySelectorAll('[data-summary-note]'))node.textContent=notes[node.dataset.summaryNote];
+    summary.querySelector('[data-summary-excluded]').textContent='未计入：'+([left.length?left.map(view=>view.machine.id).join('、')+' 未开通':'',totals.paused?`维护中的空闲卡 ${totals.paused} 张`:''].filter(Boolean).join(' · ')||'无');
+    summary.querySelector('[data-summary-sample]').textContent='采样 '+clock(store.data?.gpuq?.checkedAt,true);
+    for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);if(focusDetail&&focusDetail===detail.dataset.resourceDetail||focusInfo&&focusInfo===detail.dataset.resourceInfo)detail.querySelector('summary')?.focus({preventScroll:true});}
+    for(const region of grid.querySelectorAll('.process-content')){const previous=scrollPositions.get(regionKey(region));if(previous){region.scrollTop=previous.top;region.scrollLeft=previous.left;}}
+    if(focusSelect)grid.querySelector(`[data-resource-select="${CSS.escape(focusSelect)}"]`)?.focus({preventScroll:true});
+    if(focusJump)chrome.querySelector(`[data-resource-jump="${CSS.escape(focusJump)}"]`)?.focus({preventScroll:true});
+    if(focusCard){const [server,card]=[focusCard.slice(0,focusCard.lastIndexOf(':')),focusCard.slice(focusCard.lastIndexOf(':')+1)];grid.querySelector(`[data-resource-server="${CSS.escape(server)}"][data-resource-card="${CSS.escape(card)}"]`)?.focus({preventScroll:true});}
+    if(focusCollapse)grid.querySelector('[data-resource-collapse]')?.focus({preventScroll:true});
+    applyMeasurements();
   }
-  function select(id,drilldown=true,fromControl=false){
-    if(!store.principal||!machines.some(machine=>machine.id===id))return;
-    const changed=id!==selected,source=!fromControl&&changed?captureObject(grid.querySelector(`[data-resource-machine="${CSS.escape(id)}"] .resource-id-label`)):null;
-    selected=id;render();
-    if(changed&&!drilldown&&!fromControl){sharedObject(source,grid.querySelector('.resource-identity .resource-id-label'),{uniformScale:true});if(!reducedMotion())grid.querySelector('.resource-chassis')?.animate([{opacity:0},{opacity:1}],{duration:280,easing:'cubic-bezier(.2,0,0,1)'});const heading=grid.querySelector('.resource-identity');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
-    if(fromControl){grid.querySelector('.resource-fleet')?.scrollIntoView({block:'start',behavior:'instant'});const heading=grid.querySelector('.resource-identity');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
-    if(drilldown&&!sheet.open){
-      sheet.querySelector('.sheet-scroll').replaceChildren(grid.querySelector('.resource-detail'));sheet.querySelector('#resource-sheet-title').textContent=id;sheet.querySelector('#resource-sheet-title').title=id;
-      sheet.querySelector('.sheet-scroll').scrollTop=0;
-      // A new foreground action replaces an unfinished visual-only exit.
-      for(const ghost of document.querySelectorAll('.object-transition-layer'))ghost.remove();
-      sheet.showModal();revealSheet(sheet,{drilldown:true});sheet.querySelector('[data-resource-back]').focus({preventScroll:true});
-    }
+  // Folding returns focus to what opened the readings: the chosen card, or else the server name.
+  function fold(){
+    const id=selected,card=selectedGPUs.get(id);selected=null;render();
+    ((card===undefined?null:grid.querySelector(`[data-resource-server="${CSS.escape(id)}"][data-resource-card="${card}"]`))||grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`))?.focus({preventScroll:true});
   }
-
+  function show(id){selected=id;render();row(id)?.scrollIntoView({block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
-    const button=event.target.closest('button');if(!button||button.disabled||!grid.contains(button)&&!sheet.contains(button))return;
-    if(button.dataset.newJobServer){close(false);document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
-    if(button.dataset.resourceSelect){returnFocus={};select(button.dataset.resourceSelect,!button.hasAttribute('data-resource-swap'));}
-    if(button.hasAttribute('data-resource-card')&&button.dataset.resourceServer===selected){returnFocus={card:button.dataset.resourceCard};selectedGPUs.set(selected,Number(button.dataset.resourceCard));select(selected);}
+    const button=event.target.closest('button');if(!button||button.disabled||!grid.contains(button)&&!chrome.contains(button))return;
+    if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
+    if(button.dataset.resourceSelect){if(selected===button.dataset.resourceSelect)fold();else{selected=button.dataset.resourceSelect;render();}return;}
+    if(button.dataset.resourceJump){show(button.dataset.resourceJump);return;}
+    if(button.hasAttribute('data-resource-card')){selected=button.dataset.resourceServer;selectedGPUs.set(selected,Number(button.dataset.resourceCard));render();return;}
+    if(button.hasAttribute('data-resource-collapse')){fold();return;}
     if(button.dataset.resourceMetric&&button.dataset.resourceMetric!==metricMode){
       const before=new Map([...grid.querySelectorAll('[data-resource-confirmed=true]')].map(fill=>[fill.dataset.resourceFillKey.split(':').slice(0,-1).join(':'),Number(fill.dataset.resourceLevel)]));
       metricMode=button.dataset.resourceMetric;render();
       if(!reducedMotion())for(const fill of grid.querySelectorAll('[data-resource-confirmed=true]')){
         const previous=before.get(fill.dataset.resourceFillKey.split(':').slice(0,-1).join(':'));
-        if(previous!==undefined)fill.animate([{height:previous+'%'},{height:fill.dataset.resourceLevel+'%'}],{duration:380,easing:'cubic-bezier(.2,.8,.2,1)'});
+        if(previous!==undefined)fill.animate([{transform:`scaleY(${previous/100})`},{transform:`scaleY(${fill.dataset.resourceLevel/100})`}],{duration:420,easing:'cubic-bezier(.16,1,.3,1)'});
       }
     }
     if(button.hasAttribute('data-resource-contact'))navigate('community');
-    if(button.hasAttribute('data-resource-back'))close();
   });
-  sheet.addEventListener('cancel',event=>{event.preventDefault();close();});sheet.addEventListener('click',event=>{if(event.target===sheet){const r=sheet.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();}});
-  sheet.addEventListener('change',event=>{if(event.target.hasAttribute('data-resource-gpu-picker')){selectedGPUs.set(selected,Number(event.target.value));render();}});
-  document.addEventListener('gpuq-open-resource',event=>{if(event.detail?.userId!==store.principal?.userId||getPage()!=='resources')return;select(event.detail.machine,false,true);});
-  store.onAuthChange(()=>{close(false);sheet.querySelector('.sheet-scroll').replaceChildren();grid.replaceChildren();summary.hidden=true;actor=null;selected=null;metricMode='memory';resourceHTML='';updateOrbit();levels.clear();readings.clear();expanded.clear();selectedGPUs.clear();});
+  // Esc folds the open readings when focus is inside that server's row.
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&selected!==null&&getPage()==='resources'&&row(selected)?.contains(document.activeElement)&&!document.activeElement.closest('details[open]'))fold();});
+  document.addEventListener('gpuq-open-resource',event=>{if(event.detail?.userId!==store.principal?.userId||getPage()!=='resources')return;show(event.detail.machine);});
+  store.onAuthChange(()=>{grid.replaceChildren();summary.hidden=chrome.hidden=true;actor=null;selected=null;metricMode='memory';resourceHTML='';levels.clear();expanded.clear();selectedGPUs.clear();});
   return render;
 }
