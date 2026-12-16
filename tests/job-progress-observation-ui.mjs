@@ -45,12 +45,14 @@ try{
   browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});const page=await browser.newPage({viewport:{width:390,height:920}});page.on('pageerror',e=>errors.push(e.message));page.on('response',response=>{if(response.url().startsWith(origin)&&response.status()>=400&&!response.url().includes('/api/'))failedAssets.push(response.url());});
   const response=await page.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:'alice',password,client:'browser'}});assert.equal(response.ok(),true,'browser login HTTP '+response.status());
   await page.goto(origin+'/#jobs');await page.locator('[data-nav=jobs][aria-current=page]').waitFor();
-  const row=page.locator('.jr-row').filter({hasText:'real-progress-job'});await row.waitFor();assert.match(await row.textContent(),/上次轮次 3\/10/);assert.match(await row.textContent(),/进度停滞/);assert.equal(await row.locator('.jr-dot.run').count(),1);assert.equal(await row.locator('[role=progressbar]').count(),0);assert.equal(await row.locator('img,script').count(),0);assert.equal(await page.evaluate(()=>window.XSS),undefined);
+  const row=page.locator('.jr-row').filter({hasText:'real-progress-job'});await row.waitFor();assert.match(await row.textContent(),/上次轮次 3\/10/);assert.match(await row.textContent(),/进度停滞/);assert.equal(await row.locator('.jr-dot.run').count(),1);assert.equal(await row.locator('[role=progressbar]').count(),0);assert.equal(await row.locator('img,script').count(),0);
+  // Old progress keeps its last value greyed, with the time the node gave for that report; it is not a live bar.
+  assert.equal(await row.locator('.jr-tape.dim').count(),1);assert.match(await row.locator('.jr-stale').innerText(),/上次上报 \d+ 天前/);assert.equal(await page.evaluate(()=>window.XSS),undefined);
   progress.stale=false;progress.snapshot.updated_at=Date.now()/1000;progress.snapshot.epochs_completed=10;await service.reconcile();await refreshVisible(page);await page.waitForFunction(()=>document.querySelector('.jr-row [role=progressbar]')?.getAttribute('aria-valuenow')==='100');assert.equal(await page.locator('.jr-row .jr-pct').textContent(),'100%','the bar shows its percentage');
   const stored=service.store.jobs[0];stored.progressCheckedAt=new Date(Date.now()-300000).toISOString();service.save();
   const before=JSON.stringify(stored);await refreshVisible(page);
   await page.waitForFunction(()=>document.querySelector('#jobs-room .jr-rows').textContent.includes('进度快照已过期'));
-  assert.equal(await row.locator('[role=progressbar]').count(),0);assert.equal(await row.locator('.jr-dot.run').count(),1);
+  assert.equal(await row.locator('[role=progressbar]').count(),0);assert.equal(await row.locator('.jr-dot.run').count(),1);assert.equal(await row.locator('.jr-tape.dim').count(),1);
   assert.doesNotMatch(await row.textContent(),/训练上报超时/);assert.equal(JSON.stringify(stored),before);
   assert.equal(await page.locator('body img[src="x"]').count(),0);assert.deepEqual(errors,[]);
   const screenshot=join(dir,'job-progress-390.png');

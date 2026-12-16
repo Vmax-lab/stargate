@@ -59,3 +59,32 @@ export function jobSubmitter(job,users=[]){
   const member=Array.isArray(users)?users.find(user=>user.id===job.userId):null;
   return job.submitter?.name||job.submitter?.username||member?.name||member?.username||job.username||'成员未知';
 }
+
+// The count band: one number per mark, so the band and the dots in the list agree.
+export const JOB_COUNTS=[['run','运行中'],['queue','排队中'],['unknown','待核对'],['fail','失败'],['done','已完成'],['cancel','取消 · 让位']];
+export function jobCounts(jobs){
+  const count=Object.fromEntries(JOB_COUNTS.map(([key])=>[key,0]));
+  for(const job of jobs)count[jobDot(job)]++;
+  return count;
+}
+
+// How long ago, in the words the readouts use.
+export function ago(secondsAgo){
+  const s=Math.max(0,Math.floor(secondsAgo));
+  return s<60?s+' 秒前':s<3600?Math.floor(s/60)+' 分前':s<86400?Math.floor(s/3600)+' 小时前':Math.floor(s/86400)+' 天前';
+}
+
+// The progress a running task reported. Old progress keeps its last value, greyed, with the time
+// of that report from the node; without that time it is not drawn as old, only described.
+export function jobProgress(job,now=Date.now()/1000){
+  if(jobUnknown(job))return {kind:'unknown'};
+  if(job.state!=='RUNNING'||job.cancelRequested)return {kind:'na'};
+  const p=job.progress,s=p?.snapshot;
+  if(!p||p.error||p.reported!==true||!s)return {kind:'none',text:p?.error?'进度上报无效':'未上报'};
+  const steps=Number.isSafeInteger(s.stepsTotal)&&s.stepsTotal>0,total=steps?s.stepsTotal:s.epochsTotal,done=steps?s.stepsCompleted:s.epochsCompleted;
+  if(!(Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(done)))return {kind:'none',text:p.stale?'进度停滞':s.phase||'未上报'};
+  const number=value=>value.toLocaleString('en-US'),percent=Math.max(0,Math.min(100,Math.floor(100*done/total))),count=`${steps?'step':'epoch'} ${number(done)} / ${number(total)}`;
+  if(!p.stale)return {kind:'fresh',percent,count};
+  const at=Number.isFinite(s.updatedAt)&&s.updatedAt>0?s.updatedAt:null;
+  return at===null?{kind:'none',text:'进度停滞'}:{kind:'stale',percent,count,at,age:now-at};
+}
