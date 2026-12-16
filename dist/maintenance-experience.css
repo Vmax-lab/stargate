@@ -10,18 +10,12 @@
 .maintenance-info>[data-maintenance-info]:before{content:'i';display:inline-block;width:15px;height:15px;border:1px solid currentColor;border-radius:50%;font:11px/15px var(--sans);text-align:center;vertical-align:middle}
 .maintenance-info-body{display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:90;width:280px;max-width:calc(100vw - 48px);padding:14px;background:var(--bg-1);border:1px solid var(--line-2);color:var(--ink-2);font:12px/1.8 var(--sans);white-space:normal;overflow-wrap:anywhere;text-align:left}
 .maintenance-info:hover>.maintenance-info-body,.maintenance-info.is-open>.maintenance-info-body{display:block}
-.sb #shell-context:has(#maintenance-context:not([hidden])){flex-wrap:wrap;height:auto;min-height:52px;padding-top:10px;padding-bottom:10px;white-space:normal;overflow-x:visible}
-.maintenance-resource-body{position:relative;padding-top:0}.maintenance-resource .maintenance-resource-body{padding-top:40px}.maintenance-resource .maintenance-resource-metrics{opacity:.55}
-.maintenance-lock-band{position:absolute;left:0;right:0;top:0;height:28px;border:1px solid var(--ink-3);background:var(--bg);color:var(--ink-2);font:11px/26px var(--mono);display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;overflow:hidden;padding:0 6px}
-.maintenance-lock-band .maintenance-pause{width:8px;height:9px;border-width:2px}.maintenance-resource-reason{font-size:12px;line-height:1.8;color:var(--ink-3);overflow-wrap:anywhere;margin:12px 0}
 .maintenance-held{display:block;flex:1 0 100%;font-size:12px;line-height:1.8;color:var(--ink-2);padding:4px 0}.maintenance-held .maintenance-pause{margin-right:8px}
 #submit-maintenance{margin-top:14px;padding:14px;border:1px solid var(--line-2);background:var(--bg-1)}#submit-maintenance p{font-size:12px;line-height:1.8;color:var(--ink-2);overflow-wrap:anywhere}#submit-maintenance label{font-size:12px;margin:12px 0 8px}#submit-maintenance .button{margin-top:8px}
 .sb .terminal-maintenance-note{color:var(--ink-2);padding:10px 0;font-size:12px;border-top:1px solid var(--line-2)}
-@media(max-width:759px){#maintenance-experience{margin-bottom:24px}.maintenance-lock-band{font-size:10px}}
+@media(max-width:759px){#maintenance-experience{margin-bottom:24px}}
 @media(prefers-reduced-motion:reduce){
-#maintenance-experience *, .maintenance-lock-band{animation:none!important;transition:none!important}}
-@media(prefers-reduced-transparency:reduce){
-.maintenance-lock-band{background:var(--bg-1)}}
+#maintenance-experience *{animation:none!important;transition:none!important}}
 @media(max-width:759px){.sb .maintenance-info>[data-maintenance-info]{width:44px;min-height:44px;height:44px}.maintenance-info-body{position:fixed;left:20px;right:20px;top:auto;bottom:150px;width:auto;max-width:none}.maintenance-info:not(.is-open)>.maintenance-info-body{display:none}}
 
 /* Maintenance controls share the shell's gutter and control-height scale. */

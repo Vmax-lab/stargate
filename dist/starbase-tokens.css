@@ -30,7 +30,6 @@
   --run-bg:rgba(62,220,151,.12);--queue-bg:rgba(242,179,61,.12);--prep-bg:rgba(98,182,242,.12);--err-bg:rgba(255,106,92,.12);
   --hatch:rgba(237,238,240,.22);
   --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
-  --fill-other:var(--fill-used); /* old name, removed once nothing uses it */
   --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
 
   --scrim:rgba(0,0,0,.66);
@@ -61,7 +60,6 @@
   --r-0:0;--r-xs:2px;--r-s:4px;--r-pill:999px;
   /* control heights */
   --h-ctl:40px;--h-touch:44px;
-  --h-md:var(--h-ctl); /* old name, removed once nothing uses it */
   --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
   /* motion: transform and opacity only */
   --t-instant:90ms;   /* press feedback */
@@ -115,6 +113,7 @@
 .sb .input:focus,.sb .input:focus-visible{outline:none;border-color:var(--ink-2)}
 .sb [tabindex="-1"]:focus{outline:none}
 /* skip link: the first Tab stop on every page */
+.sb .skip-link{background:var(--ink);color:var(--on-primary);border:0;border-radius:var(--r-s)}
 
 /* utilities — use these instead of var() inside inline style attributes (the canvas may drop them) */
 .ink-3{color:var(--ink-3)}
