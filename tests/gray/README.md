@@ -16,7 +16,7 @@ npm run gray -- --commit HEAD
 
 只接受确切提交，默认 HEAD；本地未提交代码不参与测试。Docker 必须是本机 Unix socket；已有灰测栈时停止，不接管。构建和测试均在 runner 本机完成，没有镜像传输、远程 SSH 或 VPS 运行分支。
 
-固定独立 Compose 项目 `stargate-gray`，全新命名卷与 internal 业务网，门户端口只绑定 `127.0.0.1`。模拟节点的特权仅供内部 systemd/Podman 使用，不挂宿主数据。候选本身仍使用正式 Dockerfile 和节点发布包。
+固定独立 Compose 项目 `stargate-gray`，全新命名卷与 internal 业务网，门户端口只绑定 `127.0.0.1`。模拟节点的特权仅供内部 systemd/Podman 使用，不挂宿主数据。候选本身仍使用正式 Dockerfile 和节点发布包。官方基础镜像（python、node、debian、fedora、registry）从 ECR Public 的 Docker 官方镜像库 `public.ecr.aws/docker/library/` 拉取，与 Docker Hub 同标签、同 digest；不从 Docker Hub 拉，因为它对匿名拉取按 IP 限次，CI 共享出口常被 429。
 
 每轮成功、失败或中断都拆除本轮容器、卷、网络和专属镜像标签，不保留调试栈，不运行全局 prune。报告位于 `out/gray/<本轮>/`；Actions 上传 summary.md、report.json、日志和截图，不上传生成的账号、密钥和数据库。
 

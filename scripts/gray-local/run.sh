@@ -139,8 +139,10 @@ for memory_phase in first-open steady; do
 done
 build_image -f "$TRUSTED/deploy/gray-local/bridge.Dockerfile" -t "$GRAY_BRIDGE_IMAGE" "$run/src" > "$run/build-bridge.log" 2>&1
 build_image -f "$TRUSTED/deploy/gray-local/node.Dockerfile" -t "$GRAY_NODE_IMAGE" "$run/node-context" > "$run/build-node.log" 2>&1
-docker pull registry:2 > "$run/build-registry.log" 2>&1
-docker tag registry:2 "$GRAY_REGISTRY_IMAGE"
+# registry:2 同样从 ECR Public 的官方镜像库拉，理由见 deploy/gray-local/base.Dockerfile 开头。
+registry_source=public.ecr.aws/docker/library/registry:2
+docker pull "$registry_source" > "$run/build-registry.log" 2>&1
+docker tag "$registry_source" "$GRAY_REGISTRY_IMAGE"
 # G15 运行正式门户镜像中构建的候选 CLI。
 mkdir -p "$run/src/build"
 extract=$(docker create "$GRAY_PORTAL_IMAGE")
