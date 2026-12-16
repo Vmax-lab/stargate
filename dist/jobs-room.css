@@ -114,6 +114,20 @@
 .sb .jr-gpu[aria-pressed="true"]{background:#F2F2EF;color:#0A0B0D;border-color:#F2F2EF}
 .sb .jr-gpu.jr-half{width:auto;padding:0 12px;font-family:inherit}
 .sb .jr-gpu[hidden]{display:none}
+/* Card chips in the sheet: number and what is on the card now; 52×48 keeps them easy to hit. */
+.sb .jr-gpu.jr-card{width:52px;height:48px;display:grid;place-items:center;align-content:center;gap:1px;padding:0}
+.sb .jr-card b{font:500 var(--fs-meta)/1 var(--mono);color:var(--ink)}
+.sb .jr-card small{font-size:var(--fs-micro);line-height:1.2;color:var(--ink-3);font-family:var(--sans)}
+.sb .jr-card.s-free small{color:var(--run)}
+.sb .jr-card.s-mine small{color:var(--prep)}
+.sb .jr-card.s-used{background:var(--bg-2)}
+.sb .jr-card.s-unknown{background:var(--jr-hatch)}
+.sb .jr-card[aria-pressed="true"]{background:var(--primary);border-color:var(--primary)}
+.sb .jr-card[aria-pressed="true"] :is(b,small){color:var(--on-primary)}
+.sb .jr-gpu-legend{flex-basis:100%;margin:2px 0 0;font-size:var(--fs-small);color:var(--ink-3)}
+.sb .jr-summary{margin:20px 0 0;padding:10px 12px;border-radius:10px;background:var(--bg-2);font-size:var(--fs-meta);line-height:1.6;color:var(--ink-2)}
+.sb .jr-summary:empty{display:none}
+.sb .jr-summary+.jr-actions{margin-top:16px}
 .sb .jr-stepper button:disabled{opacity:.35;cursor:default}
 .sb .jr-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:26px}
 .sb .jr-error{color:var(--err);font-size:13px;margin:14px 0 0;line-height:1.5}
