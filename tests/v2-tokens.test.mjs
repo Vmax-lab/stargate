@@ -48,7 +48,7 @@ test('text colours meet AA on every dark surface, controls meet 3:1, and ink-4 i
   }
 });
 
-test('the ink levels and font stacks are defined once, and the new scale tokens are there with the old names pointing at them',async()=>{
+test('the ink levels and font stacks are defined once, the new scale tokens are there, and the old names are gone',async()=>{
   for(const path of await files(dist,/\.css$/)){
     const name=relative(dist,path);if(name==='starbase-tokens.css'||name.startsWith('themes'))continue;
     for(const rule of rules(await readFile(path,'utf8')))if(/\.sb\b/.test(rule.selector))
@@ -59,8 +59,12 @@ test('the ink levels and font stacks are defined once, and the new scale tokens 
     '--cols','--col-gap','--r-0','--r-xs','--r-s','--r-pill','--h-ctl','--h-touch','--z-base','--z-sticky','--z-topbar','--z-popover','--z-drawer','--z-sheet','--z-toast','--z-cover',
     '--t-instant','--t-quick','--t-base','--t-slow','--t-pulse','--ease-out','--ease-precise','--ease-io'])assert.ok(name in dark,name);
   for(const stack of ['--sans','--display','--mono'])assert.match(dark[stack],/"Noto Sans SC"/,stack+' reaches the Chinese shards');
-  assert.equal(dark['--fill-other'],'var(--fill-used)');assert.equal(dark['--h-md'],'var(--h-ctl)');
-  assert.equal(tokens(await read('portal-shell.css'),'.sb.root')['--shell-ease'],'var(--ease-precise)');
+  // --fill-other, --h-md and --shell-ease were renamed in v2; nothing defines or reads the old names now.
+  // (Workshop theme packages may still list --fill-other; it no longer reaches any rule.)
+  for(const name of ['--fill-other','--h-md'])assert.ok(!(name in dark),name);
+  assert.ok(!('--shell-ease' in tokens(await read('portal-shell.css'),'.sb.root')));
+  for(const path of await files(dist,/\.css$/))if(!relative(dist,path).startsWith('themes'))
+    assert.doesNotMatch(await readFile(path,'utf8'),/var\(--(fill-other|h-md|shell-ease|shell-spring)\)/,relative(dist,path));
   assert.match(css,/@media \(max-width:759px\)\{\.sb\{--fs-h2:20px;--fs-h3:17px;--num-hero:52px;--num-xl:34px;--num-l:28px;--num-m:20px;--cols:4;--col-gap:12px\}\}/);
 });
 

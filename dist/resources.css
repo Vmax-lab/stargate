@@ -181,6 +181,8 @@
  .sb .resource-summary dl>div:nth-child(odd){border-right:1px solid var(--line-2)}
  .sb .resource-summary dl>div:nth-child(even){padding-left:var(--s-4)}
  .sb .resource-summary-note{padding-left:0}
+ /* The ⓘ ends the 「未计入」 line, however long that line gets; the sample time goes under it. */
+ .sb .resource-summary-note>[data-summary-excluded]{flex:1 1 0;min-width:0}.sb .resource-summary-note .resource-info{order:1}.sb .resource-summary-note>.mono{order:2;flex-basis:100%;margin-left:0}
  .sb .resource-rule .mono:last-child{width:100%;margin-left:0}
  .sb .resource-legend{margin-left:0;gap:6px 14px}
  .sb .resource-switch{display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter)) var(--s-5);padding:4px var(--gutter) 6px;scrollbar-width:none}
