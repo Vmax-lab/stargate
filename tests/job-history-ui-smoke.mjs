@@ -22,9 +22,9 @@ try{
     page.on('pageerror',e=>errors.push(e.message));
     await page.route(origin+'/**',async route=>{
       const path=new URL(route.request().url()).pathname;
-      if(path==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'"},body:'<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/jobs-room.css"></head><body class="sb"><div id="host"><div class="jr-toolbar"></div></div><p id="notice" role="status"></p><script type="module" src="/app.mjs"></script></body></html>'});
+      if(path==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'"},body:'<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/starbase-tokens.css"><link rel="stylesheet" href="/shell.css"><link rel="stylesheet" href="/jobs-room.css"></head><body class="sb"><div id="host"><div class="jr-toolbar"></div></div><p id="notice" role="status"></p><script type="module" src="/app.mjs"></script></body></html>'});
       if(path==='/app.mjs')return route.fulfill({contentType:'text/javascript',body:fixture});
-      if(['/job-history-ui.js','/styles.css','/workspace.css','/jobs-room.css'].includes(path))return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(new URL('../dist'+path,import.meta.url),'utf8')});
+      if(['/job-history-ui.js','/starbase-tokens.css','/shell.css','/jobs-room.css'].includes(path))return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(new URL('../dist'+path,import.meta.url),'utf8')});
       return route.fulfill({status:404});
     });
     await page.goto(origin+'/?role='+role);await page.locator('#jobs-history-trash').click();

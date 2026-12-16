@@ -11,7 +11,7 @@ try{
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());assert.equal(url.origin,origin);
-      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${['styles.css','fonts.css','starbase.css','shell.css','workbench.css','jobs-room.css'].map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')}</head><body class="sb"><main id="main-content"><div class="heading-actions"></div><section id="jobs-room"></section></main><script type="module">
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${['fonts.css','starbase.css','shell.css','workbench.css','jobs-room.css'].map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')}</head><body class="sb"><main id="main-content"><div class="heading-actions"></div><section id="jobs-room"></section></main><script type="module">
         import {jobsRoom} from '/jobs-room.js';
         const userId='fixture-user';
         window.store={principal:{userId,role:${JSON.stringify(role)}},jobs:[

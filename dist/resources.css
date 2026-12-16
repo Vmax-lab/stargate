@@ -209,3 +209,18 @@
  .sb .resource-select:hover .resource-swap-arrow{transform:none}
  .sb .resource-live::after{animation:none;transform:scale(2);opacity:.3}
 }
+
+/* From the retired workspace.css: one column of servers, the status line, and the process table in an open card. */
+:where(.sb) .resource-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+:where(.sb) .monitor-status{margin:14px 0 7px;font-size:12px;line-height:1.6;color:var(--ink-3)}
+:where(.sb) .monitor-empty{padding:20px;border:1px dashed var(--line-2);border-radius:var(--r-s);color:var(--ink-2);font-size:13px}
+:where(.sb) .gpu-processes summary{cursor:pointer;min-height:28px;font-size:11px;line-height:1.8}
+:where(.sb) .gpu-processes[open] summary{margin-bottom:10px}
+:where(.sb) .process-content{font-size:11px;line-height:1.6;overflow-x:auto}
+:where(.sb) .process-content p{margin-top:8px}
+:where(.sb) .process-content>.muted{font-size:11px;line-height:1.8}
+:where(.sb) .process-table{border-collapse:collapse;width:100%;font-size:12px;line-height:1.7}
+:where(.sb) .process-table :is(td,th){padding:8px 6px;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+:where(.sb) .gpu-processes .process-table td:is(:first-child,:nth-last-child(2)){white-space:nowrap}
+:where(.sb) .task-description{white-space:pre-wrap;overflow-wrap:anywhere;max-width:420px;font-size:12px;line-height:1.7;color:var(--ink-3);margin-top:7px}
+@media(max-width:700px){:where(.sb) .resource-summary{font-size:12px}}

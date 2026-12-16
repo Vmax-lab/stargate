@@ -17,7 +17,7 @@ const owner=service.store.users[0],actors={owner};
 for(const [name,display] of [['alice','爱丽丝'],['bob','鲍勃'],['carol','卡罗尔']]){actors[name]={...owner,id:'demo-user-'+name,username:name,name:display,role:'member'};seedAccounts(service,actors[name]);}
 const token=user=>service.issueSession({userId:user.id,username:user.username,role:user.role});
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','jobs-room','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','jobs-room','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style nonce="chat-fixture">body{margin:0}main{padding:16px;max-width:1280px;margin:auto;box-sizing:border-box}</style>
 <body class="sb"><p id="fake-nav"><a href="#community" data-nav="community">协作</a></p><main><section id="page-community"></section></main><script type="module">
 import {createCommunityUI} from '/community-ui.js';

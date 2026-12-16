@@ -9,7 +9,7 @@ const root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(t
 const out=process.env.PACKAGE2_SHOTS||temporary;
 await mkdir(out,{recursive:true});
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workspace','workbench','datasets','copy-help'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','datasets','copy-help'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{max-width:1280px;margin:auto;padding:24px;box-sizing:border-box}</style>
 <body class="sb" data-room="work"><main data-page="work"><div id="execution-host"></div></main>
 <script type="module">

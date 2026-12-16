@@ -1,4 +1,4 @@
-// Visual v2, the remaining pages (V2-F): their stylesheets take colours from the tokens, keep corners
+// Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours from the tokens, keep corners
 // within 0–4 (DESIGN-V2 §3.5), never blur what is behind them, and only ever move transform and opacity
 // (AGENTS §7). The few literals that must stay are listed below with the reason.
 import test from 'node:test';
@@ -9,7 +9,9 @@ import {resolve} from 'node:path';
 const dist=resolve(import.meta.dirname,'../dist');
 const FILES=['projects-room','datasets','data-room','collab-room','community','admin-room','members','terminal',
   'job-diagnostics','workbench','guide','announcements','maintenance','copy-help','starbase-surfaces','starbase-overlays',
-  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources'];
+  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources',
+  // V2-F2: the sheets that took the retired light layer's rules or lost its literal corners, and the base sheets.
+  'admin','starbase-shell','starbase-motion','starbase-controls','starbase-responsive','maintenance-experience','login','signed-out'];
 // Literal colours that stay, by file and selector.
 const ALLOWED=[
   // A QR code needs a white quiet zone to scan, whatever the theme.

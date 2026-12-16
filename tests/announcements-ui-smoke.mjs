@@ -20,7 +20,7 @@ const admin=service.store.users[0],actors=Object.fromEntries(['admin','member'].
 const token=user=>service.issueSession({userId:user.id,username:user.username,role:user.role});
 const post=(await service.invoke(token(admin),'community.posts.create',{key:randomUUID(),kind:'announcement',title:'Scheduled notice',body:'Plain text <script>window.bodyExecuted=true</script>',popup:true,appearance:{background:'#112233',text:'#ffffff',accent:'#ff8800'}})).result.post;
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','copy-help','community','announcements'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','copy-help','community','announcements'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{padding:16px;max-width:1280px;margin:auto;box-sizing:border-box}</style>
 <body class="sb"><main><section id="page-community"></section></main><script type="module">
 import {createAnnouncementUI} from '/announcement-ui.js';import {createCommunityUI} from '/community-ui.js';
