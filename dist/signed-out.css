@@ -11,6 +11,8 @@
 .so-button:hover{opacity:.85}
 .so-button.primary{color:var(--on-primary);background:var(--primary);box-shadow:none}
 .so-more{margin:24px 0 0;font-size:var(--fs-meta);color:var(--ink-3)}
-.so-more a{color:var(--ink-2);text-underline-offset:3px}
+/* The link reads apart from the grey line it sits in: brighter ink and a visible underline. */
+.so-more a{color:var(--ink);text-decoration:underline;text-decoration-thickness:1px;text-decoration-color:var(--ink-2);text-underline-offset:3px}
+.so-more a:hover{text-decoration-color:var(--ink)}
 .so :focus-visible{outline:2px solid var(--ring);outline-offset:3px}
 @media(prefers-reduced-motion:reduce){.so-button{transition:none}}
