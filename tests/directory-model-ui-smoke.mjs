@@ -6,6 +6,11 @@ import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {guidePage} from '../guide.mjs';
 import {refreshVisible} from './starbase-workflows.mjs';
+// Waits until a refresh has rebuilt `selector` (the old element is gone and a new one is there).
+async function rebuilt(page,selector,refresh){
+  await page.locator(selector).evaluate(node=>{node.dataset.beforeRefresh='1';});await refresh();
+  await page.waitForFunction(selector=>document.querySelector(selector)&&!document.querySelector(selector+'[data-before-refresh]'),selector);
+}
 const origin='https://c3-offline.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'c3-directory-ui-'));
 const identityOrigin='https://identity.example.test';
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
@@ -189,6 +194,10 @@ try{
   assert.deepEqual(await page.locator('#admin-content>[data-admin-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminSection)),role==='admin'?['members','maintenance','cloud','server-display']:[],'members see no console sections');
   if(role==='admin'){
    await page.evaluate(()=>{location.hash='#admin/members';});await page.locator('[data-adm-user="'+peer+'"]').waitFor();
+   // The ⓘ note stays open when the members table is rebuilt by a refresh (returning to the tab here, so no click closes it).
+   const quotaInfo=page.locator('[data-admin-section=members] details.ui-info');await quotaInfo.locator('summary').click();await quotaInfo.locator('.ui-info-content').waitFor();
+   await rebuilt(page,'[data-admin-section=members] details.ui-info',()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))));
+   assert.equal(await quotaInfo.evaluate(node=>node.open),true);await quotaInfo.locator('summary').click();
    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
    const peerRow=page.locator('[data-adm-user="'+peer+'"]');await peerRow.locator('[data-adm-edit]').click();const quotaSheet=page.locator('dialog.adm-sheet[aria-label="服务器额度"]');await quotaSheet.waitFor();
@@ -228,15 +237,18 @@ try{
    {...ownJob,id:'44444444-4444-4444-8444-444444444444',nodeJobId:'J444444444444',name:'节点排队',state:'PENDING',assignedIndices:[]},
    {...ownJob,id:'55555555-5555-4555-8555-555555555555',name:'平台等待',state:'SUBMITTING',dispatchPending:true,cards:4,placement:undefined,assignedIndices:[]});
   await refreshVisible(page);
-  await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('[data-shell-action=admin]').isVisible(),role==='admin');
+  await page.locator('#account-menu-toggle').click();await page.locator('[data-shell-action=quota]').waitFor();assert.equal(await page.locator('[data-shell-action=admin]').isVisible(),role==='admin');
   await page.screenshot({path:join(shots,role+'-'+width+'-account.png'),fullPage:true,animations:'disabled'});
   await page.locator('[data-shell-action=quota]').click();await page.locator('#quota-ledger').waitFor();
   const occupied=page.locator('#quota-ledger .wb-ledger-groups>details').filter({has:page.locator('summary>span',{hasText:/^占用额度$/})});
   const waiting=page.locator('#quota-ledger .wb-ledger-groups>details').filter({hasText:'等待额度（不占额度）'});
   assert.match(await occupied.locator('summary>strong').innerText(),/^1 张$/);assert.match(await waiting.locator('summary>strong').innerText(),/^0 张$/);
   await occupied.locator('summary').click();await waiting.locator('summary').click();
-  assert.equal(await occupied.getByText('已派发，等待显卡',{exact:true}).isVisible(),true);
-  assert.equal(await waiting.getByText('平台等待',{exact:true}).isVisible(),true);
+  await occupied.getByText('已派发，等待显卡',{exact:true}).waitFor();await waiting.getByText('平台等待',{exact:true}).waitFor();
+  // Every refresh rebuilds the ledger (the 15 s poll does the same); the groups opened above stay open.
+  await rebuilt(page,'#quota-ledger',()=>refreshVisible(page));
+  assert.deepEqual(await page.locator('#quota-ledger .wb-ledger-groups>details').evaluateAll(nodes=>nodes.map(node=>node.open)),[true,true]);
+  await waiting.getByText('平台等待',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'quota ledger fits '+width);
   await page.screenshot({path:join(shots,role+'-'+width+'-quota.png'),fullPage:true,animations:'disabled'});
   assert.deepEqual(await page.locator('#room-nav [data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav)),['resources','work','jobs','datasets','community']);assert.equal(await page.locator('[data-shell-action=control]').count(),1);assert.equal(await page.locator('#control-strip,#mobile-control,#shell-context').count(),0);

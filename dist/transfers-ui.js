@@ -1,6 +1,7 @@
 import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} from './maintenance-state.js';
 import {routePresentation,transferBytes} from './data-route.js';
 import {usableMachines} from './workbench-ui.js';
+import {keepOpen} from './keep-open.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const done=new Set(['SUCCEEDED','CANCELED']);
 const stateNames={PENDING:'等待开始',QUEUED:'等待开始',STARTING:'正在连接',DISPATCHING:'正在连接',WAITING_CLIENT:'等待客户端',RUNNING:'传输中',RETRYING:'正在重试',UNKNOWN:'状态待确认',PAUSED:'已暂停',FAILED:'需要处理',SUCCEEDED:'已完成',CANCELED:'已终止',CANCELING:'正在停止'};
@@ -41,7 +42,7 @@ export function transfersUI(store,toast){
   section.addEventListener('input',event=>{if(event.target.closest('#transfer-copy-form')){pendingCopy=null;section.querySelector('#transfer-copy-form [type=submit]').textContent='开始后台复制';}});
   section.addEventListener('change',event=>{if(event.target.closest('#transfer-copy-form'))pendingCopy=null;if(['transfer-from','transfer-machine'].includes(event.target.name))maintenanceControls();});
   function renderRecords(){
-    const list=section.querySelector('#transfer-list');list.replaceChildren();let first=true;
+    const list=section.querySelector('#transfer-list');keepOpen(list,()=>{list.replaceChildren();let first=true;
     for(const group of transferGroups([...records.values()])){
       const block=document.createElement('section');block.className='transfer-group'+(first?' hero-frame':'');first=false;block.dataset.transferGroup=group.id;block.setAttribute('aria-labelledby','transfer-group-'+group.id);
       block.innerHTML=`<div class="transfer-group-heading"><h3 id="transfer-group-${group.id}">${group.name}</h3><span>${group.rows.length} 项${cursor?' · 已加载':''}</span></div>`;
@@ -52,6 +53,7 @@ export function transfersUI(store,toast){
       }
       list.append(block);
     }
+    });
     maintenanceControls();
   }
   function viewed(id){if(records.has(id))document.dispatchEvent(new CustomEvent('gpuq-attention-viewed',{detail:{userId:store.principal?.userId,kind:'data',id}}));}

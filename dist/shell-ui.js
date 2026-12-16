@@ -1,4 +1,5 @@
 import {quotaLedgerHTML} from './workbench-ui.js';
+import {keepOpen} from './keep-open.js';
 import {controlUI} from './control-ui.js';
 import {roomForPage} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
@@ -19,7 +20,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     const page=getPage(),room=roomForPage(page);document.body.dataset.room=room;
     for(const item of nav.querySelectorAll('[data-nav]')){const active=item.dataset.nav===room;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
     q('[data-shell-action=quota]').hidden=!store.principal;q('.help-links').hidden=true;
-    if(page==='me')q('#me-content').innerHTML=store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>';
+    if(page==='me'){const box=q('#me-content');keepOpen(box,()=>{box.innerHTML=store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>';});}
     control.update();updateIndicator();
   }
   function route(next,apply){

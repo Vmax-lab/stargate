@@ -1,6 +1,7 @@
 import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} from './maintenance-state.js';
 import {copyHelp} from './copy-help-ui.js';
 import {storageBytes} from './storage-usage.js';
+import {keepOpen} from './keep-open.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN'):'时间未知';};
@@ -229,7 +230,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
         knownSucceeded.add(row.operationId);
       }
     }
-    $('#local-import-list').innerHTML=localImportRows(rows);
+    const list=$('#local-import-list');keepOpen(list,()=>{list.innerHTML=localImportRows(rows);});
     clearTimeout(timer);
     const hasActive=rows.some(r=>(r.sourceKind==='inbox'||r.sourceKind==='usb')&&['PENDING','QUEUED','RUNNING','TAGGING','CANCELING'].includes(r.state));
     if(hasActive&&sheet()?.open){
