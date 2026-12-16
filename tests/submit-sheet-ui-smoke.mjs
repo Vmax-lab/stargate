@@ -2,7 +2,7 @@
 // it and how full its memory is (unknown is hatched, never free); picking cards sets the count, a count
 // changed by hand keeps the chosen cards and the submit check asks to keep them equal (as in S3); the
 // count stops at the server's cards; the bottom line says what will be submitted, says when it will
-// queue, and says when the server is under maintenance while the button stays usable. A free card on
+// queue, and says when the server (or the whole platform) is under maintenance while the button stays usable. A free card on
 // the resources page opens the same sheet with that card chosen. The submit call and its checks are unchanged.
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
@@ -39,6 +39,7 @@ try{
    if(op==='cloud.import.list')return {imports:[]};
    if(op==='transfers.list')return {transfers:[],nextCursor:null};
    if(op==='jobs.logs')return {text:''};
+   if(op==='jobs.submit'&&state.operationalMaintenance.global)throw Object.assign(Error('平台维护中，暂不接新任务。'),{status:409});
    if(op==='jobs.submit'&&args.machine==='node-c')throw Object.assign(Error('机器维护状态已改变；未提交训练。'),{status:409});
    if(op==='jobs.submit')return {id:'job-new',state:'PENDING',key:args.key};
    throw Object.assign(Error('Unexpected RPC '+op),{status:404});
@@ -131,6 +132,18 @@ try{
   await submit.click();await error.filter({hasText:'机器维护状态已改变'}).waitFor();
   assert.equal(calls.filter(call=>call.op==='jobs.submit').at(-1).args.machine,'node-c');
   // The close button in the head closes the sheet, as 取消 and Esc do.
+  await sheet.locator('[data-sheet-x]').click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+  // Platform-wide maintenance: the bottom line says so whichever server is picked; the button stays usable and the
+  // request still goes to the server, which answers (nothing is blocked on this side).
+  state.operationalMaintenance.global={reason:'示例平台升级',since:checkedAt};
+  await page.reload();await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
+  await sheet.locator('[name=project]').selectOption(await option('node-a'));
+  assert.equal(await summary(),'平台维护中，暂不接新任务。等维护结束再提交。');assert.match(await tone(),/\bpause\b/);
+  assert.equal(await submit.isDisabled(),false);assert.ok(await sheet.locator('[data-gpu]:not([disabled])').count()>0);
+  const submitted=calls.filter(call=>call.op==='jobs.submit').length;
+  await submit.click();await error.filter({hasText:'平台维护中'}).waitFor();
+  assert.equal(calls.filter(call=>call.op==='jobs.submit').length,submitted+1);assert.equal(calls.filter(call=>call.op==='jobs.submit').at(-1).args.machine,'node-a');
+  await noSideways();await page.screenshot({path:join(shots,`submit-sheet-global-maintenance-${width}-${motion}.png`),animations:'disabled'});
   await sheet.locator('[data-sheet-x]').click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
   assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' '+motion+' PASS');
  }

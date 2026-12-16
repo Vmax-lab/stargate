@@ -7,7 +7,7 @@
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:var(--fs-small);color:var(--ink-2)}
 .legend span{display:inline-flex;gap:8px;align-items:center}
 .legend .slot{width:10px;height:14px}
-.gpu{position:relative;overflow:hidden;isolation:isolate;border:1px solid var(--line-2);border-radius:8px;padding:12px;min-height:168px;display:flex;flex-direction:column;background:var(--bg-1)}
+.gpu{position:relative;overflow:hidden;isolation:isolate;border:1px solid var(--line-2);border-radius:var(--r-s);padding:12px;min-height:168px;display:flex;flex-direction:column;background:var(--bg-1)}
 .gpu > *{position:relative}
 /* the level is a tone plus two 6px gauge ticks in the 12px gutters — no stroke ever
    crosses the header, the numbers or the owner text */

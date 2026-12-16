@@ -1,19 +1,19 @@
 /* Data rooms: confirmed locations lead; tools stay in one optional sheet. */
 /* Native workspace pickers follow the shared control height as well. */
 .sb #page-datasets [name=data-workspace-files]{height:48px;min-height:48px;box-sizing:border-box}
-#page-datasets,#page-transfers{--d-bg:var(--bg,#f5f5f3);--d-surface:var(--surface,#fff);--d-line:var(--line,#dfdfdd);--d-ink:var(--ink,#19191b);--d-meta:var(--muted,#626266);--d-muted:#65656c;--run:#24714c;--prep:#256083;--err:#b73b3b;--queue:#80601a;--primary:var(--accent,#202023);--on-primary:#fff;color:var(--d-ink);min-width:0}
-/* Retain legacy light surfaces without masking STARGATE's theme state tokens. */
-.sb #page-datasets,.sb #page-transfers{--d-bg:var(--bg);--d-surface:var(--bg-1);--d-line:var(--line-2);--d-ink:var(--ink);--d-meta:var(--ink-2);--d-muted:var(--ink-2);--run:inherit;--prep:inherit;--err:inherit;--queue:inherit;--primary:inherit;--on-primary:inherit}
+#page-datasets,#page-transfers{--d-bg:var(--bg);--d-surface:var(--surface);--d-line:var(--line);--d-ink:var(--ink);--d-meta:var(--muted);--d-muted:var(--ink-3);color:var(--d-ink);min-width:0}
+/* The page's own names for the theme tokens; the state colours come straight from the theme. */
+.sb #page-datasets,.sb #page-transfers{--d-bg:var(--bg);--d-surface:var(--bg-1);--d-line:var(--line-2);--d-ink:var(--ink);--d-meta:var(--ink-2);--d-muted:var(--ink-2)}
 #page-datasets [hidden],#page-transfers [hidden],.cloud-import [hidden]{display:none!important}
 #page-datasets :is(p,code,label,small),#page-transfers :is(p,code,label,small){overflow-wrap:anywhere}
 #page-datasets :is(h2,h3,h4),#page-transfers :is(h3,h4){color:var(--d-ink)}
 #page-datasets .muted,#page-transfers .muted{color:var(--d-meta);font-size:13px;line-height:1.7}
-#page-datasets .button,#page-transfers .button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border:1px solid var(--d-line);border-radius:8px;background:transparent;color:var(--d-ink);font:500 14px var(--sans,system-ui,sans-serif);box-shadow:none;transform:none}
-#page-datasets .button.primary,#page-transfers .button.primary{background:var(--primary,#F2F2EF);border-color:var(--primary,#F2F2EF);color:var(--on-primary,#0A0B0D)}
+#page-datasets .button,#page-transfers .button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border:1px solid var(--d-line);border-radius:var(--r-s);background:transparent;color:var(--d-ink);font:500 14px var(--sans,system-ui,sans-serif);box-shadow:none;transform:none}
+#page-datasets .button.primary,#page-transfers .button.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
 #page-datasets .button.quiet,#page-transfers .button.quiet{border-color:transparent;color:var(--d-meta)}
-#page-datasets .button.danger,#page-transfers .button.danger{border-color:transparent;color:var(--err,#FF6161)}
-#page-datasets button,#page-transfers button{transform:none;transition:color 140ms linear,background-color 140ms linear,border-color 140ms linear}
-#page-datasets :is(input,select),#page-transfers :is(input,select){background:var(--d-bg);color:var(--d-ink);border:1px solid var(--d-line);border-radius:8px;min-width:0;min-height:44px;font-size:14px}
+#page-datasets .button.danger,#page-transfers .button.danger{border-color:transparent;color:var(--err)}
+#page-datasets button,#page-transfers button{transform:none;transition:none}
+#page-datasets :is(input,select),#page-transfers :is(input,select){background:var(--d-bg);color:var(--d-ink);border:1px solid var(--d-line);border-radius:var(--r-s);min-width:0;min-height:44px;font-size:14px}
 #page-datasets :is(button,input,select,summary,a):focus-visible,#page-transfers :is(button,input,select,summary,a):focus-visible{outline:2px solid var(--d-ink);outline-offset:3px}
 #page-datasets .data-room-tabs,#page-transfers .data-room-tabs{display:flex;gap:28px;border-bottom:1px solid var(--d-line);margin:0 0 16px}
 #page-datasets .data-room-tabs a,#page-transfers .data-room-tabs a{display:flex;align-items:center;min-height:44px;color:var(--d-meta);font-size:14px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
@@ -29,9 +29,9 @@
 #page-datasets .field small{color:var(--d-muted);font-size:12px;line-height:1.7;font-weight:400}
 #page-datasets input[type=file]{padding:6px;font-size:13px;overflow:hidden}
 #page-datasets input[type=file]::file-selector-button{min-height:32px;padding:4px 9px;background:var(--d-surface);color:var(--d-ink);border:1px solid var(--d-line);border-radius:4px;margin-right:8px}
-#page-datasets progress,#page-transfers progress{display:block;width:100%;height:3px;border:0;accent-color:var(--prep,#5BB8F5)}
-#page-datasets progress::-webkit-progress-bar,#page-transfers progress::-webkit-progress-bar{background:var(--bg-3,#1E2024);border-radius:2px}
-#page-datasets progress::-webkit-progress-value,#page-transfers progress::-webkit-progress-value{background:var(--prep,#5BB8F5);border-radius:2px}
+#page-datasets progress,#page-transfers progress{display:block;width:100%;height:3px;border:0;accent-color:var(--prep)}
+#page-datasets progress::-webkit-progress-bar,#page-transfers progress::-webkit-progress-bar{background:var(--bg-3);border-radius:2px}
+#page-datasets progress::-webkit-progress-value,#page-transfers progress::-webkit-progress-value{background:var(--prep);border-radius:2px}
 #page-datasets #cloud-import-status{font-size:13px;color:var(--d-meta);line-height:1.8;margin-top:16px}
 #page-datasets :is(.dataset-relay-warning,.data-workspace-overwrite) input{appearance:auto;width:17px;min-height:17px;height:17px;flex:none;margin-top:3px}
 #page-datasets .data-workspace-card header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
@@ -42,34 +42,34 @@
 #page-datasets :is(.data-workspace-browser,.cloud-import details)>summary{cursor:pointer;min-height:44px;line-height:1.7;padding:12px 0}
 .cloud-import-list{list-style:none;padding:0;margin:16px 0}
 #page-datasets .cloud-import #cloud-import-form>.field{margin-top:20px}
-.cloud-import-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;border-top:1px solid var(--line,#dfdfdd);padding:20px 0;overflow-wrap:anywhere}
+.cloud-import-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;border-top:1px solid var(--line);padding:20px 0;overflow-wrap:anywhere}
 .cloud-import-list li>div:first-child{min-width:0}
-.cloud-import-list p{font-size:13px;line-height:1.7;margin:6px 0;color:var(--muted,#626266)}
+.cloud-import-list p{font-size:13px;line-height:1.7;margin:6px 0;color:var(--muted)}
 .cloud-import-list .file-actions{flex:none}
 .cloud-import img{display:block;max-width:100%;margin:16px 0}
-#page-datasets #cloud-import-pending{padding:16px;margin:20px 0;background:var(--d-bg);border:1px solid var(--d-line);border-radius:8px;font-size:13px}
+#page-datasets #cloud-import-pending{padding:16px;margin:20px 0;background:var(--d-bg);border:1px solid var(--d-line);border-radius:var(--r-s);font-size:13px}
 #page-datasets #cloud-import-pending p{margin-bottom:10px;line-height:1.7}
 #page-datasets :is(.cloud-file-details,#cloud-files-pending)>summary{display:flex;align-items:center;min-height:48px;padding:0;color:var(--d-muted);font-size:12px;cursor:pointer}
 #page-transfers .transfer-section-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-top:28px}
 #page-transfers .transfer-section-heading h3{font-size:24px;font-weight:500;margin:10px 0 0}
 #page-transfers #transfer-status{color:var(--d-meta);font-size:13px;line-height:1.7;margin:12px 0 32px}
 #page-transfers .transfer-group{margin-bottom:36px}
-#page-transfers .transfer-group.hero-frame{padding:24px 28px;background:var(--d-surface);border:1px solid var(--d-line);border-radius:8px}
+#page-transfers .transfer-group.hero-frame{padding:24px 28px;background:var(--d-surface);border:1px solid var(--d-line);border-radius:var(--r-s)}
 #page-transfers .transfer-group-heading{display:flex;align-items:baseline;justify-content:space-between;gap:20px;padding-bottom:14px;border-bottom:1px solid var(--d-line)}
 #page-transfers .transfer-group-heading h3{font-size:18px;font-weight:500;margin:0}
 #page-transfers .transfer-group-heading span{font:11px var(--mono,monospace);color:var(--d-muted)}
-#page-transfers [data-transfer-group=attention] .transfer-group-heading h3{color:var(--err,#FF6161)}
+#page-transfers [data-transfer-group=attention] .transfer-group-heading h3{color:var(--err)}
 #page-transfers .transfer-card{position:relative;padding:20px 0;margin:0;border:0;border-bottom:1px solid var(--d-line);border-radius:0;background:none;box-shadow:none;min-width:0}
 #page-transfers .transfer-card-heading{display:flex;align-items:baseline;justify-content:space-between;gap:20px}
 #page-transfers .transfer-card-heading h3{font:300 24px/1.3 var(--display,system-ui,sans-serif);margin:0;overflow-wrap:anywhere}
 #page-transfers .transfer-state{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--d-meta);flex:none}
 #page-transfers .transfer-state::before{content:"";width:9px;height:9px;border:1px solid currentColor;border-radius:50%}
-#page-transfers .transfer-state[data-state=RUNNING]{color:var(--prep,#5BB8F5)}
+#page-transfers .transfer-state[data-state=RUNNING]{color:var(--prep)}
 #page-transfers .transfer-state[data-state=RUNNING]::before{background:currentColor}
 #page-transfers .transfer-state:is([data-state=STARTING],[data-state=DISPATCHING],[data-state=CANCELING],[data-state=RETRYING])::before{border-style:dashed}
-#page-transfers .transfer-state[data-state=SUCCEEDED]{color:var(--run,#3DD68C)}
+#page-transfers .transfer-state[data-state=SUCCEEDED]{color:var(--run)}
 #page-transfers .transfer-state[data-state=SUCCEEDED]::before{background:currentColor}
-#page-transfers .transfer-state[data-state=FAILED]{color:var(--err,#FF6161)}
+#page-transfers .transfer-state[data-state=FAILED]{color:var(--err)}
 #page-transfers .transfer-state[data-state=FAILED]::before{border-radius:1px;transform:rotate(45deg)}
 #page-transfers .transfer-state[data-state=UNKNOWN]::before{border-radius:1px;background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 3px)}
 #page-transfers .transfer-endpoints{display:flex;justify-content:space-between;gap:20px;margin:10px 0;color:var(--d-meta);font:12px var(--mono,monospace)}
@@ -77,7 +77,7 @@
 #page-transfers .transfer-meter{display:flex;justify-content:space-between;align-items:center;gap:20px;margin:12px 0;font:13px var(--mono,monospace);color:var(--d-ink)}
 #page-transfers .transfer-meter small{font-size:12px;color:var(--d-muted)}
 #page-transfers .transfer-route{font:12px var(--sans,system-ui,sans-serif);color:var(--d-meta)}
-#page-transfers :is(.transfer-error,.transfer-path){font-size:13px;line-height:1.7;margin-top:12px;color:var(--err,#FF6161)}
+#page-transfers :is(.transfer-error,.transfer-path){font-size:13px;line-height:1.7;margin-top:12px;color:var(--err)}
 #page-transfers .transfer-path{color:var(--d-meta)}
 #page-transfers .transfer-card-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:12px 0 0}
 #page-transfers .transfer-details{color:var(--d-meta);font-size:12px}
@@ -87,7 +87,7 @@
 #page-transfers .transfer-copy>summary{cursor:pointer;list-style:none}
 #page-transfers .transfer-copy>summary::-webkit-details-marker{display:none}
 #page-transfers .transfer-copy[open]>summary{background:none;border-color:var(--d-line);color:var(--d-meta)}
-#page-transfers #transfer-copy-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:24px 0 0;margin:0;background:none;border:0;box-shadow:none}
+#page-transfers #transfer-copy-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:24px 0 0;margin:0;background:none;border:0;border-radius:var(--r-0);box-shadow:none}
 #page-transfers .transfer-form-heading{grid-column:1/-1}
 #page-transfers .transfer-form-heading h3{font-size:20px;font-weight:500;margin:10px 0}
 #page-transfers .transfer-form-heading p{color:var(--d-meta);font-size:13px;line-height:1.7}
@@ -149,10 +149,9 @@
 #page-datasets :is(.cloud-file-details,#cloud-files-pending)[open]>summary{margin-bottom:var(--dataset-block-gap)}
 
 /* Shared SSD/HDD readings and directory rows. */
-.sb #page-datasets{--queue:#F2B13C;--err:#FF6161}
 #page-datasets .storage-heading p{display:flex;align-items:center;gap:12px;color:var(--d-meta)}
 #page-datasets .storage-cards{display:grid;gap:24px}
-#page-datasets .storage-server{min-width:0;background:var(--d-surface);border:1px solid var(--d-line);border-radius:12px;overflow:hidden}
+#page-datasets .storage-server{min-width:0;background:var(--d-surface);border:1px solid var(--d-line);border-radius:var(--r-0);overflow:hidden}
 #page-datasets .storage-server>header{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 24px;border-bottom:1px solid var(--d-line)}
 #page-datasets .storage-server>header>div:first-child{display:flex;align-items:center;gap:18px;min-width:0}
 #page-datasets .storage-server>header h3{font:22px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;min-width:0}
@@ -169,9 +168,9 @@
 #page-datasets .storage-figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}
 #page-datasets .storage-figures dt{font-size:12px;color:var(--d-meta);margin-bottom:8px}
 #page-datasets .storage-figures dd{font:clamp(16px,1.6vw,24px) var(--mono);margin:0;white-space:nowrap}
-#page-datasets .storage-bar{height:6px;background:var(--bg-4,#26282D);border-radius:2px;overflow:hidden}
+#page-datasets .storage-bar{height:6px;background:var(--bg-4);border-radius:2px;overflow:hidden}
 #page-datasets .storage-bar i{display:block;height:100%;background:var(--d-ink)}
-#page-datasets .storage-bar.is-unknown{background:repeating-linear-gradient(135deg,var(--hatch,rgba(255,255,255,.17)) 0 2px,transparent 2px 6px);height:6px}
+#page-datasets .storage-bar.is-unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px);height:6px}
 #page-datasets .storage-warning{font-size:13px;color:var(--queue);margin:10px 0 0}
 #page-datasets .storage-disks h4{font-size:14px;font-weight:500;margin:0}
 #page-datasets [data-storage-projects],#page-datasets [data-storage-datasets]{margin-top:0}

@@ -1,0 +1,84 @@
+// Visual v2, the remaining pages (V2-F): their stylesheets take colours from the tokens, keep corners
+// within 0–4 (DESIGN-V2 §3.5), never blur what is behind them, and only ever move transform and opacity
+// (AGENTS §7). The few literals that must stay are listed below with the reason.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+
+const dist=resolve(import.meta.dirname,'../dist');
+const FILES=['projects-room','datasets','data-room','collab-room','community','admin-room','members','terminal',
+  'job-diagnostics','workbench','guide','announcements','maintenance','copy-help','starbase-surfaces','starbase-overlays',
+  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources'];
+// Literal colours that stay, by file and selector.
+const ALLOWED=[
+  // A QR code needs a white quiet zone to scan, whatever the theme.
+  {file:'admin-room',selector:'.sb .adm-qr img',value:'#fff'},
+  // <html> sits outside .sb, where the tokens live; it paints the page before the stylesheets apply.
+  {file:'shell',selector:'html',value:'#000'},
+  // A mask only reads alpha: #000 here means "fully shown", not a colour on screen.
+  {file:'resources',selector:'.sb:has(#page-resources:not([hidden])) .page-heading::before',value:'linear-gradient(#000 40%,transparent)'},
+];
+// The guide is a standalone light document (no .sb, no app tokens): its palette is defined once, as :root custom properties.
+const PALETTE={guide:':root'};
+
+// Declaration blocks with their selectors; @media wrappers are looked through, comments dropped.
+function blocks(css){
+  const plain=css.replace(/\/\*[\s\S]*?\*\//g,''),out=[];
+  for(const match of plain.matchAll(/([^{}]*)\{([^{}]*)\}/g))out.push({selector:match[1].split(';').pop().trim(),body:match[2]});
+  return out;
+}
+const declarations=body=>body.split(';').map(part=>part.trim()).filter(Boolean).map(part=>{const at=part.indexOf(':');return [part.slice(0,at).trim(),part.slice(at+1).trim()];});
+const colour=/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
+function topLevel(value){const parts=[];let depth=0,current='';for(const ch of value){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth){parts.push(current);current='';}else current+=ch;}parts.push(current);return parts.map(part=>part.trim());}
+const MOVING=new Set(['transform','opacity','visibility','none']);
+
+async function problems(name){
+  const css=await readFile(resolve(dist,name+'.css'),'utf8'),found=[];
+  for(const {selector,body} of blocks(css)){
+    const inKeyframes=/^(from|to|[\d.,%\s]+)$/.test(selector);
+    for(const [property,value] of declarations(body)){
+      const where=`${name}.css ${selector} { ${property}:${value} }`;
+      const palette=PALETTE[name]===selector&&property.startsWith('--');
+      for(const literal of value.match(colour)||[]){
+        if(palette)continue;
+        if(ALLOWED.some(rule=>rule.file===name&&rule.selector===selector&&value.toLowerCase()===rule.value))continue;
+        found.push('colour '+where);
+      }
+      if(property==='border-radius'){
+        for(const part of value.split(/\s+/)){
+          const px=/^(\d+(?:\.\d+)?)px$/.exec(part);
+          if(px&&Number(px[1])>4)found.push('radius '+where);
+          if(!px&&!/^(0|50%|var\(--r-(0|xs|s)\))$/.test(part))found.push('radius '+where);
+        }
+      }
+      if(/^(-webkit-)?backdrop-filter$/.test(property)&&value!=='none')found.push('blur '+where);
+      if(property==='transition'||property==='transition-property'){
+        for(const item of topLevel(value.replace(/!important/,'')))if(!MOVING.has(item.split(/\s+/)[0]))found.push('transition '+where);
+      }
+      if(inKeyframes&&!['transform','opacity','offset'].includes(property))found.push('keyframe '+where);
+    }
+  }
+  return found;
+}
+
+test('page stylesheets take colours from the tokens, corners 0–4, no blur, motion on transform and opacity',async()=>{
+  const all=[];
+  for(const name of FILES)all.push(...await problems(name));
+  assert.deepEqual(all,[]);
+});
+
+test('the allowlist is short and every entry is still in use',async()=>{
+  for(const rule of ALLOWED){
+    const css=await readFile(resolve(dist,rule.file+'.css'),'utf8');
+    assert.ok(blocks(css).some(block=>block.selector===rule.selector&&block.body.toLowerCase().includes(rule.value)),JSON.stringify(rule));
+  }
+});
+
+test('pages no longer re-define the state colours or the spring easing',async()=>{
+  for(const name of FILES){
+    const css=(await readFile(resolve(dist,name+'.css'),'utf8')).replace(/\/\*[\s\S]*?\*\//g,'');
+    if(name!=='guide')assert.doesNotMatch(css,/--(run|queue|prep|err|primary|on-primary)\s*:/,name);
+    assert.doesNotMatch(css,/--jr-spring|cubic-bezier\(\.34,1\.32/,name);
+  }
+});

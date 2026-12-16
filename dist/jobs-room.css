@@ -1,7 +1,7 @@
 /* Tasks room: count band, list, drawer readout and submit sheet. The shared controls (.jr-btn, .jr-seg,
    .jr-input, .jr-chip, .jr-x) are also used by the admin and data rooms; their v2 shape is set per room. */
-.sb{--jr-ease:var(--ease-out);--jr-out:var(--ease-precise);--jr-spring:cubic-bezier(.34,1.32,.5,1);--jr-hatch:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px);--jr-hatch-mark:repeating-linear-gradient(135deg,var(--ink-2) 0 1px,transparent 1px 3px)}
-.sb .jr-btn{height:var(--h-ctl);padding:0 18px;border-radius:var(--r-pill);font:inherit;font-size:var(--fs-body);display:inline-flex;align-items:center;gap:8px;cursor:pointer;border:0;transition:transform var(--t-instant) var(--ease-out);white-space:nowrap}
+.sb{--jr-ease:var(--ease-out);--jr-out:var(--ease-precise);--jr-hatch:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px);--jr-hatch-mark:repeating-linear-gradient(135deg,var(--ink-2) 0 1px,transparent 1px 3px)}
+.sb .jr-btn{height:var(--h-ctl);padding:0 18px;border-radius:var(--r-s);font:inherit;font-size:var(--fs-body);display:inline-flex;align-items:center;gap:8px;cursor:pointer;border:0;transition:transform var(--t-instant) var(--ease-out);white-space:nowrap}
 .sb .jr-btn:active{transform:translateY(1px)}
 .sb .jr-btn.primary{background:var(--primary);color:var(--on-primary);font-weight:var(--w-med)}
 .sb .jr-btn.primary:hover{background:var(--primary-hover)}
@@ -14,10 +14,10 @@
 .sb .jr-hint{color:var(--ink-3);font-size:var(--fs-small);margin:10px 0 0}
 .sb .jr-eyebrow{font:var(--fs-micro)/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
 
-.sb .jr-seg{display:inline-flex;background:var(--bg-2);border-radius:var(--r-pill);padding:3px;position:relative}
-.sb .jr-seg button{position:relative;z-index:1;height:30px;padding:0 14px;border-radius:var(--r-pill);border:0;background:none;font:inherit;font-size:var(--fs-meta);color:var(--ink-3);cursor:pointer}
+.sb .jr-seg{display:inline-flex;background:var(--bg-2);border-radius:var(--r-s);padding:3px;position:relative}
+.sb .jr-seg button{position:relative;z-index:1;height:30px;padding:0 14px;border-radius:var(--r-xs);border:0;background:none;font:inherit;font-size:var(--fs-meta);color:var(--ink-3);cursor:pointer}
 .sb .jr-seg button[aria-pressed="true"]{color:var(--ink)}
-.sb .jr-pill{position:absolute;top:3px;bottom:3px;left:0;width:0;border-radius:var(--r-pill);background:var(--seg-on);transition:transform var(--t-base) var(--ease-precise)}
+.sb .jr-pill{position:absolute;top:3px;bottom:3px;left:0;width:0;border-radius:var(--r-xs);background:var(--seg-on);transition:transform var(--t-base) var(--ease-precise)}
 /* v2 in the tasks room and drawer: square controls, 44px targets, control borders at 3:1. */
 /* Only transform moves on a button here (the old light layer gives every button colour transitions). */
 .sb :is(#jobs-room,.jr-layer) button,.sb #jobs-new{transition:transform var(--t-instant) var(--ease-out)}
@@ -99,7 +99,7 @@
 .sb .jr-empty:hover .jr-plume{animation-duration:.6s}
 @keyframes jr-plume{from{opacity:.2;transform:scaleY(.6)}to{opacity:.7;transform:scaleY(1)}}
 
-.sb .jr-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-pill);font-size:var(--fs-small);color:var(--ink-2);background:var(--bg-2);white-space:nowrap}
+.sb .jr-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-xs);font-size:var(--fs-small);color:var(--ink-2);background:var(--bg-2);white-space:nowrap}
 .sb .jr-chip.run{color:var(--run);background:var(--run-bg)}
 .sb .jr-chip.queue{color:var(--queue);background:var(--queue-bg)}
 .sb .jr-chip.fail{color:var(--err);background:var(--err-bg)}
@@ -120,7 +120,7 @@
 .sb .jr-dr-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .sb .jr-dr-meta .jr-hint{margin:0}
 .sb .jr-dr-b{overflow:auto;overscroll-behavior:contain;padding:var(--s-6) var(--s-8) var(--s-8);flex:1}
-.sb .jr-x{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--ink-3);border:1px solid var(--line-2);background:none;flex:none;cursor:pointer;transition:transform var(--t-base) var(--ease-precise)}
+.sb .jr-x{width:var(--h-touch);height:var(--h-touch);border-radius:var(--r-s);display:grid;place-items:center;color:var(--ink-3);border:1px solid var(--line-2);background:none;flex:none;cursor:pointer;transition:transform var(--t-base) var(--ease-precise)}
 .sb .jr-x:hover{color:var(--ink);transform:rotate(90deg)}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
