@@ -7,8 +7,8 @@
 .sb .dr-disk{font-size:12px;color:var(--ink-3)}
 .sb .dr-disk+.dr-disk,.sb .dr-gauge [data-volume]+[data-volume]{margin-top:12px}
 .sb .dr-disk .num{color:var(--ink-2);font-variant-numeric:tabular-nums}
-.sb .dr-disk .storage-bar{height:5px;border-radius:3px;background:var(--bg-3);overflow:hidden;margin-top:6px}
-.sb .dr-disk .storage-bar i{display:block;height:100%;width:0;background:var(--ink-2);border-radius:3px;transition:none}
+.sb .dr-disk .storage-bar{height:5px;border-radius:var(--r-3);background:var(--bg-3);overflow:hidden;margin-top:6px}
+.sb .dr-disk .storage-bar i{display:block;height:100%;width:0;background:var(--ink-2);border-radius:var(--r-3);transition:none}
 .sb .dr-disk.warn .storage-bar i{background:var(--queue)}
 .sb .dr-disk.warn .storage-warning{color:var(--queue)}
 .sb .dr-disk .storage-bar.is-unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
@@ -48,7 +48,7 @@
 .sb .dr-mix-head strong{font-size:14px;font-weight:500;color:var(--ink)}
 .sb .dr-mix-head .mono{overflow-wrap:anywhere}
 .sb .dr-mix-head .num,.sb .dr-mix-legend .num{color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.sb .dr-mix-bar{display:flex;gap:2px;height:8px;margin:14px 0 16px;border-radius:4px;background:var(--bg-3);overflow:hidden;position:relative}
+.sb .dr-mix-bar{display:flex;gap:2px;height:8px;margin:14px 0 16px;border-radius:var(--r-ctl);background:var(--bg-3);overflow:hidden;position:relative}
 .sb .dr-mix-bar.is-unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
 .sb .dr-mix-bar i{display:block;flex:none;height:100%;min-width:2px;transition:opacity .2s}
 .sb .dr-mix-bar:not(.is-unknown)::after{content:"";position:absolute;inset:0;background:var(--bg-3);transition:transform 1.1s var(--jr-out)}
@@ -58,7 +58,7 @@
 .sb .dr-mix-g{min-width:0;font-size:12px;color:var(--ink-3);transition:opacity .2s}
 .sb .dr-mix-line,.sb .dr-mix-sub li{display:flex;align-items:center;gap:8px;min-width:0}
 .sb .dr-mix-line .num,.sb .dr-mix-sub .num{margin-left:auto}
-.sb .dr-mix-line b{width:8px;height:8px;border-radius:2px;flex:none}
+.sb .dr-mix-line b{width:8px;height:8px;border-radius:var(--r-xs);flex:none}
 .sb .dr-mix-sub{margin:4px 0 0;padding:0 0 0 16px;list-style:none;display:grid;gap:3px;color:var(--ink-3)}
 .sb .dr-mix-sub li>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .dr-mix [data-k=project] b,.sb .dr-mix i[data-k=project]{background:var(--ink)}
@@ -78,7 +78,7 @@
 .sb .dr-mix:has(.dr-mix-g[data-k=untracked]:hover) i:not([data-k=untracked]),.sb .dr-mix:has(.dr-mix-g[data-k=filesystem]:hover) i:not([data-k=filesystem]),
 .sb .dr-mix:has(.dr-mix-g[data-k=free]:hover) i{opacity:.18}
 .sb .dr-ow{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto}
-.sb .dr-unknown-bar{display:block;height:3px;border-radius:2px;background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
+.sb .dr-unknown-bar{display:block;height:3px;border-radius:var(--r-xs);background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 6px)}
 .sb .dr-rows .storage-empty{color:var(--ink-3);font-size:13px;padding:22px 4px;margin:0}
 .sb .dr-browse{margin-top:28px;border:1px solid var(--line-2);border-radius:var(--r-0);padding:4px 18px 14px;animation:jr-rise .45s var(--jr-out) both}
 .sb .dr-browse .dr-toolbar{margin:8px 0}
@@ -122,7 +122,7 @@
 .sb .dr-local-warn{font-size:11px;padding:2px 7px;border-radius:var(--r-xs);border:1px solid var(--queue);color:var(--queue);white-space:nowrap}
 .sb .dr-local-warn-line{margin:6px 0 0;font-size:12px;color:var(--queue);line-height:1.5}
 .sb .dr-local-unavailable{margin:4px 0;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-s);font-size:13px;color:var(--ink-2);line-height:1.6}
-.sb .dr-local-badge{font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid var(--line-3);color:var(--ink-2);white-space:nowrap}
+.sb .dr-local-badge{font-size:11px;padding:2px 6px;border-radius:var(--r-ctl);border:1px solid var(--line-3);color:var(--ink-2);white-space:nowrap}
 .sb .dr-local-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
 .sb .dr-local-import .jr-btn{min-height:44px}
 .sb .dr-local-usb-browser{margin-top:12px;padding:12px;border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--bg-2);display:grid;gap:10px;min-width:0}
@@ -142,7 +142,7 @@
 .sb .dr-local-conflicts small{color:var(--ink-3)}
 
 /* Loading skeletons shimmer, as in the approved design; unknown keeps its hatch. */
-.sb .dr-skbar,.sb .dr-skrow{position:relative;display:block;overflow:hidden;background:var(--bg-2);border-radius:3px}
+.sb .dr-skbar,.sb .dr-skrow{position:relative;display:block;overflow:hidden;background:var(--bg-2);border-radius:var(--r-3)}
 .sb .dr-skbar::after,.sb .dr-skrow::after{content:"";position:absolute;top:0;bottom:0;left:0;width:400%;background:linear-gradient(90deg,var(--bg-2) 0,var(--bg-3) 40%,var(--bg-2) 80%) 0 0/50% 100%;animation:dr-sh 1.4s linear infinite}
 .sb .dr-skbar{height:5px;margin-top:6px}
 .sb .dr-loading{display:grid;gap:10px;padding:16px 4px}

@@ -95,7 +95,7 @@ try{
   const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
   else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
-  // As the v2 shell: square corners (at most 4px; only the status dot is round) and no blur on the sheet or behind it.
+  // No corner over 4px (the radius tokens' cap; only the status dot is round) and no blur on the sheet or behind it.
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
     return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>4);}).map(node=>node.className)),[],'radii at most 4px');
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');

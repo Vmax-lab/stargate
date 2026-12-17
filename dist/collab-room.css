@@ -122,7 +122,7 @@
 .sb #page-community .chat-mention-option small{color:var(--ink-3);font-size:12px}
 .sb #page-community .chat-mention-option.active{background:var(--bg-3)}
 .sb #page-community .chat-mention{font-weight:600}
-.sb #page-community .chat-mention.me{background:var(--ink);color:var(--bg);border-radius:4px;padding:0 4px}
+.sb #page-community .chat-mention.me{background:var(--ink);color:var(--bg);border-radius:var(--r-ctl);padding:0 4px}
 .sb #page-community .chat-image{display:block;margin:0;line-height:0}
 .sb #page-community .chat-image img{width:auto;height:auto;max-width:100%;max-height:260px;border-radius:var(--r-xs);border:1px solid var(--line-2);background:var(--bg-2)}
 .sb .nav-mention{position:absolute;top:4px;right:0;min-width:18px;height:16px;padding:0 4px;border-radius:var(--r-xs);background:var(--ink);color:var(--bg);font-size:10px;font-weight:600;line-height:16px;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
@@ -138,7 +138,7 @@
 .sb #mention-list .mention-meta{margin:0 0 4px;font-size:12px;color:var(--ink-3)}
 .sb #mention-list .mention-text{margin:0;font-size:15px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .sb #mention-list .chat-mention{font-weight:600}
-.sb #mention-list .chat-mention.me{background:var(--ink);color:var(--bg);border-radius:4px;padding:0 4px}
+.sb #mention-list .chat-mention.me{background:var(--ink);color:var(--bg);border-radius:var(--r-ctl);padding:0 4px}
 .sb #mention-error{margin:0;color:var(--err);font-size:14px}
 .sb #mention-error:empty{display:none}
 .sb .mention-dialog footer{flex:none;display:flex;justify-content:flex-end;gap:10px;padding:0;border:0;margin:0}

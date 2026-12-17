@@ -22,7 +22,10 @@
      ink-3 is the faintest text colour (5.5:1 on bg-3); ink-4 is for non-text marks only. */
   --void:#000000;--bg:var(--void);--bg-1:#0A0A0C;--bg-2:#111114;--bg-3:#18181C;--bg-4:#222227;
   --grid:#141418; /* decorative column lines only */
-  --line:#1F1F24;--line-2:#2C2C33;--line-3:#44444C;
+  /* lines: hair divides inside a surface, edge frames a container, edge-2 outlines secondary controls.
+     They keep the v2 values for now; the v2 names read them until every rule uses the new names. */
+  --hair:#1F1F24;--edge:#2C2C33;--edge-2:#44444C;
+  --line:var(--hair);--line-2:var(--edge);--line-3:var(--edge-2);
   --line-ctl:#6C6E76; /* control borders: 3.7:1 on bg-2 */
   --ink:#EDEEF0;--ink-2:#B4B6BB;--ink-3:#8E9097;--ink-4:#5F6167;
   /* state — the only colours in the product */
@@ -38,9 +41,15 @@
   --seg-on:var(--bg-4);
   --code-bg:rgba(242,242,239,.08);
   --ring:var(--ink); /* focus ring colour of the page theme (survives re-scoped inks) */
+  /* overlays: menus, palette, toast, drawers and sheets. No rule reads these yet; the light values come with the first one. */
+  --overlay:#0F0F12;
+  --ov-hover:rgba(255,255,255,.045);--ov-press:rgba(255,255,255,.08);--ov-select:rgba(255,255,255,.06);--ov-ink:rgba(0,0,0,.10);
+  --hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --elev-overlay:0 0 0 1px var(--edge),0 18px 48px rgba(0,0,0,.72),0 2px 6px rgba(0,0,0,.5),var(--hi);
+  --elev-toast:0 0 0 1px var(--edge-2),0 12px 32px rgba(0,0,0,.7),var(--hi);
   /* page grid: the top bar, notices and .wrap share one left/right line */
   --gutter:48px;--content:1280px;
-  --edge:max(var(--gutter),calc((100% - var(--content)) / 2));
+  --page-edge:max(var(--gutter),calc((100% - var(--content)) / 2));
   /* type scale — nine text sizes + four numeral sizes. Phone (.m) remaps five of them. */
   --fs-title:40px;    /* page title (CJK 500) */
   --fs-row:16px;      /* row titles (job, post, dataset), lead */
@@ -55,16 +64,20 @@
   --w-thin:200;--w-light:300;--w-reg:400;--w-med:500;
   /* spacing on a 4px base */
   --s-1:4px;--s-1h:6px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;--s-10:40px;--s-12:48px;--s-16:64px;--s-24:96px;--s-32:128px;
+  --gap-btn:8px;--gap-group:16px; /* between buttons of one group / between groups */
   --cols:12;--col-gap:24px;
-  /* corners: square panels, 2px marks, 4px controls */
-  --r-0:0;--r-xs:2px;--r-s:4px;--r-pill:999px;
+  /* corners: every border-radius is one of these, 0, or 50% for a round dot, and none is over 4px.
+     r-1 and r-3 hold two v2 values that have no step of their own; --r-s is the v2 name of r-ctl. */
+  --r-0:0;--r-1:1px;--r-xs:2px;--r-3:3px;--r-ctl:4px;--r-card:4px;--r-pill:999px;
+  --r-s:var(--r-ctl);
   /* control heights */
   --h-ctl:40px;--h-touch:44px;
   --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
   /* motion: transform and opacity only */
-  --t-instant:90ms;   /* press feedback */
+  --t-fast:90ms;      /* press feedback */
+  --t-instant:var(--t-fast); /* v2 name */
   --t-quick:140ms;    /* hover, colour, small text swaps */
-  --t-base:220ms;--t-slow:420ms;--t-pulse:2400ms;
+  --t-base:220ms;--t-panel:220ms;--t-slow:420ms;--t-pulse:2400ms; /* t-panel: drawers and sheets, which read t-base today */
   --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);
   /* measured value, symmetric */
   font-family:var(--sans);color:var(--ink);background:var(--bg);
@@ -77,7 +90,7 @@
 @media (max-width:359px){.sb{--num-xl:32px}}
 .sb.light{
   --bg:#F3F3F0;--bg-1:#FFFFFF;--bg-2:#ECECE8;--bg-3:#E3E3DE;--bg-4:#D8D8D2;
-  --line:#DEDED8;--line-2:#CDCDC6;--line-3:#B9B9B2;
+  --hair:#DEDED8;--edge:#CDCDC6;--edge-2:#B9B9B2;
   --ink:#0B0C0E;--ink-2:#45474D;--ink-3:#63656C;--ink-4:#888984;
   --run:#0A7A46;--queue:#985800;--prep:#0A62B8;--err:#C01D2C;
   --run-bg:rgba(10,122,70,.07);--queue-bg:rgba(152,88,0,.07);--prep-bg:rgba(10,98,184,.07);--err-bg:rgba(192,29,44,.06);

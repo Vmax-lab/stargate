@@ -1,5 +1,5 @@
 // Shell v2: the top bar, phone tab bar, account menu, command palette, toast, sign-in-expired bar,
-// sign-in page and signed-out page use the token scale — corners 0–4, no blur, and only transform
+// sign-in page and signed-out page use the token scale — corners from the radius tokens (none over 4px), no blur, and only transform
 // and opacity ever move. Checked at 1440/390/320 with reduced motion on and off: nothing scrolls
 // sideways, controls are at least 44px on phones (40px tall on desktop), the focus ring shows, and (V2-F2) nothing falls
 // back to browser defaults. Real portal, no node contacted.

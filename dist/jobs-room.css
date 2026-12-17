@@ -233,7 +233,7 @@
 .sb .jr-trk li.now.q .jr-mk{background:var(--queue);border-color:var(--queue)}
 .sb .jr-trk li.now.q .jr-mk::after{border-color:var(--queue)}
 .sb .jr-trk li.unk .jr-mk{width:13px;height:13px;top:0;left:-2px;background:var(--bg-1) var(--jr-hatch-mark);border-color:var(--ink-2)}
-.sb .jr-trk li.end-err .jr-mk{background:var(--err);border-color:var(--err);border-radius:1px}
+.sb .jr-trk li.end-err .jr-mk{background:var(--err);border-color:var(--err);border-radius:var(--r-1)}
 .sb .jr-trk li.end-ok .jr-mk{border:1.5px solid var(--ink-2)}
 .sb .jr-trk li.end-stop .jr-mk{background:var(--ink-4);border-color:var(--ink-4)}
 .sb .jr-k{font-size:var(--fs-small);color:var(--ink-2);white-space:nowrap}
