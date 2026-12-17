@@ -1,4 +1,6 @@
-"""Offline-only idle release. Real SQLite, scheduler fixtures, no devices or units."""
+"""Idle release and its disabled-by-default scheduler switch. Real SQLite, scheduler fixtures, no devices or units."""
+from dataclasses import replace
+import json
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +30,7 @@ class Release(unittest.TestCase):
     tick = F.Observations.tick
 
     def ready(self, pair):
+        self.switch()
         job, attempt = pair
         aid = self.unit(pair)
         self.c._statuses[aid] = self.units[attempt['unit_name']]
@@ -379,24 +382,21 @@ class Release(unittest.TestCase):
         self.assertEqual(self.store.list_leases(), [])
         self.assertFalse(self.release(aid))
 
-    def test_real_ticks_require_explicit_call_even_at_the_deadline(self):
+    def test_default_is_observation_only_even_at_the_deadline(self):
         aid = self.unit(self.running())
         self.whole(F.procs())
-        self.c._observe_only = False
-        self.tick()
-        self.tick()
-        for _ in range(179):
-            self.tick(10)
-        self.assertEqual(self.tick(9)[aid].seconds, 1799)
+        self.before_deadline(aid)
         self.assertFalse(self.release(aid))
-        self.assertTrue(self.tick()[aid].due)
+        with patch('gpuq.gpu_release.release_due') as release:
+            self.assertTrue(self.tick()[aid].due)
+            release.assert_not_called()
         self.assertEqual(len(self.store.list_leases()), 1)
         self.assertEqual(self.events(aid), [])
-        self.assertTrue(self.release(aid))
-        self.assertNotIn(aid, self.tick())
+        self.assertFalse(self.release(aid))
+        self.assertTrue(self.tick()[aid].due)
         self.assertEqual(self.store.get_attempt(aid)['state'], 'RUNNING')
-        self.assertEqual(self.store.list_leases(), [])
-        self.assertEqual(len(self.events(aid)), 1)
+        self.assertEqual(len(self.store.list_leases()), 1)
+        self.assertEqual(self.events(aid), [])
 
     def test_failed_flush_invalidates_an_already_due_window(self):
         _, aid = self.ready(self.running())
@@ -407,6 +407,208 @@ class Release(unittest.TestCase):
         self.assertFalse(self.release(aid))
         self.assertEqual(len(self.store.list_leases()), 1)
         self.assertEqual(self.events(aid), [])
+
+    def switch(self, enabled=True):
+        self.c.config = self.config = replace(self.config, release_idle_gpus=enabled)
+
+    def reboot_daemon(self, enabled):
+        self.switch(enabled)
+        self.restart()
+        # The observation fixture forces passive mode. Use the persisted daemon mode.
+        self.c._observe_only = self.store.get_setting('observe_only')
+
+    def before_deadline(self, *aids):
+        self.c._observe_only = False
+        self.tick()
+        self.tick()
+        for _ in range(179):
+            self.tick(10)
+        windows = self.tick(9)
+        for aid in aids:
+            self.assertEqual(windows[aid].seconds, 1799)
+            self.assertEqual(self.events(aid), [])
+
+    def test_only_explicit_json_true_opts_in(self):
+        from gpuq.config import Config
+        cfg = self.root / 'scheduler.json'
+        raw = {name: str(getattr(self.config, name)) for name in ('root', 'db_path', 'log_dir', 'control_dir')}
+        raw.update(archive_path=str(Path(__file__).resolve()), allowed_uid=self.config.allowed_uid,
+                   socket_path=f'/run/user/{self.config.allowed_uid}/gpuq.sock', observe_only=False,
+                   managed_gpu_uuids=['GPU-0'])
+        cfg.write_text(json.dumps(raw))
+        self.assertIs(Config.from_json(cfg).release_idle_gpus, False)
+        for value in (True, False, 'true', 'false', 1, None):
+            cfg.write_text(json.dumps(dict(raw, release_idle_gpus=value)))
+            self.assertIs(Config.from_json(cfg).release_idle_gpus, value is True)
+
+    def test_tick_automatically_returns_due_gangs_once_without_any_waiter(self):
+        self.switch()
+        a = self.unit(self.running((0, 1)))
+        b = self.unit(self.running((2,)))
+        self.whole(F.procs(), F.procs(), F.procs())
+        self.before_deadline(a, b)
+        self.assertEqual(len(self.store.list_leases()), 3)
+        self.assertEqual(self.tick(), {})
+        self.assertTrue(self.c._health_payload()['release_idle_gpus'])
+        self.assertEqual(self.store.list_leases(), [])
+        self.assertEqual(self.store.list_actions(), [])
+        self.assertEqual(self.tick(), {})
+        self.reboot_daemon(False)
+        self.tick()
+        self.tick()
+        for aid in (a, b):
+            self.assertEqual(len(self.events(aid)), 1)
+            self.assertEqual(self.store.get_attempt(aid)['state'], 'RUNNING')
+            self.assertEqual(self.store.get_attempt(aid)['gpu_uuids'], [])
+        self.assertFalse(self.c._health_payload()['release_idle_gpus'])
+        self.assertEqual(self.store.list_leases(), [])
+
+    def test_enabling_starts_from_zero_even_after_old_observer_already_expired(self):
+        aid = self.unit(self.running())
+        self.whole(F.procs())
+        self.before_deadline(aid)
+        self.assertTrue(self.tick()[aid].due)
+        self.assertFalse(self.release(aid))
+        saved = self.store.get_setting(gpu_idle.SETTING)
+        saved.pop('release_enabled', None)  # previous observation-only release
+        self.store.set_setting(gpu_idle.SETTING, saved)
+        self.reboot_daemon(True)
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.assertEqual(self.tick(5)[aid].seconds, 5)
+        self.assertEqual(self.events(aid), [])
+        self.assertEqual(len(self.store.list_leases()), 1)
+
+    def test_short_restart_preserves_only_the_enabled_interval(self):
+        self.switch()
+        aid = self.unit(self.running())
+        self.whole(F.procs())
+        self.before_deadline(aid)
+        self.c.gpu_idle.flush()
+        self.reboot_daemon(True)
+        self.assertEqual(self.tick(3)[aid].seconds, 1799)
+        self.assertEqual(self.tick()[aid].seconds, 1799)
+        self.assertEqual(self.events(aid), [])
+        self.assertNotIn(aid, self.tick())
+        self.assertEqual(len(self.events(aid)), 1)
+
+    def test_observe_only_and_reenabling_do_not_count_passive_time(self):
+        _, aid = self.ready(self.running())
+        self.whole(F.procs())
+        self.c._api_set_observe({'observe_only': True})
+        self.assertFalse(self.c._health_payload()['release_idle_gpus'])
+        self.assertIsNone(self.store.get_setting(gpu_idle.SETTING))
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        for _ in range(180):
+            self.tick(10)
+        self.assertTrue(self.c.gpu_idle.windows[aid].due)
+        self.assertEqual(self.events(aid), [])
+        self.reboot_daemon(True)
+        self.assertTrue(self.c.observe_only)
+        self.tick()
+        self.tick()
+        self.assertEqual(self.events(aid), [])
+        self.c._api_set_observe({'observe_only': False})
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.tick(5)
+        self.c._api_set_observe({'observe_only': False})
+        self.assertEqual(self.tick(5)[aid].seconds, 10)
+        self.assertEqual(len(self.store.list_leases()), 1)
+
+    def test_disabling_discards_the_pending_window_and_reenabling_starts_fresh(self):
+        _, aid = self.ready(self.running())
+        self.whole(F.procs())
+        self.reboot_daemon(False)
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.tick()
+        self.assertEqual(self.tick(10)[aid].seconds, 10)
+        self.reboot_daemon(True)
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.tick()
+        self.assertEqual(self.events(aid), [])
+        self.assertEqual(len(self.store.list_leases()), 1)
+
+    def test_incomplete_table_or_new_usage_at_deadline_never_releases(self):
+        self.switch()
+        unknown = self.unit(self.running())
+        busy = self.unit(self.running((1,)))
+        self.whole(F.procs(), F.procs())
+        self.before_deadline(unknown, busy)
+        self.groups[12] = self.c._statuses[busy].control_group
+        self.whole('', F.procs(12))
+        windows = self.tick()
+        self.assertNotIn(unknown, windows)
+        self.assertTrue(windows[busy].used)
+        self.assertEqual(windows[busy].seconds, 0)
+        self.assertEqual(self.events(unknown) + self.events(busy), [])
+        self.assertEqual(len(self.store.list_leases()), 2)
+
+    def test_pending_background_query_cannot_use_a_previously_due_window(self):
+        _, aid = self.ready(self.running())
+        self.whole(F.procs())
+        sampler = F.Observations.background(self)
+        self.assertTrue(self.tick()[aid].due)
+        self.assertEqual(self.events(aid), [])
+        self.assertEqual(len(self.store.list_leases()), 1)
+        sampler.future.set_result({})
+        self.assertNotIn(aid, self.tick())
+        self.assertNotIn(aid, self.tick())
+        self.assertEqual(self.events(aid), [])
+
+    def test_enabling_discards_the_table_requested_in_passive_mode(self):
+        self.switch()
+        self.c._api_set_observe({'observe_only': True})
+        aid = self.unit(self.running())
+        self.whole(F.procs())
+        sampler = F.Observations.background(self)
+        self.tick()
+        self.c._api_set_observe({'observe_only': False})
+        sampler.future.set_result({'GPU-0': []})
+        self.assertNotIn(aid, self.tick())
+        self.tick(4)
+        sampler.future.set_result({'GPU-0': []})
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.assertEqual(len(self.store.list_leases()), 1)
+
+    def test_slow_scheduling_invalidates_the_sample_before_release(self):
+        _, aid = self.ready(self.running())
+        self.whole(F.procs())
+        def delay():
+            self.now += self.c.gpu_idle.max_gap + 1
+            return 0
+        with patch.object(self.c, '_return_borrowed_cards', side_effect=delay):
+            self.tick()
+        self.assertEqual(self.events(aid), [])
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.assertEqual(len(self.store.list_leases()), 1)
+
+    def test_team_recall_in_the_same_tick_remains_temporary(self):
+        from gpuq import kept_terminals
+        job, aid = self.ready(self.running(owner='guest:other', priority=0, yield_policy='now',
+                                           restart_policy='on-preempt'))
+        self.whole(F.procs())
+        self.store.set_setting(kept_terminals.KEEPS + job['id'], True)
+        self.submit(placement='pinned', requested_gpu_uuids=['GPU-0'])
+        with patch.object(kept_terminals, '_terminal_pids', return_value=[]), \
+                patch.object(kept_terminals, 'stop'), patch.object(kept_terminals, 'tell'):
+            self.tick()
+        self.assertEqual(self.events(aid), [])
+        self.assertIn(aid, kept_terminals.returned(self.store))
+        self.assertNotIn('gpu_release', self.store.get_attempt(aid))
+
+    def test_transaction_failure_interrupts_the_window_without_losing_the_job(self):
+        job, aid = self.ready(self.running())
+        self.whole(F.procs())
+        with patch.object(self.store, 'append_event', side_effect=OSError('synthetic')), \
+                self.assertLogs('gpuq.coordinator', level='ERROR'):
+            self.c.tick()
+        self.assertEqual(self.c.health_name, 'degraded')
+        self.assertEqual(self.events(aid), [])
+        self.assertEqual(self.store.get_job(job['id'])['state'], 'RUNNING')
+        self.assertEqual(self.tick()[aid].seconds, 0)
+        self.tick()
+        self.assertEqual(self.c.health_name, 'ok')
+        self.assertEqual(len(self.store.list_leases()), 1)
 
 
 if __name__ == "__main__":
