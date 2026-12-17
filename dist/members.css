@@ -45,7 +45,7 @@
 .sb #page-users .permission-bottom{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;border:0;margin:8px 0 0;padding:0;color:var(--ink-2);font-size:12px}
 .sb #page-users .permission-bottom label{display:flex;justify-self:end;align-items:center;gap:8px;font-size:12px;white-space:nowrap}
 .sb #page-users .permission-meter{display:flex;gap:4px;min-width:0;width:100%;max-width:220px}
-.sb #page-users .permission-meter i{flex:1;height:5px;background:var(--bg-3);border-radius:1px}
+.sb #page-users .permission-meter i{flex:1;height:5px;background:var(--bg-3);border-radius:var(--r-1)}
 .sb #page-users .permission-meter .is-on{background:var(--ink)}
 .sb #page-users .quota-input{font:500 14px var(--mono);width:clamp(56px,8cqi,64px);min-height:40px;padding:8px;text-align:center;color:var(--ink);background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-s)}
 .sb #page-users .total-limit{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 0;margin:8px 0 0;border-top:1px solid var(--line)}

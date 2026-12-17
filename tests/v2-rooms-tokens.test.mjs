@@ -1,6 +1,6 @@
-// Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours from the tokens, keep corners
-// within 0–4 (DESIGN-V2 §3.5), never blur what is behind them, and only ever move transform and opacity
-// (AGENTS §7). The few literals that must stay are listed below with the reason.
+// Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours and corners from the
+// tokens (a corner is a radius token, 0, or 50% for a round dot; no radius token is over 4px), never blur what is behind
+// them, and only ever move transform and opacity (AGENTS §7). The few literals that must stay are listed below with the reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -34,6 +34,16 @@ const declarations=body=>body.split(';').map(part=>part.trim()).filter(Boolean).
 const colour=/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
 function topLevel(value){const parts=[];let depth=0,current='';for(const ch of value){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth){parts.push(current);current='';}else current+=ch;}parts.push(current);return parts.map(part=>part.trim());}
 const MOVING=new Set(['transform','opacity','visibility','none']);
+// The radius tokens each sheet can reach: the app's on .sb, the guide's own on :root. --r-pill is not a corner.
+async function radii(){
+  const own=async(file,selector)=>{
+    const map=Object.fromEntries(blocks(await readFile(resolve(dist,file+'.css'),'utf8')).filter(block=>block.selector===selector).flatMap(block=>declarations(block.body)));
+    const value=name=>{let v=map[name];for(let depth=0;depth<8&&/var\(/.test(v);depth++)v=v.replace(/var\((--[a-z0-9-]+)\)/g,(_,next)=>map[next]);return v;};
+    return Object.fromEntries(Object.keys(map).filter(name=>/^--r-/.test(name)&&name!=='--r-pill').map(name=>[name,value(name)]));
+  };
+  return {app:await own('starbase-tokens','.sb'),guide:await own('guide',':root')};
+}
+const RADII=await radii();
 
 async function problems(name){
   const css=await readFile(resolve(dist,name+'.css'),'utf8'),found=[];
@@ -48,10 +58,10 @@ async function problems(name){
         found.push('colour '+where);
       }
       if(property==='border-radius'){
+        const reach=RADII[name==='guide'?'guide':'app'];
         for(const part of value.split(/\s+/)){
-          const px=/^(\d+(?:\.\d+)?)px$/.exec(part);
-          if(px&&Number(px[1])>4)found.push('radius '+where);
-          if(!px&&!/^(0|50%|var\(--r-(0|xs|s)\))$/.test(part))found.push('radius '+where);
+          const token=/^var\((--r-[a-z0-9-]+)\)$/.exec(part);
+          if(!(part==='0'||part==='50%'||token&&token[1] in reach))found.push('radius '+where);
         }
       }
       if(/^(-webkit-)?backdrop-filter$/.test(property)&&value!=='none')found.push('blur '+where);
@@ -64,10 +74,18 @@ async function problems(name){
   return found;
 }
 
-test('page stylesheets take colours from the tokens, corners 0–4, no blur, motion on transform and opacity',async()=>{
+test('page stylesheets take colours and corners from the tokens, no blur, motion on transform and opacity',async()=>{
   const all=[];
   for(const name of FILES)all.push(...await problems(name));
   assert.deepEqual(all,[]);
+});
+
+test('every radius token is at most 4px',async()=>{
+  assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
+  for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
+    const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
+    assert.ok(px<=4,`${scope} ${name}: ${value}`);
+  }
 });
 
 test('the allowlist is short and every entry is still in use',async()=>{

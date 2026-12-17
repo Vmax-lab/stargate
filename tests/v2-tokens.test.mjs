@@ -29,7 +29,7 @@ test('the dark theme uses the v2 colours, and Porcelain is unchanged',async()=>{
   const v2={'--void':'#000000','--bg-1':'#0A0A0C','--bg-2':'#111114','--bg-3':'#18181C','--bg-4':'#222227','--grid':'#141418',
     '--line':'#1F1F24','--line-2':'#2C2C33','--line-3':'#44444C','--line-ctl':'#6C6E76','--ink':'#EDEEF0','--ink-2':'#B4B6BB','--ink-3':'#8E9097','--ink-4':'#5F6167',
     '--run':'#3EDC97','--queue':'#F2B33D','--prep':'#62B6F2','--err':'#FF6A5C','--hatch':'rgba(237,238,240,.22)','--scrim':'rgba(0,0,0,.66)'};
-  for(const [name,value] of Object.entries(v2))assert.equal(dark[name],value,name);
+  for(const [name,value] of Object.entries(v2))assert.equal(resolve(dark,dark[name]),value,name);
   assert.equal(resolve(dark,dark['--bg']),'#000000');assert.equal(resolve(dark,dark['--primary']),'#EDEEF0');assert.equal(resolve(dark,dark['--seg-on']),'#222227');
   assert.deepEqual(['--fill-mine','--fill-used','--fill-anon'].map(name=>resolve(dark,dark[name])),['#EDEEF0','#8E9097','#5F6167']);
   assert.equal(light['--bg'],'#F3F3F0');assert.equal(light['--ink'],'#0B0C0E');assert.equal(light['--ink-3'],'#63656C');

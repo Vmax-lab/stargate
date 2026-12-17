@@ -46,7 +46,7 @@
 .sb .resource-tools .resource-info{margin-left:calc(-1 * var(--s-4))}
 .sb .resource-legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:0 0 0 auto;padding:0;list-style:none;font-size:var(--fs-small);color:var(--ink-2)}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
-.sb .resource-swatch{display:inline-block;flex:none;width:10px;height:14px;border:1px solid var(--line-3);border-radius:1px}
+.sb .resource-swatch{display:inline-block;flex:none;width:10px;height:14px;border:1px solid var(--line-3);border-radius:var(--r-1)}
 .sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}
 .sb .resource-swatch.used{background:var(--fill-used);border-color:var(--fill-used)}
 .sb .resource-swatch.free{border-color:var(--line-ctl)}

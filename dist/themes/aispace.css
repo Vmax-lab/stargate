@@ -11,7 +11,7 @@ body.sb[data-workshop-layout="aispace"] {
   --run-bg:#e9f7f1;--queue-bg:#fff6dd;--prep-bg:#edf5ff;--err-bg:#fff0f1;
   --hatch:#9baec64d;--fill-mine:#3985f744;--fill-other:#3985f71a;
   --scrim:#23354c55;--shadow:0 12px 40px #23354c22;--shadow-pop:0 5px 20px #23354c1a;
-  --seg-on:#eaf3fe;--code-bg:#edf3fa;--ring:#236dd9;--gutter:24px;--edge:24px;
+  --seg-on:#eaf3fe;--code-bg:#edf3fa;--ring:#236dd9;--gutter:24px;--page-edge:24px;
   --aispace-sidebar:184px;--topbar-height:52px;
   background:var(--bg);color:var(--ink);font-size:13px;
 }

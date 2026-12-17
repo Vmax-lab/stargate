@@ -1,6 +1,6 @@
 /* ── 09 GPU slots and tiles — height = VRAM; hatch = unknown; empty outline = no process ── */
 .slots{display:flex;gap:4px;align-items:flex-end;margin-top:16px}
-.slot{width:20px;height:34px;border-radius:2px;border:1px solid var(--ink-4);position:relative;overflow:hidden;flex:none}
+.slot{width:20px;height:34px;border-radius:var(--r-xs);border:1px solid var(--ink-4);position:relative;overflow:hidden;flex:none}
 .slot i{position:absolute;left:0;right:0;bottom:0;background:var(--ink-3)}
 .slot.mine{border-color:var(--ink)}
 .slot.mine i{background:var(--ink)}
@@ -13,7 +13,7 @@
    crosses the header, the numbers or the owner text */
 .gpu.mine{border-color:var(--ink-3)}
 .gpu.free{background:transparent}
-.me{display:inline-block;font-size:var(--fs-micro);font-weight:600;letter-spacing:.04em;color:var(--on-primary);background:var(--ink);border-radius:3px;padding:1px 4px;margin-left:6px;vertical-align:1px;line-height:1.3}
+.me{display:inline-block;font-size:var(--fs-micro);font-weight:600;letter-spacing:.04em;color:var(--on-primary);background:var(--ink);border-radius:var(--r-3);padding:1px 4px;margin-left:6px;vertical-align:1px;line-height:1.3}
 /* unknown always wins over surface fills */
 
 /* ── 10 status grammar — shape + word + colour ─────────────────────────────────────── */
@@ -24,12 +24,12 @@
 .st-start{color:var(--run)}.st-start .g{border:1.5px dashed var(--run)}
 .st-queue{color:var(--queue)}.st-queue .g{border:1.5px solid var(--queue)}
 .st-prep{color:var(--prep)}.st-prep .g{border:1.5px solid var(--prep);background:linear-gradient(90deg,var(--prep) 50%,transparent 50%)}
-.st-err{color:var(--err)}.st-err .g{width:7px;height:7px;border-radius:1px;transform:rotate(45deg);background:var(--err)}
-.st-unk{color:var(--ink-2)}.st-unk .g{width:9px;height:9px;border-radius:2px;border:1px solid var(--ink-3);background-image:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}
+.st-err{color:var(--err)}.st-err .g{width:7px;height:7px;border-radius:var(--r-1);transform:rotate(45deg);background:var(--err)}
+.st-unk{color:var(--ink-2)}.st-unk .g{width:9px;height:9px;border-radius:var(--r-xs);border:1px solid var(--ink-3);background-image:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}
 .st-done{color:var(--ink-2)}.st-done .g{background:var(--ink-2)}
-.st-stop{color:var(--ink-3)}.st-stop .g{width:8px;height:8px;border-radius:1px;border:1.5px solid var(--ink-3)}            /* 提交中 · 正在连接 · 正在生成 */
+.st-stop{color:var(--ink-3)}.st-stop .g{width:8px;height:8px;border-radius:var(--r-1);border:1.5px solid var(--ink-3)}            /* 提交中 · 正在连接 · 正在生成 */
 .st-cancel,.st-stop.pending{color:var(--ink-2)}
-.st-cancel .g,.st-stop.pending .g{width:8px;height:8px;border-radius:1px;border:1.5px dashed var(--ink-2)} /* 取消中 */
+.st-cancel .g,.st-stop.pending .g{width:8px;height:8px;border-radius:var(--r-1);border:1.5px dashed var(--ink-2)} /* 取消中 */
 .st small{font-weight:400;color:var(--ink-3);font-size:var(--fs-small)}
 .st.quiet{font-weight:500}
 /* collaboration feedback status — neutral chips, never job colours or glyphs */
