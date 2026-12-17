@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -13,6 +14,8 @@ LOGGER = logging.getLogger(__name__)
 SETTING = "gpu-idle-observation"
 IDLE_SECONDS = 30 * 60
 FLUSH_SECONDS = 5
+QUERY_SECONDS = 5
+WAIT = object()  # No new sample scheduled or completed yet. Not an empty table.
 
 
 @dataclass(frozen=True)
@@ -46,29 +49,64 @@ def _eligible(c, attempts, leases):
     return result
 
 
-def _whole_cards(c, cards, tables):
-    # MIG's -q -x already covers its own parents. One bounded query for
-    # all remaining whole cards, regardless of the number of tenants.
-    if not cards:
-        return
+def _whole_cards(provider, indices):
+    tables: dict[str, Any] = {}
     try:
-        text = c.gpu_provider.read_text(
-            ["-q", "-x", "-i", ",".join(str(d.index) for d in cards)],
-            "nvidia-smi GPU process table")
-        extra: dict[str, Any] = {}
-        mig.parse_query(text, tables=extra)
+        text = provider.read_text(["-q", "-x", "-i", indices], "nvidia-smi GPU process table")
+        mig.parse_query(text, tables=tables)
     except Exception:  # A missing supplemental table affects only these windows.
-        return
-    for d in cards:
-        tables[d.uuid] = extra.get(d.uuid)
+        return {}
+    return tables
 
 
-def _activity(c, physical, tables, active):
-    targets = {uuid for a in active for uuid in a["gpu_uuids"]}
-    _whole_cards(c, [d for d in physical if d.uuid in targets and not d.mig_enabled], tables)
+class WholeCards:
+    """One bounded XML query in flight. Only the scheduler touches the result."""
+
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-processes")
+        self.future = None
+        self.started = None
+        self.targets = {}
+        self.observed_at = {}
+
+    def poll(self, c, targets, physical, max_gap):
+        now = c.monotonic()
+        self.observed_at = {}
+        self.targets = {aid: cards for aid, cards in self.targets.items() if targets.get(aid) == cards}
+        ready = {}
+        if self.future is not None:
+            age = now - self.started
+            done = self.future.done()
+            if not 0 <= age <= max_gap or (not done and age > c.config.nvidia_timeout_seconds):
+                # A late answer cannot become evidence after the gap.
+                ready = {aid: {} for aid in self.targets}
+                self.targets.clear()
+            if not done:
+                return ready
+            completed, self.future = self.future, None
+            tables = completed.result()
+            self.observed_at = dict.fromkeys(self.targets, self.started)
+            ready.update(dict.fromkeys(self.targets, tables))
+            self.targets = {}
+        if targets and (self.started is None or not 0 <= now - self.started < QUERY_SECONDS):
+            uuids = {uuid for cards in targets.values() for uuid in cards}
+            indices = ",".join(str(d.index) for d in physical if d.uuid in uuids)
+            self.started = now
+            self.future = self.pool.submit(_whole_cards, c.gpu_provider, indices)
+            self.targets = targets
+        return ready
+
+
+def _activity(c, physical, tables, active, sampler, max_gap):
     devices = {d.uuid: d for d in c._snapshot}
     parents = {d.uuid: d for d in physical}
     owners = dict(c._process_owners)
+    targets = {a["id"]: tuple(a["gpu_uuids"]) for a in active if not mig.holds_slice(a)
+               and not any(owners.get(pid) == a["id"] for uuid in a["gpu_uuids"]
+                           for pid in devices[uuid].compute_pids)}
+    ready = sampler.poll(c, targets, physical, max_gap)
+    if not active:
+        return {}
     lookup = mig.owner_lookup(c, c._statuses)
 
     def owner(pid):
@@ -88,8 +126,9 @@ def _activity(c, physical, tables, active):
                     or item.card_uuid in c._quarantines):
                 return None
         parent = item.card_uuid if item else uuid
-        rows = tables.get(parent)
-        unknown = rows is None
+        rows = (tables if item else ready.get(aid, {})).get(parent)
+        waiting = not item and aid not in ready
+        unknown = rows is None and not waiting
         pids = set(device.compute_pids)
         # A compute PID reported on a MIG parent can be disambiguated by
         # either MIG UUID or GI/CI. Never assign a neighbour's PID to us.
@@ -126,15 +165,17 @@ def _activity(c, physical, tables, active):
                 return True
             if who is None:
                 unknown = True
-        return None if unknown else False
+        if unknown:
+            return None
+        return WAIT if waiting else False
 
     result = {}
     for a in active:
         samples = [device_used(a["id"], uuid) for uuid in a["gpu_uuids"]]
-        if any(samples):
+        if True in samples:
             result[a["id"]] = True
         elif samples and None not in samples:
-            result[a["id"]] = False
+            result[a["id"]] = WAIT if WAIT in samples else False
     return result
 
 
@@ -143,6 +184,8 @@ class Observer:
 
     def __init__(self, coordinator):
         self.c = coordinator
+        self.whole = WholeCards()
+        self.restoring = set()
         self.windows: dict[str, Window] = {}
         self._last_flush = None
         self._dirty = False
@@ -151,6 +194,7 @@ class Observer:
             if saved:
                 if saved["boot_id"] == self.c.boot_id:
                     self.windows = {key: Window(**row) for key, row in saved["windows"].items()}
+                    self.restoring = set(self.windows)
                 else:
                     self.interrupt(discard_saved=True)
         except Exception:
@@ -160,12 +204,13 @@ class Observer:
     @property
     def max_gap(self) -> float:
         config = self.c.config
-        return max(3 * config.tick_seconds, config.tick_seconds + 2 * config.nvidia_timeout_seconds)
+        tick, timeout = config.tick_seconds, config.nvidia_timeout_seconds
+        return max(3 * tick, tick + 2 * timeout, tick + QUERY_SECONDS + timeout)
 
     def observe(self, sampled_at, attempts, leases, physical, tables):
         try:
             active = _eligible(self.c, attempts, leases)
-            usage = _activity(self.c, physical, tables, active) if active else {}
+            usage = _activity(self.c, physical, tables, active, self.whole, self.max_gap)
             self.record(sampled_at, usage)
         except Exception:
             LOGGER.exception("GPU observation interrupted")
@@ -178,13 +223,21 @@ class Observer:
             return
         wall = self.c.clock()
         next_windows = {}
-        changed = self.windows.keys() != usage.keys()
+        changed = False
         for aid, used in usage.items():
             previous = self.windows.get(aid)
+            if used is WAIT:
+                if previous and 0 <= now - previous.sampled_at <= self.max_gap:
+                    next_windows[aid] = previous
+                continue
+            # A delayed reply does not prove idleness up to its delivery time.
+            stamp = sampled_at if used else self.whole.observed_at.get(aid, sampled_at)
+            if not 0 <= now - stamp <= self.max_gap:
+                continue
             seconds = 0.
             last_used = previous.last_used if previous else None
             if previous:
-                gap = sampled_at - previous.sampled_at
+                gap = stamp - previous.sampled_at
                 if not (0 <= gap <= self.max_gap and math.isfinite(previous.seconds)
                         and previous.seconds >= 0):
                     changed = True
@@ -192,18 +245,23 @@ class Observer:
                     # First scan connects to the saved sample. Never add
                     # downtime, or time before recovery has completed.
                     seconds = previous.seconds
-                    if self.c._recovery_scans > 2:
+                    if self.c._recovery_scans > 2 and aid not in self.restoring:
                         seconds += gap
-            window = Window(sampled_at, seconds, used, wall if used else last_used)
+            window = Window(stamp, seconds, used, wall if used else last_used)
             next_windows[aid] = window
             if previous and (previous.used != used or previous.due != window.due):
                 changed = True
+        self.restoring.intersection_update(key for key in next_windows if usage[key] is WAIT)
+        self.whole.targets = {k: v for k, v in self.whole.targets.items() if k in usage}
+        changed |= self.windows.keys() != next_windows.keys()
+        self._dirty |= self.windows != next_windows
         self.windows = next_windows
-        self._dirty |= bool(self.windows) or changed
         if changed or self._last_flush is None or now - self._last_flush >= FLUSH_SECONDS:
             self.flush()
 
     def interrupt(self, *, discard_saved=False):
+        self.whole.targets.clear()
+        self.restoring.clear()
         self._dirty |= discard_saved or bool(self.windows)
         self.windows = {}
         self.flush()

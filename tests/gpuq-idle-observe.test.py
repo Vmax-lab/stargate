@@ -43,6 +43,98 @@ class Observations(unittest.TestCase):
         self.units, self.groups = {}, {}
         self.systemd.status.side_effect = lambda unit_name: self.units[unit_name]
         self.c.cgroup_for_pid = self.groups.get
+        self.immediate()
+
+    def immediate(self):
+        # State-machine tests supply one completed table per simulated step.
+        def poll(c, targets, physical, gap):
+            if not targets:
+                return {}
+            wanted = set().union(*targets.values())
+            indices = ','.join(str(d.index) for d in physical if d.uuid in wanted)
+            return dict.fromkeys(targets, gpu_idle._whole_cards(c.gpu_provider, indices))
+        self.c.gpu_idle.whole.poll = poll
+
+    def background(self):
+        from concurrent.futures import Future
+        sampler = self.c.gpu_idle.whole
+        del sampler.poll
+        sampler.pool.submit = Mock(side_effect=lambda *args: Future())
+        return sampler
+
+    def test_actual_worker_does_not_hold_up_scheduler_or_queue_more_queries(self):
+        from threading import Event
+        sampler = self.c.gpu_idle.whole
+        del sampler.poll
+        self.addCleanup(sampler.pool.shutdown)
+        self.unit(self.running())
+        self.whole(procs())
+        started, finish = Event(), Event()
+        def wait(*args):
+            started.set()
+            finish.wait(3)
+            return xml(procs())
+        with patch.object(self.provider, 'read_text', side_effect=wait) as read:
+            try:
+                self.tick()
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.tick(6), {})
+                self.assertFalse(sampler.future.done())
+                read.assert_called_once()
+            finally:
+                finish.set()
+            sampler.future.result(2)
+
+    def test_pending_does_not_advance_and_failed_or_late_xml_breaks_continuity(self):
+        aid = self.unit(self.running())
+        self.whole(procs())
+        sampler = self.background()
+        self.assertEqual(self.tick(), {})
+        sampler.future.set_result({'GPU-0': []})
+        first = self.tick()[aid]
+        self.assertIs(self.tick(3)[aid], first)
+        self.assertIs(self.tick()[aid], first)
+        self.assertEqual(sampler.pool.submit.call_count, 2)
+        sampler.future.set_result({'GPU-0': []})
+        # Delay delivery: count to query start, not to this later tick.
+        self.assertEqual(self.tick(2)[aid].seconds, 5)
+        self.tick(3)
+        sampler.future.set_result({})
+        self.assertNotIn(aid, self.tick())
+        self.tick(4)
+        sampler.future.set_result({'GPU-0': []})
+        self.assertNotIn(aid, self.tick(12))
+        self.assertEqual(self.c.health_name, 'ok')
+
+    def test_compute_is_immediate_even_with_a_pending_empty_table(self):
+        aid = self.unit(self.running())
+        self.whole(procs())
+        sampler = self.background()
+        self.tick()
+        old = self.devices
+        self.groups[42] = next(iter(self.units.values())).control_group
+        self.devices = (dataclasses.replace(old[0], compute_pids=(42,)), *old[1:])
+        self.assertTrue(self.tick()[aid].used)
+        sampler.future.set_result({'GPU-0': []})
+        self.devices = old
+        self.assertTrue(self.tick()[aid].used)
+        self.devices = (dataclasses.replace(old[0], compute_pids=(42,)), *old[1:])
+        self.assertTrue(self.tick(5)[aid].used)
+        sampler.pool.submit.assert_called_once()
+
+    def test_unverified_or_changed_target_cannot_use_an_earlier_query(self):
+        sampler = self.background()
+        target = {'run': ('GPU-0',)}
+        def poll(mapping):
+            return sampler.poll(self.c, mapping, self.devices, 11)
+        poll(target)
+        sampler.future.set_result({'GPU-0': []})
+        self.assertEqual(poll({'run': ('GPU-1',)}), {})
+        self.now += 6
+        poll(target)
+        self.c.gpu_idle.interrupt()
+        sampler.future.set_result({'GPU-0': []})
+        self.assertEqual(poll(target), {})
 
     def unit(self, pair):
         _, attempt = pair
@@ -187,6 +279,7 @@ class Observations(unittest.TestCase):
                                                boot_id=boot, monotonic=lambda: self.now,
                                                cgroup_for_pid=self.groups.get)
         self.c._observe_only = True
+        self.immediate()
 
     def test_restart_and_discontinuity(self):
         aid = self.unit(self.running())
@@ -316,6 +409,25 @@ class Observations(unittest.TestCase):
         self.assertEqual(self.store.get_attempt(aid)['state'], 'RUNNING')
         self.assertEqual([r['attempt_id'] for r in self.store.list_leases()], [aid])
         self.assertEqual(self.store.list_actions(), [])
+
+    def test_pending_after_restart_does_not_count_downtime_or_bridge_a_timeout(self):
+        aid = self.unit(self.running())
+        self.whole(procs())
+        self.tick()
+        self.tick()
+        self.tick(5)
+        self.restart()
+        sampler = self.background()
+        self.assertEqual(self.tick(2)[aid].seconds, 5)
+        self.tick()
+        sampler.future.set_result({'GPU-0': []})
+        self.assertEqual(self.tick()[aid].seconds, 5)
+        self.tick(3)
+        self.assertNotIn(aid, self.tick(6))  # in flight past driver deadline
+        sampler.future.set_result({'GPU-0': []})
+        self.assertNotIn(aid, self.tick())
+        sampler.future.set_result({'GPU-0': []})
+        self.assertEqual(self.tick()[aid].seconds, 0)
 
 
 if __name__ == "__main__":

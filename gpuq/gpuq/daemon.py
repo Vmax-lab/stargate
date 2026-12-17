@@ -85,6 +85,7 @@ def _scheduler_loop(
             stop_event.wait(interval)
     finally:
         coordinator.gpu_idle.flush()
+        coordinator.gpu_idle.whole.pool.shutdown()
 
 
 def run_daemon(config_path: Path) -> int:
