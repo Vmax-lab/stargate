@@ -580,7 +580,8 @@ def return_borrowed(coordinator: Any) -> int:
     if not waiting:
         return 0
     for attempt in coordinator.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
-        if is_guest(coordinator.store.get_job(attempt["job_id"])) and not mig.holds_slice(attempt):
+        if (attempt["gpu_uuids"] and not mig.holds_slice(attempt)
+                and is_guest(coordinator.store.get_job(attempt["job_id"]))):
             return 0  # whole borrowed cards go back first
     records = {card: load(coordinator, card) for card in own_cards(coordinator)}
     busy = _leased_cards(coordinator)

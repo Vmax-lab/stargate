@@ -186,6 +186,7 @@ class Observer:
         self.c = coordinator
         self.whole = WholeCards()
         self.restoring = set()
+        self.fresh_due: set[str] = set()
         self.windows: dict[str, Window] = {}
         self._last_flush = None
         self._dirty = False
@@ -258,10 +259,13 @@ class Observer:
         self.windows = next_windows
         if changed or self._last_flush is None or now - self._last_flush >= FLUSH_SECONDS:
             self.flush()
+        # WAIT, restored counters and failed writes do not authorize a handoff.
+        self.fresh_due = {aid for aid, window in self.windows.items() if window.due and usage[aid] is False}
 
     def interrupt(self, *, discard_saved=False):
         self.whole.targets.clear()
         self.restoring.clear()
+        self.fresh_due.clear()
         self._dirty |= discard_saved or bool(self.windows)
         self.windows = {}
         self.flush()
@@ -282,5 +286,6 @@ class Observer:
         except Exception:
             # Even if storage stays unavailable, don't publish a due window.
             self.windows = {}
+            self.fresh_due.clear()
             self._last_flush = None
             LOGGER.exception("GPU observation could not be saved")

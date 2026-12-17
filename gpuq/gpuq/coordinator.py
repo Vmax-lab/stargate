@@ -490,9 +490,9 @@ class Coordinator:
         return managed, external, collisions
 
     def _cpu_only_attempt(self, attempt: dict[str, Any]) -> bool:
-        """True when the attempt belongs to a job that asked for zero GPUs."""
+        """Only explicit CPU jobs and a committed idle release can have no cards."""
 
-        return int(self.store.get_job(attempt["job_id"])["gpu_count"]) == 0
+        return "gpu_release" in attempt or int(self.store.get_job(attempt["job_id"])["gpu_count"]) == 0
 
     def _audit_gpu_fences(
         self,
@@ -1897,6 +1897,9 @@ class Coordinator:
         # A borrowed GPU terminal gives its cards back and stays open instead of ending.
         for candidate in list(victims):
             attempt, job = self.store.get_attempt(candidate.attempt_id), self.store.get_job(candidate.job_id)
+            if "gpu_release" in attempt:
+                victims.remove(candidate)
+                continue
             if attempt["state"] == AttemptState.RUNNING.value and kept_terminals.keeps_terminal(self.store, job):
                 kept_terminals.give_back(self, attempt, job)
                 victims.remove(candidate)
@@ -2570,7 +2573,8 @@ class Coordinator:
                     return
             if status is not None:
                 self._record_unit_identity(attempt, status)
-                self.store.heartbeat_leases(attempt["id"])
+                if "gpu_release" not in attempt:
+                    self.store.heartbeat_leases(attempt["id"])
             if attempt["state"] in {
                 AttemptState.PLANNED.value,
                 AttemptState.STARTING.value,
@@ -3749,6 +3753,8 @@ class Coordinator:
     # -------------------------------------------------------------- scheduler
 
     def _attempt_has_sharing(self, attempt: dict[str, Any]) -> bool:
+        if not attempt["gpu_uuids"]:
+            return False
         if self.store.get_job(attempt["job_id"]).get("share_gpu"):
             return True
         return any(
@@ -4014,6 +4020,7 @@ class Coordinator:
             attempt = attempts.get(job["id"])
             if (
                 attempt is None
+                or not attempt["gpu_uuids"]
                 or self._attempt_is_quarantine_affected(attempt)
                 or self._attempt_has_sharing(attempt)
             ):
@@ -4337,6 +4344,8 @@ class Coordinator:
             limit=10_000,
         )
         for attempt in attempts:
+            if not attempt["gpu_uuids"]:
+                continue
             returned_loan = attempt["state"] in terminal_promise_states and attempt.get("preempt_requested_by_job_id") == requester["id"]
             if not returned_loan and not self._victim_in_scope(requester, self.store.get_job(attempt["job_id"]), attempt):
                 continue
