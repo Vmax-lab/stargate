@@ -6,6 +6,7 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 |---|---|---|
 | 调度、优先级/FIFO、抢占、指定 GPU、弹性、资源收尾 | `gpuq/coordinator.py`、`policy.py`、`sharing.py`、`hami.py` | `tests/gpuq-priority.test.py`、`gpuq-cancel-draining.test.py`、`gpuq-cgroup-descendants.test.py` |
 | 运行中整组显卡使用观察 | `gpu_idle.py`、`coordinator.py`、`mig.py` | `tests/gpuq-idle-observe.test.py` |
+| 离线验证整组租约归还 | `gpu_release.py`、`store.py`、`coordinator.py`、`mig_auto.py`、`gpu_metrics.py` | `tests/gpuq-idle-release.test.py` |
 | 原 key 提交、SQLite 事务、日志与分配历史 | `store.py`、`submission.py` | `tests/gpuq-allocation-history.test.py`、`gpuq-friction.test.py` |
 | 标签与显示名、状态/日志查询、取消/重试 | `cli.py`、`job_display.py`、`protocol.py`、`rpc.py` | `tests/gpuq-job-display.test.py`、`gpuq-protocol.test.py` |
 | SDK 进度、epoch checkpoint、重跑路径、batch 计算 | `progress.py`、`checkpoint.py`、`elastic.py` | `tests/gpuq-friction.test.py`、`gpuq-priority.test.py` |
@@ -17,6 +18,8 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 调度器按本次运行和整组租约计时。任一卡或切片上有本次运行的进程就清零，利用率和显存读数不参与判断。每轮使用已有的计算进程快照。没有看到自己计算进程的整卡任务还要核对图形等进程，全节点每 5 秒最多发起一次后台补查，上一轮未完成就不再提交。切片复用原有 MIG 查询。进程表缺失、归属不明、隔离冲突和过期采样均中断观察。连续 30 分钟没有自己的进程时只记录到期，任务、租约和队列不变。
 
 临时计时保存在 SQLite `settings` 的 `gpu-idle-observation`，状态切换时保存，稳定时约每 5 秒合并写一次。同次开机短暂重启只保留已保存的连续秒数，恢复扫描期间不增加。等候补查时不增加秒数，已知用卡立即清零。空表只消费一次，计时只到发起补查的时点。补查超时、任务或分配变化即丢弃旧结果。采样间隔或采样耗时超过 `max(3 × tick_seconds, tick_seconds + 2 × nvidia_timeout_seconds, tick_seconds + 5 + nvidia_timeout_seconds)`（默认 11 秒）要重新计时。只在两次采样之间运行的极短进程可能看不到。
+
+`gpu_release.release_due` 只由离线测试调用。调度循环、命令行和 RPC 均无触发入口。测试在收到本轮完整空闲样本后显式调用，在一次 SQLite 事务里归还整组租约、关闭分配历史、清理本次补位和计时，并写入 `GPU_IDLE_RELEASED` 事件及本次运行的释放标记。任务和进程继续运行，原申请与原分配保留。活动期间读取到的有效卡列表为空，不能给同一次运行重新分卡。再次派卡仍须满足现有的空闲确认和隔离规则。运行结束时清除活动标记，历史和事件继续保留。
 
 ## 节点命令的卡数
 

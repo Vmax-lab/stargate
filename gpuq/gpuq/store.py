@@ -63,6 +63,14 @@ _SQLITE_SIGNED_INT_MAX = 2**63 - 1
 _MAX_CLAIM_ACTION_EXCLUSIONS = 1000
 _UNSET = object()
 
+# Keep the original assignment on the attempt. Only active releases have
+# a settings row; the history and event outlive it. One indexed lookup in
+# the same SQLite snapshot, including on the first scan after a restart.
+IDLE_RELEASE = "gpu-idle-release:"
+_ATTEMPT_SELECT = f"""SELECT attempts.*,
+    (SELECT value_json FROM settings WHERE key='{IDLE_RELEASE}' || attempts.id) AS idle_release_json
+    FROM attempts"""
+
 _JOB_STATES = frozenset(item.value for item in JobState)
 _ATTEMPT_STATES = frozenset(item.value for item in AttemptState)
 _ACTION_TYPES = frozenset(item.value for item in ActionType)
@@ -1964,6 +1972,10 @@ class Store:
         result = dict(row)
         result["gpu_uuids"] = _json_load(result.pop("gpu_uuids_json"))
         result["gpu_indices"] = _json_load(result.pop("gpu_indices_json"))
+        marker = result.pop("idle_release_json", None)
+        if marker is not None and result["state"] in ACTIVE_ATTEMPT_STATES:
+            result["gpu_release"] = _json_load(marker)
+            result["gpu_indices"], result["gpu_uuids"] = [], []
         return result
 
     @staticmethod
@@ -2158,7 +2170,7 @@ class Store:
     def get_attempt(self, attempt_id: str) -> dict[str, Any]:
         with self._read_connection() as connection:
             row = connection.execute(
-                "SELECT * FROM attempts WHERE id=?", (attempt_id,)
+                _ATTEMPT_SELECT + " WHERE id=?", (attempt_id,)
             ).fetchone()
         if row is None:
             raise StoreNotFoundError(f"attempt not found: {attempt_id}")
@@ -2196,7 +2208,7 @@ class Store:
         with self._read_connection() as connection:
             rows = connection.execute(
                 f"""
-                SELECT * FROM attempts{where}
+                {_ATTEMPT_SELECT}{where}
                 ORDER BY {order_by}
                 LIMIT ?
                 """,
@@ -2400,9 +2412,11 @@ class Store:
                         "attempt state/version changed concurrently"
                     )
                 row = connection.execute(
-                    "SELECT * FROM attempts WHERE id=?", (attempt_id,)
+                    _ATTEMPT_SELECT + " WHERE id=?", (attempt_id,)
                 ).fetchone()
                 assert row is not None
+                if row["idle_release_json"] is not None and row["state"] not in ACTIVE_ATTEMPT_STATES:
+                    self.delete_setting(IDLE_RELEASE + attempt_id)
                 return self._attempt(row)
         except sqlite3.IntegrityError as exc:
             raise StoreConflictError(
@@ -3627,6 +3641,8 @@ class Store:
                 raise StoreConflictError("attempt does not belong to job")
             if attempt["state"] not in ACTIVE_ATTEMPT_STATES:
                 raise StoreConflictError("cannot lease GPUs to an inactive attempt")
+            if self.get_setting(IDLE_RELEASE + attempt_id) is not None:
+                raise StoreConflictError("GPU allocation already returned for this run")
             if not normalized:
                 # A CPU-only job (gpu_count 0) holds no lease; GPU jobs must
                 # still name at least one GPU.

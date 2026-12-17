@@ -17,7 +17,7 @@ def _number(value):
 
 def read_metrics(attempt, now, *, available=True):
     result = {'attemptId': attempt['id'] if attempt else None, 'sampledAt': None, 'gpus': []}
-    if not attempt:
+    if not attempt or "gpu_release" in attempt:
         return result
     saved = {}
     try:
@@ -41,6 +41,8 @@ def read_metrics(attempt, now, *, available=True):
 
 def observe(attempt, devices, now):
     """Diagnostics are best effort, never a scheduling or launch condition."""
+    if "gpu_release" in attempt:
+        return  # Never sample the next tenant or overwrite the old peak.
     result = read_metrics(attempt, now)
     by_uuid = {device.uuid: device for device in devices}
     for row in result['gpus']:
