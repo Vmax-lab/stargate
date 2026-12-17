@@ -270,7 +270,7 @@ try{
   assert.equal(await page.locator('#pass-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-logout-all').getAttribute('href'),identityOrigin+'/account');
   assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。');
   await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);
-  await page.locator('#so-portal').waitFor();assert.equal(await page.locator('#so-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#so-account').getAttribute('href'),identityOrigin+'/account');
+  await page.locator('#so-portal').waitFor();assert.equal(await page.locator('#so-portal').getAttribute('href'),identityOrigin+'/?left=amax');assert.equal(await page.locator('#so-account').getAttribute('href'),identityOrigin+'/account');
   assert.equal(await page.locator('#so-switch').getAttribute('href'),'/auth/login?prompt=login');await page.screenshot({path:join(shots,role+'-'+width+'-signed-out.png'),fullPage:true,animations:'disabled'});
   if(role==='admin'&&width===1440){
    identityConfigured=false;
