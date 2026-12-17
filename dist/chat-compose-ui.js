@@ -61,7 +61,11 @@ export function createChatComposer({form,input,members,onError}){
   }
   async function attach(source){
     if(!source||busy||locked())return;busy=true;imageButton.disabled=true;onError('');
-    try{image=await compressChatImage(source);renderAttachment();input.focus();}
+    try{
+      image=await compressChatImage(source);renderAttachment();
+      const active=document.activeElement;
+      if(input.isConnected&&(active===document.body||active===imageButton||active===file))input.focus();
+    }
     catch(error){onError(error.message);}
     finally{busy=false;imageButton.disabled=false;}
   }

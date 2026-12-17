@@ -98,8 +98,12 @@ try{
       const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=1200;const c=canvas.getContext('2d');c.fillStyle='#3a6';c.fillRect(0,0,2400,1200);c.fillStyle='#fff';c.fillRect(200,200,800,400);
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),files=new DataTransfer();files.items.add(new File([blob],'shot.png',{type:'image/png'}));
       input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+      // Move before the asynchronous decoder can resume.
+      input.closest('.chat-tools').querySelector('[aria-label="插入表情"]').focus();
     });
-    await page.locator('.chat-attachment img').waitFor({state:'visible'});if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=44,'the remove-picture button is a 44px target on phones');await input.press('Enter');
+    await page.locator('.chat-attachment img').waitFor({state:'visible'});
+    assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').evaluate(el=>el.matches(':focus')),true);
+    if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=44,'the remove-picture button is a 44px target on phones');await input.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.chat-message:last-child .chat-image img')?.naturalWidth>0);
     const picture=(await sent(page)).at(-1).image;assert.equal(picture.width,1600);assert.equal(picture.height,800);assert.ok(['image/webp','image/jpeg'].includes(picture.type));
     assert.equal(await page.locator('.chat-attachment').isVisible(),false);
