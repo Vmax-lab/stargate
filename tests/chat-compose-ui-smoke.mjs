@@ -28,7 +28,11 @@ const actor=new URL(location.href).searchParams.get('actor'),get=async(path,body
 window.calls=[];const initial=await get('/state');
 const store={...initial,authGeneration:1,jobs:[],onAuthChange(){},async call(op,args={}){calls.push({op,args});return get('/call',{op,args});},async refresh(){}};
 window.store=store;const renderCommunity=createCommunityUI(store,()=>{});
-renderCommunity(true);renderChatMentionBadge(store);window.ready=true;
+renderCommunity(true);renderChatMentionBadge(store);
+// The community view picks its wide or narrow layout (tabs hidden or shown) in its first ResizeObserver callback, which the
+// browser delivers in the first rendering update, after this script. A task queued from that frame's animation callback runs
+// once the whole update (layout and resize observers included) is done, so "ready" means rendered and laid out.
+requestAnimationFrame(()=>setTimeout(()=>{window.ready=true;}));
 </script></html>`;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),user=actors[url.searchParams.get('actor')];
