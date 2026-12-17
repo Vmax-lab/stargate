@@ -84,23 +84,32 @@ gpuctl run -g 1 --name baseline -- python train.py --data /datasets/images --out
 gpuctl jobs
 ```
 
-`-g` 是卡数，`--` 后面是你的命令。结果写到 `/outputs`，每个任务单独一份。
+每次 `gpuctl run` 都要写明卡数，漏写会报错。`-g 0` 只用 CPU，`-g 1` 用一张显卡，`-g 1 --gpu 0` 指定 0 号卡。`--` 后面是你的命令。结果写到 `/outputs`，每个任务单独一份。
 
 ### 半张卡
 
 ```sh local
-gpuctl run SERVER --slice -- python train.py
+gpuctl run SERVER -g 1 --slice -- python train.py
 ```
 
 网页提交时选「半张卡」。半张卡约 41 GiB 显存，和同卡另一半互不影响，算 0.5 张额度。平台自动挑：先用已经切开的卡空着的另一半；没有时切开一张空卡，任务先显示「正在切出半张卡，稍后开始」。一个任务只用半张卡，要多卡请用整卡。
 
 ### 仅 CPU
 
+整理数据或做不用显卡的评测，网页选「仅 CPU」，命令行写 `-g 0` 或 `--cpu-only`。任务不占卡、不计入卡数额度，仍可查看日志、取消任务和取回结果。不要同时指定卡号、半张卡、共享、弹性、显存或带显卡的终端。
+
+先准备、再训练时，在同一台服务器的同一个项目里分别提交。让准备程序把结果写到 `/outputs/ready`。
+
 ```sh local
-gpuctl run --cpu-only SERVER -- python prepare.py
+gpuctl run SERVER -g 0 -- python prepare.py --output /outputs/ready
+gpuctl jobs
 ```
 
-数据整理、评测这类不用显卡的任务可以只申请 CPU：网页提交时选「仅 CPU」。它不占显卡，不计入卡数额度，仍在任务列表里排队、看日志、取消和取结果，列表里显示「仅 CPU」。不能和 `-g`、`--gpu`、`--slice`、`--interactive` 等显卡选项同用。
+把下面两处 `PREP_JOB_ID` 换成准备任务的完整编号，按程序需要调整参数。准备成功后才给训练分配显卡，已派发到节点的训练在等待时计入卡数额度。
+
+```sh local
+gpuctl run SERVER -g 1 --after PREP_JOB_ID -- python train.py --data /job-outputs/PREP_JOB_ID/ready
+```
 
 ### 交互调试
 

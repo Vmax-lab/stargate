@@ -112,7 +112,7 @@ test('the resource page shows each split card\'s halves and counts free halves a
   assert.match(formatBorrowTargets(rows),/空闲 2 张（GPU 2, 3），另有空闲半卡 3 个（--slice）/);
 });
 
-test('gpuctl run --slice asks for one half card and explains what cannot go with it',async t=>{
+test('gpuctl run -g 1 --slice asks for one half card and explains what cannot go with it',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'gpu-mig-slices-cli-')),session=join(dir,'session.json'),calls=[];
   const server=createServer(async(req,res)=>{
     let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);res.setHeader('Content-Type','application/json');
@@ -130,11 +130,11 @@ test('gpuctl run --slice asks for one half card and explains what cannot go with
     child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);child.on('error',reject);
     child.on('close',code=>resolve({code,stdout,stderr}));child.stdin.end();
   });
-  const sent=await gpuctl('run',machine.id,'--slice','--min-vram','40','--key','11111111-1111-4111-8111-111111111111','--','python','small.py');
+  const sent=await gpuctl('run',machine.id,'-g','1','--slice','--min-vram','40','--key','11111111-1111-4111-8111-111111111111','--','python','small.py');
   assert.equal(sent.code,0,sent.stderr);
   const submit=calls.find(call=>call.operation==='jobs.submit').args;
   assert.deepEqual([submit.slice,submit.cards,submit.minVramGiB],[true,1,40]);
-  for(const extra of [['-g','2'],['--gpu','0'],['--min-cards','1']]){
+  for(const extra of [['-g','2'],['-g','1','--gpu','0'],['-g','1','--min-cards','1']]){
     const refused=await gpuctl('run',machine.id,'--slice',...extra,'--','python','small.py');
     assert.notEqual(refused.code,0);assert.match(refused.stderr,/--slice 只能用一个切片/);
   }

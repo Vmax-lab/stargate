@@ -62,7 +62,7 @@ test('CLI dry-run stops unsupported commands locally and leaves training argumen
   assert.match(JSON.parse(result.stderr).error,/--dry-run.*files rm.*outputs delete/);
  }
  // After -- the flag belongs to the training program, not to gpuctl.
- await f.run(['run','--machine','node-1','--project','fixture','--','python','train.py','--dry-run']);
+ await f.run(['run','--machine','node-1','--project','fixture','-g','1','--','python','train.py','--dry-run']);
  const submits=f.calls.filter(row=>row.operation==='jobs.submit');
  assert.equal(submits.length,1);assert.deepEqual(submits[0].args.argv,['python','train.py','--dry-run']);
 });

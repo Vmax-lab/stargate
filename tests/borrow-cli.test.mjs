@@ -34,11 +34,11 @@ test('gpuctl borrow lists other teams\' idle cards and marks only borrowed work'
   const named=await gpuctl('--json','borrow','run','team-server','-g','2','--project','demo','--key','11111111-1111-4111-8111-111111111111','--','python','train.py');
   assert.equal(named.code,0,named.stderr);
   assert.deepEqual([calls.at(-1).args.machine,calls.at(-1).args.borrow,calls.at(-1).args.cards],['team-server',true,2]);
-  const automatic=await gpuctl('--json','borrow','run','--project','demo','--','python','train.py');
+  const automatic=await gpuctl('--json','borrow','run','-g','1','--project','demo','--','python','train.py');
   assert.equal(automatic.code,0,automatic.stderr);assert.equal(calls.at(-1).args.borrow,true);assert.equal(calls.at(-1).args.machine,'auto');
-  const ordinary=await gpuctl('--json','run','own-server','--project','demo','--','python','train.py');
+  const ordinary=await gpuctl('--json','run','own-server','-g','1','--project','demo','--','python','train.py');
   assert.equal(ordinary.code,0,ordinary.stderr);assert.equal(Object.hasOwn(calls.at(-1).args,'borrow'),false);
-  const ranked=await gpuctl('borrow','run','team-server','--priority','high','--','true');
+  const ranked=await gpuctl('borrow','run','team-server','-g','1','--priority','high','--','true');
   assert.notEqual(ranked.code,0);assert.match(ranked.stderr,/固定按“空闲”运行/);
   const unnamed=await gpuctl('borrow','ssh');
   assert.notEqual(unnamed.code,0);assert.match(unnamed.stderr,/gpuctl borrow ssh SERVER/);

@@ -10,27 +10,32 @@ import {fileURLToPath} from 'node:url';
 import {gpuCardUsage,allocationLabel,isCpuOnly,cpuOnlyCapable} from '../dist/gpu-allocation.js';
 import {normalizeJobSubmission,createSubmittedJob} from '../job-submission.mjs';
 import {pendingJobReason} from '../execution.mjs';
+import {submitTask,firstDispatch} from '../tasks/submit.mjs';
 
 const machine={id:'fixture-node-a',cards:4,model:'RTX 6000D'};
 const base={machine:machine.id,minVramGiB:0,argv:['python','x.py'],name:'t',key:'11111111-1111-4111-8111-111111111111'};
 const principal={userId:'u',role:'member'};
 
-test('zero cards is accepted only with an explicit cpuOnly flag',()=>{
-  const request=normalizeJobSubmission({...base,cards:0,cpuOnly:true},principal,[machine]);
+test('an explicit numeric card count is required, zero alone means CPU only',()=>{
+  const submit=extra=>normalizeJobSubmission({...base,...extra},principal,[machine]);
+  const request=submit({cards:0});
   assert.equal(request.cards,0);assert.equal(request.cpuOnly,true);
   assert.equal(request.placement,undefined);assert.equal(request.elastic,undefined);
-  assert.throws(()=>normalizeJobSubmission({...base,cards:0},principal,[machine]),/仅 CPU/);
-  assert.throws(()=>normalizeJobSubmission({...base},principal,[machine]),/卡数超出/);
-  assert.throws(()=>normalizeJobSubmission({...base,cards:null},principal,[machine]),/卡数超出/);
-  assert.throws(()=>normalizeJobSubmission({...base,cards:1,cpuOnly:true},principal,[machine]),/不需要填卡数/);
-  assert.throws(()=>normalizeJobSubmission({...base,cards:0,cpuOnly:'yes'},principal,[machine]),/仅 CPU 参数无效/);
-  for(const extra of [{slice:true},{placement:{gpuIndices:[0],shared:false}},{minVramGiB:40},{elastic:{minCards:1,globalBatch:8,microBatch:1}}])
-    assert.throws(()=>normalizeJobSubmission({...base,cards:0,cpuOnly:true,...extra},principal,[machine]),/仅 CPU 任务不能同时/);
-  assert.throws(()=>normalizeJobSubmission({...base,cards:0,cpuOnly:true,argv:['/bin/bash','--noprofile','--norc','-i'],interactive:true},principal,[machine]),/仅 CPU 任务不能同时/);
+  assert.deepEqual(request,submit({cards:0,cpuOnly:true}));
+  assert.equal(submit({cards:1}).cpuOnly,undefined);
+  for(const cards of [undefined,null,'',false,'0',-1,0.5,NaN,5])
+    assert.throws(()=>submit({cards}),/卡数/);
+  for(const extra of [{},{cpuOnly:true},{placement:{gpuIndices:[0]}},{slice:true}])
+    assert.throws(()=>submit(extra),/卡数/);
+  assert.throws(()=>submit({cards:1,cpuOnly:true}),/仅 CPU/);
+  for(const flag of [false,'yes'])assert.throws(()=>submit({cards:0,cpuOnly:flag}),/仅 CPU/);
+  for(const extra of [{slice:true},{placement:{gpuIndices:[0],shared:false}},{minVramGiB:40},
+      {elastic:{minCards:1,globalBatch:8,microBatch:1}},{argv:['/bin/bash','--noprofile','--norc','-i'],interactive:true}])
+    assert.throws(()=>submit({cards:0,...extra}),/仅 CPU 任务不能同时/);
 });
 
 test('a CPU-only job keeps cards 0 and the flag in both the record and the node spec',()=>{
-  const request=normalizeJobSubmission({...base,cards:0,cpuOnly:true},principal,[machine]);
+  const request=normalizeJobSubmission({...base,cards:0},principal,[machine]);
   const job=createSubmittedJob(request,{id:'u',username:'u',name:'U'},true,{id:'22222222-2222-4222-8222-222222222222'});
   assert.deepEqual([job.cards,job.cpuOnly,job.spec.cards,job.spec.cpuOnly],[0,true,0,true]);
   assert.equal(job.spec.placement,undefined);assert.equal(job.spec.slice,undefined);assert.equal(job.state,'SUBMITTING');
@@ -54,6 +59,36 @@ test('a CPU-only job never counts against card limits and shows as 仅 CPU',()=>
   assert.equal(cpuOnlyCapable({gpuq:{capabilities:[]}}),false);
 });
 
+test('cards:0 passes a full quota with the same key, waits for its parent and still needs machine access',async()=>{
+  const user={id:'u',username:'fixture',role:'member',enabled:true,total:1,limits:{[machine.id]:1}};
+  const parent={id:'22222222-2222-4222-8222-222222222222',name:'parent',machine:machine.id,userId:user.id,
+    cards:1,assignedIndices:[0],state:'RUNNING',nodeJobId:'node-parent'};
+  const jobs=[parent],sent=[];
+  const service={machines:[machine],store:{jobs,get:()=>user},job:id=>jobs.find(j=>j.id===id),
+    jobReference:id=>jobs.find(j=>j.id===id),jobByKey:key=>jobs.find(j=>j.key===key),
+    refreshGPUQ:async()=>{},db:{exec(){}},save(){},audit(){},reconcile:async()=>{},enqueue:fn=>fn(),
+    bridge:async(host,op,args)=>{sent.push({host,op,job:args.job});return {state:'PENDING'};}};
+  const hooks={usage:gpuCardUsage,jobView:job=>job,fail:assert.fail,authorizedMachine:host=>assert.equal(host,machine.id)};
+  const submit=fields=>submitTask(service,principal,user,{...base,...fields},hooks);
+  await assert.rejects(submit({}),/卡数/);
+  assert.equal(jobs.length,1);
+  const job=await submit({cards:0,after:[parent.id]});
+  assert.equal(await submit({cards:0,cpuOnly:true,after:[parent.id]}),job);
+  assert.equal(jobs.length,2);
+  assert.equal(gpuCardUsage(jobs,user.id),1);
+  delete parent.nodeJobId;
+  assert.equal(await firstDispatch(service,job,hooks),null);
+  parent.nodeJobId='node-parent';
+  user.limits[machine.id]=0;
+  await assert.rejects(firstDispatch(service,job,hooks),{status:403});
+  assert.equal(sent.length,0);
+  user.limits[machine.id]=1;
+  assert.equal((await firstDispatch(service,job,hooks)).dispatched,true);
+  assert.equal(sent.length,1);
+  assert.deepEqual([sent[0].host,sent[0].op,sent[0].job.cards,sent[0].job.cpuOnly,sent[0].job.after],
+    [machine.id,'sync',0,true,['node-parent']]);
+});
+
 test('a waiting CPU-only job is never explained by full cards or card quota',()=>{
   const job={id:'a',userId:'u',machine:machine.id,state:'PENDING',cards:0,cpuOnly:true,nodeJobId:'na'};
   const other={id:'b',userId:'u',machine:machine.id,state:'RUNNING',cards:4,nodeJobId:'nb',assignedIndices:[0,1,2,3]};
@@ -62,12 +97,12 @@ test('a waiting CPU-only job is never explained by full cards or card quota',()=
   assert.equal(pendingJobReason(service,job),'等待调度器分配，原因未上报');
 });
 
-test('gpuctl run --cpu-only sends zero cards and rejects GPU options and -g 0 in plain Chinese',async t=>{
+async function cliFixture(t){
   const dir=await mkdtemp(join(tmpdir(),'cpu-only-cli-')),session=join(dir,'session.json'),calls=[];
   const server=createServer(async(req,res)=>{
     let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);res.setHeader('Content-Type','application/json');
-    if(body.operation==='community.announcements.pending')return res.end(JSON.stringify({result:{posts:[]}}));
     calls.push(body);
+    if(body.operation==='community.announcements.pending')return res.end(JSON.stringify({result:{posts:[]}}));
     if(body.operation==='state')return res.end(JSON.stringify({state:{demo:false,taskMetadata:{version:1},machines:[machine],jobs:[]},principal:{userId:'u',role:'member'}}));
     assert.equal(body.operation,'jobs.submit');res.end(JSON.stringify({result:{...body.args,id:'22222222-2222-4222-8222-222222222222',state:'SUBMITTING'}}));
   });
@@ -80,15 +115,57 @@ test('gpuctl run --cpu-only sends zero cards and rejects GPU options and -g 0 in
     child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);child.on('error',reject);
     child.on('close',code=>resolve({code,stdout,stderr}));child.stdin.end();
   });
-  const sent=await gpuctl('run',machine.id,'--cpu-only','--key','11111111-1111-4111-8111-111111111111','--','python','prepare.py');
-  assert.equal(sent.code,0,sent.stderr);
-  const submit=calls.find(call=>call.operation==='jobs.submit').args;
-  assert.deepEqual([submit.cards,submit.cpuOnly,submit.slice,submit.placement,submit.elastic],[0,true,undefined,undefined,undefined]);
-  for(const extra of [['-g','1'],['--gpu','0'],['--slice'],['--interactive'],['--min-vram','8'],['--share'],['--min-cards','1']]){
-    const refused=await gpuctl('run',machine.id,'--cpu-only',...extra,'--','python','prepare.py');
-    assert.notEqual(refused.code,0,extra.join(' '));assert.match(refused.stderr,/--cpu-only 不能和/);
+  return {gpuctl,calls,dir};
+}
+
+test('missing or invalid card counts fail before any API call, sync or submission key',async t=>{
+  const {gpuctl,calls,dir}=await cliFixture(t);
+  const dependency='22222222-2222-4222-8222-222222222222';
+  for(const args of [['run'],['run','--gpu','0'],['run','--slice'],['borrow','run'],
+      ['run','--machine','auto','--project','demo','--sync','--sync-dir',dir,'--after',dependency]]){
+    const result=await gpuctl(...args,'--','python','prepare.py','-g','1');
+    assert.notEqual(result.code,0,args.join(' '));
+    assert.match(result.stderr,/-g 0/);assert.match(result.stderr,/--cpu-only/);assert.match(result.stderr,/-g 1/);
+    assert.doesNotMatch(result.stderr,/Submission key/);
   }
-  const zero=await gpuctl('run',machine.id,'-g','0','--','python','x.py');
-  assert.notEqual(zero.code,0);assert.match(zero.stderr,/--cpu-only/);
-  assert.equal(calls.filter(call=>call.operation==='jobs.submit').length,1);
+  for(const count of ['',' ','-1','0.5','yes','1e0','0x0','9007199254740992']){
+    const result=await gpuctl('run','-g',count,'--','true');
+    assert.notEqual(result.code,0,count);assert.doesNotMatch(result.stderr,/Submission key/);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('gpuctl rejects GPU options on CPU jobs and conflicting fixed card counts before dispatch',async t=>{
+  const {gpuctl,calls}=await cliFixture(t);
+  for(const extra of [['--gpu','0'],['--slice'],['--interactive'],['--min-vram','8'],['--share'],
+      ['--vram-mib','128'],['--min-cards','1'],['--hami'],['--sm-percent','10'],['--auto-expand']]){
+    for(const cpu of [['--cpu-only'],['-g','0']]){
+      const refused=await gpuctl('run',machine.id,...cpu,...extra,'--','python','prepare.py');
+      assert.notEqual(refused.code,0,extra.join(' '));assert.match(refused.stderr,/CPU/);
+      assert.ok(refused.stderr.includes(extra[0]),refused.stderr);
+    }
+  }
+  for(const extra of [['--cpu-only','-g','0'],['--cpu-only','-g','1'],['--gpu','0','-g','2']]){
+    const result=await gpuctl('run',...extra,'--','true');
+    assert.notEqual(result.code,0);assert.doesNotMatch(result.stderr,/Submission key/);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('gpuctl sends zero with either spelling, including auto and borrow, and keeps card index 0 distinct',async t=>{
+  const {gpuctl,calls}=await cliFixture(t);
+  for(const args of [['run',machine.id,'--cpu-only'],['run',machine.id,'-g','0'],
+      ['run','--machine','auto','--cards','0'],['borrow','run','-g','0']]){
+    const sent=await gpuctl(...args,'--','python','prepare.py');
+    assert.equal(sent.code,0,sent.stderr);
+    const submit=calls.findLast(call=>call.operation==='jobs.submit').args;
+    assert.deepEqual([submit.cards,submit.cpuOnly,submit.slice,submit.placement,submit.elastic],[0,true,undefined,undefined,undefined]);
+    assert.equal(!!submit.borrow,args[0]==='borrow');
+  }
+  const fixed=await gpuctl('run',machine.id,'-g','1','--gpu','0','--','python','train.py');
+  assert.equal(fixed.code,0,fixed.stderr);
+  const jobs=calls.filter(call=>call.operation==='jobs.submit');
+  assert.equal(jobs.length,5);
+  const {cards,cpuOnly,placement}=jobs.at(-1).args;
+  assert.deepEqual([cards,cpuOnly,placement.gpuIndices],[1,undefined,[0]]);
 });

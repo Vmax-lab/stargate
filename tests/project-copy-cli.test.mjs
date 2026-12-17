@@ -35,7 +35,7 @@ test('project copy dispatches the project environment to the named target using 
 });
 
 test('automatic training sends the selected source workspace even when target candidates exclude that server',async t=>{
-  const f=await fixture(t),result=await f.cli(['run','--machine','auto','--candidates','gpu-2','--key',key,'--','python','train.py']);
+  const f=await fixture(t),result=await f.cli(['run','-g','1','--machine','auto','--candidates','gpu-2','--key',key,'--','python','train.py']);
   assert.equal(result.code,0,result.stderr);
   const {operation,args}=f.calls.at(-1);assert.equal(operation,'jobs.submit');
   assert.equal(args.sourceMachine,'gpu-1');assert.equal(args.project,'demo');

@@ -45,13 +45,12 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(args.interactive!==undefined&&(args.interactive!==true||!project.workspace||JSON.stringify(args.argv)!==JSON.stringify(['/bin/bash','--noprofile','--norc','-i'])))fail('GPU 交互终端需要当前项目工作区和交互 shell。');
   if(typeof args.key!=='string'||!UUID.test(args.key))fail('需提供 UUID 提交键，重试必须复用。');
   assertArgv(args.argv);
-  if(args.cpuOnly!==undefined&&args.cpuOnly!==true)fail('仅 CPU 参数无效。');
-  // Zero cards means "CPU only" and is never inferred from an empty or missing card count.
-  if(args.cpuOnly){
-    if(args.cards!==0)fail('仅 CPU 任务不需要填卡数，请不要同时选择显卡。');
-    if(args.slice!==undefined||args.elastic!==undefined||args.placement!==undefined||args.interactive!==undefined||args.minVramGiB)fail('仅 CPU 任务不能同时使用半张卡、弹性卡数、指定显卡、显存要求或带显卡的终端。');
-  }else if(args.cards===0)fail('卡数不能为 0；只用 CPU 请选择“仅 CPU”（命令行加 --cpu-only）。');
-  else if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  if(!Number.isInteger(args.cards)||args.cards<0)fail('请写明卡数。仅 CPU 填 0，一张显卡填 1。');
+  if(args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  const cpuOnly=args.cards===0;
+  if(args.cpuOnly!==undefined&&(args.cpuOnly!==true||!cpuOnly))fail('仅 CPU 任务的卡数必须是 0，请检查仅 CPU 标记和卡数。');
+  if(cpuOnly&&(args.slice!==undefined||args.elastic!==undefined||args.placement!==undefined||args.interactive!==undefined||args.minVramGiB))
+    fail('仅 CPU 任务不能同时指定显卡、半张卡、共享、弹性卡数、显存或带显卡的终端。');
   if(args.slice!==undefined&&args.slice!==true)fail('半张卡参数无效。');
   if(args.slice&&(args.cards!==1||args.elastic!==undefined||args.placement!==undefined))fail('切片任务只能用一个切片；要多卡、弹性或指定显卡请用整卡。');
   // A borrowed GPU terminal keeps whole cards, so the owning team can take them back without closing it.
@@ -71,7 +70,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
     ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
-    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),...(args.cpuOnly?{cpuOnly:true}:{}),
+    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),...(cpuOnly?{cpuOnly:true}:{}),
     ...(allocation?{elastic:allocation.elastic,allowedGpuCounts:allocation.allowed}:{})};
   if(args.after?.length)request.after=[...new Set(args.after)];
   if(args.memoryLimitGiB!==undefined)request.memoryLimitGiB=args.memoryLimitGiB;

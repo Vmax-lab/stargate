@@ -68,7 +68,7 @@ test('source CLI returns the original UUID after a dropped response without subm
   await writeFile(sessionFile,JSON.stringify({url,token:'local-fixture-token',principal,machine:'gpu-0'}));
   const result=await new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'--session-file',sessionFile,
-      '--json','run','gpu-0','--project','sample','--key',key,'--','echo','synthetic'],{stdio:['ignore','pipe','pipe']});
+      '--json','run','gpu-0','-g','1','--project','sample','--key',key,'--','echo','synthetic'],{stdio:['ignore','pipe','pipe']});
     let stdout='',stderr='';child.stdout.on('data',part=>stdout+=part);child.stderr.on('data',part=>stderr+=part);
     child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));
   });

@@ -63,6 +63,7 @@ gpuctl pull-status LOCAL_DIRECTORY
 项目和输出可用 --via relay（上传）/portal（下载）直接走 VPS，或 --via direct 固定直连；续传沿用原 --key。
 
 gpuctl ssh [--reconnect SESSION_ID] [--takeover]
+每次 run 都要写明卡数。-g 0 仅 CPU，-g 1 一张卡。指定卡号、共享和半张卡也要写卡数。
 gpuctl run -g 1 [--rank P0..P4] -- python train.py --data /datasets/images --output /outputs （P4 最优先，P0 最低）
 --priority normal|high|idle：默认 normal=P2，high=P4，idle=P0（可中断，自动重排后从头跑）；与 --rank 分开使用。
 --yield now|save 普通训练默认自动重排：now 从头跑，save 需 --checkpointable 并从 checkpoint 恢复；--restart-policy never 可关闭。交互终端默认 never，不允许明确指定 on-preempt。
@@ -73,9 +74,10 @@ gpuctl run --machine auto [--candidates SERVER,SERVER] -g 1 -- python train.py
 gpuctl run --machine auto --after JOB_ID[,JOB_ID] [--after JOB_ID] -g 1 -- python refine.py
 --after 等全部依赖成功后在同一台机器排队；依赖失败或取消则不运行。已派发的依赖作业占额度；额度不足的后继先在平台等待，前驱结束后再派发。
 gpuctl run -g 1 --interactive / ssh --job JOB_ID
-gpuctl run --gpu 0 -g 1 --memory-limit-gib 60 -- python train.py
-gpuctl run --cpu-only [SERVER] -- python prepare.py （仅 CPU：不占显卡，不算卡数额度；不能和 -g、--gpu、--slice、--interactive 等显卡参数同用）
-gpuctl run SERVER --slice [--min-vram 40] -- python train.py （半张卡：一个 MIG 切片，算 0.5 张额度；一个任务只用一个切片）
+gpuctl run -g 1 --gpu 0 --memory-limit-gib 60 -- python train.py
+gpuctl run SERVER -g 0 -- python prepare.py （也可把 -g 0 换成 --cpu-only，不占显卡或卡数额度）
+gpuctl run SERVER -g 1 --after PREP_JOB_ID -- python train.py （准备成功后再用卡训练）
+gpuctl run SERVER -g 1 --slice [--min-vram 40] -- python train.py （半张卡：一个 MIG 切片，算 0.5 张额度；一个任务只用一个切片）
 工作区 /workspace 放代码和小文件；批量数据存 /datasets，直接读取，不复制进工作区；任务输出 /outputs。
 未选项目使用默认 OCI 容器。Ctrl+] 只断开终端；exit 结束，GPU 终端结束后释放卡。
 gpuctl logs JOB / watch JOB / diagnostics JOB / cancel JOB
@@ -203,6 +205,42 @@ async function secret(label = "Password") {
     process.stdin.on("data", listener);
   });
 }
+// Resolve the request before any session RPC, --after lookup or --sync upload.
+function jobAllocation(command,options,scheduling){
+  const elasticKeys = ["min-cards", "global-batch", "micro-batch", "auto-expand"];
+  const placementKeys = ["gpu", "share", "vram-mib", "hami", "sm-percent"];
+  const supplied=key=>Object.hasOwn(options,key);
+  const wantsElastic=elasticKeys.some(supplied),wantsPlacement=placementKeys.some(supplied);
+  if(command!=='run'){
+    if(wantsPlacement)fail9('Placement options are only valid for run');
+    if(wantsElastic)fail9('Elastic GPU options are only valid for run');
+    return;
+  }
+  if(options['cpu-only']&&supplied('cards'))fail9('--cpu-only 和 -g 只能选一种。只用 CPU 写 -g 0 即可。');
+  const raw=options['cpu-only']?'0':options.cards;
+  if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw)))
+    fail9('请写明卡数。不用显卡用 -g 0（也可以用 --cpu-only），用一张显卡用 -g 1。卡数要填非负整数。');
+  const cards=Number(raw);
+  if(cards===0){
+    const conflict=['min-vram','slice','interactive',...placementKeys,...elasticKeys].find(supplied);
+    if(conflict)fail9('仅 CPU 任务不用显卡，请去掉 --'+conflict+'。');
+    return {cards};
+  }
+  if(options.slice&&(cards!==1||wantsElastic||wantsPlacement))
+    fail9('--slice 只能用一个切片，请写 -g 1 --slice，不能同时指定显卡、共享或使用弹性卡数。');
+  const elastic=wantsElastic?elasticAllocation({
+    minCards:Number(options['min-cards']),globalBatch:Number(options['global-batch']),
+    microBatch:Number(options['micro-batch']),autoExpand:options['auto-expand']===true
+  },cards,scheduling).elastic:null;
+  const placement=wantsPlacement?gpuPlacement({
+    gpuIndices:options.gpu?.split(',').map(n=>/^\d+$/.test(n)?Number(n):NaN),
+    shared:options.share===true,hami:options.hami===true,
+    ...(options['vram-mib']?{vramMiB:Number(options['vram-mib'])}:{}),
+    ...(options['sm-percent']?{smPercent:Number(options['sm-percent'])}:{})
+  },cards,elastic,scheduling,options.priority):null;
+  return {cards,elastic,placement};
+}
+
 async function main() {
   if (args.length === 1 && ["--version", "-V"].includes(args[0])) {
     const build = typeof STARGATE_CLIENT_REVISION === "undefined" ? "source" : STARGATE_CLIENT_REVISION;
@@ -248,10 +286,7 @@ async function main() {
   if (customScheduling && (positionals[0] !== "run" || options.priority)) fail9("Custom scheduling is only valid for run and cannot mix with --priority presets");
   const scheduling = customScheduling ? schedulingPolicy({rank:options.rank||'P2',yieldPolicy:options.yield||'never',checkpointable:options.checkpointable===true,
     ...(options['restart-policy']!==undefined?{restartPolicy:options['restart-policy']}:{}),...(options.mode!==undefined?{mode:options.mode}:{})},true,options.interactive===true) : null;
-  const elasticKeys = ["min-cards", "global-batch", "micro-batch", "auto-expand"];
-  const placementKeys = ["gpu", "share", "vram-mib", "hami", "sm-percent"];
-  if (placementKeys.some((k) => Object.hasOwn(options, k)) && positionals[0] !== "run") fail9("Placement options are only valid for run");
-  if (elasticKeys.some((k) => Object.hasOwn(options, k)) && positionals[0] !== "run") fail9("Elastic GPU options are only valid for run");
+  const allocation = jobAllocation(positionals[0],options,scheduling);
   const memoryLimitGiB = options["memory-limit-gib"] === void 0 ? void 0 : Number(options["memory-limit-gib"]);
   if (memoryLimitGiB !== void 0 && (positionals[0] !== "run" || !Number.isSafeInteger(memoryLimitGiB) || memoryLimitGiB < 1 || memoryLimitGiB > 1048576)) fail9("--memory-limit-gib 仅用于 run，须为正整数 GiB");
   const projectSlug = (value) => {
@@ -648,8 +683,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     } else if (command === "run" && positionals.length === 2) {
       const automatic = positionals[1] === "auto";
       if (options.candidates !== void 0 && !automatic) fail9("--candidates requires --machine auto");
-      const cpuOnly = options["cpu-only"] === true;
-      if (cpuOnly && ["cards", "gpu", "min-vram", "slice", "interactive", "share", "hami", "vram-mib", "sm-percent", ...elasticKeys].some((k) => Object.hasOwn(options, k))) fail9("--cpu-only 不能和 -g、--gpu、--min-vram、--min-cards、--share、--hami、--slice、--interactive 一起用；只用 CPU 就不要再指定显卡。");
+      const {cards,elastic,placement} = allocation;
       if (options.interactive) {
         if(training.length)fail9("--interactive 不接受额外命令。");
         training = ["/bin/bash", "--noprofile", "--norc", "-i"];
@@ -661,17 +695,11 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       const syncMachine=automatic&&after?.length&&options.sync?(await call('state',{view:'summary',jobId:after[0]})).state.jobs?.find(job=>job.id===after[0])?.machine||developmentMachine:developmentMachine;
       let candidates = options.candidates?.split(",").map(machineName);
       if (candidates && (!candidates.length || new Set(candidates).size !== candidates.length)) fail9("--candidates must list unique authorized server IDs separated by commas");
-          const key = options.key || randomUUID7();
+      const key = options.key || randomUUID7();
       process.stderr.write(`Submission key: ${key}
 `);
-      const indices = options.gpu?.split(",").map((n) => /^\d+$/.test(n) ? Number(n) : NaN); let cards = Number(options.cards || indices?.length || 1);
-      if (!cpuOnly && options.cards !== void 0 && Number(options.cards) === 0) fail9("-g 不能是 0；只用 CPU 请改用 --cpu-only。");
-      if (cpuOnly) cards = 0;
-      if (options.slice && (cards !== 1 || [...elasticKeys, ...placementKeys].some((k) => Object.hasOwn(options, k)))) fail9("--slice 只能用一个切片，不能和 -g 大于 1、弹性参数、--gpu、--share 一起用；要多卡请用整卡");
-      const elastic = elasticKeys.some((k) => Object.hasOwn(options, k)) ? elasticAllocation({ minCards: Number(options["min-cards"]), globalBatch: Number(options["global-batch"]), microBatch: Number(options["micro-batch"]), autoExpand: options["auto-expand"] === true }, cards, scheduling).elastic : null;
-      const placement = placementKeys.some((k) => Object.hasOwn(options, k)) ? gpuPlacement({ gpuIndices: indices, shared: options.share === true, ...options["vram-mib"] ? { vramMiB: Number(options["vram-mib"]) } : {}, hami: options.hami === true, ...options["sm-percent"] ? { smPercent: Number(options["sm-percent"]) } : {} }, cards, elastic, scheduling, options.priority) : null;
       if (options.slice) context.slice = true;
-      if (cpuOnly) context.cpuOnly = true;
+      if (cards === 0) context.cpuOnly = true;
       if(options.sync){if(!context.project)fail9('run --sync 请先用 project create/use 选择项目。');await uploadCodeFiles(call,{machine:syncMachine,context,local:options['sync-dir']||process.cwd(),remote:'.',key,stateDirectory:sessionFile+'.uploads',via:options.via});}
       process.stderr.write('工作区：'+(context.project||'默认 OCI 项目')+' · 数据集 /datasets\n');
       if (options.interactive) context.interactive = true;
