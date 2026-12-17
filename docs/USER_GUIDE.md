@@ -622,7 +622,7 @@ gpuctl users
 gpuctl grant USERNAME --machine SERVER=2 --total 2
 ```
 
-其他团队的服务器只有管理员能借用，不能开给成员。网页在服务器选择的“其他团队”分组里直接选；命令行：
+其他团队的服务器只有管理员能借用，不能开给成员。算力页不显示这些服务器；网页在新建任务和项目的服务器选择里，从“其他团队”分组直接选；命令行：
 
 ```sh local
 gpuctl borrow
