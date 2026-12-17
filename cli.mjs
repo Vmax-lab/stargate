@@ -900,7 +900,7 @@ ${n.body}
   }
   if(command==='maintenance'){console.log(JSON.stringify(result,null,2));return;}
   if (command === "users") {
-    console.log(result.map((u) => `${u.username}  ${u.role === "admin" ? "管理员" : "普通用户"}  ${u.enabled ? "启用" : "暂停"}  总额度 ${u.total} 张
+    console.log(result.map((u) => `${u.username}  ${u.role === "admin" ? "管理员" : "普通用户"}  ${u.enabled ? "启用" : "停用"}  总额度 ${u.total} 张
   ${Object.entries(u.limits).map(([m, n]) => `${m}: ${n}`).join("，") || "尚未授权机器"}`).join("\n"));
     return;
   }

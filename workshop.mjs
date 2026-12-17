@@ -13,7 +13,7 @@ function uuid(value){
 function version(value){if(!Number.isSafeInteger(value)||value<1)fail('请指定作品的整数版本。');return value;}
 function actor(service,principal){
   const user=service.store.users.find(user=>user.id===principal.userId);
-  if(!user?.enabled)fail('账号已暂停或不存在。',403);
+  if(!user?.enabled)fail('账号已停用或不存在。',403);
 }
 const VERSION_SELECT=`SELECT i.id,i.author_id,i.kind,i.removed_at,v.version,v.package,v.created_at
   FROM workshop_items i JOIN workshop_versions v ON v.item_id=i.id`;

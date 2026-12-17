@@ -79,7 +79,7 @@ class TeamAccounts:
         with self.connection(write=True) as db:
             current = db.execute('SELECT * FROM accounts WHERE id=?', (row['id'],)).fetchone()
             if not current or not current['enabled']:
-                raise AccountError('账号已暂停，请联系账号管理员。')
+                raise AccountError('账号已停用，请联系账号管理员。')
             if not hmac.compare_digest(current['password_hash'], row['password_hash']):
                 raise AccountError('密码已改变，请重新登录。')
             db.execute('DELETE FROM account_failures WHERE username=? OR until_ms<=?', (username, now))

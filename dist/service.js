@@ -30,7 +30,7 @@ export class DemoService{
     if(attempts?.count>=5&&attempts.until>Date.now())throw Error('尝试次数过多，请一分钟后重试。');
     const record=this.credentials.get(username);const valid=await matches(password,record||this.dummy);
     if(!record||!valid){const current=attempts?.until>Date.now()?attempts:{count:0,until:Date.now()+60000};current.count++;this.failures.set(username,current);throw Error('用户名或密码错误。');}
-    const user=this.store.users.find(u=>u.username===username);if(user&&!user.enabled)throw Error('账号已暂停，请联系管理员。');
+    const user=this.store.users.find(u=>u.username===username);if(user&&!user.enabled)throw Error('账号已停用，请联系管理员。');
     this.failures.delete(username);
     const principal={username,role:user.role||'member',userId:user.id};
     const token=this.issueSession(principal);return {token,principal,state:this.state(principal)};
@@ -52,9 +52,9 @@ export class DemoService{
       case 'state':break;
       case 'logout':this.revokeSession(token);return {result:{loggedOut:true}};
       case 'users.create':{admin();validatePassword(args.password);const role=args.role||'member';if(!['admin','member'].includes(role))throw Error('角色无效。');const username=String(args.username??'').trim();if(username==='admin')throw Error('这个用户名已存在，请换一个。');const record=await credential(args.password,this.production?600000:210000);const user=this.store.create(args.name??username,username);this.credentials.set(user.username,record);result=this.store.setRole(user.id,role);break;}
-      case 'profile.update':{const user=this.store.get(principal.userId);if(!user.enabled)throw Error('账号已暂停。');result=this.store.setName(user.id,args.name);break;}
+      case 'profile.update':{const user=this.store.get(principal.userId);if(!user.enabled)throw Error('账号已停用。');result=this.store.setName(user.id,args.name);break;}
       case 'users.reset':{admin();const user=this.store.get(args.userId);validatePassword(args.password);this.credentials.set(user.username,await credential(args.password,this.production?600000:210000));this.invalidate(user.username);result={userId:user.id,reset:true};break;}
-      case 'users.enabled':{admin();const user=this.store.get(args.userId);if(user.role==='admin'&&!args.enabled&&!this.store.users.some(u=>u.id!==user.id&&u.enabled&&u.role==='admin'))throw Error('不能暂停最后一名可登录管理员。');if(args.userId===principal.userId&&!args.enabled)throw Error('不能暂停当前登录账号。');result=this.store.setEnabled(args.userId,args.enabled);if(!args.enabled)this.invalidate(result.username);break;}
+      case 'users.enabled':{admin();const user=this.store.get(args.userId);if(user.role==='admin'&&!args.enabled&&!this.store.users.some(u=>u.id!==user.id&&u.enabled&&u.role==='admin'))throw Error('不能停用最后一名可登录管理员。');if(args.userId===principal.userId&&!args.enabled)throw Error('不能停用当前登录账号。');result=this.store.setEnabled(args.userId,args.enabled);if(!args.enabled)this.invalidate(result.username);break;}
       case 'users.role':{admin();const user=this.store.get(args.userId);if(user.role==='admin'&&args.role!=='admin'&&!this.store.users.some(u=>u.id!==user.id&&u.enabled&&u.role==='admin'))throw Error('不能降级最后一名可登录管理员。');if(args.userId===principal.userId)throw Error('请使用其他管理员账号修改自己的角色。');result=this.store.setRole(args.userId,args.role);this.invalidate(result.username);break;}
       case 'policy.save':admin();result=this.store.save(args.userId,args);break;
       default:throw Error('未知操作。');

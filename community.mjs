@@ -132,7 +132,7 @@ function unreadMentions(service,actor){
   return {messages:rows.map(row=>{const place=named.get(row.id);return {...view(service,row,actor,'message'),...(place?{room:{id:String(place.id),name:place.name}}:{})};}),total:chatMentions(service,actor)};
 }
 export function chatImageFile(service,principal,value){
-  if(!service.store.users.find(u=>u.id===principal.userId)?.enabled)fail('账号已暂停或不存在。',403);
+  if(!service.store.users.find(u=>u.id===principal.userId)?.enabled)fail('账号已停用或不存在。',403);
   const row=service.db.prepare('SELECT i.type,i.data FROM community_chat_images_v2 i JOIN community_chat_v2 c ON c.id=i.message_id WHERE i.message_id=? AND c.created_at>=?')
     .get(id(value),Date.now()-COMMUNITY_LIMITS.retentionDays*DAY);
   const roomId=row?roomOf(service,id(value)):null;
@@ -442,7 +442,7 @@ function dispatch(service,actor,operation,args,now,cli){
 }
 export function communityCall(service,principal,operation,args,cli){
   const user=service.store.users.find(u=>u.id===principal.userId);
-  if(!user?.enabled)fail('账号已暂停或不存在。',403);
+  if(!user?.enabled)fail('账号已停用或不存在。',403);
   const now=Date.now();service.db.exec('BEGIN IMMEDIATE');
   try{pruneTaskNotes(service);const result=dispatch(service,principal,operation,args,now,cli);service.db.exec('COMMIT');return {...result,serverTime:nowISO(now)};}
   catch(error){service.db.exec('ROLLBACK');throw error;}

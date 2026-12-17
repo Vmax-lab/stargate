@@ -90,7 +90,7 @@ export class TeamAccounts{
     }
     return this.transaction(()=>{
       const current=this.db.prepare('SELECT * FROM accounts WHERE id=?').get(row.id);
-      if(!current?.enabled)fail('账号已暂停，请联系管理员。',403);
+      if(!current?.enabled)fail('账号已停用，请联系管理员。',403);
       if(!Buffer.from(current.password_hash).equals(Buffer.from(row.password_hash)))fail('密码已改变，请重新登录。',403);
       this.db.prepare('DELETE FROM account_failures WHERE username=? OR until_ms<=?').run(username,Date.now());
       const user=publicUser(current);
