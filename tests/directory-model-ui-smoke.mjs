@@ -237,8 +237,10 @@ try{
   assert.deepEqual(await page.locator('#admin-content>[data-admin-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminSection)),role==='admin'?['members','maintenance','cloud','server-display']:[],'members see no console sections');
   if(role==='admin'){
    await page.evaluate(()=>{location.hash='#admin/members';});await page.locator('[data-adm-user="'+peer+'"]').waitFor();
-   // The ⓘ note stays open when the members table is rebuilt by a refresh (returning to the tab here, so no click closes it).
+   // The ⓘ note stays open when a refresh rebuilds the members table (returning to the tab here, so no click closes it).
+   // A refresh with nothing new leaves the table as it is, so a member joins in between.
    const quotaInfo=page.locator('[data-admin-section=members] details.ui-info');await quotaInfo.locator('summary').click();await quotaInfo.locator('.ui-info-content').waitFor();
+   users.push({id:'member-joined',username:'carol',name:'成员丙',role:'member',enabled:true,approvedAt:'2026-10-14T11:00:00.000Z',total:1,limits:{[machine]:1}});
    await rebuilt(page,'[data-admin-section=members] details.ui-info',()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))));
    assert.equal(await quotaInfo.evaluate(node=>node.open),true);await quotaInfo.locator('summary').click();
    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
