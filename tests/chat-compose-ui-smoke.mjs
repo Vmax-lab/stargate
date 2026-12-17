@@ -82,6 +82,10 @@ try{
     await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
     if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
+    // The emoji button toggles the panel wherever it is hit, the icon inside it included.
+    const emojiIcon=page.locator('.chat-tool[aria-label="插入表情"] svg');await emojiIcon.click();
+    assert.equal(await page.locator('.chat-emoji-panel').isVisible(),false,'tapping the emoji icon closes the panel');assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').getAttribute('aria-expanded'),'false');
+    await emojiIcon.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     await page.locator('.chat-emoji',{hasText:'👍'}).click();assert.equal(await input.inputValue(),`@bob-${width} 看下👍`);
     await input.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
     assert.equal(service.db.prepare('SELECT count(*) AS n FROM community_chat_mentions_v2 WHERE user_id=?').get(actors['bob-'+width].id).n,1);

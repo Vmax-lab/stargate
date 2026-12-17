@@ -110,7 +110,7 @@ export function createChatComposer({form,input,members,onError}){
     if(event.key==='Escape'&&!emojiPanel.hidden){toggleEmoji(false);return;}
     if(event.key==='Enter'&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();form.requestSubmit();}
   });
-  document.addEventListener('pointerdown',event=>{if(!emojiPanel.hidden&&!emojiPanel.contains(event.target)&&event.target!==emojiButton)toggleEmoji(false);});
+  document.addEventListener('pointerdown',event=>{if(!emojiPanel.hidden&&!emojiPanel.contains(event.target)&&!emojiButton.contains(event.target))toggleEmoji(false);});
   return {
     payload(){return image?{body:input.value,image:{type:image.type,data:image.data,width:image.width,height:image.height}}:{body:input.value};},
     clear(){image=null;renderAttachment();closeMentions();toggleEmoji(false);},
