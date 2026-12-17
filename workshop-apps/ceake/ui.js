@@ -82,8 +82,12 @@ window.UI = (function () {
       else if (e.target.closest('[data-ok]')) { if (!onOk || onOk(wrap.querySelector('.dialog')) !== false) close(); }
     });
     const first = wrap.querySelector('input:not([disabled]):not([type=radio]),textarea');
-    if (first) setTimeout(() => first.focus(), 30);
-    return { el: wrap.querySelector('.dialog'), close };
+    const el = wrap.querySelector('.dialog');
+    if (first) setTimeout(() => {
+      const active = document.activeElement;
+      if (first.isConnected && (active === document.body || active === el)) first.focus();
+    }, 30);
+    return { el, close };
   }
   function confirm(msg, onOk, title = '提示') {
     dialog({ title, width: 420, cls: 'dlg-confirm', body: `<div class="confirm-body">${I.warnFill}<span>${esc(msg)}</span></div>`, onOk: () => { onOk(); } });
