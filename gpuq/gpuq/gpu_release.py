@@ -83,4 +83,5 @@ def release_due(coordinator: Any, attempt_id: str) -> bool:
         observer.whole.targets.pop(attempt_id, None)
         c._release_counts.pop(attempt_id, None)
         gpu_guard.note(attempt, gpu_guard.RELEASED)
+        kept_terminals.idle_note(c, attempt_id, kept_terminals.IDLE_RELEASE)
         return True

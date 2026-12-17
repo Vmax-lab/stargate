@@ -1101,7 +1101,10 @@ class Coordinator:
                     for _ in range(0, self._return_borrowed_cards() + mig.return_borrowed(self), 4):
                         self._process_actions()
                     # Existing actions, expansion and temporary team recalls have priority.
-                    if self.gpu_idle.release_enabled and self.gpu_idle.fresh_due:
+                    if self.gpu_idle.release_enabled:
+                        for aid in self.gpu_idle.warnings:
+                            if self.store.list_leases(attempt_id=aid):
+                                kept_terminals.idle_note(self, aid, kept_terminals.IDLE_WARNING)
                         for attempt_id in sorted(self.gpu_idle.fresh_due):
                             gpu_release.release_due(self, attempt_id)
             except Exception as exc:

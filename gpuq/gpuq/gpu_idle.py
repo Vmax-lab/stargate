@@ -24,6 +24,7 @@ class Window:
     seconds: float
     used: bool
     last_used: float | None  # wall time for display only
+    warned: bool = False
 
     @property
     def due(self) -> bool:
@@ -191,6 +192,7 @@ class Observer:
         self.whole = WholeCards()
         self.restoring = set()
         self.fresh_due: set[str] = set()
+        self.warnings: set[str] = set()
         self.windows: dict[str, Window] = {}
         self._last_flush = None
         self._dirty = False
@@ -234,6 +236,7 @@ class Observer:
             return
         wall = self.c.clock()
         next_windows = {}
+        self.warnings.clear()
         changed = False
         for aid, used in usage.items():
             previous = self.windows.get(aid)
@@ -246,6 +249,7 @@ class Observer:
             if not 0 <= now - stamp <= self.max_gap:
                 continue
             seconds = 0.
+            warned = False
             last_used = previous.last_used if previous else None
             if previous:
                 gap = stamp - previous.sampled_at
@@ -256,9 +260,14 @@ class Observer:
                     # First scan connects to the saved sample. Never add
                     # downtime, or time before recovery has completed.
                     seconds = previous.seconds
+                    warned = previous.warned
                     if self.c._recovery_scans > 2 and aid not in self.restoring:
                         seconds += gap
-            window = Window(stamp, seconds, used, wall if used else last_used)
+            if (not warned and 25 * 60 <= seconds < IDLE_SECONDS
+                    and self.release_enabled and self.c._recovery_scans >= 2):
+                self.warnings.add(aid)
+                changed = warned = True  # Persist before any terminal output.
+            window = Window(stamp, seconds, used, wall if used else last_used, warned)
             next_windows[aid] = window
             if previous and (previous.used != used or previous.due != window.due):
                 changed = True
@@ -281,6 +290,7 @@ class Observer:
         self.whole.targets.clear()
         self.restoring.clear()
         self.fresh_due.clear()
+        self.warnings.clear()
         self._dirty |= discard_saved or bool(self.windows)
         self.windows = {}
         self.flush()
@@ -303,5 +313,6 @@ class Observer:
             # Even if storage stays unavailable, don't publish a due window.
             self.windows = {}
             self.fresh_due.clear()
+            self.warnings.clear()
             self._last_flush = None
             LOGGER.exception("GPU observation could not be saved")
