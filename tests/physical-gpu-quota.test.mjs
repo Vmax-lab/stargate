@@ -52,6 +52,29 @@ test('the quota ledger groups node queues with occupied cards and portal waits w
  assert.match(html,/已派发，等待显卡/);assert.match(html,/申请 2 张/);
 });
 
+test('an idle release admits waiting work without ending the first job',async t=>{
+ const f=await fixture(t,{defaultState:'PENDING'});
+ const first=await f.submit({cards:2});
+ await f.settle();
+ const second=await f.submit();
+ await f.settle();
+ assert.equal(f.service.job(second.id).dispatchPending,true);
+ const bridge=f.service.bridge;
+ f.service.bridge=async(host,op,args)=>{
+  const result=await bridge(host,op,args);
+  return args.job.id===first.id?{...result,state:'RUNNING',latestAttempt:{id:'attempt',ordinal:1,state:'RUNNING'},
+   gpuRelease:{reason:'idle',released_at:1801,attempt_id:'attempt',gpu_count:2}}:result;
+ };
+ await f.settle();await f.settle();
+ const original=f.service.job(first.id);
+ assert.equal(original.state,'RUNNING');
+ assert.equal(original.cards,2);
+ assert.equal(original.gpuRelease.attemptId,'attempt');
+ assert.ok(f.service.job(second.id).nodeJobId);
+ assert.equal(usage(f.service.store.jobs,f.member.id),1);
+ assert.equal(usage(f.service.store.jobs,f.member.id,machine),1);
+});
+
 async function fixture(t,{defaultState='RUNNING'}={}){
  const root=await mkdtemp(join(tmpdir(),'physical-quota-')),bootstrap=join(root,'bootstrap'),database=join(root,'db'),calls=[],states=new Map(),allocations=new Map();
  const password='Physical-Quota-Local-Fixture!';await writeFile(bootstrap,JSON.stringify({username:'admin',password}));

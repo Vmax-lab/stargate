@@ -2,7 +2,7 @@
 import {schedulingPolicy} from './scheduling-policy.js';
 export const drainingResources=job=>job.latestAttempt?.state==='DRAINING'&&job.latestAttempt.finishedAt==null&&job.resourcesReleased!==true;
 export function occupiesGpu(job){
-  if(job.state==='SUBMITTING'&&job.dispatchPending===true)return false;
+  if(job.gpuRelease||isCpuOnly(job)||job.state==='SUBMITTING'&&job.dispatchPending===true)return false;
   return ['STARTING','RUNNING','PREEMPTING','CANCELING','UNKNOWN'].includes(job.state)||
     ['PENDING','QUEUED'].includes(job.state)&&!!job.nodeJobId&&job.dispatchPending!==true||
     job.state==='SUBMITTING'&&job.dispatchPending!==true||drainingResources(job);
@@ -19,7 +19,7 @@ export function gpuCardUsage(jobs,userId,machine,candidate){
   const cards=new Map();let unknown=0;
   const add=(host,indices,weight=1)=>{for(const index of indices)cards.set(host+':'+index,Math.min(1,(cards.get(host+':'+index)||0)+weight));};
   for(const job of jobs){
-    if(job.userId!==userId||machine&&job.machine!==machine||candidate?.id&&job.id===candidate.id||isCpuOnly(job)||!occupiesGpu(job))continue;
+    if(job.userId!==userId||machine&&job.machine!==machine||candidate?.id&&job.id===candidate.id||!occupiesGpu(job))continue;
     const indices=job.assignedIndices?.length?job.assignedIndices:(job.placement??job.spec?.placement)?.gpuIndices;
     // A slice job requeued after preemption still counts its half card.
     if(isSlice(job)){if(indices?.length)add(job.machine,indices.slice(0,1),SLICE_WEIGHT);else unknown+=SLICE_WEIGHT;}
@@ -28,7 +28,7 @@ export function gpuCardUsage(jobs,userId,machine,candidate){
       if(job.elastic??job.spec?.elastic)unknown+=Math.max(0,job.cards-indices.length);
     }else unknown+=job.cards;
   }
-  if(candidate&&!isCpuOnly(candidate)){
+  if(candidate&&!candidate.gpuRelease&&!isCpuOnly(candidate)){
     const indices=(candidate.placement??candidate.spec?.placement)?.gpuIndices;
     if(isSlice(candidate))unknown+=SLICE_WEIGHT;else if(indices?.length)add(candidate.machine,indices);else unknown+=candidate.cards;
   }
@@ -54,7 +54,12 @@ export function elasticAllocation(value,cards,scheduling){
   return {elastic:{minCards,globalBatch,microBatch,autoExpand},allowed};
 }
 
-export function allocationLabel(job){const p=job.placement;if(isCpuOnly(job))return '仅 CPU';if(isSlice(job))return '半张卡';return (job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${job.actualCards??job.assignedIndices?.length??0} 张 · 合法卡数 ${(job.allowedGpuCounts||[]).join(',')}`:`${job.cards} 张`)+(p?` · ${p.shared?'共享':'固定'} GPU ${p.gpuIndices.join(',')}${p.shared?' · '+p.vramMiB+' MiB':''}${p.hami?' · HAMi SM '+p.smPercent+'%':''}`:'');}
+export function gpuReleaseText(job){
+  if(!job.gpuRelease)return '';
+  return '已释放显卡：30 分钟没有用到显卡'+(job.state==='RUNNING'?'，任务继续以仅 CPU 运行':'');
+}
+
+export function allocationLabel(job){if(job.gpuRelease)return gpuReleaseText(job);const p=job.placement;if(isCpuOnly(job))return '仅 CPU';if(isSlice(job))return '半张卡';return (job.elastic?`弹性 ${job.elastic.minCards}–${job.cards} 张 · 当前 ${job.actualCards??job.assignedIndices?.length??0} 张 · 合法卡数 ${(job.allowedGpuCounts||[]).join(',')}`:`${job.cards} 张`)+(p?` · ${p.shared?'共享':'固定'} GPU ${p.gpuIndices.join(',')}${p.shared?' · '+p.vramMiB+' MiB':''}${p.hami?' · HAMi SM '+p.smPercent+'%':''}`:'');}
 
 export function gpuPlacement(value,cards,elastic,scheduling,priority){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('固定/共享选卡参数无效。');

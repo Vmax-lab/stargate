@@ -40,7 +40,7 @@ test('portal status keeps the MIG mode and a sane instance count, and nothing fo
 
 test('the resource page names split cards, never counts them free and shows no scheduler fault',()=>{
   const gpus=[card(0,{enabled:true,instances:0}),card(1,{enabled:true,instances:2}),card(2),card(3)];
-  const snapshot={stale:false,hosts:[host(gpus)]};
+  const snapshot={stale:false,hosts:[host(gpus,{connected:true,health:'ok',observeOnly:false,jobs:[],schedulableIndices:[2,3]})]};
   for(const metricMode of ['memory','utilization']){
     const html=resourceCards({machines:[machine],production:true,snapshot,metricMode,selectedGPU:0,usable:[machine.id]});
     assert.ok(html.includes('<span class="resource-status"><i class="resource-live" aria-hidden="true"></i>监控在线</span>'),'server status');

@@ -583,7 +583,9 @@ def format_watch_line(
         attempt_state = _watch_text(attempt.get("state"), maximum=32)
         parts.append(f"attempt={ordinal_text}:{attempt_id}/{attempt_state}")
         indices = _attempt_gpu_indices(attempt)
-        if indices:
+        if job.get("gpu_release"):
+            parts.append("已释放显卡")
+        elif indices:
             parts.append("gpu=" + ",".join(str(value) for value in indices))
         exit_code = attempt.get("exit_code")
         if isinstance(exit_code, int) and not isinstance(exit_code, bool):
@@ -816,6 +818,8 @@ def watch_job(
 
 
 def _job_placement(job: dict[str, Any], current_indices: dict[str, str]) -> str:
+    if job.get("gpu_release"):
+        return "仅 CPU(已释放显卡)"
     if job.get("gpu_count") == 0:
         return "CPU(0卡)"
     if job.get("slice"):

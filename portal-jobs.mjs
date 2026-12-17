@@ -1,9 +1,9 @@
 import {JOB_TERMINAL} from './dist/job-progress.js';
-import {occupiesGpu} from './dist/gpu-allocation.js';
+import {drainingResources} from './dist/gpu-allocation.js';
 
 export const JOB_HISTORY_DAYS=30,JOB_TRASH_DAYS=7;
 const DAY=86400000;
-export const liveJob=job=>!JOB_TERMINAL.has(job.state)||occupiesGpu(job);
+export const liveJob=job=>!JOB_TERMINAL.has(job.state)||drainingResources(job);
 const columns=`id,request_key,user_id,owner_id,machine,project,name,cards,node_job_id,state,
  created_at,finished_at,finished_ms,live,retain_until,trashed_at,data`;
 const terminal="'SUCCEEDED','FAILED','CANCELED'";

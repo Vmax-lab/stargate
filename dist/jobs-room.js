@@ -13,8 +13,10 @@ import {backfillText} from './job-progress.js';
 import {resourceServerView,cardReading} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter,jobProgress,jobCounts,JOB_COUNTS,ago} from './job-state-ui.js';
-import {isCpuOnly} from './gpu-allocation.js';
+import {formatTimestamp} from './time-format.js';
+import {isCpuOnly,gpuReleaseText} from './gpu-allocation.js';
 
+const cardLabel=job=>job.gpuRelease?'已释放显卡':job.cpuOnly?'仅 CPU':job.slice?'半张卡':Number.isSafeInteger(job.cards)?job.cards+' 张':'—';
 const rank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriority:null;
 const seconds=value=>typeof value==='number'?value:Date.parse(value)/1000;
 const clock=value=>{const t=seconds(value);if(!Number.isFinite(t))return '—';const d=new Date(t*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
@@ -85,7 +87,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const metric=([key,value])=>key+' '+(Number.isInteger(value)?value:value.toFixed(3));
     const running=live&&readout.fresh?[...readout.metrics.slice(0,1).map(metric),readout.eta].filter(Boolean).join(' · '):live&&readout.description!=='进度未上报'?readout.description:'';
     const status=job.state==='FAILED'?jobFailure(job)||'失败':QUEUED.includes(job.state)&&job.queueReason?job.queueReason:running||(endedJob(job)&&jobDuration(job)?'用时 '+jobDuration(job):'');
-    return `<button type="button" class="jr-row" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${job.cpuOnly?'仅 CPU':Number.isSafeInteger(job.cards)?job.cards+' 张':'—'}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
+    return `<button type="button" class="jr-row" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
   }
   // Gauge fills go through CSSOM: the portal CSP blocks inline style attributes.
   const fillTapes=root=>{for(const fill of root.querySelectorAll('[data-p]'))fill.style.setProperty('--p',fill.dataset.p);};
@@ -131,7 +133,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   }
   function readoutsHTML(job){
     const queued=QUEUED.includes(job.state),live=LIVE.includes(job.state),unknown=jobUnknown(job),attempt=jobTimes(job),now=Date.now()/1000;
-    const gpus=live?missionGPUs(job,store.data?.gpuq,machines):[],known=gpus.length&&gpus.every(g=>g.known),gauge=!jobReadoutApplies(job)||isCpuOnly(job)?'na':'unknown';
+    const gpus=live?missionGPUs(job,store.data?.gpuq,machines):[],known=gpus.length&&gpus.every(g=>g.known),gauge=!jobReadoutApplies(job)||job.gpuRelease||isCpuOnly(job)?'na':'unknown';
     const util=gpus.length&&gpus.every(g=>g.utilization!==null)?Math.round(gpus.reduce((a,g)=>a+g.utilization,0)/gpus.length):null;
     const mem=known?gpus.reduce((a,g)=>a+Number(g.used),0):null,memTotal=known?gpus.reduce((a,g)=>a+Number(g.total),0):null;
     const sampled=known?seconds(store.data?.gpuq?.hosts?.find(host=>host.id===job.machine)?.checkedAt):NaN,progress=jobProgress(job),readout=trainingReadout(job);
@@ -165,7 +167,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   }
   function drawerHTML(job){
     const queued=QUEUED.includes(job.state),r=rank(job);
-    return `${readoutsHTML(job)}${trackHTML(job)}
+    return `${job.gpuRelease?`<p class="jr-hint">${esc(gpuReleaseText(job))} · ${esc(formatTimestamp(job.gpuRelease.releasedAt))} · 原申请${job.slice?'半张卡':esc(job.cards)+' 张'}</p>`:''}${readoutsHTML(job)}${trackHTML(job)}
       ${job.after?.length?`<p class="jr-hint">依赖：${esc(job.after.map(item=>`${item.name} (${item.id})`).join('、'))}${QUEUED.includes(job.state)?' · '+esc(job.queueReason||'等待依赖'):job.error||job.reason?' · '+esc(job.error||job.reason):''}</p>`:''}
       ${nextStepHTML(job)}
       <div class="jr-tabs" role="tablist"><button role="tab" data-tab="log" aria-selected="${tab==='log'}">日志</button><button role="tab" data-tab="out" aria-selected="${tab==='out'}">输出</button><button role="tab" data-tab="diag" aria-selected="${tab==='diag'}">诊断</button><button role="tab" data-tab="note" aria-selected="${tab==='note'}">留言</button><span class="jr-ul" aria-hidden="true"></span></div>
@@ -173,7 +175,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       <div class="jr-pane" data-pane="out" ${tab==='out'?'':'hidden'}><div data-outputs class="jr-files">读取中…</div><p class="jr-hint">同一台服务器上的新任务，可以直接读写 /job-outputs/${esc(job.id)}/。</p></div>
       <div class="jr-pane" data-pane="diag" ${tab==='diag'?'':'hidden'}><div data-diag>读取中…</div><div class="jr-recovery"><div data-recovery-result></div><div class="jr-recovery-actions"><button type="button" class="jr-btn ghost" data-recover="jobs.watch">刷新观察</button><button type="button" class="jr-btn ghost" data-recover="jobs.completion">查询完成状态</button><button type="button" class="jr-btn ghost" data-recover="jobs.reconcile-resources">任务资源收尾</button></div><p class="jr-hint">只读取服务器此刻的观察，不会改写历史或重新提交。</p></div></div>
       <div class="jr-pane" data-pane="note" ${tab==='note'?'':'hidden'}><div data-notes class="jr-notes"></div><form class="jr-note-form" data-note-form><textarea class="jr-input" name="body" maxlength="2000" placeholder="给这个任务留言，团队都能看到" aria-label="任务留言"></textarea><button class="jr-btn ghost" type="submit">发布留言</button></form></div>
-      <div class="jr-foot">${job.borrow?`<span class="jr-hint">${job.latestAttempt?.gpusReturned?'显卡已被对方团队收回：终端保留，用显卡的程序已停止；空出来后自动接回':job.interactive?'借用 · 随时让出：对方要用卡时停掉用卡的程序，终端保留':'借用 · 随时让出：对方要用卡时让出，自动重新排队'}</span>`:queued&&!job.cancelRequested?`<div class="jr-seg" role="group" aria-label="优先级"><span class="jr-pill" aria-hidden="true"></span>${[0,1,2,3,4].map(p=>`<button type="button" data-priority="P${p}" aria-pressed="${p===r}">P${p}</button>`).join('')}</div>`:endedJob(job)?'':`<span class="jr-hint">优先级 ${r===null?'未知':'P'+r} · 只有排队中的任务能改</span>`}<span class="jr-foot-r">${job.interactive&&job.state==='RUNNING'&&job.userId===store.principal?.userId?`<button type="button" class="jr-btn ghost" data-gpu-shell="${esc(job.id)}">打开 GPU 终端</button>`:''}${job.userId===store.principal?.userId?`<button type="button" class="jr-link" data-notify aria-pressed="${job.notifications?.enabled===true}">${job.notifications?.enabled===true?'Telegram 通知 · 已开':'结束时 Telegram 通知我'}</button>`:''}${!endedJob(job)&&!job.cancelRequested?'<button type="button" class="jr-link danger" data-cancel>取消任务</button>':''}</span></div>`;
+      <div class="jr-foot">${job.borrow&&!job.gpuRelease?`<span class="jr-hint">${job.latestAttempt?.gpusReturned?'显卡已被对方团队收回：终端保留，用显卡的程序已停止；空出来后自动接回':job.interactive?'借用 · 随时让出：对方要用卡时停掉用卡的程序，终端保留':'借用 · 随时让出：对方要用卡时让出，自动重新排队'}</span>`:queued&&!job.cancelRequested?`<div class="jr-seg" role="group" aria-label="优先级"><span class="jr-pill" aria-hidden="true"></span>${[0,1,2,3,4].map(p=>`<button type="button" data-priority="P${p}" aria-pressed="${p===r}">P${p}</button>`).join('')}</div>`:endedJob(job)?'':`<span class="jr-hint">优先级 ${r===null?'未知':'P'+r} · 只有排队中的任务能改</span>`}<span class="jr-foot-r">${job.interactive&&job.state==='RUNNING'&&job.userId===store.principal?.userId?`<button type="button" class="jr-btn ghost" data-gpu-shell="${esc(job.id)}">打开 GPU 终端</button>`:''}${job.userId===store.principal?.userId?`<button type="button" class="jr-link" data-notify aria-pressed="${job.notifications?.enabled===true}">${job.notifications?.enabled===true?'Telegram 通知 · 已开':'结束时 Telegram 通知我'}</button>`:''}${!endedJob(job)&&!job.cancelRequested?'<button type="button" class="jr-link danger" data-cancel>取消任务</button>':''}</span></div>`;
   }
   function animateDrawer(){
     fillTapes(drawer);
@@ -212,7 +214,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   function openJob(id){
     const job=store.jobs.find(item=>item.id===id);if(!job)return;openId=id;
     const r=rank(job);
-    drawer.querySelector('.jr-dr-title').innerHTML=`<div class="jr-eyebrow mono">${esc(String(job.id).slice(0,8))} · ${esc(shortServer(job.machine))} · ${job.cpuOnly?'仅 CPU':Number.isSafeInteger(job.cards)?job.cards+' 张':'—'}${r!==null?' · P'+r:''}</div><div class="jr-dr-name">${esc(job.name||'训练')}</div><div class="jr-dr-meta"><span class="jr-chip ${dotClass(job)}">${esc(stateWord(job))}</span><span class="jr-hint">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span></div>`;
+    drawer.querySelector('.jr-dr-title').innerHTML=`<div class="jr-eyebrow mono">${esc(String(job.id).slice(0,8))} · ${esc(shortServer(job.machine))} · ${cardLabel(job)}${r!==null?' · P'+r:''}</div><div class="jr-dr-name">${esc(job.name||'训练')}</div><div class="jr-dr-meta"><span class="jr-chip ${dotClass(job)}">${esc(stateWord(job))}</span><span class="jr-hint">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span></div>`;
     drawer.querySelector('.jr-dr-b').innerHTML=drawerHTML(job);openDrawer();animateDrawer(job);loadTab(job);
     // The address names this task, so it can be shared or reopened.
     if(getPage?.()==='jobs'&&location.hash!=='#jobs/'+id)globalThis.history.replaceState(null,'','#jobs/'+id);

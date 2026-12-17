@@ -23,6 +23,7 @@ const queueRank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriori
   Number.isInteger(job.priority)?job.priority:RANKS[job.priority]??RANKS[job.spec?.scheduling?.rank]??2;
 function rankValue(value){if(typeof value!=='string'||!Object.hasOwn(RANKS,value))fail('排队优先级必须为 P0–P4（或 idle/normal/high）。');return value;}
 export function schedulerResult(job,result){
+  if((result.latestAttempt?.ordinal??Infinity)<(job.latestAttempt?.ordinal??0))return;
   if(result.displaySync&&['SYNCED','PRESERVED','UNAVAILABLE'].includes(result.displaySync.state))
     job.nativeDisplay={state:result.displaySync.state,...(typeof result.displaySync.error==='string'?{error:result.displaySync.error.slice(0,200)}:{})};
   if(result.displaySync?.state==='PRESERVED'){
@@ -214,13 +215,13 @@ export function pendingJobReason(service,job,now=Date.now()){
     const nativeReason=native.find(row=>row.id===job.nodeJobId&&row.state==='PENDING')?.state_reason;
     if(typeof nativeReason==='string'&&nativeReason.trim())return nativeReason.slice(0,400);
     const add=(indices,into=occupied)=>{for(const index of indices||[])if(Number.isSafeInteger(index)&&index>=0&&index<machine.cards)into.add(index);};
-    for(const row of native)if(['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assigned_gpu_indices);
-    for(const row of jobs)if(row.machine===job.machine&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assignedIndices);
+    for(const row of native)if(!row.gpu_release&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assigned_gpu_indices);
+    for(const row of jobs)if(!row.gpuRelease&&row.machine===job.machine&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assignedIndices);
     // A canceled native job can retain its allocation while descendants exit.
     // Low utilization and an empty CUDA process list do not release that lease.
     for(const row of jobs){
       const checked=Date.parse(row.schedulerCheckedAt),elapsed=now-checked;
-      if(row.machine===job.machine&&drainingResources(row)&&
+      if(!row.gpuRelease&&row.machine===job.machine&&drainingResources(row)&&
         Number.isFinite(elapsed)&&elapsed>=-30000&&elapsed<=180000){
         add(row.assignedIndices);add(row.assignedIndices,draining);
       }

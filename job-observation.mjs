@@ -1,4 +1,4 @@
-import {normalizeAttempt,normalizeProgress,jobTiming} from './dist/job-progress.js';
+import {normalizeAttempt,normalizeProgress,jobTiming,releaseObservation} from './dist/job-progress.js';
 const states=new Set(['PENDING','STARTING','RUNNING','PREEMPTING','SUCCEEDED','FAILED','CANCELED','LOST']);
 const terminal=new Set(['SUCCEEDED','FAILED','CANCELED']);
 export function unavailableObservation(reason='UNAVAILABLE'){
@@ -6,12 +6,12 @@ export function unavailableObservation(reason='UNAVAILABLE'){
 }
 export function terminalNativeObservation(job,result){
  if(!states.has(result?.state))return unavailableObservation();
- const latestAttempt=normalizeAttempt(result.latestAttempt);
+ const latestAttempt=normalizeAttempt(result.latestAttempt),gpuRelease=releaseObservation(job,result);
  return {readOnly:true,status:'CONFIRMED',nodeJobId:result.nodeJobId??job.nodeJobId??null,state:result.state,
-  observedAt:Date.now()/1000,latestAttempt,progress:normalizeProgress(result.progress),retryDetected:(latestAttempt?.ordinal??1)>1,
+  observedAt:Date.now()/1000,latestAttempt,...(gpuRelease?{gpuRelease}:{}),progress:normalizeProgress(result.progress),retryDetected:(latestAttempt?.ordinal??1)>1,
   manualRecovery:{required:false,reason:null},message:'节点当前状态。'};
 }
-export const portalTerminalSnapshot=job=>({state:job.state,cancelRequested:job.cancelRequested===true,...jobTiming(job)});
+export const portalTerminalSnapshot=job=>({state:job.state,cancelRequested:job.cancelRequested===true,...(job.gpuRelease?{gpuRelease:job.gpuRelease}:{}),...jobTiming(job)});
 export function jobCompletion(job,result){
  const localUnsubmitted=!result&&job.notSubmitted===true&&terminal.has(job.state);
  if(localUnsubmitted)result={state:job.state,notSubmitted:true};

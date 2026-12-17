@@ -55,7 +55,7 @@ export function resourceTotals(views,{usable,mine=new Set()}={}){
     if(state==='unknown'){sum.unknown++;continue;}
     sum.read++;
     if(state==='free')sum[view.maintenance?'paused':'free']++;
-    else if(gpu.processes.length){sum.busy++;if(state==='mine')sum.mine++;}
+    else if(state==='used'||state==='mine'||gpu.processes.length){sum.busy++;if(state==='mine')sum.mine++;}
   }
   // Free half cards (MIG slices) are counted apart, never as a fraction of a card.
   const slices=counted.reduce((n,view)=>n+(view.maintenance||!view.fresh?0:hostSlices(view.host).filter(slice=>slice.state==='free').length),0);
@@ -101,7 +101,7 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
   const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=sliceCardNote(gpu,view.host)||migCardNote(gpu);
-  if(gpu?.available)return view.host?.metricsOnly&&!view.fresh?'占用未知':'空闲';
+  if(gpu?.available&&cardState(gpu,view,new Set())==='free')return '空闲';
   const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
   return note?(list.length?note+' · '+evidence:note):evidence;
 }
@@ -110,7 +110,14 @@ export function cardState(gpu,view,mine){
   const issue=view.host?.gpuq?.health==='degraded'?view.host.gpuq.healthIssue:null;
   if(issue?.kind==='managed-gpu-missing'&&Array.isArray(issue.indices)&&issue.indices.includes(gpu.index))return 'unknown';
   if(gpu.mig?.enabled===true)return 'split';
-  if(!gpu.processes.length)return 'free';
+  if(!gpu.processes.length){
+    const scheduler=view.host?.gpuq;
+    const leased=(scheduler?.jobs||[]).some(job=>!job.gpu_release&&job.assigned_gpu_indices?.includes(gpu.index));
+    if(leased)return 'used';
+    if(view.host?.metricsOnly)return gpu.available?'free':'unknown';
+    if(!scheduler?.connected||scheduler.health!=='ok'||scheduler.observeOnly===true)return 'unknown';
+    return scheduler.schedulableIndices?.includes(gpu.index)?'free':'unknown';
+  }
   return gpu.processes.every(process=>process.task&&mine.has(process.task.id))?'mine':'used';
 }
 // One card as the new-task sheet shows it: the state and memory read the same way as this page, and who uses it.

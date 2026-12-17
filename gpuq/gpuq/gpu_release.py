@@ -4,9 +4,35 @@ from __future__ import annotations
 from typing import Any
 
 from . import gpu_idle, kept_terminals
+from .constants import TERMINAL_JOB_STATES
 from .store import IDLE_RELEASE
 
 EVENT = "GPU_IDLE_RELEASED"
+
+
+def allocation_status(store: Any, job: dict, attempt: dict | None, history=None) -> dict:
+    """Expose the latest run only. A retry must never inherit a previous release."""
+    marker = (attempt or {}).get("gpu_release")
+    if marker:
+        released = marker["released_at"]
+    elif job["state"] in TERMINAL_JOB_STATES:
+        # A poll can miss the entire interval between release and exit.
+        rows = history if history is not None else store.list_allocation_history(job_id=job["id"], limit=1)
+        if not rows or rows[0]["release_reason"] != EVENT:
+            return {}
+        if attempt is None:
+            attempts = store.list_attempts(job_id=job["id"], limit=1)
+            attempt = attempts[0] if attempts else None
+        if not attempt or rows[0]["attempt_id"] != attempt["id"]:
+            return {}
+        released = rows[0]["released_at"]
+    else:
+        return {}
+    return {
+        "cpu_only": True, "gpu_count": job["gpu_count"], "assigned_gpu_count": 0, "assigned_gpu_indices": [], "assigned_gpu_uuids": [],
+        "gpu_release": {"attempt_id": attempt["id"], "ordinal": attempt["ordinal"], "reason": "idle",
+                        "released_at": released, "gpu_count": len((marker or attempt)["gpu_uuids"])},
+    }
 
 
 def release_due(coordinator: Any, attempt_id: str) -> bool:

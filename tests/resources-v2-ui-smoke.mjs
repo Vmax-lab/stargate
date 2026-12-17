@@ -18,9 +18,9 @@ const checkedAt='2026-12-05T08:00:00Z';
 const gpu=(index,{processes=[],...rest}={})=>({index,model:'Example GPU',memoryUsedMiB:processes.length?8192:300,memoryTotalMiB:24576,utilization:processes.length?70:0,temperatureC:41,powerDrawW:80,powerLimitW:300,processesAvailable:true,processes,...rest});
 const anonymous=index=>gpu(index,{temperatureC:null,powerDrawW:null,powerLimitW:null,processes:[{pid:null,name:'匿名任务',owner:'匿名用户',memoryUsedMiB:8192,task:{id:'anonymous-'+index,source:'anonymous',name:'匿名任务',submitter:{name:'匿名用户',username:'匿名用户'}}}]});
 const hosts=[
-  {id:'node-open',reachable:true,checkedAt,gpuq:{connected:true,health:'ok'},tasks:[],disks:[],
+  {id:'node-open',reachable:true,checkedAt,gpuq:{connected:true,health:'ok',schedulableIndices:[1,2]},tasks:[],disks:[],
     gpus:[gpu(0,{processes:[{pid:11,memoryUsedMiB:8192,task:own}]}),gpu(1,{temperatureC:null,powerDrawW:null,powerLimitW:null}),gpu(2),gpu(3,{processesAvailable:false})]},
-  {id:'node-paused',reachable:true,checkedAt,gpuq:{connected:true,health:'ok'},tasks:[],disks:[],gpus:[gpu(0),gpu(1,{processes:[{pid:12,memoryUsedMiB:8192,task:peer}]})]},
+  {id:'node-paused',reachable:true,checkedAt,gpuq:{connected:true,health:'ok',schedulableIndices:[0]},tasks:[],disks:[],gpus:[gpu(0),gpu(1,{processes:[{pid:12,memoryUsedMiB:8192,task:peer}]})]},
   {id:'node-closed',displayMasked:true,reachable:true,checkedAt,samplingStale:false,tasks:[],disks:[],gpuq:{connected:true,observeOnly:false,health:'ok',jobs:[]},gpus:[anonymous(0),anonymous(1)]},
   {id:'node-silent',reachable:false,checkedAt,gpus:[]},
 ];

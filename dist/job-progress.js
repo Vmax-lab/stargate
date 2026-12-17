@@ -33,9 +33,24 @@ export function normalizeAttempt(value){
     ...(value.gpus_returned===true?{gpusReturned:true}:{})};
 }
 
+// A release is irreversible within one attempt. Missing fields in an older
+// observation cannot put its GPUs back. A queued retry starts a new request.
+export function releaseObservation(job,result){
+  if(['PENDING','QUEUED','SUBMITTING'].includes(result.state))return null;
+  const row=result.gpuRelease,attempt=result.latestAttempt,previous=job.gpuRelease;
+  if(previous&&(!attempt?.id||previous.attemptId===attempt.id))return previous;
+  if(row?.reason!=='idle'||!row.attempt_id||row.attempt_id!==attempt?.id||!finite(row.released_at))return null;
+  return {attemptId:attempt.id,ordinal:attempt.ordinal,reason:'idle',releasedAt:row.released_at,gpuCount:row.gpu_count};
+}
+
 export function applyJobFeedback(job,result){
+  const release=releaseObservation(job,result);
+  if(release){
+    job.gpuRelease=release;
+    job.assignedIndices=[];job.actualCards=0;job.gpuMetrics=null;job.backfillFor=null;
+  }else delete job.gpuRelease;
   job.progress=normalizeProgress(result.progress);
-  job.latestAttempt=normalizeAttempt(result.latestAttempt);
+  job.latestAttempt=normalizeAttempt(result.latestAttempt)??(release?job.latestAttempt:null);
 }
 
 // A cached native report is not a new observation. Age only the public view;

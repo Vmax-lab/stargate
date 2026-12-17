@@ -16,8 +16,8 @@ const checkedAt=new Date().toISOString(),userId='member-a',mineJob='job-mine';
 // node-a: 0–1 another member, 2 mine, 3 MIG, 4–6 free, 7 not reported (unknown).
 const gpu=(index,{task=null,mig=false}={})=>({index,model:'Fixture 5090',memoryUsedMiB:task?16384:0,memoryTotalMiB:32768,utilization:task?60:0,processesAvailable:true,processes:task?[{pid:null,memoryUsedMiB:16384,task}]:[],...(mig?{mig:{enabled:true}}:{})});
 const other={id:'job-other',source:'portal',name:'other-run',submitter:{name:'成员乙'}};
-const hostA={id:'node-a',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[]},tasks:[],disks:[],gpus:[gpu(0,{task:other}),gpu(1,{task:other}),gpu(2,{task:{id:mineJob,source:'portal',name:'mine-run'}}),gpu(3,{mig:true}),gpu(4),gpu(5),gpu(6)]};
-const hostB={id:'node-b',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[]},tasks:[],disks:[],gpus:[0,1,2,3].map(index=>gpu(index))};
+const hostA={id:'node-a',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:[4,5,6]},tasks:[],disks:[],gpus:[gpu(0,{task:other}),gpu(1,{task:other}),gpu(2,{task:{id:mineJob,source:'portal',name:'mine-run'}}),gpu(3,{mig:true}),gpu(4),gpu(5),gpu(6)]};
+const hostB={id:'node-b',reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:[0,1,2,3]},tasks:[],disks:[],gpus:[0,1,2,3].map(index=>gpu(index))};
 const hostC={...hostB,id:'node-c'};
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try{

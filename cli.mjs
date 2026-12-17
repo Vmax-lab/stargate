@@ -820,7 +820,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       for (const t of h.tasks) console.log(`  ${t.id} · ${t.state} · ${t.name}
   提交者：${t.submitter?.name || "未知"}${t.submitter?.username && t.submitter.username !== t.submitter.name ? "（" + t.submitter.username + "）" : ""}
   描述：${t.description || "未填写描述"}
-  分配 GPU：${t.assignedGpuIndices?.join(", ") || "—"}`);
+  分配 GPU：${t.gpuRelease?'已释放显卡':t.assignedGpuIndices?.join(", ") || "—"}`);
       if (!h.tasks.length) console.log("  暂无任务记录。");
     }
     return;
