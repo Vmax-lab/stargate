@@ -251,6 +251,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
           <div class="jr-field" data-gpu-field><div class="jr-gpus" data-pending="mission-144" role="group" aria-labelledby="jr-sh-2" data-gpus></div><p class="jr-gpu-legend" data-gpu-note></p></div>
           <div class="jr-pair"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
             <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
+          ${store.data?.dingtalkTask?'<label class="ding-task"><input type="checkbox" name="notify-dingtalk">结束时在钉钉群通知我</label>':''}
           <p class="jr-hint" data-yield-note hidden>被打断后自动重排，从头运行；可能覆盖同名输出。</p>
         </section>
       </div>
@@ -363,6 +364,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       const borrow=where.machine!=='auto'&&borrowedMachine(store,p.machine);
       // A retry of the same draft reuses the original request, including its key.
       const args=retry??{...where,project:p.project,ownerId:p.ownerId,...cardRequest(cards),
+        ...(form.elements['notify-dingtalk']?.checked?{dingtalk:true}:{}),
         name:form.name.value.trim()||'train',priority:borrow?'idle':form.priority.value,argv:['/bin/bash','-c',form.command.value],key:crypto.randomUUID(),...(placement?{placement}:{}),...(borrow?{borrow:true}:{})};
       retry=args;busy=true;submit.disabled=true;
       try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});close();await store.refresh().catch(()=>{});render();toast('已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}

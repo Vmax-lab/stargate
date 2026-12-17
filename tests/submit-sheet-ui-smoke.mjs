@@ -24,9 +24,15 @@ try{
  for(const width of [1440,390,320])for(const motion of ['reduce','no-preference']){
   const calls=[],errors=[];let loseCpuReply=true;
   const users=[{id:userId,username:'alice',name:'成员甲',role:'member',enabled:true,approvedAt:checkedAt,total:6,limits:{'node-a':4,'node-b':2,'node-c':2}}];
-  const state={machines,users,jobs:[{id:mineJob,userId,username:'alice',name:'mine-run',machine:'node-a',project:'vision',cards:1,state:'RUNNING',createdAt:checkedAt}],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{'node-c':{reason:'更换风扇',since:checkedAt}}},gpuq:{stale:false,checkedAt,hosts:[hostA,hostB,hostC]}};
+  const state={dingtalkTask:true,machines,users,jobs:[{id:mineJob,userId,username:'alice',name:'mine-run',machine:'node-a',project:'vision',cards:1,state:'RUNNING',createdAt:checkedAt}],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{'node-c':{reason:'更换风扇',since:checkedAt}}},gpuq:{stale:false,checkedAt,hosts:[hostA,hostB,hostC]}};
   const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'成员甲',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
+  let masked=null;
   async function rpc(op,args){
+   if(op.startsWith('notifications.dingtalk.')){
+    if(op.endsWith('.set'))masked='•••• '+args.mobile.slice(-4);
+    if(op.endsWith('.delete'))masked=null;
+    return {available:true,masked};
+   }
    calls.push({op,args});
    if(op==='state')return {principal:{userId,username:'alice',role:'member'},state};
    if(op==='projects.list')return {projects:projects(args.machine),environmentModes:['oci']};
@@ -62,6 +68,15 @@ try{
   // The clock runs normally; it is held only below, to place the sheet's 200 ms focus timer deterministically.
   await page.clock.install();
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
+  await page.locator('#account-menu-toggle').click();await page.locator('#ding-settings').click();
+  const contact=page.locator('.ding-contact[open]'),mobile=contact.locator('[name=mobile]');
+  await contact.getByText('未开启 @。').waitFor();
+  assert.equal(await contact.locator('[data-export]').isDisabled(),true);
+  await mobile.fill('+12025550123');await contact.locator('[type=submit]').click();
+  await contact.getByText('已保存 •••• 0123').waitFor();assert.equal(await mobile.inputValue(),'');
+  assert.ok(await contact.evaluate(node=>node.scrollWidth<=node.clientWidth));
+  await contact.locator('[data-delete]').click();await contact.getByText('未开启 @。').waitFor();
+  await page.keyboard.press('Escape');await contact.waitFor({state:'hidden'});
   // A free card on the resources page starts a task on that card.
   await page.locator('[data-resource-machine="node-a"] .resource-tower[data-resource-card="5"]').click();
   await page.locator('#resource-detail [data-new-job-server="node-a"][data-new-job-gpu="5"]').click();
@@ -107,6 +122,9 @@ try{
   assert.equal(await summary(),'将提交到 node-a · 3 张卡（GPU 0、5、6） · 普通优先级。GPU 0 在用，提交后排队等待。');assert.match(await tone(),/\bqueue\b/);
   await chip(7).click();assert.match(await summary(),/GPU 7 读数未知，可能要排队。$/);
   await page.screenshot({path:join(shots,`submit-sheet-${width}-${motion}.png`),animations:'disabled'});
+  const notify=sheet.getByLabel('结束时在钉钉群通知我');
+  assert.equal(await notify.isChecked(),false);
+  await notify.focus();await page.keyboard.press('Space');assert.equal(await notify.isChecked(),true);
   await chip(7).click();await chip(0).click();assert.deepEqual(await pressed(),[5,6]);
   // ⚑1 as in S3: a count changed by hand keeps the chosen cards, and the submit check asks to keep them equal.
   await sheet.locator('[data-step="1"]').click();assert.equal(await count(),'3');assert.deepEqual(await pressed(),[5,6]);
@@ -114,7 +132,7 @@ try{
   assert.equal(calls.some(call=>call.op==='jobs.submit'),false);
   await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
   const sent=calls.find(call=>call.op==='jobs.submit').args;
-  assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
+  assert.equal(sent.dingtalk,true);assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
   // Focus stays where the visitor put it: a card reached by keyboard before the sheet's 200 ms settle timer fires is
   // still focused, with its ring, after the timer (the timer only focuses the command when nothing in the sheet has focus).
   await page.goto(origin+'/#jobs');await page.locator('#jobs-new').waitFor();
@@ -134,6 +152,9 @@ try{
     assert.equal(await minus.isDisabled(),true);assert.deepEqual(await pressed(),[]);
   };
   await empty();await noSideways();
+  assert.equal(await notify.isVisible(),true);assert.equal(await notify.isChecked(),false);
+  await notify.check();await empty();
+  await notify.uncheck();await empty();
   assert.deepEqual(await sheet.locator('[data-pending="mission-144"]').evaluateAll(nodes=>nodes.map(n=>n.className)),
     ['jr-stepper','jr-toggle','jr-toggle','jr-gpus']);
   const submittedBefore=calls.filter(c=>c.op==='jobs.submit').length;
@@ -187,7 +208,7 @@ try{
   await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();
   await submit.click();await sheet.waitFor({state:'hidden'});
   const attempts=calls.filter(c=>c.op==='jobs.submit').slice(-2);
-  assert.deepEqual(attempts[0].args,attempts[1].args);
+  assert.deepEqual(attempts[0].args,attempts[1].args);assert.equal(attempts[0].args.dingtalk,undefined);
   assert.equal(attempts[0].args.cards,0);assert.equal(attempts[0].args.cpuOnly,true);
   assert.equal(attempts[0].args.placement,undefined);assert.equal(attempts[0].args.slice,undefined);
   assert.notEqual(attempts[0].args.key,sent.key);

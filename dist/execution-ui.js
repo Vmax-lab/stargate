@@ -305,12 +305,15 @@ export function executionUI(store,refresh,toast){
     if(!query('[name=cards]'))return;
     setTrainingCards(choice);
     query('[name=gpu-placement]').value='any';query('[name=gpu-indices]').value='';
-    for(const name of ['hami','elastic','auto-expand','interactive'])query('[name='+name+']').checked=false;
+    for(const name of ['hami','elastic','auto-expand','interactive','notify-dingtalk'])query('[name='+name+']').checked=false;
     query('[name=memory]').value='0';
   }
   function updatePreflight(){
     if(!submitDialog||!actor)return;query('#submit-context').textContent=(machine||'未选择服务器')+' · '+(project||'选择项目');
     query('.submit-cli').hidden=false;
+    const notify=query('[name=notify-dingtalk]');
+    notify.closest('label').hidden=notify.disabled=store.data?.dingtalkTask!==true;
+    if(notify.disabled)notify.checked=false;
     const user=store.users.find(item=>item.id===actor),used=store.usage(actor),quota=user?.total,info=currentProject(),host=store.data?.gpuq?.hosts?.find(item=>item.id===machine),fresh=store.production&&!store.data?.gpuq?.stale&&host?.reachable===true;
     const quotaReadout=personalQuotaReadout(user,used,quota);
     const authorized=enabled(),automatic=automaticTraining();
@@ -336,6 +339,7 @@ export function executionUI(store,refresh,toast){
     const {cards,slice}=cardRequest(choice);
     const args=['gpuctl run',...(automatic?['--machine auto']:[quote(machine||'SERVER')]),'-g',String(cards)];
     if(slice)args.push('--slice');
+    if(notify.checked)args.push('--dingtalk');
     if(cards>0)args.push('--min-vram',get('memory'));
     args.push('--name',quote(get('name')));
     if(automatic&&get('training-candidates').trim())args.push('--candidates',quote(get('training-candidates').trim().split(/[\s,，]+/).join(',')));
@@ -625,7 +629,7 @@ export function executionUI(store,refresh,toast){
       const selection={...trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),ownMachines()),...(borrowedTarget()?{borrow:true}:{})};
       if(selection.machine==='auto'&&placement)throw Error('跨服务器选机请使用自动分卡；固定卡号或共享请使用当前服务器。');
       const interactive=!cpuOnly&&form.get('interactive')==='on';
-      await submitRequest({...selection,...allocation,minVramGiB:cpuOnly?0:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
+      await submitRequest({...selection,...allocation,...(form.has('notify-dingtalk')?{dingtalk:true}:{}),minVramGiB:cpuOnly?0:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
     });
   });
   document.addEventListener('change',event=>{
@@ -728,6 +732,7 @@ export function executionUI(store,refresh,toast){
         <div class="train-grid"><label>卡数<input name="cards" type="number" min="0" max="1" placeholder="0 仅 CPU" required></label><label>每卡显存下限（GiB）<input name="memory" type="number" min="0" max="128" value="0" step="0.5"></label><label>任务名称<input name="name" maxlength="64" value="train" required></label></div>
         <label>任务描述 ${infoHTML('同一服务器获授权的成员可以看到描述。请勿填写口令或令牌。','描述可见范围')}<textarea name="task-description" rows="3" maxlength="2000" placeholder="例如：验证新数据集上的 baseline，预计运行约两小时。不要填写密码或令牌。"></textarea></label>
         <div class="priority-choice"><label>任务优先级<select name="priority" aria-describedby="priority-note">${priorityOptions()}</select></label><p id="priority-note" class="priority-note"></p></div>
+        <label class="ding-task" hidden><input type="checkbox" name="notify-dingtalk">结束时在钉钉群通知我</label>
         <label><input type="checkbox" name="interactive">GPU 交互终端（申请一次卡，连续运行多个命令）</label>
         <label>训练命令<textarea name="command" rows="3" required spellcheck="false">python train.py</textarea></label>
         <p class="muted">代码、环境、HOME 和输出持续保留；目录自行组织。断开 GPU 终端不释放卡，退出 shell 或取消任务才释放。</p>

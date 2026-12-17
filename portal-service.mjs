@@ -13,6 +13,7 @@ import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatM
 import {installWorkshop,workshopCall} from './workshop.mjs';
 import {installMaintenanceState,installMaintenance,maintenanceCall} from './maintenance.mjs';
 import {installFileCampus,fileTicket} from './campus-files.mjs';
+import {installContacts,contactRequest,captureTask,taskChannel} from './dingtalk-tasks.mjs';
 import {installJobNotifications} from './job-notifications.mjs';
 import {installTransfers,transferCall} from './transfers.mjs';
 import {installCloudImports,cloudImportCall} from './cloud-import.mjs';
@@ -116,6 +117,7 @@ export class PortalService extends DemoService{
       }
     }
     installTeamAccounts(service,accountsPath,{ownAccounts});
+    installContacts(service);
     service.store.jobs=service.jobRows.loadLive();
     service.statusPath=statusPath;await service.refreshGPUQ();installExecution(service,bridge);installMaintenance(service);installJobNotifications(service,notificationConfig);
     maintainTaskNotes(service);
@@ -153,6 +155,7 @@ export class PortalService extends DemoService{
           }
         }
         this.jobRows.put(value);
+        captureTask(this,value);
       }
       saveStorageTimes(this);
       if(!outer)this.db.exec('COMMIT');
@@ -168,6 +171,8 @@ export class PortalService extends DemoService{
     this.db.exec('BEGIN IMMEDIATE');
     try{
       const result=this.jobRows.collect(now);
+      if(result.purged&&this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='dingtalk_events'").get())
+        this.db.exec("DELETE FROM dingtalk_events WHERE type='task' AND EXISTS (SELECT 1 FROM portal_jobs WHERE id=event_key AND data IS NULL)");
       if(result.trashed||result.purged)this.audit('system','jobs.history.expire',null,JSON.stringify(result));
       this.db.exec('COMMIT');this.nextHistoryCollection=now+3600000;
       return result;
@@ -496,6 +501,10 @@ export class PortalService extends DemoService{
     if(operation.startsWith('maintenance.')){
       const principal=this.principal(token);return Promise.resolve(maintenanceCall(this,principal,operation,args)).then(result=>({result,principal:this.principal(token)}));
     }
+    if(operation.startsWith('notifications.dingtalk.')){
+      const principal=this.principal(token);
+      return {result:contactRequest(this,principal,operation,args),principal};
+    }
     if(operation==='notifications.job'){
       const principal=this.principal(token);return Promise.resolve({result:this.configureJobNotification(principal,args),principal});
     }
@@ -602,6 +611,7 @@ export class PortalService extends DemoService{
     const jobs=this.jobRows.ordered([...selected.keys()]).map(id=>selected.get(id));
     // Clone only the bounded public projection, not every durable job/spec.
     return structuredClone({...state,jobs,jobsTotal,jobsReturned:jobs.length,jobsTruncated:jobs.length<jobsTotal,jobsCompacted:true,
+      ...(taskChannel(this)?{dingtalkTask:true}:{}),
       taskMetadata:{version:1},operationalMaintenance:this.operationalMaintenance?.(principal),
       demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.displayMasked!==true&&h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
       execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal,cli),chatMentions:chatMentions(this,principal),
@@ -611,5 +621,5 @@ export class PortalService extends DemoService{
       ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});
   }
   communityImage(token,id){return chatImageFile(this,this.principal(token),id);}
-  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.noticeTimer);clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.dingTalkTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
+  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.noticeTimer);clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.dingTalkTimer);clearInterval(this.dingContactTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
 }

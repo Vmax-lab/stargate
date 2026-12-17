@@ -76,10 +76,12 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   const rejectSubmission=(message,status)=>fail(message,status,status>=500?'TRAINING_ADMISSION_BUSY':'SUBMISSION_REJECTED');
   const request=normalizeJobSubmission(args,principal,service.machines);
   const {project,explicit,minVramGiB:min}=request;
+  const receipt=job=>args.dingtalk===true&&job.userId===principal.userId
+    ?{...jobView(job),dingtalk:job.dingtalk===true}:jobView(job);
   const previous=service.jobByKey(request.key);
   if(previous){
     authorizedMachine(previous.machine);
-    return jobView(previous);
+    return receipt(previous);
   }
   if(request.after?.length){
     const dependencies=request.after.map(id=>service.jobReference(id));
@@ -125,8 +127,10 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   const prioritySupported=true;
   if(service.maintenanceFor?.(request.machine))rejectSubmission('机器维护状态已改变；未提交训练。',409);
   const job=createSubmittedJob(request,user,prioritySupported),{id}=job;
+  // A Portal-only choice, never copied into the node spec or a later key retry.
+  if(args.dingtalk===true&&service.dingTalk?.setting('task')===true)job.dingtalk=true;
   service.db.exec('BEGIN IMMEDIATE');
   try{service.store.jobs.push(job);service.save(job);service.audit(principal.username,operation,id,'reserved');service.db.exec('COMMIT');}
   catch(e){service.db.exec('ROLLBACK');service.store.jobs=service.store.jobs.filter(j=>j.id!==id);throw e;}
-  setImmediate(()=>service.reconcile().catch(()=>{}));return jobView(job);
+  setImmediate(()=>service.reconcile().catch(()=>{}));return receipt(job);
 }
