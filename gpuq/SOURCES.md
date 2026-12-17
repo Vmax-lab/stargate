@@ -5,11 +5,18 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 | 功能 | 入口 | 回归 |
 |---|---|---|
 | 调度、优先级/FIFO、抢占、指定 GPU、弹性、资源收尾 | `gpuq/coordinator.py`、`policy.py`、`sharing.py`、`hami.py` | `tests/gpuq-priority.test.py`、`gpuq-cancel-draining.test.py`、`gpuq-cgroup-descendants.test.py` |
+| 运行中整组显卡使用观察 | `gpu_idle.py`、`coordinator.py`、`mig.py` | `tests/gpuq-idle-observe.test.py` |
 | 原 key 提交、SQLite 事务、日志与分配历史 | `store.py`、`submission.py` | `tests/gpuq-allocation-history.test.py`、`gpuq-friction.test.py` |
 | 标签与显示名、状态/日志查询、取消/重试 | `cli.py`、`job_display.py`、`protocol.py`、`rpc.py` | `tests/gpuq-job-display.test.py`、`gpuq-protocol.test.py` |
 | SDK 进度、epoch checkpoint、重跑路径、batch 计算 | `progress.py`、`checkpoint.py`、`elastic.py` | `tests/gpuq-friction.test.py`、`gpuq-priority.test.py` |
 | 多机队列、原编号等待与重试 | `cluster.py`、`cluster_node.py`、`fleet.py` | `tests/gpuq-friction.test.py`、`gpuq-generic.test.py` |
 | 显式普通文件传输、dry-run、部分文件续传 | `sync.py`；平台目录传输仍为 `node/transfer-jobs.py` | `tests/gpuq-generic.test.py`、`gpuq-friction.test.py` |
+
+## 运行中的显卡观察
+
+调度器按本次运行和整组租约计时。任一卡或切片上有本次运行的进程就清零，利用率和显存读数不参与判断。整卡按节点合并读取一次完整进程表，切片复用 MIG 查询。进程表缺失、归属不明、隔离冲突和过期采样均中断观察。连续 30 分钟没有自己的进程时只记录到期，任务、租约和队列不变。
+
+临时计时保存在 SQLite `settings` 的 `gpu-idle-observation`，状态切换时保存，稳定时约每 5 秒合并写一次。同次开机短暂重启只保留已保存的连续秒数，恢复扫描期间不增加。采样间隔或采样耗时超过 `max(3 × tick_seconds, tick_seconds + 2 × nvidia_timeout_seconds)`（默认 11 秒）要重新计时。只在两次采样之间运行的极短进程可能看不到。
 
 ## 节点命令的卡数
 

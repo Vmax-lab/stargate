@@ -199,7 +199,7 @@ class NvidiaSmiProvider:
         self.mig_processes: dict[str, dict[int, int | None]] = {}
 
     def read_text(self, arguments: list[str], operation: str) -> str:
-        """One more read-only nvidia-smi call (MIG listing) with the same limits."""
+        """Read MIG or full process information with the same nvidia-smi limits."""
         return _run_checked(self._runner, [self._binary, *arguments],
                             timeout=self._timeout, operation=operation).stdout
 

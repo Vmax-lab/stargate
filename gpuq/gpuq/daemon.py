@@ -79,9 +79,12 @@ def _scheduler_loop(
     stop_event: threading.Event,
     interval: float,
 ) -> None:
-    while not stop_event.is_set():
-        coordinator.tick()
-        stop_event.wait(interval)
+    try:
+        while not stop_event.is_set():
+            coordinator.tick()
+            stop_event.wait(interval)
+    finally:
+        coordinator.gpu_idle.flush()
 
 
 def run_daemon(config_path: Path) -> int:

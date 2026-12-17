@@ -219,7 +219,22 @@ def _number(text: str | None) -> int | None:
     return int(found.group(1)) if found else None
 
 
-def parse_query(text: str) -> dict[str, dict[str, Any]]:
+def _complete_processes(gpu: Any, rows: list[Any]) -> bool:
+    # Only a present, readable table can establish absence. In particular,
+    # <processes>N/A</processes> and a dropped process row aren't empty.
+    tables = gpu.findall("processes")
+    if len(tables) != 1 or (tables[0].text or "").strip() or len(tables[0]) != len(rows):
+        return False
+    for item, (gi, ci, pid, _) in zip(tables[0], rows):
+        if item.tag != "process_info" or (item.tail or "").strip() or (item.text or "").strip():
+            return False
+        for name, value in (("pid", pid), ("gpu_instance_id", gi), ("compute_instance_id", ci)):
+            if value is not None and (item.findtext(name) or "").strip() != str(value):
+                return False
+    return True
+
+
+def parse_query(text: str, *, tables: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Card UUID -> {"devices": {MIG device index: (GI, CI, total, used)},
     "processes": [(GI, CI, pid, used MiB)]} from ``nvidia-smi -q -x``."""
     result: dict[str, dict[str, Any]] = {}
@@ -247,11 +262,13 @@ def parse_query(text: str) -> dict[str, dict[str, Any]]:
                     pid,
                     _number(process.findtext("used_memory")),
                 ))
+        if tables is not None:
+            tables[card] = processes if card not in result and _complete_processes(gpu, processes) else None
         result[card] = {"devices": devices, "processes": processes}
     return result
 
 
-def _read(coordinator: Any, cards: list[GpuDevice]) -> tuple[dict[str, Slice], dict[tuple[str, int, int], dict[int, int | None]], dict[str, str]]:
+def _read(coordinator: Any, cards: list[GpuDevice], tables: dict[str, Any] | None) -> tuple[dict[str, Slice], dict[tuple[str, int, int], dict[int, int | None]], dict[str, str]]:
     """Every instance on these cards; pids by (card, GI, CI); per-card problems."""
     provider = coordinator.gpu_provider
     config = settings(coordinator)
@@ -266,7 +283,7 @@ def _read(coordinator: Any, cards: list[GpuDevice]) -> tuple[dict[str, Slice], d
         try:
             details = parse_query(provider.read_text(
                 ["-q", "-x", "-i", ",".join(str(card.index) for card in wanted)],
-                "nvidia-smi MIG query"))
+                "nvidia-smi MIG query"), tables=tables)
         except Exception:  # noqa: BLE001 - slices stay unknown, never free
             problems.update({card.uuid: "读不到切片的显存和编号，暂不派半张卡任务" for card in wanted})
     slices: dict[str, Slice] = {}
@@ -295,7 +312,8 @@ def _read(coordinator: Any, cards: list[GpuDevice]) -> tuple[dict[str, Slice], d
 
 
 def expand(coordinator: Any, devices: tuple[GpuDevice, ...], statuses: dict[str, Any] | None = None,
-           leases: list[dict[str, Any]] | None = None) -> tuple[GpuDevice, ...]:
+           leases: list[dict[str, Any]] | None = None, *,
+           tables: dict[str, Any] | None = None) -> tuple[GpuDevice, ...]:
     """Add one device per usable slice (and per leased slice) to a snapshot.
 
     Unchanged when no card is given to slices and no slice is leased.
@@ -312,7 +330,7 @@ def expand(coordinator: Any, devices: tuple[GpuDevice, ...], statuses: dict[str,
     if not cards and not leased:
         state.slices, state.problems = {}, {}
         return devices
-    slices, pids, problems = _read(coordinator, cards)
+    slices, pids, problems = _read(coordinator, cards, tables)
     state.slices, state.problems = slices, problems
     # A process belongs to a slice when nvidia-smi says so (GI/CI or MIG UUID).
     by_slice: dict[str, dict[int, int | None]] = {}
@@ -323,7 +341,7 @@ def expand(coordinator: Any, devices: tuple[GpuDevice, ...], statuses: dict[str,
             found.update(reported.get(item.uuid, {}))
         by_slice[item.uuid] = found
     claimed = {pid for found in by_slice.values() for pid in found}
-    owner = _owner_lookup(coordinator, statuses)
+    owner = owner_lookup(coordinator, statuses)
     holder = {str(lease["attempt_id"]): uuid_value for uuid_value, lease in leased.items()}
     result: list[GpuDevice] = []
     for device in devices:
@@ -379,7 +397,16 @@ def expand(coordinator: Any, devices: tuple[GpuDevice, ...], statuses: dict[str,
     return expanded
 
 
-def _owner_lookup(coordinator: Any, statuses: dict[str, Any] | None) -> Any:
+def live_slice(coordinator: Any, uuid_value: str) -> Slice | None:
+    # expand also emits placeholder devices for leases no longer in -L.
+    state = _state(coordinator)
+    item = state.slices.get(uuid_value)
+    if item and item.card_uuid not in state.problems and uuid_value not in state.gone:
+        return item
+    return None
+
+
+def owner_lookup(coordinator: Any, statuses: dict[str, Any] | None) -> Any:
     """pid -> attempt ID through the run's cgroup, as the process audit does."""
     if statuses is None:
         return lambda pid: None
