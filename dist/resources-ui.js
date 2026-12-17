@@ -188,7 +188,7 @@ function cardReadouts(gpu,view){
 function selectedDetail(view,{admin,mine,production,index,idPrefix='',usable=[]},jobs){
   const m=view.machine,h=view.host,{gpu,tasks,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
   // A free card on an opened server can start a task right here, with this card chosen.
-  const startHere=state==='free'&&!view.maintenance&&m.borrowed!==true&&usable.includes(m.id);
+  const startHere=state==='free'&&!view.maintenance&&usable.includes(m.id);
   const job=tasks.map(task=>task.source==='portal'&&jobs.get(task.id)).find(Boolean);
   const action=startHere?`<button type="button" class="button primary resource-use-card" data-new-job-server="${esc(m.id)}" data-new-job-gpu="${index}">用这张卡新建任务</button>`:job?`<a class="button quiet resource-open-job" href="#jobs/${encodeURIComponent(job.id)}">打开任务 →</a>`:'';
   const warning=!production?'演示模式，无真实采集。':!view.observed?'状态未知，请稍后刷新。':!view.fresh?'上次采样 · '+clock(view.checkedAt):!view.validInventory?'卡号异常，请刷新。':!view.complete?`已采集 ${view.gpus.length} / ${view.count} 张`:'',issue=view.fresh&&h?.gpuq?.health==='degraded'?h.gpuq.healthIssue:null;
@@ -202,7 +202,7 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
   const capacity=view.gpus.length&&view.gpus.every(gpu=>gpu.memoryTotalMiB===view.gpus[0].memoryTotalMiB)&&known(view.gpus[0].memoryTotalMiB)&&view.gpus[0].memoryTotalMiB>0?gib(view.gpus[0].memoryTotalMiB)+' GiB':m.memory||'未知';
   const scheduler=!production||!view.fresh||view.host?.metricsOnly||view.host?.displayMasked?'':view.host.gpuq?.observeOnly?'仅观察':view.host.gpuq?.connected!==true?'训练连接不可用':view.host.gpuq?.health==='degraded'?'调度异常':'';
   const status=[...new Set([view.status,scheduler].filter(Boolean))].join(' · ');
-  const tag=m.borrowed===true?'<span class="resource-closed">其他团队 · 借用</span>':open?'':'<span class="resource-closed">未开通</span>';
+  const tag=open?'':'<span class="resource-closed">未开通</span>';
   const free=!open?readout('使用中',totals.busy===null?null:String(totals.busy),`/ ${view.count} 张`,'<small>未开通 · 不计入合计</small>'):view.maintenance?readout('空闲','—','','<small>维护中不接新任务</small>')
     :readout('空闲',totals.free===null?null:String(totals.free),`/ ${view.count} 张`,`<small>${totals.free===null?'读数未知':totals.unknown?`另 ${totals.unknown} 张未知`:'已确认'}</small>`);
   const queued=!open||view.host?.displayMasked||view.host?.metricsOnly?'':readout('排队',reading===null?null:String(reading.waiting.length),'个',reading?.unconfirmed?`<small>另 ${reading.unconfirmed} 项待核对</small>`:'');
@@ -238,6 +238,9 @@ function unknownWhere(views,mine){
 }
 const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
 const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
+// The compute page shows our own servers only: another team's servers (sent to admins as borrowed) are left out of
+// the cards, the jump strip, the totals and 「未计入」. They are still borrowed from the new-task sheet and the project picker.
+export const computeServers=machines=>machines.filter(machine=>machine.borrowed!==true);
 export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
@@ -274,11 +277,11 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     const regionKey=region=>region.closest('[data-resource-detail]')?.dataset.resourceDetail;
     for(const region of grid.querySelectorAll('.process-content')){const key=regionKey(region);if(key)scrollPositions.set(key,{top:region.scrollTop,left:region.scrollLeft});}
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]'))expanded.set(detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo,detail.open);
-    const user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,machines).map(row=>row.id)};
-    const views=machines.map(machine=>resourceServerView(machine,options)),mine=new Set(store.jobs.filter(job=>store.principal&&job.userId===store.principal.userId).map(job=>job.id));
+    const shown=computeServers(machines),user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,shown).map(row=>row.id)};
+    const views=shown.map(machine=>resourceServerView(machine,options)),mine=new Set(store.jobs.filter(job=>store.principal&&job.userId===store.principal.userId).map(job=>job.id));
     if(!views.some(view=>view.machine.id===selected))selected=null;
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
-    const html=resourceCards({machines,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
+    const html=resourceCards({machines:shown,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
     if(html!==resourceHTML){resourceHTML=html;grid.innerHTML=html;const jumps=grid.querySelector(':scope>.resource-switch');chrome.querySelector('.resource-switch')?.remove();if(jumps)chrome.querySelector('.resource-rule').after(jumps);}
     chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
     chrome.querySelector('[data-resource-rule-meta]').textContent='卡位读数：'+(metricMode==='utilization'?'利用率 %':'显存 GiB');

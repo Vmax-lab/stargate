@@ -1,5 +1,6 @@
 // Our administrators borrow another team's server just by picking it: it is grouped
 // apart, work there is sent as borrowed at the lowest priority, and it is labelled.
+// The compute page leaves that server out entirely (owner, 12-17).
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
@@ -57,10 +58,16 @@ try{
   });
   const shot=async(label,fullPage=true)=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,`borrowed-${width}-${label}.png`),fullPage,animations:'disabled',timeout:30000});};
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
-  // 算力: the borrowed server carries its mark; our own server none.
+  // 算力: only our own server. The other team's server is left out entirely: no row, no jump, not in the heading's
+  // server count, the totals (its free cards and half cards) or 「未计入」, and no word about it.
   await page.locator('[data-resource-machine] .resource-tower').first().waitFor();
-  assert.equal(await page.locator(`[data-resource-machine="${team.id}"] .resource-closed`).first().innerText(),'其他团队 · 借用');
+  assert.deepEqual(await page.locator('[data-resource-machine]').evaluateAll(rows=>rows.map(row=>row.dataset.resourceMachine)),[own.id]);
+  assert.deepEqual(await page.locator('[data-resource-jump]').evaluateAll(rows=>rows.map(row=>row.dataset.resourceJump)),[own.id]);
   assert.equal(await page.locator(`[data-resource-machine="${own.id}"] .resource-closed`).count(),0);
+  const compute=[await page.locator('.page-heading').innerText(),await page.locator('#page-resources').innerText()].join('\n');
+  for(const word of [team.id,'其他团队','借用'])assert.equal(compute.includes(word),false,word+' is on the compute page');
+  assert.equal(await page.locator('#page-eyebrow').innerText(),'1 台服务器 · 实时');
+  assert.deepEqual([await page.locator('[data-summary="free"]').innerText(),await page.locator('[data-summary-note="free"]').innerText(),await page.locator('[data-summary-excluded]').innerText()],[String(own.cards),'','未计入：无']);
   await noScroll(page);await shot('compute');
   // 项目: the server picker keeps it in its own group.
   await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();
