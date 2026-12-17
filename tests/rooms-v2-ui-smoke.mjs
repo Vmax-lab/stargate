@@ -1,6 +1,6 @@
 // Visual v2 on the remaining pages (V2-F): 数据 (with 传输 and the import dialog), 项目 and its terminal,
 // 协作 (posts and chat), 管理 (every section), the announcement dialog, a job's diagnostics and the guide.
-// At 1440/390/320 with reduced motion on and off: no corner is over 4px (the radius tokens' cap), nothing blurs, only transform and
+// At 1440/390/320 with reduced motion on and off: no corner is over 8px (the radius tokens' cap, the v3 overlay corner), nothing blurs, only transform and
 // opacity move (and nothing moves under reduced motion), nothing scrolls sideways, every control is at least
 // 44×44 on phones and the keyboard focus ring shows. Since the old light layer is
 // gone (V2-F2) it also checks that nothing falls back to browser defaults, on these rooms and on 算力 and 任务. Fixture data only.
@@ -21,7 +21,7 @@ const issues=({roots,still})=>{
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The one exception is a round dot: 50% on something no bigger than 12px.
-    if(radius>4.01&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
+    if(radius>8.01&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;

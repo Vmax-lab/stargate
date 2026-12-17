@@ -124,7 +124,6 @@
 .sb .dr-local-unavailable{margin:4px 0;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-s);font-size:13px;color:var(--ink-2);line-height:1.6}
 .sb .dr-local-badge{font-size:11px;padding:2px 6px;border-radius:var(--r-ctl);border:1px solid var(--line-3);color:var(--ink-2);white-space:nowrap}
 .sb .dr-local-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
-.sb .dr-local-import .jr-btn{min-height:44px}
 .sb .dr-local-usb-browser{margin-top:12px;padding:12px;border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--bg-2);display:grid;gap:10px;min-width:0}
 .sb .dr-local-browser-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
 .sb .dr-local-usb-row.is-file{background:transparent;border-color:transparent;border-bottom:1px solid var(--line-2);border-radius:0;padding:8px 4px}

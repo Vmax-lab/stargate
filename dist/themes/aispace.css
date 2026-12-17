@@ -5,7 +5,7 @@ body.sb[data-workshop-layout="aispace"] {
   --sans:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;--display:var(--sans);
   --bg:#f3f7fa;--bg-1:#fff;--bg-2:#f6f9fc;--bg-3:#eaf3fe;--bg-4:#dceafd;
   --ink:#293548;--ink-2:#526176;--ink-3:#66768b;--ink-4:#7b8ba0;
-  --line:#e9eef4;--line-2:#dce4ee;--line-3:#aebfd2;
+  --line:#e9eef4;--line-2:#dce4ee;--line-3:#aebfd2;--hair:var(--line);--edge:var(--line-2);--edge-2:var(--line-3);
   --primary:#3985f7;--primary-hover:#236dd9;--on-primary:#fff;--on-danger:#fff;
   --run:#16845c;--queue:#946300;--prep:#2873cb;--err:#c33647;
   --run-bg:#e9f7f1;--queue-bg:#fff6dd;--prep-bg:#edf5ff;--err-bg:#fff0f1;

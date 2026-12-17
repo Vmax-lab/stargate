@@ -6,13 +6,11 @@
 .sb #page-community .community-toolbar label{display:flex;align-items:center;gap:8px}
 .sb #page-community .community-toolbar .field-caption{min-height:0;font-size:0}
 .sb #page-community .community-toolbar .field-caption .ui-info,.sb #page-community .community-toolbar .field-caption button{font-size:12px}
-.sb #page-community .community-toolbar select{height:36px;border-radius:var(--r-s);background:var(--bg-2);border:1px solid transparent;padding:0 32px 0 14px;color:var(--ink);font-size:13px;width:auto}
+.sb #page-community .community-toolbar select{height:var(--h-ctl);padding:0 32px 0 var(--s-3);font-size:var(--fs-meta);width:auto}
 .sb #page-community .community-toolbar-actions{margin-left:auto;gap:8px;align-items:center}
-.sb #page-community .community-toolbar-actions>.button{min-height:36px;height:36px;border-radius:var(--r-s);padding:0 16px;font-size:13px;background:none;border:1px solid var(--line-2);color:var(--ink-2);transition:transform .18s var(--jr-out)}
-.sb #page-community .community-toolbar-actions>.button:hover{color:var(--ink);border-color:var(--line-3)}
+.sb #page-community .community-toolbar-actions>.button{min-height:var(--h-ctl);height:var(--h-ctl);transition:transform .18s var(--jr-out)}
 .sb #page-community .community-toolbar-actions>.button:active{transform:scale(.96)}
-.sb #page-community .community-toolbar-actions>#community-create{color:var(--ink)}
-.sb #page-community #community-refresh{border:0;padding:0 6px}
+.sb #page-community #community-refresh{--btn-bg:transparent;--btn-fg:var(--ink-2);--btn-line:transparent;--btn-hi:none;padding:0 var(--s-3)}
 .sb #page-community .community-feed-focus{padding:0;border:0;background:none}
 .sb #page-community .community-feed-focus::before,.sb #page-community .community-feed-focus::after,.sb #page-community .community-feed-focus>.hero-label{display:none}
 .sb #page-community .community-posts{border-top:1px solid var(--line-2)}
@@ -49,7 +47,7 @@
 .sb #page-community .chat-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .sb #page-community .chat-message time{font-size:10px;white-space:nowrap}
 .sb #page-community .chat-message .community-item-actions{display:flex;flex-wrap:nowrap;gap:8px;margin:0 0 0 auto;flex:none;transition:opacity 160ms var(--jr-out)}
-.sb #page-community .chat-message .community-text-button{min-height:32px;height:32px;padding:0;font-size:11px;line-height:1;color:var(--ink-3)}
+.sb #page-community .chat-message .community-text-button{height:var(--h-sm);line-height:1}
 .sb #page-community .chat-message.is-grouped .community-meta{min-height:0;height:0;z-index:1}
 .sb #page-community .chat-message.is-grouped .community-item-actions{position:absolute;right:0;bottom:0;background:var(--bg-1);border-radius:var(--r-s);padding:0 5px}
 .sb #page-community .chat-bubble{position:relative;padding:9px 12px;background:var(--bg-2);border-radius:var(--r-s);color:var(--ink);overflow:hidden}
@@ -77,14 +75,16 @@
 .sb #page-community #community-chat-form>label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .sb #page-community .chat-compose-box{display:flex;align-items:flex-start;gap:2px;padding:4px;border:1px solid var(--line-2);border-radius:var(--r-0);background:var(--bg-2)}
 .sb #page-community .chat-compose-box:focus-within{border-color:var(--ink-3)}
+/* the composer box is the field: a focused message line rings the box (v3 field focus) */
+.sb #page-community .chat-compose-box:has(#community-chat-body:focus-visible){border-color:var(--ink);outline:2px solid var(--ring);outline-offset:-1px;box-shadow:var(--field-ring)}
 .sb #page-community #community-chat-body{flex:1;min-width:0;min-height:36px;height:36px;max-height:140px;resize:none;border-radius:0;background:none;border:0;padding:7px 4px;color:var(--ink);font:inherit;font-size:14px;line-height:22px;outline:none;box-shadow:none;transition:none}
 .sb #page-community #community-chat-body:focus-visible{outline:none}
 .sb #page-community .chat-tools{display:flex;gap:0;flex:none}
-.sb #page-community .chat-tool{display:grid;place-items:center;flex:none;width:32px;min-width:32px;height:36px;min-height:36px!important;border:0;border-radius:var(--r-s);background:none;padding:0;color:var(--ink-3);transition:transform 160ms var(--jr-out),opacity 160ms var(--jr-out)}
-.sb #page-community .chat-tool:hover{color:var(--ink);background:var(--bg-3)}
+.sb #page-community .chat-tool{display:grid;place-items:center;flex:none;width:var(--h-ctl);min-width:var(--h-ctl);height:var(--h-ctl);min-height:var(--h-ctl)!important;border:0;border-radius:var(--r-ctl);background:none;padding:0;color:var(--ink-2);transition:transform 160ms var(--jr-out),opacity 160ms var(--jr-out)}
+.sb #page-community .chat-tool:not(:disabled):hover{color:var(--ink);background:var(--ov-hover)}
 .sb #page-community .chat-tool:active{transform:scale(.94)}
 .sb #page-community .chat-tool svg,.sb #page-community .chat-send svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.sb #page-community .chat-tool:disabled{opacity:.4}
+.sb #page-community .chat-tool:disabled{color:var(--ink-4);opacity:1;cursor:not-allowed}
 .sb #page-community .chat-send{display:grid;place-items:center;flex:none;min-width:36px;width:36px;min-height:36px;height:36px;padding:0;border:0;border-radius:var(--r-s);background:var(--primary);color:var(--on-primary);opacity:.4;transition:transform 160ms var(--jr-out),opacity 160ms var(--jr-out)}
 .sb #page-community .chat-send:active{transform:scale(.92)}
 .sb #page-community .chat-send.is-ready{opacity:1}
@@ -168,7 +168,7 @@
 .sb .chat-room-member{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;font-size:14px}
 .sb .chat-room-member .community-tag{flex:none}
 .sb .chat-room-member-actions{display:flex;gap:4px;flex:none}
-.sb .chat-room-member-actions .community-text-button{min-height:40px}
+.sb .chat-room-member-actions .community-text-button{min-height:var(--h-ctl)}
 .sb #chat-room-invite{border:0;margin:0;padding:0;min-width:0}
 .sb #chat-room-invite legend{font-size:13px;color:var(--ink-2);margin:0 0 8px;padding:0}
 .sb .chat-room-candidates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;max-height:240px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line-2);border-radius:var(--r-s);padding:6px 12px}

@@ -26,11 +26,12 @@
      They keep the v2 values for now; the v2 names read them until every rule uses the new names. */
   --hair:#1F1F24;--edge:#2C2C33;--edge-2:#44444C;
   --line:var(--hair);--line-2:var(--edge);--line-3:var(--edge-2);
-  --line-ctl:#6C6E76; /* control borders: 3.7:1 on bg-2 */
+  --line-ctl:#6C6E76; /* field, checkbox and switch borders: 3.7:1 on bg-2 */
   --ink:#EDEEF0;--ink-2:#B4B6BB;--ink-3:#8E9097;--ink-4:#5F6167;
   /* state — the only colours in the product */
   --run:#3EDC97;--queue:#F2B33D;--prep:#62B6F2;--err:#FF6A5C;
   --run-bg:rgba(62,220,151,.12);--queue-bg:rgba(242,179,61,.12);--prep-bg:rgba(98,182,242,.12);--err-bg:rgba(255,106,92,.12);
+  --err-line:rgba(255,106,92,.42); /* danger button outline (its label carries the contrast) */
   --hatch:rgba(237,238,240,.22);
   --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
   --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
@@ -41,10 +42,11 @@
   --seg-on:var(--bg-4);
   --code-bg:rgba(242,242,239,.08);
   --ring:var(--ink); /* focus ring colour of the page theme (survives re-scoped inks) */
-  /* overlays: menus, palette, toast, drawers and sheets. No rule reads these yet; the light values come with the first one. */
+  /* overlays: menus, palette, toast, drawers and sheets. Buttons read ov-hover / ov-press / ov-ink and hi (V3-2). */
   --overlay:#0F0F12;
   --ov-hover:rgba(255,255,255,.045);--ov-press:rgba(255,255,255,.08);--ov-select:rgba(255,255,255,.06);--ov-ink:rgba(0,0,0,.10);
   --hi:inset 0 1px 0 rgba(255,255,255,.05);
+  --field-ring:0 0 0 4px rgba(237,238,240,.18); /* soft halo outside a focused field's 2px ink ring */
   --elev-overlay:0 0 0 1px var(--edge),0 18px 48px rgba(0,0,0,.72),0 2px 6px rgba(0,0,0,.5),var(--hi);
   --elev-toast:0 0 0 1px var(--edge-2),0 12px 32px rgba(0,0,0,.7),var(--hi);
   /* page grid: the top bar, notices and .wrap share one left/right line */
@@ -66,12 +68,14 @@
   --s-1:4px;--s-1h:6px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;--s-10:40px;--s-12:48px;--s-16:64px;--s-24:96px;--s-32:128px;
   --gap-btn:8px;--gap-group:16px; /* between buttons of one group / between groups */
   --cols:12;--col-gap:24px;
-  /* corners: every border-radius is one of these, 0, or 50% for a round dot, and none is over 4px.
+  /* corners (v3 option B, 4 / 6 / 8): every border-radius is one of these, 0, or 50% for a round dot, and none is over 8px.
+     ctl: buttons and fields; card: cards and panels; overlay: menus, palette, toast and the desktop sheet.
      r-1 and r-3 hold two v2 values that have no step of their own; --r-s is the v2 name of r-ctl. */
-  --r-0:0;--r-1:1px;--r-xs:2px;--r-3:3px;--r-ctl:4px;--r-card:4px;--r-pill:999px;
+  --r-0:0;--r-1:1px;--r-xs:2px;--r-3:3px;--r-ctl:4px;--r-card:6px;--r-overlay:8px;--r-pill:999px;
   --r-s:var(--r-ctl);
-  /* control heights */
-  --h-ctl:40px;--h-touch:44px;
+  /* control heights (DESIGN-V3 §3.5): sm 32 for row and toolbar actions, ctl 36 the default for buttons and fields,
+     lg 44 for sheet footers and sign-in; phones make sm and ctl 44 too. (Its §3.5 "h-md" is h-ctl here: --h-md is a retired v2 name.) */
+  --h-sm:32px;--h-ctl:36px;--h-lg:44px;--h-touch:44px;
   --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
   /* motion: transform and opacity only */
   --t-fast:90ms;      /* press feedback */
@@ -87,6 +91,7 @@
 }
 @media (max-width:1099px){.sb{--num-xl:44px}}
 @media (max-width:759px){.sb{--fs-h2:20px;--fs-h3:17px;--num-hero:52px;--num-xl:34px;--num-l:28px;--num-m:20px;--cols:4;--col-gap:12px}}
+@media (max-width:759px){.sb{--h-sm:var(--h-touch);--h-ctl:var(--h-touch)}}
 @media (max-width:359px){.sb{--num-xl:32px}}
 .sb.light{
   --bg:#F3F3F0;--bg-1:#FFFFFF;--bg-2:#ECECE8;--bg-3:#E3E3DE;--bg-4:#D8D8D2;
@@ -97,6 +102,10 @@
   --hatch:rgba(11,12,14,.2);
   --fill-mine:rgba(11,12,14,.13);--fill-other:rgba(11,12,14,.06);
   --primary:#0B0C0E;--primary-hover:#2A2B30;--on-primary:#FFFFFF;--on-danger:#FFFFFF;
+  --err-line:rgba(192,29,44,.42);
+  --ov-hover:rgba(11,12,14,.045);--ov-press:rgba(11,12,14,.08);--ov-ink:rgba(255,255,255,.14);
+  --hi:inset 0 1px 0 rgba(255,255,255,.6);
+  --field-ring:0 0 0 4px rgba(11,12,14,.14);
   --scrim:rgba(20,20,18,.32);
   --shadow:0 30px 80px rgba(20,20,18,.18),0 0 0 1px rgba(0,0,0,.05);
   --shadow-pop:0 12px 32px rgba(20,20,18,.14),0 0 0 1px rgba(0,0,0,.05);
@@ -123,7 +132,7 @@
 .sb ::selection{background:rgba(242,242,239,.24)}
 .sb.light ::selection{background:rgba(11,12,14,.16)}
 .sb :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.sb .input:focus,.sb .input:focus-visible{outline:none;border-color:var(--ink-2)}
+.sb .input:focus,.sb .input:focus-visible{outline:2px solid var(--ring);outline-offset:-1px;border-color:var(--ink);box-shadow:var(--field-ring)}
 .sb [tabindex="-1"]:focus{outline:none}
 /* skip link: the first Tab stop on every page */
 .sb .skip-link{background:var(--ink);color:var(--on-primary);border:0;border-radius:var(--r-s)}

@@ -2,10 +2,10 @@
 .sb #page-community{container:community / inline-size;--community-gap:clamp(16px,4cqi,48px)}
 .sb #page-community,.sb .community-dialog{color:var(--ink);font:14px/1.7 var(--sans);min-width:0}
 .sb #page-community [hidden],.sb .community-dialog [hidden]{display:none!important}
-.sb #page-community :is(button,input,select,textarea),.sb .community-dialog :is(button,input,select,textarea){font:inherit}
+.sb #page-community :is(button,input,select,textarea):not(:where(.button)),.sb .community-dialog :is(button,input,select,textarea):not(:where(.button)){font:inherit}
 .sb #page-community button,.sb .community-dialog button{transform:none;transition:none}
-.sb #page-community :is(button,input,select,textarea,a,summary,[tabindex]):focus-visible,.sb .community-dialog :is(button,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-.sb #page-community :is(input,select,textarea),.sb .community-dialog :is(input,select,textarea){color:var(--ink);background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-s);min-width:0;min-height:48px;box-sizing:border-box}
+.sb #page-community :is(button,a,summary,[tabindex]):focus-visible,.sb .community-dialog :is(button,summary,[tabindex]):focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.sb #page-community :is(input,select,textarea),.sb .community-dialog :is(input,select,textarea){min-width:0;box-sizing:border-box}
 .sb #page-community textarea,.sb .community-dialog textarea{display:block;width:100%;padding:12px;resize:vertical;line-height:1.65}
 .sb #page-community :is(select,input),.sb .community-dialog :is(select,input){padding:9px 12px;max-width:100%}
 .sb #page-community :is(textarea,input):read-only,.sb .community-dialog :is(textarea,input):read-only{color:var(--ink-2);background:var(--bg-2)}
@@ -19,7 +19,7 @@
 .sb #page-community .community-toolbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));align-items:end;gap:clamp(12px,2cqi,24px);margin:0 0 28px}
 .sb #page-community .community-toolbar label{display:grid;gap:8px;font-size:12px;color:var(--ink-2);min-width:0;max-inline-size:18rem}
 .sb #page-community .community-toolbar-actions{display:flex;justify-content:flex-end;gap:12px;justify-self:end;min-width:0}
-.sb #page-community .community-toolbar-actions>.button{min-height:48px;white-space:nowrap}
+.sb #page-community .community-toolbar-actions>.button{white-space:nowrap}
 .sb #page-community .community-toolbar .field-caption{min-height:32px}
 .sb #page-community .community-toolbar select{width:100%;min-width:0}
 .sb #page-community .community-feed-focus{--community-inset:clamp(20px,2.5cqi,28px);padding:26px var(--community-inset) 8px;background-color:var(--bg)}
@@ -42,7 +42,7 @@
 .sb #page-community .community-meta,.sb .community-dialog .community-meta,.sb .task-note .community-meta{display:flex;gap:12px;flex-wrap:wrap;color:var(--ink-2);font-size:11px;line-height:1.7;margin:0}
 .sb #page-community .community-meta span:last-child{margin-left:auto}
 .sb #page-community .community-empty,.sb .community-dialog .community-empty{color:var(--ink-2);font-size:14px;line-height:1.7;padding:28px 0;margin:0}
-.sb #page-community .community-more{display:block;min-height:40px;margin:14px auto}
+.sb #page-community .community-more{display:block;min-height:var(--h-ctl);margin:14px auto}
 .sb #page-community .community-tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);margin:0 0 24px}
 .sb #page-community .community-tabs button{display:flex;align-items:center;justify-content:center;height:48px;min-height:48px;padding:0;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:none;color:var(--ink-2)}
 .sb #page-community .community-tabs button span{display:none}
@@ -62,8 +62,10 @@
 .sb #page-community .community-body,.sb .community-dialog .community-body,.sb .task-note .community-body{color:var(--ink);font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0}
 .sb #page-community .chat-message.own .community-body{color:var(--ink)}
 .sb #page-community .community-item-actions,.sb .community-dialog .community-item-actions{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px}
-.sb #page-community .community-text-button,.sb .community-dialog .community-text-button,.sb .task-note .community-text-button{border:0;background:none;color:var(--ink-2);min-height:32px;padding:2px 0;font-size:12px;cursor:pointer}
-.sb #page-community .community-text-button.danger,.sb .community-dialog .community-text-button.danger{color:var(--err)}
+/* text actions are small ghost buttons, flush with the words around them */
+.sb #page-community .community-text-button,.sb .community-dialog .community-text-button,.sb .task-note .community-text-button{--btn-fg:var(--ink-2);border:0;border-radius:var(--r-ctl);background:none;color:var(--btn-fg);min-height:var(--h-sm);padding:0 var(--s-1);margin-inline:calc(-1 * var(--s-1));font-size:var(--fs-meta);cursor:pointer}
+.sb #page-community .community-text-button.danger,.sb .community-dialog .community-text-button.danger{--btn-fg:var(--err)}
+@media (hover:hover){.sb :is(#page-community,.community-dialog,.task-note) .community-text-button:not(:disabled):hover{background:var(--ov-hover)}.sb :is(#page-community,.community-dialog,.task-note) .community-text-button:not(.danger,:disabled):hover{--btn-fg:var(--ink)}}
 .sb #page-community .chat-new{margin:12px 0;text-align:center;flex:none}
 .sb #page-community #community-chat-form,.sb #page-community #task-note-form{margin-top:16px;flex:none}
 .sb #page-community :is(#community-chat-form,#task-note-form)>label{display:block;font-size:12px;color:var(--ink-2);margin:10px 0 7px}
@@ -87,7 +89,8 @@
 .sb .community-dialog .modal-head .copy-caption{min-width:0;gap:8px;justify-content:flex-start}
 .sb .community-dialog .modal-head .copy-caption h2{min-width:0;margin:0}
 .sb .community-dialog h2{font-size:24px;font-weight:500;line-height:1.4;text-wrap:balance;margin:8px 0 0}
-.sb .community-dialog .icon-button{flex:none;min-width:48px;min-height:48px;background:none;color:var(--ink-2);border:0;font-size:24px}
+.sb .community-dialog .icon-button{flex:none;min-width:var(--h-lg);min-height:var(--h-lg);background:none;color:var(--ink-2);border:0;border-radius:var(--r-ctl);font-size:24px}
+@media (hover:hover){.sb .community-dialog .icon-button:hover{color:var(--ink);background:var(--ov-hover)}}
 .sb .community-dialog label{display:block;font-size:13px;color:var(--ink-2);line-height:1.65}
 .sb .community-dialog .field{display:grid;gap:8px;margin-bottom:20px}
 .sb .community-dialog .field :is(input,select,textarea){width:100%;margin:0}
@@ -122,7 +125,7 @@
  .sb #page-community .community-toolbar{gap:12px;margin-bottom:24px}
  .sb #page-community .community-toolbar select{font-size:16px;min-width:0}
  .sb #page-community .community-toolbar>div{gap:8px}
- .sb #page-community .community-toolbar .button{font-size:13px;padding-inline:12px;min-height:48px}
+ .sb #page-community .community-toolbar .button{font-size:13px;padding-inline:12px;min-height:var(--h-ctl)}
  .sb #page-community .community-toolbar .field-caption{min-height:44px}
  .sb #page-community .community-feed-focus{--community-inset:0px;padding:22px 0 0;background-color:transparent}
  .sb #page-community .community-post-open{padding:20px 0}

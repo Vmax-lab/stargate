@@ -40,11 +40,14 @@ test('text colours meet AA on every dark surface, controls meet 3:1, and ink-4 i
   for(const surface of ['--bg','--bg-1','--bg-2','--bg-3'])for(const text of ['--ink','--ink-2','--ink-3','--run','--queue','--prep','--err'])
     assert.ok(contrast(value(text),value(surface))>=4.5,`${text} on ${surface}`);
   assert.ok(contrast(value('--line-ctl'),value('--bg-2'))>=3,'control borders');
-  // .ghost only ever sits on .jr-btn, which sets its own colour.
+  // .ghost only ever sits on .jr-btn, which sets its own colour. A disabled control's label may be ink-4 (v3, DESIGN-V3 §7.2:
+  // WCAG 1.4.3 exempts inactive controls), so only rules whose every selector is a disabled state may use it; the button label
+  // variable --btn-fg counts as text.
+  const disabledOnly=selector=>selector.split(',').every(part=>/:disabled|\[aria-disabled=["']?true/.test(part));
   for(const path of await files(dist,/\.css$/)){
     if(relative(dist,path).startsWith('themes'))continue;
-    for(const rule of rules(await readFile(path,'utf8')))if(rule.selector!=='.ghost')
-      assert.doesNotMatch(rule.body,/(?<![-a-z])color:var\(--ink-4\)/,`${relative(dist,path)} ${rule.selector}`);
+    for(const rule of rules(await readFile(path,'utf8')))if(rule.selector!=='.ghost'&&!disabledOnly(rule.selector))
+      assert.doesNotMatch(rule.body,/(?<![-a-z])(color|--btn-fg):var\(--ink-4\)/,`${relative(dist,path)} ${rule.selector}`);
   }
 });
 
@@ -56,7 +59,7 @@ test('the ink levels and font stacks are defined once, the new scale tokens are 
   }
   const css=await read('starbase-tokens.css'),dark=tokens(css,'.sb');
   for(const name of ['--fs-h2','--fs-h3','--num-hero','--num-xl','--num-l','--num-m','--w-thin','--w-light','--w-reg','--w-med','--s-1','--s-1h','--s-2','--s-3','--s-4','--s-5','--s-6','--s-8','--s-10','--s-12','--s-16','--s-24','--s-32',
-    '--cols','--col-gap','--r-0','--r-xs','--r-s','--r-pill','--h-ctl','--h-touch','--z-base','--z-sticky','--z-topbar','--z-popover','--z-drawer','--z-sheet','--z-toast','--z-cover',
+    '--cols','--col-gap','--r-0','--r-xs','--r-s','--r-pill','--h-sm','--h-ctl','--h-lg','--h-touch','--z-base','--z-sticky','--z-topbar','--z-popover','--z-drawer','--z-sheet','--z-toast','--z-cover',
     '--t-instant','--t-quick','--t-base','--t-slow','--t-pulse','--ease-out','--ease-precise','--ease-io'])assert.ok(name in dark,name);
   for(const stack of ['--sans','--display','--mono'])assert.match(dark[stack],/"Noto Sans SC"/,stack+' reaches the Chinese shards');
   // --fill-other, --h-md and --shell-ease were renamed in v2; nothing defines or reads the old names now.

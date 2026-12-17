@@ -28,7 +28,7 @@
 .sb #maintenance-settings-dialog .modal-head h2{font-size:24px;line-height:1.3;margin:0;word-break:keep-all}
 .sb #maintenance-settings-dialog .modal-head>.button{flex:none}
 .sb .maintenance-settings form{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
-.sb .maintenance-settings form :is(input,select){height:40px;min-height:40px}
+.sb .maintenance-settings form :is(input,select){height:var(--h-ctl);min-height:var(--h-ctl)}
 .sb .maintenance-settings form>div{grid-column:1/-1;gap:8px;flex-wrap:wrap}
 .sb #operational-maintenance .maintenance-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:10px 14px;margin-bottom:18px;font-size:12px;line-height:1.5}
 .sb #operational-maintenance .maintenance-banner>strong{font-size:12px;white-space:nowrap}

@@ -46,5 +46,8 @@ test('theme uses whitelisted color tokens and fixed layout values only', () => {
   assert.match(css, /--content:1600px/); assert.match(css, /repeat\(2,/);
   assert.doesNotMatch(css, /unknown|display:none|red;/);
   assert.doesNotMatch(css, /machine-grid|resource-detail/);
+  // A theme written for the v2 line names still colours the v3 names the rules read now.
+  const v2 = workshopThemeCSS({tokens:{'--line-3':'#aebfd2','--edge':'#123456','--line-2':'#654321'}});
+  assert.match(v2, /--edge-2:#aebfd2/); assert.match(v2, /--edge:#123456/); assert.doesNotMatch(v2, /--edge:#654321/); assert.doesNotMatch(v2, /--hair:/);
   assert.equal(workshopThemeCSS(null), '');
 });

@@ -33,6 +33,9 @@ export function workshopJobs(store) {
 export function workshopThemeCSS(theme) {
   if (!theme) return '';
   const tokens = Object.entries(theme.tokens || {}).filter(([key, value]) => THEME_TOKENS.includes(key) && /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.test(value));
+  // v3 rules read --hair / --edge / --edge-2; a theme that sets only the v2 names still colours them.
+  const set = Object.fromEntries(tokens);
+  for (const [v2, v3] of [['--line', '--hair'], ['--line-2', '--edge'], ['--line-3', '--edge-2']]) if (set[v2] && !set[v3]) tokens.push([v3, set[v2]]);
   const content = theme.width === 'wide' ? '1600px' : '1280px';
   const gap = theme.density === 'compact' ? '16px' : '24px';
   return `body.sb[data-workshop-theme]{${tokens.map(([key, value]) => `${key}:${value}`).join(';')};--content:${content};--workshop-gap:${gap}}

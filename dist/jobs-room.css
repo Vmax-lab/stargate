@@ -1,13 +1,13 @@
 /* Tasks room: count band, list, drawer readout and submit sheet. The shared controls (.jr-btn, .jr-seg,
    .jr-input, .jr-chip, .jr-x) are also used by the admin and data rooms; their v2 shape is set per room. */
 .sb{--jr-ease:var(--ease-out);--jr-out:var(--ease-precise);--jr-hatch:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px);--jr-hatch-mark:repeating-linear-gradient(135deg,var(--ink-2) 0 1px,transparent 1px 3px)}
-.sb .jr-btn{height:var(--h-ctl);padding:0 18px;border-radius:var(--r-s);font:inherit;font-size:var(--fs-body);display:inline-flex;align-items:center;gap:8px;cursor:pointer;border:0;transition:transform var(--t-instant) var(--ease-out);white-space:nowrap}
+/* .jr-btn is the v3 button (shell.css): .ghost here is the secondary kind (bg-2, faint edge-2 outline), .primary.danger the solid danger. */
+.sb .jr-btn{--btn-bg:var(--bg-2);--btn-fg:var(--ink);--btn-line:var(--edge-2);--btn-ov:var(--ov-hover);--btn-hi:var(--hi);height:var(--h-ctl);padding:0 var(--s-4);border-radius:var(--r-ctl);font:inherit;font-size:var(--fs-body);font-weight:var(--w-med);display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;color:var(--btn-fg);background:var(--btn-bg);border:1px solid var(--btn-line);box-shadow:var(--btn-hi);transition:transform var(--t-instant) var(--ease-out);white-space:nowrap}
 .sb .jr-btn:active{transform:translateY(1px)}
-.sb .jr-btn.primary{background:var(--primary);color:var(--on-primary);font-weight:var(--w-med)}
-.sb .jr-btn.primary:hover{background:var(--primary-hover)}
-.sb .jr-btn.ghost{background:none;border:1px solid var(--line-ctl);color:var(--ink)}
-.sb .jr-btn.ghost:hover{border-color:var(--ink-3);background:var(--bg-2)}
-.sb .jr-btn:disabled{opacity:.5;cursor:default}
+.sb .jr-btn.primary{--btn-bg:var(--primary);--btn-fg:var(--on-primary);--btn-line:transparent;--btn-ov:var(--ov-ink);--btn-hi:none}
+@media (hover:hover){.sb .jr-btn:not(:disabled):hover{background-image:linear-gradient(var(--btn-ov),var(--btn-ov))}}
+.sb .jr-btn:not(:disabled):active{background-image:linear-gradient(var(--btn-ov),var(--btn-ov))}
+.sb .jr-btn:disabled{--btn-fg:var(--ink-4);cursor:not-allowed}.sb .jr-btn.primary:disabled{--btn-bg:var(--bg-3)}
 .sb .jr-link{background:none;border:0;padding:0;font:inherit;color:var(--ink-2);font-size:var(--fs-meta);cursor:pointer;text-align:left}
 .sb .jr-link:hover{color:var(--ink)}
 .sb .jr-link.danger{color:var(--err)}
@@ -18,21 +18,19 @@
 .sb .jr-seg button{position:relative;z-index:1;height:30px;padding:0 14px;border-radius:var(--r-xs);border:0;background:none;font:inherit;font-size:var(--fs-meta);color:var(--ink-3);cursor:pointer}
 .sb .jr-seg button[aria-pressed="true"]{color:var(--ink)}
 .sb .jr-pill{position:absolute;top:3px;bottom:3px;left:0;width:0;border-radius:var(--r-xs);background:var(--seg-on);transition:transform var(--t-base) var(--ease-precise)}
-/* v2 in the tasks room and drawer: square controls, 44px targets, control borders at 3:1. */
+/* v2 in the tasks room and drawer: square controls, 44px targets, control borders at 3:1 (v3 buttons: --h-ctl, 44 on phones). */
 /* Only transform moves on a button here (the old light layer gives every button colour transitions). */
 .sb :is(#jobs-room,.jr-layer) button,.sb #jobs-new{transition:transform var(--t-instant) var(--ease-out)}
-.sb :is(#jobs-room,.jr-drawer) .jr-btn,.sb #jobs-new{height:var(--h-touch);border-radius:var(--r-s)}
+.sb :is(#jobs-room,.jr-drawer) .jr-btn,.sb #jobs-new{height:var(--h-ctl);border-radius:var(--r-s)}
 /* The edge is an outline drawn over the buttons, so each button keeps a full 44px. */
 .sb :is(#jobs-room,.jr-drawer) .jr-seg{padding:0;border-radius:var(--r-s);outline:1px solid var(--line-ctl);outline-offset:-1px;background:var(--bg-1)}
 .sb :is(#jobs-room,.jr-drawer) .jr-seg button{height:var(--h-touch);min-width:var(--h-touch);border-radius:var(--r-xs)}
 .sb :is(#jobs-room,.jr-drawer) .jr-pill{top:0;bottom:0;border-radius:var(--r-xs)}
 
 .sb .jr-toolbar{display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap;margin-bottom:var(--s-5)}
-.sb .jr-search{flex:1;min-width:180px;max-width:360px;height:var(--h-touch);border-radius:var(--r-s);background:var(--bg-1);border:1px solid var(--line-ctl);padding:0 14px;outline:none;color:var(--ink);font:inherit;font-size:var(--fs-body)}
-/* Page controls are 48px: at least 44 to touch, and on the 32/40/48 desktop control step. */
-.sb #jobs-room :is(.jr-btn,.jr-seg button,.jr-search),.sb #jobs-new{height:var(--s-12)}
-.sb .jr-search:focus{border-color:var(--ink-3)}
-.sb .jr-search:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.sb .jr-search{flex:1;min-width:180px;max-width:360px;height:var(--h-ctl);border-radius:var(--r-ctl);background:var(--bg-2);border:1px solid var(--line-ctl);padding:0 var(--s-3);outline:none;color:var(--ink);font:inherit;font-size:var(--fs-body)}
+/* One toolbar row, one height (DESIGN-V3 §6.1): the segments, the search and the buttons are --h-ctl, 44 on phones. */
+.sb #jobs-room :is(.jr-btn,.jr-seg button,.jr-search),.sb #jobs-new{height:var(--h-ctl)}
 /* Count band: one number per state mark, the same marks as the list. */
 .sb .jr-tele{display:flex;flex-wrap:wrap;margin:0 0 var(--s-6);padding:0;list-style:none;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
 .sb .jr-tele li{display:flex;align-items:center;gap:10px;padding:14px var(--s-6) 14px 0;margin-right:var(--s-6);border-right:1px solid var(--line);white-space:nowrap}
@@ -140,11 +138,11 @@
 .sb .jr-field>label,.sb .jr-lab{font-size:var(--fs-small);color:var(--ink-2);letter-spacing:.04em}
 .sb .jr-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-4)}
 .sb .jr-pair.cards{grid-template-columns:auto minmax(0,1fr)}
-/* Inputs (also used by the admin and data rooms): 44px, a 3:1 edge, and a plain ring when focused. */
+/* Inputs (also used by the admin and data rooms): 44px, a 3:1 edge, an ink ring and a soft halo when focused (v3 field, shell.css). */
 .sb .jr-input{height:var(--h-touch);border-radius:var(--r-s);background:var(--bg-2);border:1px solid var(--line-ctl);padding:0 var(--s-3);width:100%;color:var(--ink);font:inherit;font-size:var(--fs-body)}
 .sb .jr-input::placeholder{color:var(--ink-3)}
 .sb .jr-input.mono{font-family:var(--mono);font-size:var(--fs-meta)}
-.sb .jr-input:focus-visible{outline:2px solid var(--ink);outline-offset:1px;border-color:var(--ink)}
+.sb :is(.jr-input,.jr-search):focus-visible{outline:2px solid var(--ring);outline-offset:-1px;border-color:var(--ink);box-shadow:var(--field-ring)}
 .sb textarea.jr-input{height:auto;min-height:88px;padding:var(--s-3);line-height:1.6;resize:vertical}
 .sb select.jr-input{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);background-position:calc(100% - 18px) calc(50% - 1px),calc(100% - 13px) calc(50% - 1px);background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
 .sb .jr-cards-row{display:flex;flex-wrap:wrap;gap:var(--s-2)}
@@ -187,7 +185,7 @@
 .sb .jr-launch-dot.pause{border-radius:0;background:linear-gradient(to right,var(--ink-2) 0 2px,transparent 2px 6px,var(--ink-2) 6px 8px)}
 .sb .jr-launch-dot:not(.run,.queue,.pause){visibility:hidden}
 .sb .jr-sh-foot .jr-actions{display:flex;gap:var(--s-2);margin:0;min-width:0}
-.sb .jr-sheet .jr-actions .jr-btn{height:var(--h-touch);border-radius:var(--r-s);max-width:100%}
+.sb .jr-sheet .jr-actions .jr-btn{height:var(--h-lg);border-radius:var(--r-s);max-width:100%}
 .sb .jr-btn-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sb .jr-error{color:var(--err);font-size:var(--fs-meta);margin:14px 0 0;line-height:1.5}
 /* Next step after a failed or unconfirmed task: what happened, then where to look. */
@@ -248,8 +246,7 @@
 .sb .jr-log>div{min-height:1.7em}
 .sb .jr-confirm-title{font-size:var(--fs-h3)}
 .sb .jr-confirm-body{color:var(--ink-2);font-size:var(--fs-body);margin:8px 0 0}
-.sb .jr-btn.primary.danger{background:var(--err);color:var(--on-danger)}
-.sb .jr-btn.primary.danger:hover{background:var(--err)}
+.sb .jr-btn.primary.danger{--btn-bg:var(--err);--btn-fg:var(--on-danger)}
 .sb .jr-files{margin-top:12px;font-size:var(--fs-body)}
 .sb .jr-file{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:18px;padding:12px 0;border-bottom:1px solid var(--line-2);align-items:center}
 .sb .jr-file .jr-link.mono{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -305,7 +302,7 @@
 .sb .jr-foot-r{display:flex;gap:18px;align-items:center;margin-left:auto}
 .sb .jr-recovery{margin-top:18px;padding-top:14px;border-top:1px solid var(--line-2)}
 .sb .jr-recovery-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.sb .jr-recovery-actions .jr-btn{font-size:var(--fs-meta);padding:0 14px}
+.sb .jr-recovery-actions .jr-btn{height:var(--h-sm);font-size:var(--fs-meta);padding:0 var(--s-3)}
 .sb [data-pane="diag"] dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:8px 0}
 .sb [data-pane="diag"] dt{color:var(--ink-3)}
 .sb [data-pane="diag"] dd{margin:0}

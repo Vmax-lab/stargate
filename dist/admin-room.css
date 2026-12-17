@@ -14,7 +14,7 @@
 .sb .adm-sub{font-size:13px;color:var(--ink-3)}
 .sb .adm-name+.adm-sub{margin-top:2px}
 .sb .adm-acts{text-align:right;white-space:nowrap}
-.sb .adm-acts .jr-btn{height:34px;padding:0 14px;font-size:13px}
+.sb .adm-acts .jr-btn{height:var(--h-sm);padding:0 var(--s-3);font-size:var(--fs-meta)}
 .sb .adm-acts .jr-link{min-height:44px;display:inline-flex;align-items:center}
 .sb .adm-acts .jr-btn+.jr-link{margin-left:12px}
 .sb .adm-lede .jr-link{font-size:inherit;text-decoration:underline;text-underline-offset:3px}

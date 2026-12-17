@@ -116,7 +116,7 @@
 .sb .resource-detail-head h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;max-width:100%;margin:0;font:var(--w-light) var(--fs-h2)/1.2 var(--display);font-stretch:125%;color:var(--ink)}
 .sb .resource-gpu-number{flex:none;font:var(--fs-meta) var(--mono);color:var(--ink-3)}
 .sb .resource-gpu-model{margin:0;font-size:var(--fs-meta);color:var(--ink-2)}
-.sb .resource-collapse{min-height:var(--h-touch);margin-top:var(--s-2)}
+.sb .resource-collapse{min-height:var(--h-ctl);margin-top:var(--s-2)}
 .sb .resource-card-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-6) var(--col-gap);margin:0}
 .sb .resource-card-metrics>div{display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
 .sb #page-resources .resource-card-metrics .resource-ro-v{font-size:var(--num-m);font-weight:var(--w-light)}
@@ -125,7 +125,7 @@
 .sb .resource-gpu-who{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-3) var(--s-6);margin-top:var(--s-6);padding-top:var(--s-4);border-top:1px solid var(--line)}
 .sb .resource-gpu-owner{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1) 10px;min-width:0;font-size:var(--fs-meta);line-height:1.6;color:var(--ink-2);overflow-wrap:anywhere}
 .sb .resource-gpu-owner strong{font-weight:var(--w-reg);font-size:var(--fs-body);color:var(--ink)}
-.sb .resource-gpu-who .button{min-height:var(--h-touch);margin-left:auto}
+.sb .resource-gpu-who .button{min-height:var(--h-ctl);margin-left:auto}
 .sb .resource-detail .monitor-warning{margin:0;font-size:var(--fs-meta);line-height:1.7;color:var(--ink-2)}
 .sb .resource-detail .gpu-processes{border-top:1px solid var(--line)}
 .sb .resource-detail .gpu-processes>summary{min-height:var(--h-touch);display:flex;align-items:center;font-size:var(--fs-body);color:var(--ink-2);cursor:pointer}

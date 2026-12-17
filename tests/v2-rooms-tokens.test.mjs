@@ -1,5 +1,5 @@
 // Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours and corners from the
-// tokens (a corner is a radius token, 0, or 50% for a round dot; no radius token is over 4px), never blur what is behind
+// tokens (a corner is a radius token, 0, or 50% for a round dot; no radius token is over 8px, the v3 overlay corner), never blur what is behind
 // them, and only ever move transform and opacity (AGENTS §7). The few literals that must stay are listed below with the reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,11 +80,12 @@ test('page stylesheets take colours and corners from the tokens, no blur, motion
   assert.deepEqual(all,[]);
 });
 
-test('every radius token is at most 4px',async()=>{
+// v3 option B (owner, 12-17): controls 4px, cards 6px, overlays 8px, so the cap is the overlay corner.
+test('every radius token is at most 8px',async()=>{
   assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
   for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
     const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-    assert.ok(px<=4,`${scope} ${name}: ${value}`);
+    assert.ok(px<=8,`${scope} ${name}: ${value}`);
   }
 });
 
