@@ -32,7 +32,7 @@ test('source CLI omits warm state and duplicate dataset lookups while the server
  assert.deepEqual(seen.map(call=>call.operation),['datasets.list']);seen.length=0;
  assert.equal((await run(['data','list'])).code,0);
  assert.deepEqual(seen.map(call=>call.operation),['datasets.list']);seen.length=0;
- const result=await run(['run','--project','example-project','--key','11111111-1111-4111-8111-111111111111','--','true']);
+ const result=await run(['run','-g','1','--project','example-project','--key','11111111-1111-4111-8111-111111111111','--','true']);
  assert.equal(result.code,1);assert.match(result.out+result.err,/Permission revoked/);
  assert.deepEqual(seen.map(call=>call.operation),['jobs.submit']);
  assert.equal(seen[0].args.release,undefined);assert.equal(seen[0].args.project,'example-project');

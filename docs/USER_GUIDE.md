@@ -196,6 +196,8 @@ gpuctl terminal close SESSION_ID --machine SERVER
 
 ## 提交训练 {#training}
 
+`gpuctl run` 和 `gpuctl borrow run` 每次都要写明卡数。只用 CPU 写 `-g 0` 或 `--cpu-only`，一张卡写 `-g 1`，两张写 `-g 2`。指定卡号、共享和半张卡也要写数量。漏写时命令会退出，配合 `--sync` 也不会上传文件。
+
 ### 当前工作区与 GPU 交互终端
 
 ```sh local
@@ -267,12 +269,12 @@ gpuctl run -g 8 --min-cards 1 --global-batch 256 --micro-batch 8 --auto-expand -
 ### 固定 GPU 与共享
 
 ```sh local
-gpuctl run --gpu 0,2 -- python train.py
-gpuctl run --gpu 3 --share --vram-mib 4096 -- python small.py
-gpuctl run --gpu 3 --share --vram-mib 4096 --hami -- python small.py
+gpuctl run -g 2 --gpu 0,2 -- python train.py
+gpuctl run -g 1 --gpu 3 --share --vram-mib 4096 -- python small.py
+gpuctl run -g 1 --gpu 3 --share --vram-mib 4096 --hami -- python small.py
 ```
 
-物理卡号从算力总览选择。共享由新任务选择同卡运行，会受其他程序影响；未启用 HAMi 时显存预算没有硬隔离。HAMi 显存限制与 `--sm-percent 50` 算力比例是不同能力，按节点实际支持使用，不能保证性能比例。
+物理卡号从算力总览选择。`-g 1 --gpu 0` 申请 0 号卡，`-g 0` 表示不用显卡。共享由新任务选择同卡运行，会受其他程序影响；未启用 HAMi 时显存预算没有硬隔离。HAMi 显存限制与 `--sm-percent 50` 算力比例是不同能力，按节点实际支持使用，不能保证性能比例。
 
 共享准入和状态中的剩余显存使用同一口径：每个共享任务按“预留与实际用量的较大值”计算，其他进程和独占任务仍按实际用量计算。任务的进程归属或显存采样读不到时保留“预留＋实际”的保守计法，不把未知当空闲。
 
@@ -281,21 +283,32 @@ gpuctl run --gpu 3 --share --vram-mib 4096 --hami -- python small.py
 ### 半张卡（MIG 切片）
 
 ```sh local
-gpuctl run SERVER --slice -- python small.py
-gpuctl run SERVER --slice --min-vram 40 -- python small.py
+gpuctl run SERVER -g 1 --slice -- python small.py
+gpuctl run SERVER -g 1 --slice --min-vram 40 -- python small.py
 ```
 
-管理员把卡用 MIG 切好并交给平台的服务器，网页提交时多一项「半张卡（约 41 GiB）」，gpuctl 用 `--slice`。半张卡是一个 MIG 切片：显存和算力与同卡另一半硬件隔离，任务里看到的是一张 `cuda:0`，`CUDA_VISIBLE_DEVICES` 是切片的 UUID。一个 CUDA 进程只能用一个切片，所以一个任务只用一个切片，不能和 `-g` 大于 1、弹性、`--gpu`、`--share` 一起用；要多卡请用整卡。
+管理员把卡用 MIG 切好并交给平台的服务器，网页提交时多一项「半张卡（约 41 GiB）」，gpuctl 用 `-g 1 --slice`。半张卡是一个 MIG 切片：显存和算力与同卡另一半硬件隔离，任务里看到的是一张 `cuda:0`，`CUDA_VISIBLE_DEVICES` 是切片的 UUID。一个 CUDA 进程只能用一个切片，所以一个任务只用一个切片，不能和 `-g` 大于 1、弹性、`--gpu`、`--share` 一起用；要多卡请用整卡。
 
-半张卡算 0.5 张额度，同一个人在同一张卡上的两个半卡合计 1 张。切片任务按优先级排队，只会抢占更低优先级、允许让位的切片任务，不抢整卡任务。借用其他团队的服务器时也可以用 `gpuctl borrow run ... --slice`，团队要用切片时借用的切片先让出；借用的带显卡终端只用整卡。切片的利用率读不到，显示「未知」。开了按需切分的服务器没有现成切片时，平台先把一张空闲整卡切开，任务显示「正在切出半张卡，稍后开始」；有同等或更高优先级的整卡任务在等时先不切。
+半张卡算 0.5 张额度，同一个人在同一张卡上的两个半卡合计 1 张。切片任务按优先级排队，只会抢占更低优先级、允许让位的切片任务，不抢整卡任务。借用其他团队的服务器时也可以用 `gpuctl borrow run SERVER -g 1 --slice -- python small.py`，团队要用切片时借用的切片先让出；借用的带显卡终端只用整卡。切片的利用率读不到，显示「未知」。开了按需切分的服务器没有现成切片时，平台先把一张空闲整卡切开，任务显示「正在切出半张卡，稍后开始」；有同等或更高优先级的整卡任务在等时先不切。
 
 ### 仅 CPU 任务
 
+整理数据、打包或做不需要显卡的评测时，网页选「仅 CPU」，命令行写 `-g 0` 或 `--cpu-only`。这两种写法选一种即可。仅 CPU 任务不占显卡，不计入个人卡数额度，仍需服务器授权。任务列表显示「仅 CPU」，日志、取消和结果用法不变。不要同时指定卡号、最低显存、半张卡、共享、HAMi、弹性参数或带显卡的终端。
+
+**先准备数据，再训练。** 在同一台服务器的同一个项目里，把准备和训练分成两个任务。例如让准备程序把数据写进自己的 `/outputs/ready`。
+
 ```sh local
-gpuctl run --cpu-only SERVER -- python prepare.py
+gpuctl run SERVER -g 0 -- python prepare.py --output /outputs/ready
+gpuctl jobs
 ```
 
-不需要显卡的数据整理、评测、打包可以只用 CPU：网页提交时选卡数旁边的「仅 CPU」，gpuctl 用 `--cpu-only`。仅 CPU 任务不占显卡，不计入你在各服务器和总共的卡数额度，但仍要有这台服务器的使用授权；它和普通任务一样有任务记录，在任务列表里显示「仅 CPU」而不是「0 张」，日志、取消和结果用法不变。不能和 `-g`、`--gpu`、`--min-vram`、`--slice`、`--share`、`--hami`、`--interactive` 或弹性参数同用；`-g 0` 不被接受，请改用 `--cpu-only`。
+把下方两处 `PREP_JOB_ID` 都换成准备任务的完整编号，再提交训练。按你的程序调整 `--output` 和 `--data` 参数。
+
+```sh local
+gpuctl run SERVER -g 1 --after PREP_JOB_ID -- python train.py --data /job-outputs/PREP_JOB_ID/ready
+```
+
+可以提前提交第二条任务。准备成功后才会分配显卡，准备失败或取消时训练不会启动。等待中的训练一旦派发到节点就占卡数额度。
 
 ### 停止训练
 
@@ -458,7 +471,7 @@ gpuctl reconcile-resources JOB_ID --json
 
 `logs` 默认查看最后 200 行；加 `--output 本机文件` 经门户 HTTPS 分块下载最近一次运行的完整主日志（stdout/stderr，不附加诊断摘要）。中断后保留本机临时文件和 `.gpuctl-download.json`，重复原命令从原运行、原字节偏移续传，不会混入后来重跑的日志。首次不覆盖已有文件。建议任务结束后导出；日志仍在增长或被改写导致大小变化时会暂停，应等它稳定后下载到新文件。尚未启动的任务没有运行日志，不会生成假成功的空文件。
 
-训练任务和开发终端共享整机可用 CPU、内存，不按 GPU 张数绑核或划分内存。单卡任务也能使用全部可用 CPU 和共享内存池，GPU 仍只可见调度器分配的卡。内存按实际使用，不提前预留；所有任务合计受节点共享池限制，为系统保留余量。需要主动限制某项训练时，用 `gpuctl run --memory-limit-gib 64 ...`。并发任务仍会争用资源，共享池耗尽可能触发 OOM。
+训练任务和开发终端共享整机可用 CPU、内存，不按 GPU 张数绑核或划分内存。单卡任务也能使用全部可用 CPU 和共享内存池，GPU 仍只可见调度器分配的卡。内存按实际使用，不提前预留；所有任务合计受节点共享池限制，为系统保留余量。需要主动限制某项训练时，用 `gpuctl run -g 1 --memory-limit-gib 64 -- python train.py`。并发任务仍会争用资源，共享池耗尽可能触发 OOM。
 
 `OMP_NUM_THREADS`、`MKL_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`NUMEXPR_NUM_THREADS`、`VECLIB_MAXIMUM_THREADS` 和 `TORCHINDUCTOR_COMPILE_THREADS` 默认取实际可用 CPU 预算向下取整、至少 1。镜像、命令或脚本显式设置的值保留；主动使用 `gpuq-ray` 时各 worker 的计算线程为 1。可按需要覆盖，例如：
 
@@ -627,11 +640,11 @@ gpuctl grant USERNAME --machine SERVER=2 --total 2
 ```sh local
 gpuctl borrow
 gpuctl borrow run SERVER -g 1 -- python train.py
-gpuctl borrow run auto -- python train.py
+gpuctl borrow run auto -g 1 -- python train.py
 gpuctl borrow ssh SERVER
 ```
 
-借用任务固定按最低优先级运行：对方要用卡时立即让出、自动重新排队，并通知提交人；借用任务之间可以共用一张卡，不和对方的任务共用。借用的 GPU 终端（`gpuctl borrow run SERVER --interactive`）被收卡时不会断开：终端里用显卡的程序被停掉并提示，显卡空出来后自动接回。
+借用任务固定按最低优先级运行：对方要用卡时立即让出、自动重新排队，并通知提交人；借用任务之间可以共用一张卡，不和对方的任务共用。借用的 GPU 终端（`gpuctl borrow run SERVER -g 1 --interactive`）被收卡时不会断开：终端里用显卡的程序被停掉并提示，显卡空出来后自动接回。
 
 网页的统一账号入口前往门户个人中心；只有门户所有者能管理全局账号和委派应用负责人，AMAX 管理员不会自动取得这些权限。
 
