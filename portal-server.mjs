@@ -11,6 +11,7 @@ import {standaloneClientStream,standaloneClientInfo,standaloneClientRangeStream,
 import {pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import {jsonChunks} from './json-stream.mjs';
+import {renderAnnouncement} from './announcement-notifications.mjs';
 import {loadDingTalk,installDingTalk} from './dingtalk.mjs';
 import {loadTelegramNotifications} from './job-notifications.mjs';
 import {guideTarget,guidePage} from './guide.mjs';
@@ -69,7 +70,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
   const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config,team?join(dirname(database),'accounts.sqlite'):undefined,team?{machines:team.machines,ownAccounts:true}:undefined);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
-  installDingTalk(service,await loadDingTalk(join(dirname(database),'dingtalk.json'),url.origin));
+  installDingTalk(service,await loadDingTalk(join(dirname(database),'dingtalk.json'),url.origin),{announcement:renderAnnouncement});
   const central=service.accounts.central;
   const unavailable=()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});};
   const cookieName=central?(secure?'__Host-amax_session':'amax_session'):team&&secure?'__Host-team_session':'team_session';

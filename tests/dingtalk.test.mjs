@@ -1,3 +1,4 @@
+import {renderAnnouncement} from '../announcement-notifications.mjs';
 import {postForRoute,pageForRoute,returnRoute} from '../dist/navigation.js';
 import {createPortalServer} from '../portal-server.mjs';
 import {test} from 'node:test';
@@ -13,7 +14,7 @@ import {updateStorageNotices} from '../storage-notices.mjs';
 import {runCommunityCommand,formatCommunityResult} from '../community-cli.mjs';
 
 const origin='https://portal.example.org';
-const values={origin,accessToken:'x'.repeat(64),secret:'SEC'+'y'.repeat(64)};
+const values={origin,events:{announcement:true},accessToken:'x'.repeat(64),secret:'SEC'+'y'.repeat(64)};
 async function configFile(t){
   const dir=await mkdtemp(join(tmpdir(),'ding-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
@@ -33,6 +34,7 @@ test('private config belongs to one origin, missing, malformed, broad, oversized
   await symlink(path,path+'.link');await off(path+'.link');
   await chmod(path,0o644);await off(path);await chmod(path,0o600);
   for(const raw of ['{',JSON.stringify({...values,secret:''}),JSON.stringify({...values,accessToken:[]}),
+    JSON.stringify({...values,events:undefined}),JSON.stringify({...values,events:[]}),
     JSON.stringify({...values,padding:' '.repeat(4096)})]){
     await writeFile(path,raw);await off(path);
   }
@@ -68,14 +70,14 @@ function site(t){
   const service={db,store:{users:[admin,member],jobs:[]},machines:[{id:'titan'}],audit(){},
     globalMaintenanceActive:()=>false,enqueue:async fn=>fn()};
   installCommunity(service);
-  const config={origin,send:async body=>{messages.push(body);return reply;}};
-  const install=(target=config)=>installDingTalk(service,target,{timer:false,clock:()=>now});
+  const config={origin,events:{announcement:true},send:async body=>{messages.push(body);return reply;}};
+  const install=(target=config,other={})=>installDingTalk(service,target,{announcement:renderAnnouncement,...other},{timer:false,clock:()=>now});
   install();
   const call=(op,args={},who=admin)=>communityCall(service,who,'community.'+op,args);
   const publish=(fields={})=>call('posts.create',{key:randomUUID(),kind:'announcement',title:'通知',body:'提交任务要写明卡数了',...fields}).post;
   const show=id=>call('posts.get',{id}).post;
   const flush=(elapsed=4000)=>{now+=elapsed;return service.dingTalk.flush();};
-  return {messages,service,install,publish,show,call,member,flush,result:value=>{reply=value;}};
+  return {config,messages,service,install,publish,show,call,member,flush,result:value=>{reply=value;}};
 }
 
 test('only a new site-wide human announcement dispatches, once for the original key',async t=>{
@@ -160,7 +162,7 @@ test('queue limits, expiration and broken optional storage do not block publicat
   for(let i=0;i<100;i++)s.publish();
   assert.match(s.publish().dingtalk,/队列已满/);
   await s.flush(86401_000);assert.match(s.show('1').dingtalk,/过期/);
-  s.service.db.exec('DROP TABLE community_dingtalk');
+  s.service.db.exec('DROP TABLE dingtalk_events');
   assert.equal(s.publish().dingtalk,'未知');assert.equal(s.messages.length,0);
 });
 
@@ -188,14 +190,16 @@ test('Portal uses each database directory independently and starts with malforme
   await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Independent-Portals-Fixture!'}));
   const options={origin,database:join(root,'portal.sqlite'),bootstrap,
     teams:[{id:'vision',origin:'https://team.example.org',machines:[],bridge:async()=>({})}]};
-  for(const valid of [true,false]){
-    if(!valid)await writeFile(path,'{');
+  for(const state of ['enabled','disabled','invalid']){
+    if(state==='disabled')await writeFile(path,JSON.stringify({...values,events:{announcement:false,unregistered:true}}));
+    if(state==='invalid')await writeFile(path,'{');
     const {service}=await createPortalServer(options);
     try{
       const [home,team]=service.portals;
-      assert.equal(!!home.dingTalkTimer,valid);
-      if(!valid)assert.match(home.dingTalk.reason,/配置无效/);
-      assert.ok(!team.dingTalkTimer);assert.match(team.dingTalk.reason,/未配置/);
+      assert.equal(!!home.dingTalkTimer,state==='enabled');
+      if(state==='disabled')assert.match(home.dingTalk.setting('announcement'),/未开启/);
+      if(state==='invalid')assert.match(home.dingTalk.setting('announcement'),/配置无效/);
+      assert.ok(!team.dingTalkTimer);assert.match(team.dingTalk.setting('announcement'),/未配置/);
     }finally{for(const portal of service.portals)portal.close();}
   }
 });
@@ -212,7 +216,7 @@ test('an in-flight rejection does not revive a superseded announcement',async t=
 
 test('lost local success update stays unknown and cannot trigger a second POST',async t=>{
   const s=site(t),key=randomUUID(),post=s.publish({key});
-  s.service.db.exec(`CREATE TRIGGER lose_result BEFORE UPDATE ON community_dingtalk
+  s.service.db.exec(`CREATE TRIGGER lose_result BEFORE UPDATE ON dingtalk_events
     WHEN NEW.state='sent' BEGIN SELECT RAISE(ABORT,'no write'); END`);
   await s.flush();s.install();await s.flush();
   assert.equal(s.publish({key}).id,post.id);
@@ -227,6 +231,74 @@ test('signed delivery uses only the local transport, never credentials in status
   const post=s.publish({title:'维护通知',body:'提醒：明天 10:00 开始，暂停 GPU 任务提交。'});
   await s.flush();assert.equal(s.show(post.id).dingtalk,'已发送');
   assert.ok(requests[0].includes(post.body));
-  const data=JSON.stringify([requests,s.call('posts.list'),s.service.db.prepare('SELECT * FROM community_dingtalk').all()]);
+  const data=JSON.stringify([requests,s.call('posts.list'),s.service.db.prepare('SELECT * FROM dingtalk_events').all()]);
   for(const value of [values.secret,values.accessToken,'oapi.dingtalk.com'])assert.equal(data.includes(value),false);
+});
+
+// A synthetic second producer exercises the channel without adding any event to the portal.
+const fixtureRenderer=(_service,key)=>({message:{msgtype:'markdown',markdown:{title:'示例',text:key}}});
+
+test('switches require registration and explicit true, disabling cancels just that type',async t=>{
+  const s=site(t),renderers={sample:fixtureRenderer};
+  const install=events=>s.install({...s.config,events},renderers);
+  install({announcement:true,sample:true,unregistered:true});
+  const first=s.publish();
+  s.service.dingTalk.capture('sample','one');
+  s.service.dingTalk.capture('unregistered','ignored');
+  assert.equal(s.service.dingTalk.status('unregistered','ignored'),undefined);
+  install({sample:true});
+  assert.equal(s.show(first.id).dingtalk,'已取消');
+  assert.match(s.call('posts.list').dingtalk,/未开启/);
+  assert.match(s.publish({dingtalk:true}).dingtalk,/未开启/);
+  await s.flush();assert.deepEqual(s.messages.map(m=>m.markdown.text),['one']);
+  install({announcement:true,sample:'true'});
+  s.service.dingTalk.capture('sample','two');
+  assert.equal(s.service.dingTalk.status('sample','two'),undefined);
+  await s.flush();assert.equal(s.messages.length,1);
+});
+
+test('same key in two types is independent, each deduplicates across restart and shares the rate limit',async t=>{
+  const s=site(t),install=()=>s.install({...s.config,events:{announcement:true,sample:true}},{sample:fixtureRenderer});
+  install();
+  const first=s.publish(),key=first.id+':1';
+  for(let i=0;i<2;i++)s.service.dingTalk.capture('sample',key);
+  await s.flush();assert.equal(s.show(first.id).dingtalk,'已发送');
+  install();await s.flush(3999);assert.equal(s.messages.length,1);
+  s.result('unknown');await s.flush(1);
+  assert.equal(s.messages[1].markdown.text,key);
+  install();
+  for(const type of ['sample','announcement'])s.service.dingTalk.capture(type,key);
+  await s.flush();
+  assert.equal(s.messages.length,2);
+  assert.equal(s.service.dingTalk.status('sample',key).state,'unknown');
+  assert.equal(s.service.dingTalk.status('announcement',key).state,'sent');
+  s.call('posts.delete',{id:first.id});
+  assert.equal(s.service.dingTalk.status('announcement',key),undefined);
+  assert.equal(s.service.dingTalk.status('sample',key).state,'unknown');
+});
+
+test('one outbox bounds all producers including the reserved retry slot',async t=>{
+  const s=site(t);let finish;
+  s.install({...s.config,events:{announcement:true,sample:true}},{sample:fixtureRenderer});
+  s.result(new Promise(resolve=>{finish=resolve;}));
+  const first=s.publish(),pending=s.flush();await Promise.resolve();
+  for(let i=0;i<99;i++)s.service.dingTalk.capture('sample',String(i));
+  assert.match(s.publish().dingtalk,/队列已满/);
+  finish('limited');await pending;
+  assert.equal(s.show(first.id).dingtalk,'等待重试');
+  await s.flush(599999);assert.equal(s.messages.length,1);
+  s.result('sent');await s.flush(1);assert.equal(s.messages[1].markdown.text,'0');
+});
+
+test('an unavailable source cannot block unrelated events or leak its error',async t=>{
+  const s=site(t);
+  const broken=()=>{throw Error('private source failure');};
+  s.install({...s.config,events:{announcement:true,sample:true}},{sample:broken});
+  s.service.dingTalk.capture('sample','one');
+  const post=s.publish();
+  await s.flush();await s.flush();
+  assert.equal(s.service.dingTalk.status('sample','one').state,'failed');
+  assert.equal(s.show(post.id).dingtalk,'已发送');
+  assert.equal(s.messages.length,1);
+  assert.ok(!JSON.stringify(s.messages).includes('private source failure'));
 });

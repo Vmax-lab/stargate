@@ -1,3 +1,4 @@
+import {announcementKey,announcementStatus,captureAnnouncement} from './announcement-notifications.mjs';
 import {systemAuthor} from './storage-notices.mjs';
 import {selectFields} from './portal-request-validation.mjs';
 import {normalizeAppearance,defaultAppearance} from './dist/announcement-appearance.js';
@@ -27,7 +28,7 @@ function view(service,row,actor,type){
   if(type==='room')return roomView(service,row,actor);
   const common={id:String(row.id),body:row.body,author:author(service,row.author_id),createdAt:nowISO(row.created_at),updatedAt:nowISO(row.updated_at),revision:row.revision,canEdit:editable(row,actor),canDelete:deletable(row,actor)};
   if(type==='post')return {...common,kind:row.kind,title:row.title,announcementType:row.announcement_type,status:row.status,pinned:!!row.pinned,
-    ...(row.kind==='announcement'?{popup:!!row.popup,appearance:JSON.parse(row.appearance_json),...(actor.role==='admin'?{audience:audienceOf(row),dingtalk:service.dingTalk?.status(row)}:{})}:{}),
+    ...(row.kind==='announcement'?{popup:!!row.popup,appearance:JSON.parse(row.appearance_json),...(actor.role==='admin'?{audience:audienceOf(row),dingtalk:announcementStatus(service,row)}:{})}:{}),
     commentCount:service.db.prepare('SELECT count(*) AS n FROM community_comments_v2 WHERE post_id=?').get(row.id).n,canModerate:actor.role==='admin'};
   if(type==='message'){
     // Only the size travels with the list; the bytes are fetched once per image and cached.
@@ -240,7 +241,7 @@ function create(service,actor,operation,args,type,now,insert){
   db.prepare('INSERT INTO community_keys_v2(author_id,client_key,operation,entity_id,created_at) VALUES(?,?,?,?,?)').run(actor.userId,clientKey,operation,entityId,now);
   if(type==='message')prune(db,now);
   const row=get(service,type,entityId);
-  if(type==='post'&&row.kind==='announcement')service.dingTalk?.capture?.(row,args.dingtalk);
+  if(type==='post'&&row.kind==='announcement')captureAnnouncement(service,row,args.dingtalk);
   service.audit(actor.username,operation,String(entityId),'ok');
   return {[type]:view(service,row,actor,type),duplicate:false};
 }
@@ -258,7 +259,7 @@ function listPosts(service,actor,args){
   if(kind){where.push('kind=?');params.push(kind);}if(status){where.push('status=?');params.push(status);}
   if(cursor){where.push('(pinned<? OR (pinned=? AND id<?))');params.push(cursor.p,cursor.p,id(cursor.i));}
   const rows=service.db.prepare(`SELECT * FROM community_posts_v2 ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY pinned DESC,id DESC LIMIT ?`).all(...params,limit+1),more=rows.length>limit;rows.length=Math.min(rows.length,limit);
-  const last=rows.at(-1);return {...(actor.role==='admin'?{dingtalk:service.dingTalk?.reason??(service.dingTalk?true:'钉钉未配置，仅站内发布')}:{}),
+  const last=rows.at(-1);return {...(actor.role==='admin'?{dingtalk:service.dingTalk?.setting('announcement')??'钉钉未配置，仅站内发布'}:{}),
     posts:rows.map(r=>view(service,r,actor,'post')),nextCursor:more?Buffer.from(JSON.stringify({v:1,k:kind,s:status,p:last.pinned,i:String(last.id)})).toString('base64url'):null};
 }
 function listComments(service,actor,args){
@@ -288,12 +289,13 @@ function change(service,actor,operation,args,type,remove,now){
   }
   if(remove){
     if(type==='post'){service.db.prepare('DELETE FROM community_comments_v2 WHERE post_id=?').run(row.id);service.db.prepare('DELETE FROM announcement_acknowledgements_v2 WHERE post_id=?').run(row.id);}
+    if(row.kind==='announcement')service.dingTalk?.forget('announcement',announcementKey(row.id));
     service.db.prepare(`DELETE FROM ${tables[type]} WHERE id=?`).run(row.id);
     if(type==='message')for(const table of ['community_chat_images_v2','community_chat_mentions_v2','community_room_messages_v2'])service.db.prepare(`DELETE FROM ${table} WHERE message_id=?`).run(row.id);
     service.audit(actor.username,operation,String(row.id),'ok');return {deleted:true,id:String(row.id)};
   }
   if(type==='post'){
-    if(row.kind==='announcement')service.dingTalk?.cancel?.(row.id);
+    if(row.kind==='announcement')service.dingTalk?.cancel('announcement',announcementKey(row.id));
     const title=args.title===undefined?row.title:text(args.title,COMMUNITY_LIMITS.title,'标题'),body=args.body===undefined?row.body:text(args.body,COMMUNITY_LIMITS.postBody,'正文');
     const status=args.status===undefined?row.status:choice(args.status,STATUSES,'反馈状态');
     if(args.status!==undefined&&row.kind!=='feedback')fail('只有反馈帖子可标记处理状态。');

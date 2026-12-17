@@ -1,3 +1,4 @@
+import {renderAnnouncement} from '../announcement-notifications.mjs';
 import {seedAccounts} from './fixtures/accounts.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -14,8 +15,8 @@ const shots=process.env.ANNOUNCEMENT_SHOTS||temporary;await mkdir(shots,{recursi
 const bootstrap=join(temporary,'bootstrap');await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Local-Announcement-UI!'}));
 const service=await PortalService.open(join(temporary,'db'),bootstrap);
 for(const name of ['executionTimer','notificationTimer','maintenanceTimer','transferTimer','storageArchiveTimer','projectCopyTimer'])clearInterval(service[name]);
-const robot={origin:'https://portal.example.org',send:async()=>'unknown'};
-installDingTalk(service,robot,{timer:false});
+const robot={events:{announcement:true},origin:'https://portal.example.org',send:async()=>'unknown'};
+installDingTalk(service,robot,{announcement:renderAnnouncement},{timer:false});
 const admin=service.store.users[0],actors=Object.fromEntries(['admin','member'].flatMap((role,r)=>[1440,390,320].map((width,i)=>{
   const user={...admin,id:'demo-user-'+(100+r*10+i),username:'fixture-'+role+'-'+width,name:'Fixture '+role,role};seedAccounts(service,user);
   return [role+'-'+width,user];
@@ -101,7 +102,7 @@ try{
       await form.locator('[type=submit]').click();await page.locator('.community-composer').waitFor({state:'hidden'});
       const created=await page.evaluate(()=>calls.find(c=>c.op==='community.posts.create'));
       assert.deepEqual(created.args.audience,{type:'users',userIds:['demo-user-110']});assert.equal(created.args.appearance.layout,'centered');assert.equal(created.args.popup,true);assert.equal(created.args.dingtalk,false);
-      installDingTalk(service,{reason:'钉钉配置无效'},{timer:false});
+      installDingTalk(service,{reason:'钉钉配置无效'},{announcement:renderAnnouncement},{timer:false});
       await page.reload();await page.waitForFunction(()=>window.ready);
       await page.waitForFunction(()=>document.querySelectorAll('.community-post').length>0);
       await page.locator('#community-publish-announcement').click();
@@ -109,7 +110,7 @@ try{
       assert.match(await form.locator('#community-dingtalk-note').textContent(),/配置无效/);
       assert.ok(await form.evaluate(n=>n.scrollWidth<=n.clientWidth));
       await page.keyboard.press('Escape');await page.locator('.community-composer').waitFor({state:'hidden'});
-      installDingTalk(service,robot,{timer:false});
+      installDingTalk(service,robot,{announcement:renderAnnouncement},{timer:false});
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.evaluate(()=>{store.data.announcements.alerts=[{level:98,summary:'test-'+'x'.repeat(80)+' 严重不足'},{level:90,summary:'test-b 空间不足'}];renderAnnouncements();});

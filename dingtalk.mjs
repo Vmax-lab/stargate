@@ -1,6 +1,5 @@
 import {createHmac} from 'node:crypto';
 import {privateFile} from './job-notifications.mjs';
-import {systemAuthor} from './storage-notices.mjs';
 
 const minute=60_000;
 const disabled='钉钉未配置，仅站内发布';
@@ -14,9 +13,10 @@ export async function loadDingTalk(path,origin,{fetchImpl=fetch}={}){
     const credential=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{32,128}$/.test(value);
     if(config?.origin!==origin||!origin.startsWith('https://')||new URL(origin).origin!==origin||
        !credential(config.accessToken)||!credential(config.secret)||!config.secret.startsWith('SEC'))return {reason:invalid};
-    const {accessToken,secret}=config;
+    const {accessToken,secret,events}=config;
+    if(!events||typeof events!=='object'||Array.isArray(events))return {reason:invalid};
     // The signed URL and all upstream errors stay inside this closure.
-    return {origin,async send(message){
+    return {origin,events,async send(message){
       try{
         const timestamp=String(Date.now());
         const sign=createHmac('sha256',secret).update(timestamp+'\n'+secret).digest('base64');
@@ -39,119 +39,117 @@ export async function loadDingTalk(path,origin,{fetchImpl=fetch}={}){
   }catch(error){return {reason:error.code==='ENOENT'?disabled:invalid};}
 }
 
-// Only a plain announcement excerpt may leave the site. If either field might
-// identify a person, task or host, keep both behind the site's normal login.
-function linkOnly(service,post){
-  const plain=(post.title+'\n'+post.body).replace(/：(?=\s|\p{Script=Han})/gu,' ').normalize('NFKC').toLowerCase();
-  if(/账号|帐号|用户名|密码|令牌|内网|主机名|地址|工号|学号|手机号|的任务|的作业|任务号|作业号|编号/.test(plain))return true;
-  // Keep prose and common platform terms. Free-form identifiers, URLs, markup,
-  // mentions and host:port pairs are not part of the group format.
-  const prose=plain.replace(/\b(?:gpu|cpu|cli|api|stargate|gpuctl|mig|cuda|gb|gib|notice|maintenance|update)\b/g,'')
-    .replace(/\b\d{1,2}:\d{2}\b/g,'');
-  if(/[^\p{Script=Han}\s0-9。、「」“”‘’《》—,!?;()%+\-]|\d{5}|(?:任务|作业)\s*\d/u.test(prose))return true;
-  const mentions=value=>typeof value==='string'&&value.length>0&&plain.includes(value.normalize('NFKC').toLowerCase());
-  return service.store.users.some(user=>[user.username,user.name,user.id].some(mentions))||
-    service.machines.some(machine=>mentions(machine.id));
-}
-
-function groupMessage(post,origin,brief){
-  const title=brief?'STARGATE 平台公告':post.title.replace(/\s+/g,' ');
-  const chars=[...post.body];
-  const body=brief?'请登录本站阅读公告。':chars.slice(0,1200).join('')+(chars.length>1200?'…':'');
-  const text='### '+title+'\n\n'+body+'\n\n[查看站内公告 '+post.id+' · 第 '+post.revision+' 版]('+origin+'/#community/'+post.id+')';
-  return {msgtype:'markdown',markdown:{title,text},at:{isAtAll:false}};
-}
-
-const eligible=row=>row.kind==='announcement'&&row.author_id!==systemAuthor&&JSON.parse(row.audience_json).type==='all';
-
-export function installDingTalk(service,config,{clock=Date.now,timer=true}={}){
+// One channel per site. Only registered, explicitly enabled event types can send.
+// A renderer reads the current source by its stable key, returning null if withdrawn.
+// No payloads or contacts are stored here. Forget a terminal key with its source.
+export function installDingTalk(service,config,renderers,{clock=Date.now,timer=true}={}){
   const {db}=service;
-  let active=false,inFlight,after=0;
+  const enabled=new Map(Object.entries(renderers).filter(([type])=>config.send&&config.events?.[type]===true));
+  let active=false,inFlight=null,after=0,problem=config.reason;
+  clearInterval(service.dingTalkTimer);
+  service.dingTalkTimer=null;
+  const setting=type=>problem||(enabled.has(type)?true:'钉钉未开启此类通知，仅站内发布');
   try{
-    // One status per post, removed with it. Only the bounded pending subset is polled.
-    db.exec(`CREATE TABLE IF NOT EXISTS community_dingtalk(
-      post INTEGER PRIMARY KEY REFERENCES community_posts_v2(id) ON DELETE CASCADE,
-      revision INTEGER NOT NULL,state TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,
-      due INTEGER NOT NULL,brief INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS community_dingtalk_pause(id INTEGER PRIMARY KEY,until_ms INTEGER);
-      CREATE INDEX IF NOT EXISTS community_dingtalk_queue ON community_dingtalk(due) WHERE state='queued';`);
-    after=db.prepare('SELECT until_ms FROM community_dingtalk_pause WHERE id=1').get()?.until_ms||0;
-    if(!config.send)db.exec("UPDATE community_dingtalk SET state='cancelled' WHERE state='queued'");
-  }catch{service.dingTalk={reason:unavailable,status:()=>'未知'};return;}
+    // The partial index is the bounded outbox. Terminal statuses live with
+    // their source, outside the index, to preserve idempotence across restarts.
+    db.exec(`CREATE TABLE IF NOT EXISTS dingtalk_events(
+      type TEXT NOT NULL,event_key TEXT NOT NULL,state TEXT NOT NULL,
+      created_at INTEGER NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,
+      brief INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(type,event_key));
+      CREATE INDEX IF NOT EXISTS dingtalk_outbox ON dingtalk_events(due) WHERE state='queued';
+      CREATE TABLE IF NOT EXISTS dingtalk_pause(id INTEGER PRIMARY KEY,until_ms INTEGER);`);
+    after=db.prepare('SELECT until_ms FROM dingtalk_pause WHERE id=1').get()?.until_ms||0;
+    for(const {type} of db.prepare("SELECT DISTINCT type FROM dingtalk_events WHERE state='queued'").all()){
+      if(!enabled.has(type))db.prepare("UPDATE dingtalk_events SET state='cancelled' WHERE type=? AND state='queued'").run(type);
+    }
+  }catch{problem=unavailable;}
 
-  function capture(row,enabled){
-    if(service.dingTalk.reason||!config.send||!eligible(row)||(enabled!==undefined&&enabled!==true))return;
+  function pauseUntil(time){
+    after=time;
+    db.prepare('INSERT OR REPLACE INTO dingtalk_pause VALUES(1,?)').run(time);
+  }
+  const current=(type,key)=>inFlight?.type===type&&inFlight.event_key===key;
+  function capture(type,key){
+    if(setting(type)!==true)return;
     try{
-      db.prepare(`INSERT OR IGNORE INTO community_dingtalk(post,revision,state,due)
-        SELECT ?,?,CASE WHEN count(*)>=100 THEN 'full' ELSE 'queued' END,?
-        FROM community_dingtalk WHERE state='queued'`).run(row.id,row.revision,clock());
-    }catch{service.dingTalk.reason=unavailable;}
+      const now=clock();
+      db.prepare(`INSERT OR IGNORE INTO dingtalk_events(type,event_key,state,created_at,due)
+        SELECT ?,?,CASE WHEN count(*)>=? THEN 'full' ELSE 'queued' END,?,?
+        FROM dingtalk_events WHERE state='queued'`).run(type,key,inFlight?99:100,now,now);
+    }catch{problem=unavailable;}
   }
-  function status(row){
+  function status(type,key){
     try{
-      const item=db.prepare('SELECT * FROM community_dingtalk WHERE post=?').get(row.id);
-      if(!item){
-        if(!eligible(row))return '仅站内';
-        return service.dingTalk.reason?.replace(/^钉钉/,'')||'未同步';
-      }
-      const label={queued:item.attempts?'等待重试':'待发送',sent:item.brief?'已发送站内链接':'已发送',unknown:inFlight===row.id?'发送中':'未知，请核对群消息',
-        failed:'发送失败',cancelled:'已取消',full:'队列已满，未发送',expired:'已过期，未发送'};
-      return (item.revision===row.revision?'':'第 '+item.revision+' 版')+(label[item.state]||'未知');
-    }catch{return '未知';}
+      const row=db.prepare('SELECT state,attempts,brief FROM dingtalk_events WHERE type=? AND event_key=?').get(type,key);
+      if(row&&current(type,key))row.state='sending';
+      return row;
+    }catch{return {state:'unavailable'};}
   }
-  function cancel(id){
-    try{db.prepare("UPDATE community_dingtalk SET state='cancelled' WHERE post=? AND state='queued'").run(id);}
-    catch{service.dingTalk.reason=unavailable;}
+  function cancel(type,key){
+    try{
+      db.prepare("UPDATE dingtalk_events SET state='cancelled' WHERE type=? AND event_key=? AND state='queued'").run(type,key);
+    }catch{problem=unavailable;}
   }
+  function forget(type,key){
+    try{db.prepare('DELETE FROM dingtalk_events WHERE type=? AND event_key=?').run(type,key);}
+    catch{problem=unavailable;}
+  }
+
   const paused=()=>service.closing||service.globalMaintenanceActive?.();
+  function dispatch(){
+    if(paused())return;
+    const row=db.prepare(`SELECT * FROM dingtalk_events WHERE state='queued' AND due<=? ORDER BY due,rowid LIMIT 1`).get(clock());
+    if(!row)return;
+    const {type,event_key:key}=row;
+    if(clock()-row.created_at>24*60*minute){
+      db.prepare("UPDATE dingtalk_events SET state='expired' WHERE type=? AND event_key=?").run(type,key);
+      return;
+    }
+    let payload;
+    try{payload=enabled.get(type)?.(service,key,config.origin);}
+    catch{
+      db.prepare("UPDATE dingtalk_events SET state='failed' WHERE type=? AND event_key=?").run(type,key);
+      return;
+    }
+    if(!payload){cancel(type,key);return;}
+    // Commit uncertainty BEFORE dispatch. A crash or lost reply must never replay a POST.
+    const claim=db.prepare(`UPDATE dingtalk_events SET state='unknown',attempts=attempts+1,brief=?
+      WHERE type=? AND event_key=? AND state='queued'`);
+    pauseUntil(clock()+4000);
+    if(!claim.run(payload.brief?1:0,type,key).changes)return;
+    inFlight=row;
+    // Start before an edit can run. Await the network outside the portal's write queue.
+    return {result:config.send(payload.message)};
+  }
+  function record(outcome){
+    if(service.closing)return;
+    const {type,event_key:key,attempts}=inFlight;
+    if(outcome==='limited')pauseUntil(after);
+    let state=outcome==='sent'?'sent':'unknown';
+    if(outcome==='limited'||outcome==='rejected'){
+      state=attempts>=2?'failed':'queued';
+      if(state==='queued'&&!enabled.get(type)(service,key,config.origin))state='cancelled';
+    }
+    const due=Math.max(after,clock()+30_000*2**attempts);
+    db.prepare("UPDATE dingtalk_events SET state=?,due=? WHERE type=? AND event_key=? AND state='unknown'").run(state,due,type,key);
+  }
   async function flush(){
-    if(active||!config.send||clock()<after)return;
+    if(active||!enabled.size||clock()<after)return;
     active=true;
     try{
       if(paused())return;
-      const request=await service.enqueue(()=>{
-        if(paused())return;
-        const row=db.prepare(`SELECT p.*,q.revision AS edition,q.attempts FROM community_dingtalk q
-          JOIN community_posts_v2 p ON p.id=q.post WHERE q.state='queued' AND q.due<=? ORDER BY q.due,q.post LIMIT 1`).get(clock());
-        if(!row)return;
-        if(!eligible(row)||row.revision!==row.edition){cancel(row.id);return;}
-        if(clock()-row.created_at>24*60*minute){
-          db.prepare("UPDATE community_dingtalk SET state='expired' WHERE post=?").run(row.id);
-          return;
-        }
-        const brief=linkOnly(service,row);
-        const message=groupMessage(row,config.origin,brief);
-        // Commit uncertainty BEFORE dispatch. A crash or lost reply must never replay a POST.
-        const claim=db.prepare("UPDATE community_dingtalk SET state='unknown',attempts=attempts+1,brief=? WHERE post=? AND state='queued'");
-        if(!claim.run(Number(brief),row.id).changes)return;
-        inFlight=row.id;
-        after=clock()+4000;
-        // Start before an edit can run. Only the network result waits outside
-        // the serialized queue, so other writes continue during delivery.
-        return {row,result:config.send(message)};
-      });
+      const request=await service.enqueue(dispatch);
       if(!request)return;
-      const {row,result}=request;
-      const outcome=await result;
+      const outcome=await request.result;
       if(outcome==='limited')after=clock()+10*minute;
       if(outcome==='unknown'||service.closing)return;
-      await service.enqueue(()=>{
-        if(service.closing)return;
-        if(outcome==='limited')db.prepare('INSERT OR REPLACE INTO community_dingtalk_pause VALUES(1,?)').run(after);
-        const retry=outcome==='limited'||outcome==='rejected';
-        const state=retry?(row.attempts>=2?'failed':'queued'):outcome;
-        const due=Math.max(after,clock()+30_000*2**row.attempts);
-        db.prepare(`UPDATE community_dingtalk SET state=CASE WHEN ?='queued' AND
-          NOT EXISTS(SELECT 1 FROM community_posts_v2 WHERE id=post AND revision=?) THEN 'cancelled' ELSE ? END,
-          due=? WHERE post=?`).run(state,row.revision,state,due,row.id);
-      });
+      await service.enqueue(()=>record(outcome));
     }catch{
-      // A busy service queue can try again on the next tick. If dispatch began,
-      // the durable 'unknown' already prevents a duplicate.
+      // A busy queue can try later. After dispatch the stored state is already unknown.
     }finally{inFlight=null;active=false;}
   }
-  service.dingTalk={reason:config.reason,capture,cancel,status,flush};
-  if(config.send&&timer){
+  service.dingTalk={setting,capture,cancel,forget,status,flush};
+  if(enabled.size&&timer&&!problem){
     service.dingTalkTimer=setInterval(flush,4000);
     service.dingTalkTimer.unref();
   }

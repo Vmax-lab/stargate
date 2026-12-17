@@ -88,11 +88,13 @@ gpu.example.com, *.amax.example.com {
 
 ### 可选的钉钉群公告
 
-每站单独创建[自定义机器人](https://open.dingtalk.com/document/robots/custom-robot-access)，安全设置选[加签](https://open.dingtalk.com/document/robots/customize-robot-security-settings)。在该站数据库旁放 `dingtalk.json`，主站默认在 `/data/dingtalk.json`，团队在 `/data/teams/<id>/dingtalk.json`。文件由门户运行用户持有，权限 `0600`，限 4096 字节的普通文件，不可使用符号链接。不要把文件或真实值放进仓库、截图或日志。
+每站单独创建[自定义机器人](https://open.dingtalk.com/document/robots/custom-robot-access)，群里显示的机器人名称由钉钉设置，安全设置选[加签](https://open.dingtalk.com/document/robots/customize-robot-security-settings)。在该站数据库旁放 `dingtalk.json`，主站默认在 `/data/dingtalk.json`，团队在 `/data/teams/<id>/dingtalk.json`。文件由门户运行用户持有，权限 `0600`，限 4096 字节的普通文件，不可使用符号链接。不要把文件或真实值放进仓库、截图或日志。
 
 ```json
-{"origin":"https://gpu.example.com","accessToken":"<Webhook 中 access_token 的值>","secret":"<SEC 开头的加签密钥>"}
+{"origin":"https://gpu.example.com","accessToken":"<Webhook 中 access_token 的值>","secret":"<SEC 开头的加签密钥>","events":{"announcement":true}}
 ```
+
+`events` 按事件类型开关，本版仅支持公告。只有 `events.announcement` 明确为 `true` 才同步公告。改成 `false` 并重启会取消待发公告，重新开启不会补发。
 
 `origin` 写本站的 HTTPS 入口，不带路径和末尾斜杠。每站使用自己的机器人，团队不继承主站配置。重启门户后生效，管理员打开「发布公告」可查看开关或配置提示。缺少文件、格式或权限有误、入口不匹配时关闭本站同步，取消待发队列，站内发布照常。重新启用只同步新发公告。
 
