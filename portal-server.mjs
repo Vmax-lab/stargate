@@ -12,7 +12,9 @@ import {pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import {jsonChunks} from './json-stream.mjs';
 import {renderAnnouncement} from './announcement-notifications.mjs';
-import {loadDingTalk,installDingTalk} from './dingtalk.mjs';
+import {loadDingTalk} from './dingtalk.mjs';
+import {installAlerts} from './dingtalk-alerts.mjs';
+import {notifyMaintenance} from './maintenance.mjs';
 import {loadTelegramNotifications} from './job-notifications.mjs';
 import {guideTarget,guidePage} from './guide.mjs';
 import {LOGIN_POLICY} from './login-sessions.mjs';
@@ -70,7 +72,6 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
   const fileExecutor=fileBridgeSocket?bridgeClient(fileBridgeSocket):executor;
   const routedBridge=bridge||(executor&&((machine,operation,args,context)=>(operation==='files.direct.prepare'?fileExecutor:executor)(machine,operation,args,context)));
   const service=await PortalService.open(database,bootstrap,statusPath,routedBridge,config,team?join(dirname(database),'accounts.sqlite'):undefined,team?{machines:team.machines,ownAccounts:true}:undefined);service.fileLanEndpoints=lanEndpoints;const rate=new Map();
-  installDingTalk(service,await loadDingTalk(join(dirname(database),'dingtalk.json'),url.origin),{announcement:renderAnnouncement});
   const central=service.accounts.central;
   const unavailable=()=>{throw Object.assign(Error('账号服务暂时无法连接，请稍后重试。'),{status:503});};
   const cookieName=central?(secure?'__Host-amax_session':'amax_session'):team&&secure?'__Host-team_session':'team_session';
@@ -117,6 +118,15 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       site.service.site={id:row.id,name:row.name||row.id,title:typeof row.name==='string'&&row.name.trim()?row.name.trim():null,origin:row.origin,enter:url.origin+'/auth/enter/'+encodeURIComponent(row.id)};
       site.service.portals=service.portals;service.portals.push(site.service);sites.set(new URL(row.origin).host,site.server);
     }catch(error){console.error(`Team portal ${row.id} did not start: ${error.message}`);}
+  }
+  // Resolve team ownership before a restored outbox can send anything.
+  if(!team){
+    for(const site of service.portals){
+      const directory=site===service?dirname(database):join(dirname(database),'teams',site.site.id);
+      const robot=await loadDingTalk(join(directory,'dingtalk.json'),site===service?url.origin:site.site.origin);
+      installAlerts(site,robot,{renderers:{announcement:renderAnnouncement}});
+    }
+    notifyMaintenance(service);
   }
   const server=http.createServer(async(req,res)=>{
     if(sites.has(req.headers.host))return sites.get(req.headers.host).emit('request',req,res);

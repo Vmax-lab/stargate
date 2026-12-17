@@ -1,5 +1,6 @@
 import {announcementKey,announcementStatus,captureAnnouncement} from './announcement-notifications.mjs';
 import {systemAuthor} from './storage-notices.mjs';
+import {forgetStorageAlert} from './dingtalk-alerts.mjs';
 import {selectFields} from './portal-request-validation.mjs';
 import {normalizeAppearance,defaultAppearance} from './dist/announcement-appearance.js';
 import {CHAT_IMAGE,mentionedUsers} from './dist/chat-content.js';
@@ -290,6 +291,7 @@ function change(service,actor,operation,args,type,remove,now){
   if(remove){
     if(type==='post'){service.db.prepare('DELETE FROM community_comments_v2 WHERE post_id=?').run(row.id);service.db.prepare('DELETE FROM announcement_acknowledgements_v2 WHERE post_id=?').run(row.id);}
     if(row.kind==='announcement')service.dingTalk?.forget('announcement',announcementKey(row.id));
+    if(row.author_id===systemAuthor)forgetStorageAlert(service,row.id);
     service.db.prepare(`DELETE FROM ${tables[type]} WHERE id=?`).run(row.id);
     if(type==='message')for(const table of ['community_chat_images_v2','community_chat_mentions_v2','community_room_messages_v2'])service.db.prepare(`DELETE FROM ${table} WHERE message_id=?`).run(row.id);
     service.audit(actor.username,operation,String(row.id),'ok');return {deleted:true,id:String(row.id)};

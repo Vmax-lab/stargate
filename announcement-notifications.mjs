@@ -1,5 +1,6 @@
 import {isIPv4,isIPv6} from 'node:net';
 import {systemAuthor} from './storage-notices.mjs';
+import {storageAlertKey} from './dingtalk-alerts.mjs';
 
 // The publisher chooses what to share. Only network endpoints force a link.
 // Inspect the whole original, including text beyond the Markdown excerpt.
@@ -52,7 +53,8 @@ export function renderAnnouncement(service,key,origin){
 export function announcementStatus(service,row){
   const channel=service.dingTalk;
   if(!channel)return '未配置，仅站内发布';
-  const item=channel.status('announcement',announcementKey(row.id));
+  const storage=row.author_id===systemAuthor;
+  const item=storage?channel.status('storage',storageAlertKey(row)):channel.status('announcement',announcementKey(row.id));
   if(!item){
     if(!eligible(row))return '仅站内';
     const setting=channel.setting('announcement');
@@ -62,6 +64,6 @@ export function announcementStatus(service,row){
     unavailable:'未知',sending:'发送中',unknown:'未知，请核对群消息',failed:'发送失败',cancelled:'已取消',
     full:'队列已满，未发送',expired:'已过期，未发送'};
   const brief=item.brief||item.state==='queued'&&row.revision===1&&eligible(row)&&linkOnly(row);
-  return (row.revision===1?'':'第 1 版')+(label[item.state]||'未知')+
+  return (storage?'存储告警':row.revision===1?'':'第 1 版')+(label[item.state]||'未知')+
     (brief?'（含内网 IP 或主机端口）':'');
 }

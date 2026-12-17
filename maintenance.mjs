@@ -38,6 +38,13 @@ function maintenanceInEffect(service){
   }
   return value;
 }
+// Reconcile after all sites are known, and only after successful changes.
+export function notifyMaintenance(service){
+  for(const site of service.portals||[service]){
+    try{site.groupAlerts?.maintenance(maintenanceInEffect(site));}
+    catch{console.warn('维护告警暂时无法更新。');}
+  }
+}
 function operationalCall(service,principal,operation,args){
   if(operation==='maintenance.status'){
     args=selectFields(args,[]);return service.operationalMaintenance(principal);
@@ -57,8 +64,10 @@ function operationalCall(service,principal,operation,args){
     value.revision++;
     service.db.prepare('UPDATE operational_maintenance_v2 SET data=? WHERE id=1').run(JSON.stringify(value));
     service.audit(principal.username,operation,args.scope,JSON.stringify({enabled:args.enabled,reason:reason?.trim()||'',revision:value.revision}));
-    service.db.exec('COMMIT');return service.operationalMaintenance(principal);
+    service.db.exec('COMMIT');
   }catch(error){service.db.exec('ROLLBACK');throw error;}
+  notifyMaintenance(service);
+  return service.operationalMaintenance(principal);
 }
 // Initialize only the persisted admission state before any startup retention.
 // Account/bridge-dependent interfaces remain installed later, after restore.
