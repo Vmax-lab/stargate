@@ -31,6 +31,7 @@ export function createCommunityUI(store,toast){
   const root=document.querySelector('#page-community'),keys=createSubmissionKeys();
   const wide={matches:false};
   let identity='',epoch=0,visible=false,tab='posts',ready=false,infoBusy=false,loading=false,timer=null;
+  let dingTalk;
   let posts=[],postCursor=null,postRequest=0,selected=null,comments=[],commentCursor=null,detailRequest=0,commentRequest=0;
   const commentDrafts=new Map();
   let messages=[],chatCursor=null,chatBefore=null,chatBusy=false,history=false,unread=0,lastChatReconcile=0,chatLoaded=false,postsLoaded=false;
@@ -60,7 +61,7 @@ export function createCommunityUI(store,toast){
   for(const node of document.querySelectorAll('.page-heading,.demo-note,#operational-maintenance,#room-nav'))railObserver.observe(node);
   addEventListener('resize',fitChat);addEventListener('scroll',fitChat,{passive:true});
   function stop(){clearTimeout(timer);timer=null;}
-  function reset(){chatComposer?.destroy();mentionObserver?.disconnect();seenMentions.clear();roomMotion=false;epoch++;stop();notes?.reset();notes=null;notesCapable=false;tab='posts';ready=false;infoBusy=false;loading=false;chatBusy=false;composeBusy=false;commentBusy=false;chatSending=false;posts=[];postCursor=null;selected=null;comments=[];messages=[];chatCursor=null;chatBefore=null;history=false;unread=0;chatLoaded=false;postsLoaded=false;chatComposer=null;chatImages=new Map();mentionRead='';rooms=[];room=null;canCreateRoom=false;roomsAt=0;roomsMentions=-1;roomDialog?.close();roomDialog?.remove();roomDialog=null;chatStatus='';chatFailed=false;postStatus='';postFailed=false;keys.reset();commentDrafts.clear();editing=null;detail?.close();composer?.close();detail?.remove();composer?.remove();detail=null;composer=null;root.replaceChildren();}
+  function reset(){dingTalk=undefined;chatComposer?.destroy();mentionObserver?.disconnect();seenMentions.clear();roomMotion=false;epoch++;stop();notes?.reset();notes=null;notesCapable=false;tab='posts';ready=false;infoBusy=false;loading=false;chatBusy=false;composeBusy=false;commentBusy=false;chatSending=false;posts=[];postCursor=null;selected=null;comments=[];messages=[];chatCursor=null;chatBefore=null;history=false;unread=0;chatLoaded=false;postsLoaded=false;chatComposer=null;chatImages=new Map();mentionRead='';rooms=[];room=null;canCreateRoom=false;roomsAt=0;roomsMentions=-1;roomDialog?.close();roomDialog?.remove();roomDialog=null;chatStatus='';chatFailed=false;postStatus='';postFailed=false;keys.reset();commentDrafts.clear();editing=null;detail?.close();composer?.close();detail?.remove();composer?.remove();detail=null;composer=null;root.replaceChildren();}
   store.onAuthChange?.(()=>{identity='';reset();});
   function install(){
     root.innerHTML=`<div class="community-tabs" id="community-tabs" role="tablist" aria-label="协作内容"><button type="button" role="tab" data-community-tab="posts">帖子</button><button type="button" role="tab" data-community-tab="chat">聊天</button></div>
@@ -104,7 +105,8 @@ export function createCommunityUI(store,toast){
   function selectTab(next){if(!['posts','chat'].includes(next)||next===tab)return;tab=next;stop();setTabs();message('');syncNotes();if(next==='chat')showChatCard();if(tab==='posts'){posts=[];postsLoaded=false;postCursor=null;renderPosts();}if(!ready){enable();return;}if(tab==='chat')loadChat(messages.length?'poll':'refresh');else loadPosts();}
   async function loadPosts(more=false){
     if(!ready||!postsShown()||(more&&loading))return;loading=true;const stamp=context(),request=++postRequest,kind=q('#community-kind').value;postMessage(more?'正在加载更多…':'正在读取帖子…');q('#community-posts').setAttribute('aria-busy','true');fitChat();
-    try{const result=await store.call('community.posts.list',{...(kind?{kind}:{}),...(kind==='feedback'&&q('#community-filter').value?{status:q('#community-filter').value}:{}),...(more&&postCursor?{cursor:postCursor}:{}),limit:20});if(!valid(stamp)||request!==postRequest||!postsShown())return;posts=more?mergeCommunityItems(posts,result.posts):result.posts;postCursor=result.nextCursor;postsLoaded=true;renderPosts();postMessage('');}
+    try{const result=await store.call('community.posts.list',{...(kind?{kind}:{}),...(kind==='feedback'&&q('#community-filter').value?{status:q('#community-filter').value}:{}),...(more&&postCursor?{cursor:postCursor}:{}),limit:20});if(!valid(stamp)||request!==postRequest||!postsShown())return;dingTalk=result.dingtalk;
+      posts=more?mergeCommunityItems(posts,result.posts):result.posts;postCursor=result.nextCursor;postsLoaded=true;renderPosts();postMessage('');}
     catch(error){if(valid(stamp)&&request===postRequest&&postsShown())postMessage('读取失败：'+error.message,true);}
     finally{if(valid(stamp)&&request===postRequest){loading=false;q('#community-refresh').disabled=false;q('#community-posts').setAttribute('aria-busy','false');fitChat();}}
   }
@@ -113,6 +115,7 @@ export function createCommunityUI(store,toast){
     for(const [index,post] of [...posts.filter(post=>post.pinned),...posts.filter(post=>!post.pinned)].entries()){const card=el('article','community-post'+(post.pinned?' is-pinned':'')+(index===0?' is-focal':'')),open=button('',()=>openPost(post.id),'community-post-open');open.dataset.postId=post.id;open.title=post.title;
       const top=el('div','community-post-top');if(post.pinned)top.append(el('span','community-tag pinned','置顶'));top.append(el('span','community-tag '+post.kind,kinds[post.kind]||'帖子'));if(post.kind==='feedback')top.append(el('span','community-tag '+post.status,statuses[post.status]||post.status));else if(post.kind==='announcement'&&post.announcementType!=='notice')top.append(el('span','community-tag '+post.announcementType,types[post.announcementType]||'通知'));
       open.append(top,el('h3','',post.title));if(index===0)open.append(el('p','community-excerpt',post.body));
+      if(admin()&&post.dingtalk)open.append(el('span','community-sync','钉钉群 · '+post.dingtalk));
       const meta=el('div','community-meta');if(index===0)meta.append(el('span','',post.author?.name||post.author?.username||'成员'),el('time','',date(post.createdAt)));meta.append(el('span','',Number.isSafeInteger(post.commentCount)&&post.commentCount>=0?post.commentCount+' 条回复':'回复数未确认'));open.append(meta);card.append(open);list.append(card);}
     if(!posts.length)list.append(el('div','community-empty',postsLoaded?'还没有帖子，可以分享问题或进展。':'帖子尚未确认，正在读取。'));
     q('#community-more').hidden=!postCursor;
@@ -123,6 +126,7 @@ export function createCommunityUI(store,toast){
     catch(error){if(valid(stamp)&&request===detailRequest){detail.querySelector('#community-post-title').textContent='帖子暂不可用';detail.querySelector('#community-detail-status').textContent=error.message;}}
   }
   function renderDetail(){if(!selected)return;const post=selected;detail.querySelector('#community-post-title').textContent=post.title;detail.querySelector('#community-post-meta').textContent=(kinds[post.kind]||'帖子')+(post.kind==='feedback'?' · '+statuses[post.status]:'')+' · '+(post.author?.name||post.author?.username||'成员')+' · '+date(post.createdAt);detail.querySelector('#community-post-body').textContent=post.body;const actions=detail.querySelector('#community-post-actions');actions.replaceChildren();
+    if(admin()&&post.dingtalk)detail.querySelector('#community-post-meta').append(el('span','community-sync','钉钉群 · '+post.dingtalk));
     if(post.canEdit)actions.append(button('编辑',()=>openComposer('post',post)));
     if(post.canModerate){
       if(post.kind==='feedback'){const label=el('label','','处理状态'),select=el('select');for(const [value,text] of Object.entries(statuses)){const option=el('option','',text);option.value=value;select.append(option);}select.value=post.status;label.append(select);actions.append(label,button('更新状态',()=>moderate({status:select.value})));}
@@ -141,20 +145,28 @@ export function createCommunityUI(store,toast){
     composer.innerHTML=`<form id="community-compose-form"><div class="modal-head"><div class="copy-caption"><h2 id="community-compose-title"></h2>${copyHelp('发布内容','所有登录成员可见。反馈问题时请附操作步骤、任务编号和错误信息。','/guide/queue')}</div><button class="icon-button" type="button" data-compose-close aria-label="关闭编辑器">×</button></div><div class="community-sheet-body"><label class="field" id="community-kind-field">类型<select name="kind"><option value="feedback">问题反馈</option><option value="discussion">讨论</option>${admin()?'<option value="announcement">公告</option>':''}</select></label><label class="field" id="community-title-field">标题<input name="title" maxlength="120" required placeholder="用一句话说明内容"></label><label class="field" id="community-type-field">公告类型<select name="announcementType"><option value="notice">通知</option><option value="maintenance">维护安排</option><option value="outage">故障通知</option></select></label><label class="field">内容<textarea name="body" rows="8" maxlength="8000" required placeholder="写下内容"></textarea></label><label class="community-pin" id="community-pin-field"><input type="checkbox" name="pinned">置顶这条公告</label><p class="community-compose-note">请勿填写密码或令牌。</p><p class="form-error" id="community-compose-error" role="status"></p></div><div class="modal-actions"><button type="button" class="button" data-compose-close>取消</button><button type="submit" class="button primary">发布</button></div></form>`;
     const targeting=el('div');targeting.id='community-announcement-target';
     targeting.innerHTML='<label class="field">谁能看到<select name="audience"><option value="all">全部登录成员</option><option value="users">指定成员（可多选）</option><option value="member">普通成员</option><option value="admin">管理员</option></select></label><div id="community-audience-members" role="group" aria-label="公告接收成员" hidden></div><label class="community-pin"><input type="checkbox" name="popup">打开网站时弹出大公告</label>';
+    if(admin())targeting.insertAdjacentHTML('beforeend','<label class="community-pin" id="community-dingtalk"><input type="checkbox" name="dingtalk">同时发到钉钉群</label><span id="community-dingtalk-note" class="community-compose-note"></span>');
     composer.querySelector('[name=body]').closest('label').before(targeting);
     targeting.insertAdjacentHTML('beforeend','<details id="announcement-appearance-editor"><summary>布局与颜色</summary><label class="field">布局<select name="layout"><option value="standard">标准</option><option value="centered">居中</option><option value="compact">紧凑</option></select></label><div class="announcement-colors"><label>背景<input type="color" name="background"></label><label>文字<input type="color" name="textColor"></label><label>强调色<input type="color" name="accent"></label></div><section class="announcement-preview" aria-label="公告预览"><header><small>公告预览</small><h3></h3></header><p></p></section></details>');
     composer.querySelector('form').addEventListener('input',previewAppearance);
     targeting.querySelector('[name=audience]').addEventListener('change',composerKind);
     document.body.append(composer);for(const node of composer.querySelectorAll('[data-compose-close]'))node.addEventListener('click',()=>{if(composeBusy)return;if(keys.hasUncertain('post')){toast('发送结果尚未确认，请先重试原内容。');return;}dismissSheet(composer);});composer.addEventListener('cancel',event=>{event.preventDefault();if(!composeBusy&&!keys.hasUncertain('post'))dismissSheet(composer);});composer.querySelector('form').addEventListener('submit',sendComposer);composer.querySelector('[name=kind]').addEventListener('change',composerKind);
   }
-  function composerKind(){const form=composer.querySelector('form'),post=editing?.type==='post',announcement=post&&form.elements.kind.value==='announcement';composer.querySelector('#community-kind-field').hidden=!post;composer.querySelector('#community-type-field').hidden=!announcement;composer.querySelector('#community-pin-field').hidden=!announcement||Boolean(editing?.item);composer.querySelector('#community-announcement-target').hidden=!announcement;composer.querySelector('#community-audience-members').hidden=form.elements.audience.value!=='users';}
+  function composerKind(){const form=composer.querySelector('form'),post=editing?.type==='post',announcement=post&&form.elements.kind.value==='announcement';composer.querySelector('#community-kind-field').hidden=!post;composer.querySelector('#community-type-field').hidden=!announcement;composer.querySelector('#community-pin-field').hidden=!announcement||Boolean(editing?.item);composer.querySelector('#community-announcement-target').hidden=!announcement;composer.querySelector('#community-audience-members').hidden=form.elements.audience.value!=='users';
+    if(!form.elements.dingtalk)return;
+    const all=form.elements.audience.value==='all',edit=Boolean(editing?.item);
+    composer.querySelector('#community-dingtalk').hidden=edit||!all||dingTalk!==true;
+    composer.querySelector('#community-dingtalk-note').textContent=edit?'编辑和删除不会更改已发的群消息。':
+      !all?'定向公告仅在站内发布。':dingTalk===true?'群公告请勿写入个人任务、账号或内部地址。':dingTalk||'钉钉状态未知，仅站内发布。';
+  }
   function appearanceFields(){const f=composer.querySelector('form').elements;return {layout:f.layout.value,background:f.background.value,text:f.textColor.value,accent:f.accent.value};}
   function previewAppearance(){const f=composer.querySelector('form').elements,p=composer.querySelector('.announcement-preview');applyAnnouncementAppearance(p,appearanceFields());p.querySelector('h3').textContent=f.title.value||'公告标题';p.querySelector('p').textContent=f.body.value||'这里显示公告正文。';}
-  function audienceFields(){const form=composer.querySelector('form'),type=form.elements.audience.value;return {appearance:appearanceFields(),popup:form.elements.popup.checked,audience:type==='all'?{type:'all'}:type==='users'?{type:'users',userIds:[...form.querySelectorAll('[name=audienceUser]:checked')].map(n=>n.value)}:{type:'role',role:type}};}
-  function lockAudience(locked){for(const field of composer.querySelectorAll('[name=audience],[name=audienceUser],[name=popup],#announcement-appearance-editor input,#announcement-appearance-editor select'))field.disabled=locked;}
+  function audienceFields(){const form=composer.querySelector('form'),type=form.elements.audience.value;return {...(!editing.item?{dingtalk:type==='all'&&form.elements.dingtalk?.checked===true}:{}),appearance:appearanceFields(),popup:form.elements.popup.checked,audience:type==='all'?{type:'all'}:type==='users'?{type:'users',userIds:[...form.querySelectorAll('[name=audienceUser]:checked')].map(n=>n.value)}:{type:'role',role:type}};}
+  function lockAudience(locked){for(const field of composer.querySelectorAll('[name=audience],[name=audienceUser],[name=popup],[name=dingtalk],#announcement-appearance-editor input,#announcement-appearance-editor select'))field.disabled=locked;}
   function fillAudience(item,announcement){
     const form=composer.querySelector('form'),audience=item?.audience||{type:'all'},members=composer.querySelector('#community-audience-members');
     form.elements.audience.value=audience.type==='role'?audience.role:audience.type;
+    if(form.elements.dingtalk)form.elements.dingtalk.checked=!item&&dingTalk===true;
     form.elements.popup.checked=item?item.popup===true:announcement;
     form.elements.pinned.checked=item?item.pinned===true:announcement;
     const style=item?.appearance||defaultAppearance;
@@ -322,6 +334,7 @@ export function createCommunityUI(store,toast){
   function sync(isVisible){const next=principal(store);if(next!==identity){identity=next;reset();if(next)install();}visible=Boolean(isVisible&&next);if(next)syncNotes();fitChat();if(!visible){stop();return;}if(!ready)enable();else arm();}
   // The @mention pop-up opens the chat tab and skips while the chat is on screen.
   sync.showChat=(target=null)=>{if(!identity)return;if(!ready){tab='chat';room=target;renderRooms();return;}if(tab!=='chat')selectTab('chat');switchRoom(target);};
+  sync.openPost=openPost;
   sync.chatOpen=()=>visible&&chatShown();
   return sync;
 }

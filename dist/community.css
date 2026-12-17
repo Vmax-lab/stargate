@@ -171,3 +171,8 @@
  .sb #page-community .community-toolbar-actions{justify-self:stretch}
  .sb #page-community .community-toolbar-actions>.button{flex:1;min-width:0}
 }
+
+.sb .community-sync{display:block;color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+.sb #page-community .community-post:not(.is-focal) .community-sync{grid-column:1/-1;grid-row:3}
+.sb .community-dialog #community-dingtalk{min-height:44px;cursor:pointer}
+.sb .community-dialog #community-dingtalk-note:empty{display:none}

@@ -86,6 +86,18 @@ gpu.example.com, *.amax.example.com {
 
 主站根地址只给我们自己的成员：没登录就进我们的统一登录；有团队时我们的 `/guide` 也只给登录后的成员看。统一门户上 AMAX 图标的入口地址设为主站的 `/auth/login`，已登录直接进，没登录走统一登录。
 
+### 可选的钉钉群公告
+
+每站单独创建[自定义机器人](https://open.dingtalk.com/document/robots/custom-robot-access)，安全设置选[加签](https://open.dingtalk.com/document/robots/customize-robot-security-settings)。在该站数据库旁放 `dingtalk.json`，主站默认在 `/data/dingtalk.json`，团队在 `/data/teams/<id>/dingtalk.json`。文件由门户运行用户持有，权限 `0600`，限 4096 字节的普通文件，不可使用符号链接。不要把文件或真实值放进仓库、截图或日志。
+
+```json
+{"origin":"https://gpu.example.com","accessToken":"<Webhook 中 access_token 的值>","secret":"<SEC 开头的加签密钥>"}
+```
+
+`origin` 写本站的 HTTPS 入口，不带路径和末尾斜杠。每站使用自己的机器人，团队不继承主站配置。重启门户后生效，管理员打开「发布公告」可查看开关或配置提示。缺少文件、格式或权限有误、入口不匹配时关闭本站同步，取消待发队列，站内发布照常。重新启用只同步新发公告。
+
+队列最多等待 100 条，超过 24 小时不再投递。每站至少间隔 4 秒，遇[限流](https://help.aliyun.com/zh/iot-studio/user-guide/dingtalk-chatbot)暂停 10 分钟。明确拒绝最多尝试 3 次。超时、断线或发送中重启显示「未知」，请核对群消息。请勿在多个站点或其他应用间共用同一个机器人。
+
 ## 5. 进入团队和团队的 admin 账号
 
 团队首次启动时生成 `/data/teams/vision/bootstrap.json`，里面是团队的 `admin` 账号。这个账号只给我们的平台管理员进入团队用：
