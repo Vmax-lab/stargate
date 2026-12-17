@@ -2,12 +2,15 @@
 // Chrome sends every *.localhost name to this machine and treats it as a secure origin,
 // so both hosts are served by the one Portal as in production over HTTPS. The team login
 // fits 1440/390/320; our administrator enters the team from our account menu, lands
-// signed in there, and comes back. No real nodes.
+// signed in there, and comes back. The team's own administrator deletes a stopped member,
+// is told why one with unfinished tasks stays, and is never offered the account we enter
+// with; our own site keeps its account buttons off. No real nodes.
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {createServer as netServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {createPortalServer} from '../portal-server.mjs';
 import {MACHINES} from '../dist/machines.js';
@@ -29,10 +32,20 @@ const teamService=service.portals[1];
 for(const portal of service.portals){clearInterval(portal.executionTimer);portal.reconcile=async()=>{};}
 await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
 // A member of the team, made inside the Portal; the team's first account never signs in by password over the web.
-const {password}=JSON.parse(await readFile(join(dir,'teams/vision/bootstrap.json'),'utf8'));
+const {password,id:operatorId}=JSON.parse(await readFile(join(dir,'teams/vision/bootstrap.json'),'utf8'));
 const operator=await teamService.login('admin',password),memberPassword='Team-Host-Member-Fixture-2026!';
 const member=(await teamService.invoke(operator.token,'users.create',{username:'seer',password:memberPassword})).result;
 await teamService.invoke(operator.token,'policy.save',{userId:member.id,total:1,limits:{[MACHINES[0].id]:1}});
+// The team's own administrator, a member about to leave, and a stopped member whose task still waits.
+const leadPassword='Team-Host-Lead-Fixture-2026!';
+await teamService.invoke(operator.token,'users.create',{username:'lead',password:leadPassword,role:'admin'});
+const leaver=(await teamService.invoke(operator.token,'users.create',{username:'leaver',password:memberPassword})).result;
+const busy=(await teamService.invoke(operator.token,'users.create',{username:'busy',password:memberPassword})).result;
+const waiting=randomUUID();
+teamService.store.jobs.push({id:waiting,key:waiting,userId:busy.id,ownerId:busy.id,username:'busy',name:'queued-job',machine:MACHINES[0].id,project:'demo',
+  spec:{id:waiting,project:'demo',argv:['python','train.py']},state:'PENDING',cards:1,createdAt:new Date().toISOString()});
+teamService.save();
+await teamService.invoke(operator.token,'users.enabled',{userId:busy.id,enabled:false});
 teamService.revokeSession(operator.token);
 await mkdir(screenshots,{recursive:true});
 
@@ -84,6 +97,68 @@ try{
   assert.deepEqual([...hosts],[new URL(team).host],'the team page only asks its own host');
   await context.close();
 
+  // The team's own administrator stops a member and deletes them; one whose task still waits stays,
+  // with the Portal's own words; the account we enter with is never offered for deletion.
+  {
+    const leadContext=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),lead=await leadContext.newPage();
+    lead.on('pageerror',error=>errors.push(error.message));
+    await lead.goto(team+'/auth/login');
+    await lead.locator('input[name=username]').fill('lead');await lead.locator('input[name=password]').fill(leadPassword);
+    await lead.locator('#login button').click();await lead.waitForURL(team+'/');
+    await lead.locator('#startup-wordmark').waitFor({state:'hidden'});
+    await lead.evaluate(()=>{location.hash='#admin/members';});
+    const row=id=>lead.locator(`[data-adm-user="${id}"]`),sheet=lead.locator('.sg-confirm'),go=sheet.locator('[data-confirm-go]');
+    await row(leaver.id).waitFor();
+    assert.equal(await row(leaver.id).locator('[data-account=delete]').count(),0,'a member still enabled has no 删除');
+    assert.equal(await row(operatorId).locator('[data-account]').count(),3,'the account we enter with keeps its three buttons');
+    assert.equal(await row(operatorId).locator('[data-account=delete]').count(),0,'the account we enter with is never offered 删除');
+    await row(leaver.id).locator('[data-account=enabled]').click();
+    assert.equal(await sheet.locator('.jr-confirm-title').textContent(),'停用 leaver？');
+    await go.click();await sheet.waitFor({state:'detached'});
+    const remove=row(leaver.id).locator('[data-account=delete]');await remove.waitFor();
+    assert.equal(await remove.textContent(),'删除');
+    assert.match(await remove.getAttribute('class'),/\bdanger\b/,'删除 uses the danger link');
+    assert.equal(await row(leaver.id).locator('[data-account=enabled]').evaluate(node=>node.nextElementSibling?.dataset.account),'delete','删除 sits right after 启用');
+    for(const width of [1440,390,320]){
+      await lead.setViewportSize({width,height:900});
+      await remove.scrollIntoViewIfNeeded();
+      assert.ok(await lead.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`members page has no sideways scroll at ${width}`);
+      const box=await remove.boundingBox();
+      assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,`删除 at ${width}: ${JSON.stringify(box)}`);
+      await row(leaver.id).locator('[data-account=enabled]').focus();await lead.keyboard.press('Tab');
+      assert.deepEqual(await remove.evaluate(node=>[node===document.activeElement,node.matches(':focus-visible'),getComputedStyle(node).outlineStyle]).then(([active,visible,style])=>[active,visible,style!=='none']),[true,true,true],`删除 shows keyboard focus at ${width}`);
+      await lead.screenshot({path:join(screenshots,`team-delete-list-${width}.png`)});
+    }
+    await lead.setViewportSize({width:1440,height:900});
+    // A member whose task still waits: one confirmation, then the Portal's refusal as it words it; the row stays.
+    await row(busy.id).locator('[data-account=delete]').click();
+    assert.equal(await sheet.locator('.jr-confirm-title').textContent(),'删除 busy？');
+    await go.click();
+    const refusal=sheet.locator('.jr-error');await refusal.waitFor();
+    assert.equal(await refusal.textContent(),'只能删除已暂停且没有待完成任务的非当前账号。历史任务和文件保留。');
+    for(const width of [1440,390,320]){await lead.setViewportSize({width,height:900});await lead.screenshot({path:join(screenshots,`team-delete-refused-${width}.png`)});}
+    await lead.setViewportSize({width:1440,height:900});
+    await sheet.locator('[data-confirm-back]').click();await sheet.waitFor({state:'detached'});
+    assert.ok(await row(busy.id).isVisible(),'the member with a waiting task stays listed');
+    assert.ok(teamService.accounts.get(busy.id),'and keeps the account');
+    // A stopped member with nothing waiting: one confirmation that says what is kept, then gone from the list.
+    await remove.click();
+    assert.equal(await sheet.getAttribute('aria-label'),'删除 leaver？');
+    assert.equal(await sheet.locator('.jr-confirm-body').textContent(),'删除后不能恢复，这个账号也不能再登录。历史任务和文件会保留。');
+    assert.equal(await go.textContent(),'删除');
+    for(const width of [1440,390,320]){await lead.setViewportSize({width,height:900});await lead.screenshot({path:join(screenshots,`team-delete-confirm-${width}.png`)});}
+    await lead.setViewportSize({width:1440,height:900});
+    await go.click();await sheet.waitFor({state:'detached'});
+    await row(leaver.id).waitFor({state:'detached'});
+    assert.equal(teamService.accounts.get(leaver.id),null,'the account is gone');
+    for(const width of [1440,390,320]){await lead.setViewportSize({width,height:900});await lead.screenshot({path:join(screenshots,`team-delete-after-${width}.png`)});}
+    // The Portal still refuses the account we enter with, whatever the page offers.
+    const {token}=await teamService.login('lead',leadPassword);
+    await assert.rejects(teamService.invoke(token,'users.delete',{userId:operatorId}),{message:'这是平台管理员进入团队用的账号，团队不能停用、降级、删除它或改它的密码。'});
+    teamService.revokeSession(token);
+    await leadContext.close();
+  }
+
   // Our administrator signs in to our site and enters the team from the account menu.
   const ours=await browser.newContext({viewport:{width:1440,height:1000}}),admin=await ours.newPage();
   admin.on('pageerror',error=>errors.push(error.message));
@@ -119,8 +194,12 @@ try{
   await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
   await admin.locator('#account-menu-toggle').click();
   assert.ok(await admin.locator('#site-links a',{hasText:'进入团队'}).isVisible(),'back on our site as our administrator');
+  // Our own site keeps no account buttons in its console: no 停用, no 删除.
+  await admin.keyboard.press('Escape');
+  await admin.evaluate(()=>{location.hash='#admin/members';});await admin.locator('[data-adm-user]').first().waitFor();
+  assert.equal(await admin.locator('#admin-content [data-account]').count(),0,'our site has no team account buttons');
   assert.deepEqual(errors,[]);
-  console.log('Team host UI passed: team login 1440/390/320, member workspace on its own host, admin enters from our menu, returns, signs out back to our site.');
+  console.log('Team host UI passed: team login 1440/390/320, member workspace on its own host, team admin deletes a stopped member and sees the refusal for one with a waiting task, admin enters from our menu, returns, signs out back to our site.');
 }finally{
   await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});
 }
