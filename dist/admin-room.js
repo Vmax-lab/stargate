@@ -25,19 +25,33 @@ export function adminRoomUI(store,{machines,refresh}){
     let filter='all',invite=null;const sheet=document.createElement('dialog');sheet.className='pr-sheet adm-sheet';sheet.setAttribute('aria-label','服务器额度');document.body.append(sheet);memberSheet=sheet;
     el.className='adm-sec';
     function rows(){return [...store.users].filter(u=>filter!=='pending'||pending(u)).sort((a,b)=>Number(pending(b))-Number(pending(a))||a.username.localeCompare(b.username,'zh-CN'));}
+    // A refresh rewrites only the rows that changed and leaves the rest of the section in place: rewriting the
+    // whole section every 15 s made Safari throw the page back toward the top.
+    let shown=null;
     function render(){
       const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage');
       const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">统一门户管理</a>。</p>`:'';
-      keepOpen(el,()=>{el.innerHTML=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
+      const head=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
         ${accounts}
-        <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th></th></tr></thead><tbody>${list.map(u=>{
+        <div class="adm-scroll"><table class="adm-tbl"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th></th></tr></thead><tbody>`;
+      const body=list.length?list.map(u=>{
           const admin=u.role==='admin',limits=Object.entries(u.limits||{}).filter(([,n])=>n>0);
           return `<tr data-adm-user="${esc(u.id)}"><td><div class="adm-name">${esc(u.name||u.username)}</div><div class="adm-sub mono">${esc(u.username)}</div></td><td class="adm-sub">${roleLabel(u)}</td>
             <td>${admin?'<span class="adm-sub">不限（管理员）</span>':`<span class="mono">${u.total} 张</span>`}</td>
             <td class="adm-sub mono">${admin?'全部':limits.length?limits.map(([m,n])=>`${esc(short(m))} ${n}`).join(' · '):'未授权'}</td>
             <td class="mono adm-sub">${store.usage(u.id)} 张</td>
-            <td class="adm-acts${ownAccounts()?' adm-own':''}">${admin?'':`${pending(u)?'<button type="button" class="jr-btn primary" data-adm-full>批准全部额度</button>':''}<button type="button" class="jr-link" data-adm-edit>编辑</button>`}${accountButtons(u)}</td></tr>`;}).join('')||'<tr><td colspan="6" class="adm-sub">暂无待审批成员。</td></tr>'}</tbody></table></div>
-        <div class="jr-hint">同卡共享算一张，超出额度先在平台排队；管理员不限。${infoHTML('额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。','用卡额度')}</div>`;});
+            <td class="adm-acts${ownAccounts()?' adm-own':''}">${admin?'':`${pending(u)?'<button type="button" class="jr-btn primary" data-adm-full>批准全部额度</button>':''}<button type="button" class="jr-link" data-adm-edit>编辑</button>`}${accountButtons(u)}</td></tr>`;}):['<tr><td colspan="6" class="adm-sub">暂无待审批成员。</td></tr>'];
+      const tail=`</tbody></table></div>
+        <div class="jr-hint">同卡共享算一张，超出额度先在平台排队；管理员不限。${infoHTML('额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。','用卡额度')}</div>`;
+      const before=shown;shown={head,body,tail};
+      if(before?.head===head&&before.tail===tail&&before.body.length===body.length){
+        const current=el.querySelectorAll('.adm-tbl>tbody>tr');
+        for(const [index,row] of body.entries())if(row!==before.body[index]&&current[index]){
+          const next=document.createElement('template');next.innerHTML=`<table><tbody>${row}</tbody></table>`;current[index].replaceWith(next.content.querySelector('tr'));
+        }
+        return;
+      }
+      keepOpen(el,()=>{el.innerHTML=head+body.join('')+tail;});
     }
     function editLimits(user){
       const draft=store.get(user.id);
@@ -83,10 +97,13 @@ export function adminRoomUI(store,{machines,refresh}){
     const focusToggle=()=>{if(!ctx.signal.aborted)table.querySelector(`[data-adm-scope="${CSS.escape(maintenanceScope)}"] [data-maintenance-settings]`)?.focus({preventScroll:true});};
     sheet.addEventListener('close',focusToggle,{signal:ctx.signal});
     const state=()=>store.data?.operationalMaintenance||{global:null,machines:{}};
+    // A refresh with nothing new leaves the table alone, as 成员与额度 does: rewriting it moved the page in Safari.
+    let shown='';
     function render(){
       const m=state(),rows=[{scope:'all',name:'全平台',entry:m.global},...machines.map(machine=>({scope:machine.id,name:machine.id,entry:m.machines?.[machine.id]||null}))];
-      table.innerHTML=`<div class="adm-head"><h2>维护模式</h2></div><p class="jr-hint adm-lede">开启后不再接新任务，正在跑的任务继续。</p>
+      const html=`<div class="adm-head"><h2>维护模式</h2></div><p class="jr-hint adm-lede">开启后不再接新任务，正在跑的任务继续。</p>
         <div class="adm-scroll"><table class="adm-tbl"><tbody>${rows.map(row=>`<tr data-adm-scope="${esc(row.scope)}"><td><div class="adm-name">${esc(row.name)}</div>${row.entry?`<div class="adm-sub">${esc(row.entry.reason||'未写原因')}${row.entry.since?' · 自 '+esc(when(row.entry.since)):''}</div>`:''}</td><td class="adm-sub">${row.entry?'<span class="jr-chip queue">维护中</span>':m.global&&row.scope!=='all'?'随全平台维护':'正常'}</td><td class="adm-acts"><button type="button" class="adm-tog" role="switch" aria-checked="${!!row.entry}" aria-label="${esc(row.name)} 维护模式" data-maintenance-settings></button></td></tr>`).join('')}</tbody></table></div>`;
+      if(html===shown)return;shown=html;table.innerHTML=html;
     }
     function enable(scope,name){
       maintenanceScope=scope;
