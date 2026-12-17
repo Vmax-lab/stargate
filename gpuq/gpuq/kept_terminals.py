@@ -26,6 +26,15 @@ WAIT_NOTE = "\r\n[STARGATE] 显卡还在对方团队使用，暂时不能用显�
 BACK_NOTE = "\r\n[STARGATE] 显卡已接回，可以继续使用。\r\n"
 
 
+IDLE_WARNING = "这个终端 25 分钟没用显卡，再过 5 分钟会释放显卡，终端保留"
+IDLE_RELEASE = "已释放显卡，终端保留，本次不会自动接回。需要显卡请另开带显卡的终端。"
+
+
+def idle_note(c, aid, text):
+    # Existing and new shells both use a PTY. tell skips pipes and log files.
+    tell(_terminal_pids(c, aid), "\r\n[STARGATE] " + text + "\r\n")
+
+
 def returned(store: Any) -> dict[str, list[list[Any]]]:
     """Terminals whose cards went back: attempt id -> the cards to take again."""
     return {key[len(RETURNED):]: value for key, value in store.list_settings().items() if key.startswith(RETURNED)}
