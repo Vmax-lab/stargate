@@ -14,12 +14,12 @@ import {installAlerts,forgetStorageAlert} from '../dingtalk-alerts.mjs';
 import {createProbe} from '../scripts/dingtalk-probe.mjs';
 
 const origin='https://portal.example.org',control='https://control.example.org';
-const machine='private-node',admin={role:'admin',enabled:true,username:'private-user'};
+const machine='lab-4090-8',admin={role:'admin',enabled:true,username:'private-user'};
 function fixture(t,events={gpu:true,storage:true,maintenance:true}){
   const db=new DatabaseSync(':memory:'),messages=[];
   t.after(()=>db.close());
   let now=Date.parse('2026-12-01T02:00Z'),reply='sent';
-  const service={db,machines:[{id:machine,cards:1}],enqueue:async fn=>fn(),audit(){},store:{get:()=>admin,users:[]}};
+  const service={db,machines:[{id:machine,name:'private-label',cards:1}],enqueue:async fn=>fn(),audit(){},store:{get:()=>admin,users:[]}};
   installCommunity(service);installMaintenance(service);
   const config={events,origin,send:async body=>{messages.push(body);return reply;}};
   const clock=()=>now;
@@ -54,12 +54,14 @@ test('collector failures count even with retained GPUs, but a missing host or st
   assert.equal(s.gpuq.hosts[0].reachable,true);
   assert.equal(f.messages.length,0);
   f.restart();await sample(retained);
-  assert.match(f.messages[0].markdown.title,/连续无法连接/);
+  assert.equal(f.messages[0].markdown.title,'GPU 服务器 '+machine+' 连续无法连接');
   await sample(retained);await sample(ok);await sample(retained);
   await sample({...ok,checkedAt:retained.checkedAt});await sample(ok);
   assert.equal(f.messages.length,1);
   await sample(ok);await sample(ok);
   assert.equal(f.messages.length,2);
+  assert.equal(f.messages[1].markdown.title,'GPU 服务器 '+machine+' 已恢复连接');
+  for(const {markdown} of f.messages)assert.ok(markdown.text.startsWith('### '+markdown.title+'\n'));
   assert.match(f.messages[1].markdown.text,/恢复连接.*\n\n北京时间 .* 至 /);
   assert.doesNotMatch(JSON.stringify(f.messages),/private|hostCommand|checkedAt/);
 });
@@ -75,7 +77,7 @@ test('three rapid samples, gaps and superseded outages cannot generate a stale a
   assert.equal(f.db.prepare("SELECT count(*) n FROM dingtalk_events WHERE type='gpu'").get().n,1);
 });
 
-test('storage uses real site revisions, reminders and clear, never the monthly post, disk path or machine ID',async t=>{
+test('storage warnings, reminders and recovery show the machine ID, never the monthly post or disk path',async t=>{
   const f=fixture(t),s=f.service;
   const disk={fs:'/private/data',roles:['workspace'],totalBytes:100,availableBytes:1};
   const sample=async(used,elapsed)=>{
@@ -93,6 +95,8 @@ test('storage uses real site revisions, reminders and clear, never the monthly p
   for(const [i,level] of [90,95,98,98].entries())assert.ok(messages[i].markdown.title.includes(level+'%'));
   assert.match(messages.at(-1).markdown.title,/解除/);
   for(const item of messages){
+    assert.ok(item.markdown.title.startsWith('GPU 服务器 '+machine+' 数据盘'));
+    assert.ok(item.markdown.text.startsWith('### '+item.markdown.title+'\n'));
     assert.equal(item.at.isAtAll,false);assert.match(item.markdown.text,/#community\/2/);
     assert.doesNotMatch(JSON.stringify(item),/private|每月|fs/);
   }
@@ -131,11 +135,11 @@ test('maintenance is effective across sites, omits reasons and delivers while no
   assert.match(other.messages[0].markdown.title,/全站 已进入维护/);
   await f.set('all',true,'new private reason');f.restart();notifyMaintenance(f.service);f.step();await f.flush();
   assert.equal(f.messages.length,1);
-  await f.set(machine,true);await f.flush();assert.match(f.messages[1].markdown.title,/GPU.*进入维护/);
+  await f.set(machine,true);await f.flush();assert.equal(f.messages[1].markdown.title,'GPU 服务器 '+machine+' 已进入维护');
   f.step();await f.set('all',false);await f.flush();assert.equal(f.messages[2],'announcement');
   f.step();await f.flush();assert.match(f.messages[3].markdown.title,/全站 已退出维护/);
   f.step();await f.set(machine,false);await f.flush();
-  assert.match(f.messages[4].markdown.title,/GPU.*退出维护/);
+  assert.equal(f.messages[4].markdown.title,'GPU 服务器 '+machine+' 已退出维护');
   assert.doesNotMatch(JSON.stringify(f.messages),/private/);
 });
 
@@ -147,6 +151,21 @@ test('failed audit rolls back maintenance without sending, failed alert storage 
   f.db.exec("CREATE TRIGGER fail_alert BEFORE INSERT ON dingtalk_alerts BEGIN SELECT RAISE(ABORT,'busy'); END");
   await f.set('all',true);await f.flush();assert.equal(f.messages.length,0);
   assert.equal(f.service.globalMaintenanceActive(),true);
+});
+
+test('queued alerts follow the full machine ID across reordering and skip newly borrowed servers',async t=>{
+  const f=fixture(t),s=f.service,id='lab_node_4090-8';
+  s.machines.push({id,cards:1});
+  for(let i=0;i<3;i++)for(const key of [machine,id])s.groupAlerts.contact(key,false,f.step());
+  assert.equal(f.db.prepare("SELECT count(*) n FROM dingtalk_events WHERE state='queued'").get().n,2);
+  s.machines.reverse();
+  const team=fixture(t).service;
+  team.team=true;
+  s.portals=team.portals=[s,team];
+  await f.flush();f.step();await f.flush();
+  assert.equal(f.messages.length,1);
+  assert.equal(f.messages[0].markdown.title,'GPU 服务器 '+id+' 连续无法连接');
+  assert.ok(f.messages[0].markdown.text.startsWith('### GPU 服务器 lab\\_node\\_4090-8 连续无法连接'));
 });
 
 test('no alert crosses a site boundary or a disabled switch',async t=>{

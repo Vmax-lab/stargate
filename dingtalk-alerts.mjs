@@ -11,9 +11,7 @@ function message(service,type,event,origin){
   let subject='全站',url=origin+'/';
   if(machine){
     if(!visible(service,machine))return null;
-    // Inventory IDs can themselves be hostnames. Only use the local ordinal.
-    const machines=service.machines.filter(m=>!borrowedServer(service,m.id));
-    subject='GPU 服务器（本站清单第 '+(machines.findIndex(m=>m.id===machine)+1)+' 台）';
+    subject='GPU 服务器 '+machine;
   }
   let title;
   if(type==='storage'){
@@ -25,7 +23,8 @@ function message(service,type,event,origin){
   else if(type==='gpu')title=subject+(active?' 连续无法连接':' 已恢复连接');
   else title=active?'外部探测无法访问主站':'外部探测确认主站恢复访问';
   const time=(!active&&since?beijing(since)+' 至 ':'')+beijing(changed);
-  const text='### '+title+'\n\n北京时间 '+time+'\n\n[查看站内信息]('+url+')';
+  const heading=title.replace(/[\\`*_{}[\]()<>#!|~]/g,'\\$&');
+  const text='### '+heading+'\n\n北京时间 '+time+'\n\n[查看站内信息]('+url+')';
   return {message:{msgtype:'markdown',markdown:{title,text},at:{isAtAll:false}}};
 }
 
