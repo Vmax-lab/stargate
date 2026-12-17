@@ -16,7 +16,7 @@ import {transfersUI} from './transfers-ui.js';
 import {shellUI} from './shell-ui.js';
 import {reducedMotion} from './motion-ui.js';
 import {copyHelp} from './copy-help-ui.js';
-import {pageForRoute,hashForPage,jobForRoute,returnRoute} from './navigation.js';
+import {pageForRoute,hashForPage,jobForRoute,postForRoute,returnRoute} from './navigation.js';
 import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} from './admin-ui.js';
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
@@ -67,10 +67,14 @@ function report(error){if(error.status===401&&hasDraft()){sessionExpired();retur
 if(siteName){const label=$('#brand-site');label.textContent=siteName;label.hidden=false;label.closest('.brand')?.setAttribute('aria-label',`STARGATE · ${siteName} 算力`);}
 // Signing in again comes back to this page.
 function openLogin(){const next=returnRoute(location.hash);location.replace('/auth/login'+(next?'?next='+encodeURIComponent(next):''));}
-// A `#jobs/<id>` link opens that task once the tasks page is showing.
-let pendingJob=jobForRoute(location.hash);
-function openPendingJob(){if(!pendingJob||page!=='jobs'||!store.principal)return;const id=pendingJob;pendingJob=null;document.dispatchEvent(new CustomEvent('sg-open-job',{detail:{id}}));}
-function choosePage(route){const next=pageForRoute(route);if(!next)return;const job=jobForRoute(route);if(job)pendingJob=job;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();openPendingJob();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();openPendingJob();});}
+// Open the linked post or task after the target page is ready.
+let pendingJob=jobForRoute(location.hash),pendingPost=postForRoute(location.hash);
+function openPendingDetail(){
+  if(pendingPost&&page==='community'&&store.principal){
+    renderCommunity.openPost(pendingPost);pendingPost=null;
+  }
+  if(!pendingJob||page!=='jobs'||!store.principal)return;const id=pendingJob;pendingJob=null;document.dispatchEvent(new CustomEvent('sg-open-job',{detail:{id}}));}
+function choosePage(route){const next=pageForRoute(route);if(!next)return;pendingPost=postForRoute(route);const job=jobForRoute(route);if(job)pendingJob=job;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();openPendingDetail();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();openPendingDetail();});}
 function defaultPage(){const route=pendingRoute||'resources';page=pageForRoute(route)||'resources';pendingRoute=null;history.replaceState(null,'',page==='admin'?adminHashForRoute(route):hashForPage(page));}
 function render(preserve=false){
   const logged=!!store.principal,admin=isAdmin(),u=own();
@@ -140,7 +144,7 @@ document.addEventListener('click',async event=>{
 $('#edit-profile').addEventListener('click',()=>{const link=identityPortalLink('/account');if(link)location.assign(link);});
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 adminRoomUI(store,{machines:MACHINES,refresh:()=>render(true)});
-if(store.principal)defaultPage();render();openPendingJob();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();
+if(store.principal)defaultPage();render();openPendingDetail();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();
 onAdminSectionsChange(()=>render(true));
 const poll=setInterval(()=>{if(!document.hidden)refresh();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});

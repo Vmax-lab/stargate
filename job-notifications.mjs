@@ -11,11 +11,12 @@ const ownerId=value=>typeof value==='string'&&/^(builtin-admin|demo-user-[0-9]+)
 const eventHash=JSON.stringify;
 const visibleTo=(user,job)=>!job.machine||canUseMachine(user,job.machine);
 
-async function privateFile(path,limit){
+export async function privateFile(path,limit,{mode}={}){
   if(typeof path!=='string'||!isAbsolute(path))throw Error('Notification files require absolute paths');
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const info=await file.stat();
+    if(mode!==undefined&&(info.mode&0o7777)!==mode)throw Error('Invalid notification file permissions');
     if(!info.isFile()||info.mode&0o077||info.size>limit)throw Error('Notification file must be a private regular file within its size limit');
     const raw=await file.readFile('utf8');if(Buffer.byteLength(raw)>limit)throw Error('Notification file exceeds its size limit');return raw;
   }finally{await file.close();}
