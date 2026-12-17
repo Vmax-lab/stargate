@@ -135,7 +135,7 @@ try{
     assert.equal(await sheet.locator('.jr-confirm-title').textContent(),'删除 busy？');
     await go.click();
     const refusal=sheet.locator('.jr-error');await refusal.waitFor();
-    assert.equal(await refusal.textContent(),'只能删除已暂停且没有待完成任务的非当前账号。历史任务和文件保留。');
+    assert.equal(await refusal.textContent(),'只能删除已停用且没有待完成任务的非当前账号。历史任务和文件保留。');
     for(const width of [1440,390,320]){await lead.setViewportSize({width,height:900});await lead.screenshot({path:join(screenshots,`team-delete-refused-${width}.png`)});}
     await lead.setViewportSize({width:1440,height:900});
     await sheet.locator('[data-confirm-back]').click();await sheet.waitFor({state:'detached'});
