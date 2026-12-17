@@ -22,7 +22,7 @@ const hostC={...hostB,id:'node-c'};
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try{
  for(const width of [1440,390,320])for(const motion of ['reduce','no-preference']){
-  const calls=[],errors=[];
+  const calls=[],errors=[];let loseCpuReply=true;
   const users=[{id:userId,username:'alice',name:'成员甲',role:'member',enabled:true,approvedAt:checkedAt,total:6,limits:{'node-a':4,'node-b':2,'node-c':2}}];
   const state={machines,users,jobs:[{id:mineJob,userId,username:'alice',name:'mine-run',machine:'node-a',project:'vision',cards:1,state:'RUNNING',createdAt:checkedAt}],executionEnabled:true,execution:{},operationalMaintenance:{global:null,machines:{'node-c':{reason:'更换风扇',since:checkedAt}}},gpuq:{stale:false,checkedAt,hosts:[hostA,hostB,hostC]}};
   const projects=machine=>[{project:'vision',ownerId:userId,ownerName:'成员甲',displayName:'视觉 '+machine,environmentMode:'oci',lifecycle:{state:'ACTIVE'}}];
@@ -41,6 +41,7 @@ try{
    if(op==='jobs.logs')return {text:''};
    if(op==='jobs.submit'&&state.operationalMaintenance.global)throw Object.assign(Error('平台维护中，暂不接新任务。'),{status:409});
    if(op==='jobs.submit'&&args.machine==='node-c')throw Object.assign(Error('机器维护状态已改变；未提交训练。'),{status:409});
+   if(op==='jobs.submit'&&args.cards===0&&loseCpuReply){loseCpuReply=false;throw Object.assign(Error('reply lost'),{status:503});}
    if(op==='jobs.submit')return {id:'job-new',state:'PENDING',key:args.key};
    throw Object.assign(Error('Unexpected RPC '+op),{status:404});
   }
@@ -125,8 +126,30 @@ try{
   await page.clock.runFor(300);
   const after=await held();assert.deepEqual([after.gpu,after.visible,after.style,after.width>=2],['4',true,'solid',true],'card keeps focus after the settle timer '+JSON.stringify(after));
   await page.clock.resume();
+  const plus=sheet.locator('[data-step="1"]'),minus=sheet.locator('[data-step="-1"]'),cpu=sheet.locator('[data-cpu]');
+  const empty=async()=>{
+    assert.equal(await summary(),'请选择仅 CPU、半张卡或卡数');
+    assert.equal(await tone(),'jr-launch-dot');
+    assert.equal(await count(),'请选择');assert.equal(await submit.isDisabled(),true);
+    assert.equal(await minus.isDisabled(),true);assert.deepEqual(await pressed(),[]);
+  };
+  await empty();await noSideways();
+  assert.deepEqual(await sheet.locator('[data-pending="mission-144"]').evaluateAll(nodes=>nodes.map(n=>n.className)),
+    ['jr-stepper','jr-toggle','jr-toggle','jr-gpus']);
+  const submittedBefore=calls.filter(c=>c.op==='jobs.submit').length;
+  await sheet.locator('#jr-name').press('Enter');
+  assert.equal(await plus.evaluate(n=>n===document.activeElement),true);
+  assert.equal(calls.filter(c=>c.op==='jobs.submit').length,submittedBefore);
+  await page.keyboard.press('Enter');assert.equal(await count(),'1');assert.equal(await submit.isEnabled(),true);
+  await minus.click();assert.equal(await count(),'0');assert.equal(await cpu.getAttribute('aria-pressed'),'true');
+  await cpu.click();await empty();
+  await chip(0).click();assert.deepEqual(await pressed(),[0]);assert.equal(await count(),'1');
+  await chip(0).click();await empty();
+  await chip(2).click();await cpu.click();assert.deepEqual(await pressed(),[]);
+  assert.match(await summary(),/仅 CPU，不占卡数额度/);
+  await cpu.click();await empty();await chip(0).click();
   // Placed automatically, the cards stay in view but cannot be named.
-  await sheet.locator('[name=where]').selectOption('auto');
+  await sheet.locator('[name=where]').selectOption('auto');await empty();
   assert.equal(await sheet.locator('[data-gpu]:not([disabled])').count(),0);assert.equal(await sheet.locator('.jr-gpu-legend').textContent(),'自动选择服务器时不能指定 GPU。');
   assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 自动选择');
   await sheet.locator('[name=where]').selectOption('current');
@@ -136,7 +159,7 @@ try{
   for(let i=0;i<6;i++)await sheet.locator('[data-step="1"]').click();
   assert.equal(await count(),'4');assert.match(await summary(),/^将提交到 node-b · 4 张卡 · 普通优先级$/);
   // ⚑2 not approved: a server under maintenance is named in the bottom line; nothing is blocked here, the server decides.
-  await sheet.locator('[name=project]').selectOption(await option('node-c'));
+  await sheet.locator('[name=project]').selectOption(await option('node-c'));await empty();await plus.click();
   assert.equal(await summary(),'node-c 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。');assert.match(await tone(),/\bpause\b/);
   assert.equal(await submit.isDisabled(),false);assert.equal(await sheet.locator('[data-gpu]:not([disabled])').count(),4);
   assert.equal(await chip(0).getAttribute('aria-label'),'GPU 0 · 空闲 · 暂停 · 0.0 / 32.0 GiB','a free card on a server under maintenance says it is paused, as on the resources page');
@@ -149,7 +172,7 @@ try{
   // request still goes to the server, which answers (nothing is blocked on this side).
   state.operationalMaintenance.global={reason:'示例平台升级',since:checkedAt};
   await page.reload();await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
-  await sheet.locator('[name=project]').selectOption(await option('node-a'));
+  await sheet.locator('[name=project]').selectOption(await option('node-a'));await empty();await plus.click();
   assert.equal(await summary(),'平台维护中，暂不接新任务。等维护结束再提交。');assert.match(await tone(),/\bpause\b/);
   assert.equal(await submit.isDisabled(),false);assert.ok(await sheet.locator('[data-gpu]:not([disabled])').count()>0);
   const submitted=calls.filter(call=>call.op==='jobs.submit').length;
@@ -157,6 +180,20 @@ try{
   assert.equal(calls.filter(call=>call.op==='jobs.submit').length,submitted+1);assert.equal(calls.filter(call=>call.op==='jobs.submit').at(-1).args.machine,'node-a');
   await noSideways();await page.screenshot({path:join(shots,`submit-sheet-global-maintenance-${width}-${motion}.png`),animations:'disabled'});
   await sheet.locator('[data-sheet-x]').click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+  state.operationalMaintenance.global=null;
+  await page.reload();await page.locator('#jobs-new').click();await cpu.waitFor();await empty();
+  await cpu.scrollIntoViewIfNeeded();await noSideways();
+  if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(shots,'unselected-'+width+'-'+motion+'.png'),animations:'disabled'});
+  await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();
+  await submit.click();await sheet.waitFor({state:'hidden'});
+  const attempts=calls.filter(c=>c.op==='jobs.submit').slice(-2);
+  assert.deepEqual(attempts[0].args,attempts[1].args);
+  assert.equal(attempts[0].args.cards,0);assert.equal(attempts[0].args.cpuOnly,true);
+  assert.equal(attempts[0].args.placement,undefined);assert.equal(attempts[0].args.slice,undefined);
+  assert.notEqual(attempts[0].args.key,sent.key);
+  await page.reload();await page.locator('#jobs-new').waitFor();
+  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:'node-a',gpu:0}})));
+  await chip(0).waitFor();assert.deepEqual(await pressed(),[0]);assert.equal(await count(),'1');
   assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' '+motion+' PASS');
  }
 }finally{await browser.close();if(!process.env.UI_SCREENSHOTS)await rm(temporary,{recursive:true,force:true});}

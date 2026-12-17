@@ -66,7 +66,13 @@ try{
   assert.equal(await page.locator('[name=training-target]').inputValue(),'auto','state refresh preserves the explicit target');
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('#projects-refresh').click();await page.waitForFunction(()=>!document.querySelector('#projects-refresh').disabled);await page.locator('#pr-switch-close').click();await page.locator('#pr-switch-sheet').waitFor({state:'hidden'});
   assert.equal(await page.locator('[name=training-target]').inputValue(),'auto','project refresh preserves the explicit target');
-  assert.match(await page.locator('#submit-command').textContent(),/--machine auto/);
+  const cards=page.locator('#train-form [name=cards]');
+  assert.equal(await cards.inputValue(),'','AUTO alone must not pick a card count');
+  assert.equal(await page.locator('#submit-command').textContent(),'');
+  await cards.evaluate(input=>{input.value='1';input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.evaluate(()=>view());
+  assert.equal(await cards.inputValue(),'1','refresh preserves the explicit card count');
+  assert.match(await page.locator('#submit-command').textContent(),/--machine auto -g 1 /);
   await page.locator('[data-pt=settings]').click();const management=page.locator('#project-management');await management.locator(':scope>summary').click();await management.locator('.project-trash>summary').click();
   await page.locator('[data-trash-restore]').waitFor({state:'visible'});
   const before=await page.evaluate(()=>calls.filter(c=>c.op==='projects.list').length);
@@ -82,6 +88,7 @@ try{
   assert.equal(await page.locator('#work-submit[open],#work-submit-panel[open],.job-log-dialog[open]').count(),0,'logout closes project and job drawers');
   await page.evaluate(()=>{store.principal=window.previousPrincipal;store.authGeneration++;for(const fn of [...callbacks])fn();view();});
   await page.locator('[name=workspace-project] option[data-project=active]').waitFor({state:'attached'});
+  assert.equal(await cards.inputValue(),'','the next session has no selected card count');
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('[name=workspace-project]').selectOption(activeProject);
   await page.waitForFunction(()=>!document.querySelector('[name=workspace-project]').disabled);
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();assert.equal(await page.locator('[name=workspace-project]').isVisible(),true,'the current project switcher is usable after signing in again');

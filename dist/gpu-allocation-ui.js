@@ -11,3 +11,11 @@ export function placementFromForm(form,cards,elastic,scheduling,priority){
   return gpuPlacement({gpuIndices:String(form.get('gpu-indices')||'').split(',').map(n=>/^\d+$/.test(n.trim())?Number(n.trim()):NaN),shared:mode==='shared',...(mode==='shared'?{vramMiB:Number(form.get('vram-mib')),hami:form.get('hami')==='on',...(form.get('hami')==='on'?{smPercent:Number(form.get('sm-percent'))}:{})}:{})},cards,elastic,scheduling,priority);
 }
 export function placementSummary(job){const p=job.placement;return p?`<small>${p.shared?'共享':'固定'} GPU ${esc(p.gpuIndices.join(','))}${p.shared?' · 预算 '+esc(p.vramMiB)+' MiB':''}${p.hami?' · HAMi SM '+esc(p.smPercent)+'%':''}</small>`:'';}
+
+export const cardPrompt='请选择仅 CPU、半张卡或卡数';
+// The controls use null for no choice. A slice is one allocation, billed as half a card.
+export function cardRequest(choice){
+  if(choice===null)throw Error(cardPrompt);
+  if(choice==='slice')return {cards:1,slice:true};
+  return choice===0?{cards:0,cpuOnly:true}:{cards:choice};
+}
