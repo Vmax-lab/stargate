@@ -42,7 +42,7 @@ export async function loadDingTalk(path,origin,{fetchImpl=fetch}={}){
 // One channel per site. Only registered, explicitly enabled event types can send.
 // A renderer reads the current source by its stable key, returning null if withdrawn.
 // No payloads or contacts are stored here. Forget a terminal key with its source.
-export function installDingTalk(service,config,renderers,{clock=Date.now,timer=true}={}){
+export function installDingTalk(service,config,renderers,{clock=Date.now,timer=true,interval=4000,duringMaintenance=[]}={}){
   const {db}=service;
   const enabled=new Map(Object.entries(renderers).filter(([type])=>config.send&&config.events?.[type]===true));
   let active=false,inFlight=null,after=0,problem=config.reason;
@@ -95,10 +95,13 @@ export function installDingTalk(service,config,renderers,{clock=Date.now,timer=t
     catch{problem=unavailable;}
   }
 
-  const paused=()=>service.closing||service.globalMaintenanceActive?.();
   function dispatch(){
-    if(paused())return;
-    const row=db.prepare(`SELECT * FROM dingtalk_events WHERE state='queued' AND due<=? ORDER BY due,rowid LIMIT 1`).get(clock());
+    if(service.closing)return;
+    const maintenance=service.globalMaintenanceActive?.();
+    // The outbox contains at most 100 rows. A paused announcement must not
+    // prevent the maintenance notice behind it from reaching the group.
+    const row=db.prepare(`SELECT * FROM dingtalk_events WHERE state='queued' AND due<=? ORDER BY due,rowid`)
+      .all(clock()).find(item=>!maintenance||duringMaintenance.includes(item.type));
     if(!row)return;
     const {type,event_key:key}=row;
     if(clock()-row.created_at>24*60*minute){
@@ -115,7 +118,7 @@ export function installDingTalk(service,config,renderers,{clock=Date.now,timer=t
     // Commit uncertainty BEFORE dispatch. A crash or lost reply must never replay a POST.
     const claim=db.prepare(`UPDATE dingtalk_events SET state='unknown',attempts=attempts+1,brief=?
       WHERE type=? AND event_key=? AND state='queued'`);
-    pauseUntil(clock()+4000);
+    pauseUntil(clock()+interval);
     if(!claim.run(payload.brief?1:0,type,key).changes)return;
     inFlight=row;
     // Start before an edit can run. Await the network outside the portal's write queue.
@@ -137,7 +140,7 @@ export function installDingTalk(service,config,renderers,{clock=Date.now,timer=t
     if(active||!enabled.size||clock()<after)return;
     active=true;
     try{
-      if(paused())return;
+      if(service.closing)return;
       const request=await service.enqueue(dispatch);
       if(!request)return;
       const outcome=await request.result;
@@ -150,7 +153,7 @@ export function installDingTalk(service,config,renderers,{clock=Date.now,timer=t
   }
   service.dingTalk={setting,capture,cancel,forget,status,flush};
   if(enabled.size&&timer&&!problem){
-    service.dingTalkTimer=setInterval(flush,4000);
+    service.dingTalkTimer=setInterval(flush,interval);
     service.dingTalkTimer.unref();
   }
 }

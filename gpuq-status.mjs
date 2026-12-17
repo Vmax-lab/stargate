@@ -28,6 +28,15 @@ function gpuStatus(gpu){
     processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
 }
 
+// Only for local observers. Keep this round's collector result separate from
+// the previous readings used by the UI. A symbol never enters the JSON API.
+export const collectorContact=Symbol('collector contact');
+function contactOf(host){
+  if(!host)return null;
+  // collect-status.py retains GPUs after a failed read and disables commands.
+  if(host.samplingStale===true)return host.hostCommand?.available===false?false:null;
+  return typeof host.reachable==='boolean'?host.reachable:null;
+}
 export async function readGPUQStatus(path,now=Date.now(),previous,machines=MACHINES){
   let data={checkedAt:null,hosts:[]},stale=true;
   try{
@@ -41,11 +50,12 @@ export async function readGPUQStatus(path,now=Date.now(),previous,machines=MACHI
   return {checkedAt:data.checkedAt||previous?.checkedAt||null,stale,hosts:machines.map(machine=>{
       const host=data.hosts.find(item=>item?.id===machine.id);
       const last=previous?.hosts?.find(item=>item.id===machine.id);
+      const contact=stale?null:contactOf(host);
       if((stale||host?.reachable!==true||!Array.isArray(host.gpus)||!host.gpus.length)&&last?.reachable===true&&last.gpus?.length)
-        return {...last,samplingStale:true,checkedAt:last.checkedAt||previous.checkedAt,
+        return {...last,[collectorContact]:contact,samplingStale:true,checkedAt:last.checkedAt||previous.checkedAt,
           };
       if(!host||stale)return {id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]},error:stale?'状态已过期':'暂无状态'};
-      return {...host,checkedAt:host.checkedAt||data.checkedAt,samplingStale:host.samplingStale===true,reachable:host.reachable===true,
+      return {...host,[collectorContact]:contact,checkedAt:host.checkedAt||data.checkedAt,samplingStale:host.samplingStale===true,reachable:host.reachable===true,
         gpus:Array.isArray(host.gpus)?host.gpus.filter(g=>g&&Number.isInteger(g.index)&&g.index>=0).slice(0,machine.cards).map(gpuStatus):[],
         gpuq:{...host.gpuq,connected:host.gpuq?.connected===true,
           healthIssue:host.gpuq?.health==='degraded'?healthIssue(host.gpuq?.healthIssue,machine.cards):undefined,

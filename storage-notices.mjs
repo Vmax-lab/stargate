@@ -1,5 +1,6 @@
 import {diskLabel} from './dist/disk-media.js';
 import {borrowedServer} from './teams.mjs';
+import {collectorContact} from './gpuq-status.mjs';
 
 export const systemAuthor='system:storage';
 const hour=3600000,levels=[98,95,90],interval={90:24,95:12,98:6};
@@ -31,7 +32,7 @@ function monthly(db,now){
   db.prepare("INSERT OR REPLACE INTO storage_notices(key,post,sent) VALUES('monthly',?,?)").run(id,now);
 }
 
-function observe(db,host,disk,stamp,now){
+function observe({db,groupAlerts},host,disk,stamp,now){
   const {usedBytes:used,totalBytes:total,availableBytes:free}=disk;
   if(![used,total,free].every(n=>Number.isFinite(n)&&n>=0)||!total||used>total||free>total)return;
   const key=JSON.stringify([host.id,disk.fs||disk.mountPoint||diskLabel(disk)]);
@@ -41,6 +42,7 @@ function observe(db,host,disk,stamp,now){
   let {post,sent,active=0,summary}=last||{};
   if(post&&percent<88){
     finish(db,post,now,'已解除 · ');
+    groupAlerts?.storage(host.id,post,0,now);
     post=null;active=0;summary=null;
   }
   // A repeated read of one collector snapshot never counts as another sample.
@@ -50,6 +52,7 @@ function observe(db,host,disk,stamp,now){
   if(confirmed&&(confirmed>active||now-sent>=interval[confirmed]*hour)){
     active=confirmed;sent=now;
     post=publish(db,now,title(active),`${name} 已用 ${size(used)} / ${size(total)}（${percent.toFixed(1)}%），剩余可用 ${size(free)}。请尽快拉取并清理该服务器的数据，避免训练中断或保存失败。`,post);
+    groupAlerts?.storage(host.id,post,active,now);
   }
   if(post)summary=level?title(Math.min(active,level)):name+' · 已回落至 90% 以下，低于 88% 解除';
   db.prepare('INSERT OR REPLACE INTO storage_notices(key,stamp,sample,post,sent,active,summary) VALUES(?,?,?,?,?,?,?)')
@@ -58,14 +61,24 @@ function observe(db,host,disk,stamp,now){
 
 export function updateStorageNotices(service,now=Date.now()){
   const {db,gpuq}=service;
-  if(service.globalMaintenanceActive())return;
+  if(gpuq?.stale===false&&service.dingTalk?.setting('gpu')===true){
+    for(const host of gpuq.hosts){
+      const up=host[collectorContact];
+      // A failed read retains the old per-host timestamp. Count that failure
+      // by collector round, but never count a retained success as fresh.
+      const stamp=Date.parse(up&&host.checkedAt||gpuq.checkedAt);
+      service.groupAlerts?.contact(host.id,up,stamp);
+    }
+  }
+  const maintenance=service.globalMaintenanceActive();
+  if(maintenance&&service.dingTalk?.setting('storage')!==true)return;
   db.exec('BEGIN IMMEDIATE');
   try{
-    monthly(db,now);
+    if(!maintenance)monthly(db,now);
     if(gpuq?.stale===false)for(const host of gpuq.hosts){
       const stamp=Date.parse(host.checkedAt||gpuq.checkedAt);
       if(!host.reachable||host.samplingStale||borrowedServer(service,host.id)||!Number.isFinite(stamp)||now-stamp>180000||stamp>now+30000)continue;
-      for(const disk of host.disks||[])observe(db,host,disk,stamp,now);
+      for(const disk of host.disks||[])observe(service,host,disk,stamp,now);
     }
     db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
