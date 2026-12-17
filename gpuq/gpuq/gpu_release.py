@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import gpu_idle, kept_terminals
+from . import gpu_guard, gpu_idle, kept_terminals
 from .constants import TERMINAL_JOB_STATES
 from .store import IDLE_RELEASE
 
@@ -82,4 +82,5 @@ def release_due(coordinator: Any, attempt_id: str) -> bool:
         observer.fresh_due.discard(attempt_id)
         observer.whole.targets.pop(attempt_id, None)
         c._release_counts.pop(attempt_id, None)
+        gpu_guard.note(attempt, gpu_guard.RELEASED)
         return True

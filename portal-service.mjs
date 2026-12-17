@@ -141,7 +141,19 @@ export class PortalService extends DemoService{
     if(!outer)this.db.exec('BEGIN IMMEDIATE');
     try{
       this.db.prepare('INSERT INTO portal_state_v2(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(JSON.stringify(state));
-      for(const value of job?[job]:this.store.jobs)this.jobRows.put(value);
+      for(const value of job?[job]:this.store.jobs){
+        const release=value.gpuRelease;
+        if(release?.reason==='idle'&&release.attemptId){
+          const saved=this.db.prepare("SELECT json_extract(data,'$.gpuRelease.attemptId') AS attempt FROM portal_jobs WHERE id=?").get(value.id);
+          if(saved?.attempt!==release.attemptId&&!this.db.prepare(
+            "SELECT 1 FROM audit WHERE operation='jobs.gpu-release' AND subject=? AND json_extract(outcome,'$.attemptId')=? LIMIT 1"
+          ).get(value.id,release.attemptId)){
+            this.audit('system','jobs.gpu-release',value.id,JSON.stringify(release));
+            try{this.notifyGpuRelease?.(value);}catch{} // Optional delivery cannot undo an observation.
+          }
+        }
+        this.jobRows.put(value);
+      }
       saveStorageTimes(this);
       if(!outer)this.db.exec('COMMIT');
     }catch(error){if(!outer)this.db.exec('ROLLBACK');throw error;}

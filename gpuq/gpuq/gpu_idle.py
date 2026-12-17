@@ -104,7 +104,11 @@ def _activity(c, physical, tables, active, sampler, max_gap):
     targets = {a["id"]: tuple(a["gpu_uuids"]) for a in active if not mig.holds_slice(a)
                and not any(owners.get(pid) == a["id"] for uuid in a["gpu_uuids"]
                            for pid in devices[uuid].compute_pids)}
+    guard = c.gpu_guard
+    if guard.whole:
+        targets[None] = guard.whole  # One shared XML query, even after the last lease ends.
     ready = sampler.poll(c, targets, physical, max_gap)
+    guard.collect(c, ready, tables, sampler.observed_at, max_gap)
     if not active:
         return {}
     lookup = mig.owner_lookup(c, c._statuses)
@@ -259,7 +263,7 @@ class Observer:
             if previous and (previous.used != used or previous.due != window.due):
                 changed = True
         self.restoring.intersection_update(key for key in next_windows if usage[key] is WAIT)
-        self.whole.targets = {k: v for k, v in self.whole.targets.items() if k in usage}
+        self.whole.targets = {k: v for k, v in self.whole.targets.items() if k is None or k in usage}
         changed |= self.windows.keys() != next_windows.keys()
         self._dirty |= self.windows != next_windows
         self.windows = next_windows
@@ -269,6 +273,11 @@ class Observer:
         self.fresh_due = {aid for aid, window in self.windows.items() if window.due and usage[aid] is False}
 
     def interrupt(self, *, discard_saved=False):
+        guard = self.c.gpu_guard
+        guard.clean.clear()
+        if guard.cards:
+            guard.blocked.update(d.uuid for d in self.c._snapshot
+                                 if d.uuid in guard.cards or d.mig_parent in guard.cards)
         self.whole.targets.clear()
         self.restoring.clear()
         self.fresh_due.clear()

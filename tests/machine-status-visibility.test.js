@@ -179,3 +179,61 @@ test('hidden tasks cannot be subscribed to and revoked grants discard queued tas
   assert.deepEqual(sent,[]);
   assert.equal(f.service.db.prepare("SELECT count(*) n FROM job_notification_outbox_v2 WHERE state='QUEUED'").get().n,0);
 });
+
+function releaseFixture(f,send,options={}){
+  const {service,user}=f,job=service.store.jobs[1];
+  clearInterval(service.notificationTimer);
+  const chatByUserId={[user.id]:'submitter','builtin-admin':'other'};
+  installJobNotifications(service,{chatByUserId,send},{timer:false,...options});
+  Object.assign(job,{userId:user.id,ownerId:'builtin-admin',gpuRelease:{reason:'idle',attemptId:'one',ordinal:1}});
+  return {job,chatByUserId};
+}
+
+test('one durable system event per released attempt, even when progress is unsubscribed',async t=>{
+  const f=await fixture(t),{service}=f,sent=[];
+  const {job}=releaseFixture(f,async(...args)=>sent.push(args));
+  service.save(job);service.save();
+  await service.invoke(f.token,'notifications.job',{jobId:job.id,enabled:false});
+  assert.equal(service.jobNotificationState(job,f.user.id).enabled,false);
+  assert.equal(service.db.prepare("SELECT count(*) n FROM audit WHERE operation='jobs.gpu-release' AND actor='system'").get().n,1);
+  await service.flushJobNotifications();service.save(job);await service.flushJobNotifications();
+  assert.equal(sent.length,1);assert.equal(sent[0][0],'submitter');
+  assert.match(sent[0][1],/job-1 已释放显卡/);assert.doesNotMatch(sent[0][1],/private-/);
+  const previous=job.gpuRelease;
+  delete job.gpuRelease;service.save(job);job.gpuRelease=previous;service.save(job);
+  job.gpuRelease={...job.gpuRelease,attemptId:'two',ordinal:2};
+  job.state='SUCCEEDED';service.save(job);service.save(job);
+  assert.equal(service.store.jobs.includes(job),false);
+  await service.flushJobNotifications();
+  assert.equal(sent.length,2);
+  assert.equal(service.db.prepare("SELECT count(*) n FROM audit WHERE operation='jobs.gpu-release'").get().n,2);
+});
+
+test('release retry uses the original outbox row and rechecks grants and destinations',async t=>{
+  const f=await fixture(t),{service,user}=f;
+  let now=1,calls=0;
+  const {job,chatByUserId}=releaseFixture(f,async()=>{if(!calls++)throw Error('temporary');},{clock:()=>now});
+  service.save();await service.flushJobNotifications();
+  assert.equal(calls,1);
+  now+=60;await service.flushJobNotifications();
+  assert.equal(calls,2);
+  assert.equal(service.db.prepare('SELECT count(*) n FROM job_notification_outbox_v2').get().n,1);
+  for(const change of [()=>delete user.limits[allowed.id],()=>delete chatByUserId[user.id],
+    ()=>user.enabled=false,()=>job.userId='builtin-admin']){
+    user.enabled=true;user.limits[allowed.id]=1;chatByUserId[user.id]='submitter';
+    job.gpuRelease={reason:'idle',attemptId:String(++now)};
+    service.save(job);change();await service.flushJobNotifications();
+    assert.equal(calls,2);
+  }
+});
+
+test('a rolled back save retries the release and failed delivery storage cannot block it',async t=>{
+  const f=await fixture(t),{service}=f;
+  const {job}=releaseFixture(f,async()=>assert.fail());
+  service.db.exec('BEGIN');service.save(job);service.db.exec('ROLLBACK');
+  assert.equal(service.db.prepare("SELECT count(*) n FROM audit WHERE operation='jobs.gpu-release'").get().n,0);
+  service.notifyGpuRelease=()=>{throw Error('offline')};
+  service.save(job);
+  assert.equal(service.db.prepare("SELECT count(*) n FROM audit WHERE operation='jobs.gpu-release'").get().n,1);
+  assert.equal(service.jobRows.loadLive().find(j=>j.id===job.id).gpuRelease.reason,'idle');
+});

@@ -140,7 +140,7 @@ def _usable_by(job: dict[str, Any], card: str) -> bool:
 
 def _leased_cards(coordinator: Any) -> set[str]:
     by_uuid = {device.uuid: device for device in coordinator._snapshot}
-    result = set()
+    result = {d.mig_parent or d.uuid for d in by_uuid.values() if d.uuid in coordinator.gpu_guard.blocked}
     for lease in coordinator.store.list_leases():
         device = by_uuid.get(lease["gpu_uuid"])
         if device is not None and device.mig_parent:
@@ -261,7 +261,7 @@ def _revert(coordinator: Any, records: dict[str, dict[str, Any]], by_uuid: dict[
         record, device = records[uuid], by_uuid.get(uuid)
         if device is None or not device.mig_enabled or not _ready(record, now) or uuid in leased:
             continue
-        if coordinator._external.get(uuid):
+        if uuid in coordinator.gpu_guard.blocked or coordinator._external.get(uuid):
             continue
         wanted = [job for job in whole if _usable_by(job, uuid) and _short_of_cards(coordinator, job, records)]
         top = max((job["priority"] for job in slices), default=None)

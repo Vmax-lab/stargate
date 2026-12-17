@@ -7,12 +7,14 @@ from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gpuq"))
 from gpuq.backends import GpuDevice
+from gpuq.gpu_guard import Guard
 from gpuq.coordinator import Coordinator, GpuFenceAuditError
 
 
 class DescendantAttribution(unittest.TestCase):
     def test_container_descendants_preserve_lease_fencing(self):
         coordinator = object.__new__(Coordinator)
+        coordinator.gpu_guard = Guard()
         coordinator.store = Mock()
         coordinator.store.get_job.return_value = {"share_gpu": False}
         coordinator.store.list_settings.return_value = {}
