@@ -976,22 +976,7 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         if target_global_batch_size is None:
             raise ValueError("--auto-expand requires --global-batch and --micro-batch")
     slice_wanted = bool(getattr(args, "slice", False))
-    cpu_only = bool(getattr(args, "cpu_only", False))
-    if cpu_only and (
-        elastic_start or requested_min_gpus is not None or share_gpu or slice_wanted
-        or getattr(args, "hami", False) or getattr(args, "sm_percent", None) is not None
-    ):
-        raise ValueError(
-            "--cpu-only uses no GPU, so it cannot be combined with --min-gpus, "
-            "--elastic-start, --share, --hami or --slice"
-        )
-    if slice_wanted and args.gpus is None and fixed_indices is None:
-        args.gpus = 1  # a slice job uses exactly one slice
-    if cpu_only:
-        placement, gpu_count, min_gpu_count, requested_gpu_uuids = "any", 0, 0, []
-    elif fixed_indices is None:
-        if args.gpus is None:
-            raise ValueError("provide --gpus or --gpu")
+    if fixed_indices is None:
         placement = "any"
         gpu_count = args.gpus
         if elastic_start:
@@ -1010,7 +995,7 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
                 "with --gpus"
             )
         placement = "pinned"
-        gpu_count = len(fixed_indices)
+        gpu_count = args.gpus
         min_gpu_count = gpu_count
         requested_gpu_uuids = resolve_pinned_gpu_uuids(
             fixed_indices, config.managed_gpu_uuids
@@ -1324,8 +1309,34 @@ def cmd_exec(args: argparse.Namespace) -> int:
     return exec_main([args.launch_spec])
 
 
+class GpuParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        # Local, forwarded and multi-host requests all pass through this parser.
+        parsed = super().parse_args(args, namespace)
+        if parsed.command_name not in ("submit", "run"):
+            return parsed
+        if parsed.cpu_only:
+            parsed.gpus = 0
+        if parsed.gpus is None or parsed.gpus < 0:
+            self.error("请写明卡数。不用显卡用 -g 0（也可以用 --cpu-only），用一张显卡用 -g 1。")
+        if parsed.gpus == 0 and (
+            parsed.gpu_indices is not None or parsed.min_gpus is not None
+            or parsed.elastic_start or parsed.auto_scale_up or parsed.share or parsed.hami
+            or parsed.vram_gb is not None or parsed.sm_percent is not None
+            or parsed.slice or parsed.slice_min_mib is not None or parsed.keep_terminal
+            or parsed.gpu_model is not None or parsed.min_vram_gb is not None
+            or parsed.global_batch is not None or parsed.micro_batch is not None
+        ):
+            self.error("仅 CPU 不用显卡，请去掉指定卡号、半张卡、共享、弹性、显存和显卡终端参数。")
+        if parsed.gpu_indices is not None and len(parsed.gpu_indices) != parsed.gpus:
+            self.error("-g 的卡数要和 --gpu 指定的卡号数量一致，例如 -g 2 --gpu 0,2。")
+        if parsed.slice and parsed.gpus != 1:
+            self.error("半张卡只用一个切片，请写 -g 1 --slice。")
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = GpuParser(
         prog="gpu",
         description="Conservative single-host GPU queue (P4 highest, P0 lowest).",
     )
@@ -1346,25 +1357,25 @@ def build_parser() -> argparse.ArgumentParser:
             "--global-batch 256 --micro-batch 16 -- command"
         ),
     )
-    placement = submit.add_mutually_exclusive_group(required=True)
-    placement.add_argument(
+    count = submit.add_mutually_exclusive_group()
+    count.add_argument(
         "--cpu-only",
         action="store_true",
-        help="run without any GPU (queued like other jobs, never waits for a card)",
+        help="仅 CPU，等同于 -g 0，不占显卡",
     )
-    placement.add_argument(
+    count.add_argument(
         "-g",
         "--gpus",
         type=int,
-        help=("maximum (or exact, by default) number of arbitrary managed GPUs"),
+        help="必填卡数，-g 0 仅 CPU，-g 1 一张卡，弹性任务填最大卡数",
     )
-    placement.add_argument(
+    submit.add_argument(
         "--gpu",
         "--gpu-indices",
         dest="gpu_indices",
         type=parse_gpu_indices,
         metavar="4,6",
-        help="fixed physical GPU indices, persisted internally by UUID",
+        help="指定卡号也要写明卡数，例如 -g 2 --gpu 4,6",
     )
     submit.add_argument(
         "--min-gpus",
@@ -1450,7 +1461,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=RestartPolicy.ON_PREEMPT.value,
     )
     submit.add_argument("--slice", action="store_true",
-                        help="run on one MIG slice (half a card) instead of a whole card; one slice per job")
+                        help="半张卡（一个 MIG 切片），用 -g 1 --slice")
     submit.add_argument("--slice-min-mib", type=int, metavar="MIB",
                         help="with --slice: the slice needs at least this much GPU memory")
     submit.add_argument("--keep-terminal", action="store_true",
@@ -1626,9 +1637,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     args = parser.parse_args(argv)
-    requested_count = getattr(args, "gpus", None)
-    if requested_count is not None and requested_count < 1:
-        parser.error("--gpus must be at least 1 (use --cpu-only for a job without a GPU)")
     requested_min_count = getattr(args, "min_gpus", None)
     if requested_min_count is not None and requested_min_count < 1:
         parser.error("--min-gpus must be at least 1")

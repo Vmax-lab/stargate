@@ -133,12 +133,11 @@ def node_api(coordinator: Any, operation: str, arguments: dict[str, Any]) -> dic
             # Job, leases/preemption decisions, outbox and receipt commit together.
             submitted = coordinator._api_submit(submission)
             job = tx.get_job(submitted["job_id"])
-            if job["state"] != "PENDING":
-                result = {"accepted": True, "job_id": job["id"]}
-            else:
+            if job["state"] == "PENDING" and job["id"] not in coordinator._dependency_waiting:
                 free = coordinator._free_devices()
                 selected = coordinator._select_free_devices_for_job(job, free)
-                if selected:
+                # An empty assignment is the complete allocation for a CPU job.
+                if selected or job["gpu_count"] == 0:
                     coordinator._plan_start(job, selected)
                 else:
                     victims = select_victims(
@@ -153,6 +152,6 @@ def node_api(coordinator: Any, operation: str, arguments: dict[str, Any]) -> dic
                     if not victims:
                         raise RuntimeError("admission changed under coordinator lock")
                     coordinator._plan_preemption(job, victims)
-                result = {"accepted": True, "job_id": job["id"]}
+            result = {"accepted": True, "job_id": job["id"]}
         tx.set_setting(key, {"result": result})
         return result

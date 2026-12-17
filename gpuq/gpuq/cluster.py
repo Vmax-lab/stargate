@@ -250,8 +250,10 @@ def validate_spec(spec: Any, inventory: dict[str, Any]) -> tuple[dict[str, Any],
     if not command or not Path(command[0]).is_absolute():
         raise ValueError("cluster submit requires an absolute executable/interpreter path")
     key = str(uuid.UUID(parsed.submit_key))
-    if parsed.gpus is not None and not 1 <= parsed.gpus <= 1024:
-        raise ValueError("GPU count must be 1..1024")
+    if parsed.gpus > 1024:
+        raise ValueError("GPU count must be 0..1024")
+    if parsed.gpus == 0 and (spec["gpu_model"] or spec["min_vram_mb"]):
+        raise ValueError("仅 CPU 不用指定 GPU 型号或显存。")
     if parsed.min_gpus is not None and (not parsed.elastic_start or not parsed.gpus or not 1 <= parsed.min_gpus <= parsed.gpus):
         raise ValueError("invalid elastic minimum GPU count")
     name, owner = resolve_job_identity(command, requested_name=parsed.name, requested_owner=parsed.owner)
