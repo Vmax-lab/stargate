@@ -48,6 +48,8 @@ class Scheduler(unittest.TestCase):
         s=module('scheduling-policy')
         self.assertEqual(s.allocation_arguments({**JOB,'cards':0}),['--cpu-only'])
         self.assertEqual(s.allocation_arguments({**JOB,'cards':2}),['-g','2'])
+        pinned={**JOB,'cards':2,'placement':{'gpuIndices':[0,2],'shared':False}}
+        self.assertEqual(s.allocation_arguments(pinned),['-g','2','--gpu','0,2'])
         self.assertEqual(s.allocated_spec({**JOB,'cards':0},[],[])['cards'],0)
         with self.assertRaises(ValueError):s.allocated_spec({**JOB,'cards':0},['0'],[GPU])
         with self.assertRaises(ValueError):s.allocated_spec({**JOB,'cards':1},[],[])

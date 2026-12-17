@@ -1,4 +1,6 @@
 """CPU-only jobs (gpu_count 0): store contract, v13->v14 migration, scheduling."""
+import contextlib
+import io
 import os
 from pathlib import Path
 import sqlite3
@@ -13,7 +15,7 @@ from gpuq.backends import GpuDevice
 from gpuq.config import Config
 from gpuq.constants import AttemptState, JobState, STORE_SCHEMA_VERSION
 from gpuq.coordinator import Coordinator, GpuFenceAuditError
-from gpuq import cli, store as store_module
+from gpuq import cli, cluster, cluster_node, store as store_module
 from gpuq.policy import select_victims
 from gpuq.store import Store, StoreConflictError, StoreError
 from gpuq.submission import validate_submission
@@ -285,6 +287,76 @@ class CpuOnlySchedulerTests(unittest.TestCase):
         self.store.update_job(cpu['id'], state=JobState.RUNNING)
         self.coordinator._finalize_attempt(self.store.get_attempt(attempt['id']))
         self.assertEqual(self.store.get_job(cpu['id'])['state'], 'SUCCEEDED')
+
+    def test_count_required_before_local_or_remote_submission(self):
+        for options in ([], ['--slice'], ['--gpu', '0'], ['--gpu-indices', '0,1'],
+                        ['--hosts', 'all'], ['--host', 'fixture']):
+            error = io.StringIO()
+            with self.subTest(options=options), contextlib.redirect_stderr(error):
+                with self.assertRaises(SystemExit):
+                    cli.build_parser().parse_args(['run', *options, '--', sys.executable])
+                for hint in ('-g 0', '-g 1', '--cpu-only'):
+                    self.assertIn(hint, error.getvalue())
+
+    def test_zero_and_alias_are_the_same_before_dispatch(self):
+        for action in ('submit', 'run'):
+            for options in (['-g', '0'], ['--gpus', '0'], ['--cpu-only']):
+                with self.subTest(options=options), patch.object(Config, 'from_json', return_value=self.config):
+                    args = cli.build_parser().parse_args([action, *options, '--cwd', str(self.root), '--', sys.executable])
+                    _, spec = cli.prepare_submission(args)
+                    self.assertEqual((spec['gpu_count'], spec['min_gpu_count'], spec['placement']), (0, 0, 'any'))
+                    self.assertEqual(spec['requested_gpu_uuids'], [])
+        with patch.object(cluster, 'route_cli', return_value=0) as route:
+            self.assertEqual(cli.main(['run', '-g', '0', '--', sys.executable]), 0)
+            self.assertEqual(route.call_args.args[0].gpus, 0)
+
+    def test_fixed_cards_need_matching_count_and_zero_rejects_gpu_options(self):
+        parser = cli.build_parser()
+        for options in (['-g', '-1'], ['-g', '2', '--gpu', '0'], ['-g', '0', '--gpu', '0'],
+                        ['--cpu-only', '--gpu', '0'], ['-g', '2', '--slice'], ['-g', '0', '--slice'],
+                        ['-g', '0', '--min-gpus', '1'], ['-g', '0', '--elastic-start'],
+                        ['-g', '0', '--hami'], ['-g', '0', '--share'], ['-g', '0', '--vram-gb', '1'],
+                        ['-g', '0', '--keep-terminal'], ['-g', '0', '--hosts', 'all', '--min-vram-gb', '1']):
+            with self.subTest(options=options), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args(['submit', *options, '--', sys.executable])
+        with patch.object(Config, 'from_json', return_value=self.config), \
+                patch.object(cli, 'resolve_pinned_gpu_uuids', return_value=['GPU-0', 'GPU-1']):
+            args = parser.parse_args(['run', '-g', '2', '--gpu', '0,1', '--cwd', str(self.root), '--', sys.executable])
+            _, spec = cli.prepare_submission(args)
+            self.assertEqual((spec['placement'], spec['gpu_count']), ('pinned', 2))
+        self.assertTrue(parser.parse_args(['run', '-g', '1', '--slice', '--', sys.executable]).slice)
+
+    def test_fleet_zero_reaches_start_without_preempting_or_leasing(self):
+        self.coordinator._set_health('ok')
+        for i in range(2):
+            self.running_gpu(i, priority=0, yield_policy='now')
+        inventory = {'hosts': {'fixture': {}}}
+        for options in (['-g', '0'], ['--cpu-only']):
+            key = str(uuid.uuid4())
+            spec = dict(hosts=['fixture'], args=['run', *options, '--cwd', str(self.root),
+                        '--submit-key', key, '--', sys.executable], require_paths=[], require_modules=[],
+                        gpu_model=None, min_vram_mb=0)
+            with self.subTest(options=options), patch.object(Config, 'from_json', return_value=self.config):
+                cluster.validate_spec(spec, inventory)
+                with patch.object(cli.Client, 'call', side_effect=lambda op, data: cluster_node.node_api(self.coordinator, op, data)):
+                    offer = cluster_node.preflight('fixture', spec)
+                self.assertEqual((offer['kind'], offer['count']), ('idle', 0))
+                args = dict(token=str(uuid.uuid4()), submission=offer['submission'], allow_preempt=True)
+                result = cluster_node.node_api(self.coordinator, 'fleet_admit', args)
+                self.assertEqual(result, cluster_node.node_api(self.coordinator, 'fleet_admit', args))
+                self.assertEqual(self.store.get_job(result['job_id'])['state'], 'STARTING')
+                self.assertEqual(len(self.store.list_attempts(job_id=result['job_id'])), 1)
+                self.assertEqual(self.store.list_leases(job_id=result['job_id']), [])
+        self.assertEqual(len(self.store.list_leases()), 2)
+
+    def test_fleet_cpu_respects_dependencies(self):
+        self.coordinator._set_health('ok')
+        parent = self.running_gpu(0)
+        args = dict(token=str(uuid.uuid4()), submission=raw_job(self.root, gpu_count=0, after=[parent['id']]))
+        result = cluster_node.node_api(self.coordinator, 'fleet_admit', args)
+        self.assertEqual(self.store.get_job(result['job_id'])['state'], 'PENDING')
+        self.assertEqual(self.store.list_attempts(job_id=result['job_id']), [])
 
     def test_cli_cpu_only_flag(self):
         parser = cli.build_parser()

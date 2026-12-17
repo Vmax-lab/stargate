@@ -11,6 +11,20 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 | 多机队列、原编号等待与重试 | `cluster.py`、`cluster_node.py`、`fleet.py` | `tests/gpuq-friction.test.py`、`gpuq-generic.test.py` |
 | 显式普通文件传输、dry-run、部分文件续传 | `sync.py`；平台目录传输仍为 `node/transfer-jobs.py` | `tests/gpuq-generic.test.py`、`gpuq-friction.test.py` |
 
+## 节点命令的卡数
+
+`gpu submit` 和 `gpu run` 每次都要写明卡数，单机、`--host` 和多机 `--hosts` 一样。仅 CPU 写 `-g 0` 或 `--cpu-only`，不占卡、不抢卡，仍会等待依赖完成。卡数与卡号分开写。
+
+| 需要的资源 | 参数 |
+| --- | --- |
+| 仅 CPU | `-g 0` |
+| 任意一张整卡 | `-g 1` |
+| 指定 0 号卡 | `-g 1 --gpu 0` |
+| 指定两张卡 | `-g 2 --gpu 0,2` |
+| 半张卡（一个 MIG 切片） | `-g 1 --slice` |
+
+弹性任务用 `-g` 写最大卡数。共享同样要写 `-g 1` 和指定卡号。回归见 `tests/gpuq-cpu-only.test.py`、`tests/node-cpu-only.test.py`。
+
 组件忽略不认识的字段；当前操作读取真实 GPU/systemd/cgroup 状态。初始化直接创建当前数据库结构，已有当前格式数据库直接读取，不修改用户数据。
 
 原 key 用于提交去重和传输锁命名；SQLite 事务及 GPU/显存预算维持任务与资源状态。进度只作观察，checkpoint 保存失败仍如实返回失败，不能把未知状态报成完成。`yield=legacy` 是当前可选的调度策略值，`compatible_world_sizes` 是 batch 数学函数，两者均非旧平台适配。

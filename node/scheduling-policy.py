@@ -100,7 +100,8 @@ def allocation_arguments(job):
     placement=gpu_placement(job)
     if job.get('slice') is True:
         return ['-g','1','--slice','--slice-min-mib',str(slice_request(job))]
-    result=['--gpu',','.join(map(str,placement['gpuIndices']))] if placement else ['-g',str(job['cards'])]
+    result=['-g',str(job['cards'])]
+    if placement:result+=['--gpu',','.join(map(str,placement['gpuIndices']))]
     if placement and placement['shared']:
         # The public budget is exact MiB; n/1024 is exactly representable and
         # native CLI converts it back to MiB with ceil, without rounding drift.
