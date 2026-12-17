@@ -14,7 +14,7 @@ const training=(identity,userId,etaSeconds)=>({...identity,userId,state:'RUNNING
   progress:{reported:true,stale:false,error:null,snapshot:{phase:'train',stepsCompleted:30,stepsTotal:100,
     epochsCompleted:null,epochsTotal:null,etaSeconds,updatedAt:1600,severity:'info',message:null}}});
 function host(machine,index){
-  return {id:machine.id,reachable:index!==2,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true,health:'ok'},
+  return {id:machine.id,reachable:index!==2,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true,health:'ok',schedulableIndices:Array.from({length:machine.cards-3},(_,i)=>i+3)},
     gpus:Array.from({length:machine.cards},(_,index)=>({index,model:'Fixture GPU',memoryUsedMiB:index<3?4096:0,memoryTotalMiB:8192,utilization:index<3?75:0,temperatureC:42,powerDrawW:100,powerLimitW:350,processesAvailable:index!==3,
       processes:index===0?[{pid:101,name:'python',owner:'fixture-user',memoryUsedMiB:4096,task:own}]:index===1?[{pid:102,memoryUsedMiB:1024,task:own},{pid:103,memoryUsedMiB:3072,task:peer}]:index===2?[{pid:104,memoryUsedMiB:4096,task:peer}]:[]})),
     disks:(index===0?['ssd','hdd']:['ssd']).map(name=>({mountPoint:'/fixture/'+name,media:index===1?'hdd':name,roles:index===1?['workspace','datasets']:[name==='ssd'?'workspace':'datasets'],totalBytes:1024**4,usedBytes:256*1024**3,availableBytes:768*1024**3})),

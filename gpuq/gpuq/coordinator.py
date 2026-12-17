@@ -4975,6 +4975,7 @@ class Coordinator:
                     "gpuMetrics": gpu_metrics(active_attempt, self.clock(), available=self._gpu_samples_available),
                 }
             )
+            summary.update(gpu_release.allocation_status(self.store, job, active_attempt))
             jobs.append(summary)
         by_uuid = {item.uuid: item for item in self._snapshot}
         managed_indices = [
@@ -5064,6 +5065,8 @@ class Coordinator:
         return mig.public_show({
             "job": {
                 **job,
+                **gpu_release.allocation_status(self.store, job, attempts[0] if attempts else None,
+                                                history if arguments.get("history_before_id") is None else None),
                 "backfill_for": self._borrowed_for(job, attempts[0] if attempts else None),
                 "allowed_gpu_counts": list(self._allowed_gpu_counts(job)),
                 "scale_up_plan": self._scale_plan_status(
@@ -5159,7 +5162,7 @@ class Coordinator:
             "failure_reason",
         )
         return {
-            "job": {key: job.get(key) for key in job_fields},
+            "job": {**{key: job.get(key) for key in job_fields}, **gpu_release.allocation_status(self.store, job, attempt)},
             "latest_attempt": (
                 {key: attempt.get(key) for key in attempt_fields}
                 if attempt is not None

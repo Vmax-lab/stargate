@@ -6,7 +6,7 @@ const machine={id:'fixture-node-a',cards:2,model:'Example GPU'};
 const gpu=(index,overrides={})=>({index,utilization:75,memoryUsedMiB:4096,memoryTotalMiB:8192,temperatureC:42,processesAvailable:true,processes:[],...overrides});
 function render({gpus=[gpu(0),gpu(1)],disks=[],host={},metricMode='memory',...options}={}){
   return resourceCards({machines:[machine],production:true,userId:'member-a',jobs:[{id:'mine',userId:'member-a'}],metricMode,
-    snapshot:{stale:false,hosts:[{id:machine.id,reachable:true,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true},tasks:[],gpus,disks,...host}]},...options});
+    snapshot:{stale:false,hosts:[{id:machine.id,reachable:true,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true,health:'ok',schedulableIndices:[0,1]},tasks:[],gpus,disks,...host}]},...options});
 }
 
 const progressJob=()=>({id:'peer-job',name:'训练 <demo>',userId:'member-b',state:'RUNNING',latestAttempt:{ordinal:1,startedAt:1000},
@@ -127,7 +127,7 @@ test('an uncertain task does not hide confirmed waiting tasks or promise immedia
 });
 test('fleet summary totals free, busy and queued independently and preserves unknown observations',async()=>{
   const {resourceTotals,resourceServerView}=await import('../dist/resources-ui.js');
-  const snapshot={stale:false,hosts:[{id:machine.id,reachable:true,gpus:[gpu(0,{processes:[{pid:1}]}),gpu(1)],tasks:[{state:'QUEUED'},{state:'PENDING'},{state:'RUNNING'}]}]};
+  const snapshot={stale:false,hosts:[{id:machine.id,reachable:true,gpuq:{connected:true,health:'ok',schedulableIndices:[0,1]},gpus:[gpu(0,{processes:[{pid:1}]}),gpu(1)],tasks:[{state:'QUEUED'},{state:'PENDING'},{state:'RUNNING'}]}]};
   const view=resourceServerView(machine,{production:true,snapshot});assert.deepEqual(resourceTotals([view]),{free:1,busy:1,queued:2});
   const partial=resourceServerView(machine,{production:true,snapshot:{...snapshot,hosts:[{...snapshot.hosts[0],gpus:[gpu(0)]}]}});
   // D3: only confirmed cards count; a card without a reading is counted apart, never as free.

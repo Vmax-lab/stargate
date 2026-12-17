@@ -295,6 +295,25 @@ assert os.readlink('/proc/self/ns/mnt')==namespace and not list(folder.iterdir()
         spec=importlib.util.spec_from_file_location('test_node',code/'node-executor.py');node=importlib.util.module_from_spec(spec)
         sys.modules[spec.name]=node;spec.loader.exec_module(node);return node
 
+    def test_job_watch_does_not_reuse_a_historical_assignment(self):
+        import sqlite3
+        node=self.node()
+        job=dict(id=self.key(),userId='member',project='demo',cards=2,argv=['true'])
+        with sqlite3.connect(self.config['database']) as db:
+            db.execute('insert into jobs values(?,?)',('J000000000001',job['id']))
+        attempt=dict(id='a',ordinal=1,gpu_indices=[0,1])
+        release=dict(attempt_id='a',reason='idle',released_at=1801,gpu_count=2)
+        for state in ('RUNNING','SUCCEEDED'):
+            node.gpu=lambda *args:dict(job=dict(state=state,gpu_release=release),attempts=[attempt])
+            result=node.process('watch',{'job':job})
+            self.assertEqual(result['assignedIndices'],[])
+            self.assertEqual(result['gpuRelease'],release)
+            self.assertEqual(result['latestAttempt'],attempt)
+        node.gpu=lambda *args:dict(job=dict(state='PENDING'),attempts=[attempt])
+        result=node.process('watch',{'job':job})
+        self.assertEqual(result['assignedIndices'],[])
+        self.assertNotIn('gpuRelease',result)
+
     def test_cancel_reason_is_error_only_for_dependency_jobs(self):
         import sqlite3
         node=self.node();jid=self.key()

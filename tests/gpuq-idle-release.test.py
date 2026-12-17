@@ -610,6 +610,44 @@ class Release(unittest.TestCase):
         self.assertEqual(self.c.health_name, 'ok')
         self.assertEqual(len(self.store.list_leases()), 1)
 
+    def test_status_show_watch_and_probe_keep_release_after_exit_but_not_retry(self):
+        from gpuq.cli import format_watch_line, _job_placement
+        job, aid = self.ready(self.running((0, 1)))
+        self.assertTrue(self.release(aid))
+        args = {'job_id': job['id']}
+        summary = dict(attempt_id=aid, ordinal=1, reason='idle', released_at=self.now, gpu_count=2)
+        def check():
+            status = self.c.handle_api('status', {'all': True})['jobs'][0]
+            show = self.c.handle_api('show', args)
+            watch = self.c.handle_api('job_watch', args)
+            for row in (status, show['job'], watch['job']):
+                self.assertEqual(row['gpu_release'], summary)
+                self.assertEqual(row['assigned_gpu_count'], 0)
+                self.assertEqual(row['assigned_gpu_indices'], [])
+                self.assertEqual(row['assigned_gpu_uuids'], [])
+                self.assertTrue(row['cpu_only'])
+            self.assertEqual(status['gpu_count'], 2)
+            self.assertIn('已释放显卡', _job_placement(status, {}))
+            self.assertIn('已释放显卡', format_watch_line(watch))
+            self.assertNotIn('gpu=0', format_watch_line(watch))
+            return show
+        show = check()
+        self.assertEqual(show['attempts'][0]['gpu_indices'], [])
+        spec = spec_from_file_location('probe', Path(__file__).parents[1] / 'node/node-probe.py')
+        probe = module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        with patch.object(probe, 'CONFIG', {'gpu': __file__}), \
+                patch.object(probe, 'command', return_value=json.dumps(self.c.handle_api('status', {}))):
+            self.assertEqual(probe.probe_gpuq()['jobs'][0]['gpu_release'], summary)
+        self.c._finalize_attempt(self.store.update_attempt(aid, state='DRAINING', exit_code=23))
+        self.assertEqual(check()['attempts'][0]['gpu_indices'], [0, 1])
+        paged = self.c.handle_api('show', dict(args, history_before_id=1))
+        self.assertEqual(paged['job']['gpu_release'], summary)
+        self.c._api_retry(args)
+        for row in (self.c.handle_api('status', {})['jobs'][0], self.c.handle_api('show', args)['job'],
+                    self.c.handle_api('job_watch', args)['job']):
+            self.assertNotIn('gpu_release', row)
+
 
 if __name__ == "__main__":
     unittest.main()

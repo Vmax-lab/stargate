@@ -69,10 +69,12 @@ export function withoutBorrowed(snapshot){
   return {...snapshot,hosts:snapshot.hosts.map(host=>{
     const jobs=host.gpuq?.jobs||[],guests=jobs.filter(job=>job.owner?.startsWith('guest:')),ids=new Set(guests.map(job=>job.id));
     const borrowed=new Set(guests.flatMap(job=>job.assigned_gpu_indices||[]));
+    const held=new Set(jobs.filter(job=>!ids.has(job.id)).flatMap(job=>job.assigned_gpu_indices||[]));
     const gpus=host.gpus.map(gpu=>{
       const processes=gpu.processes.filter(process=>!ids.has(process.scheduling?.jobId));
       // A card in MIG mode is never a free whole card, borrowed or not.
-      const available=gpu.mig?.enabled!==true&&gpu.processesAvailable===true&&!processes.length&&(borrowed.has(gpu.index)||gpu.memoryUsedMiB!==null&&gpu.memoryUsedMiB<=128);
+      const available=gpu.mig?.enabled!==true&&gpu.processesAvailable===true&&!processes.length&&!held.has(gpu.index)
+        &&(borrowed.has(gpu.index)||host.gpuq?.schedulableIndices?.includes(gpu.index));
       return {...gpu,processes,...(available?{available,memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
     });
     const free=gpus.filter(gpu=>gpu.available&&borrowed.has(gpu.index)).map(gpu=>gpu.index);

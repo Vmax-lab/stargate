@@ -283,7 +283,7 @@ def probe_gpuq():
                     pending += 1
                 sampled.append(job)
             allowed = ("id", "name", "owner", "state", "gpu_count", "assigned_gpu_count",
-                       "assigned_gpu_indices", "active_attempt_id", "priority", "priority_name", "share_gpu", "created_at",
+                       "assigned_gpu_indices", "gpu_release", "active_attempt_id", "priority", "priority_name", "share_gpu", "created_at",
                        "yield_policy", "dispatch_mode", "restart_policy", "state_reason", "preempt_idle_only", "slice")
             output = {
                 "connected": True, "health": daemon.get("health", "unknown"),

@@ -66,6 +66,7 @@ def cloud_files():return module('cloud-files').CloudFiles(sys.modules[__name__])
 def scheduling_status(job,data):
     state=data.get('job',data);attempts=data.get('attempts',[])
     return {'schedulerState':state.get('state'),'schedulerPriority':state.get('priority'),
+            **({'gpuRelease':state['gpu_release']} if state.get('gpu_release') else {}),
             'backfillFor':state.get('backfill_for'),
             'priorityMutable':state.get('state')=='PENDING','queueReason':state.get('state_reason'),
             'schedulerPolicy':{k:state.get(k) for k in ('priority','yield_policy','restart_policy','dispatch_mode')},
@@ -173,7 +174,8 @@ def job_operation(operation,args):
             except Exception:pass  # Display edits do not change the task result.
         attempts=data.get('attempts',[])
         return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
-                'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data) else [],
+                'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data)
+                                  and not state.get('gpu_release') and state.get('state')!='PENDING' else [],
                 'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
                 **scheduling_status(job,data)}
     finally:os.close(lock)

@@ -451,6 +451,9 @@ def allocation_history(scheduler):
 def bundle(root, spec, scheduler):
     result = {'schema': 1, 'jobId': spec['id'], 'schedulerState': scheduler.get('job', scheduler).get('state', 'UNKNOWN'), 'state': 'UNAVAILABLE', 'captures': [], 'attempts': []}
     result['gpuMetrics'] = scheduler.get('gpuMetrics')
+    release = scheduler.get('job', {}).get('gpu_release')
+    if release:
+        result['gpuRelease'] = release
     result['after'] = scheduler.get('job', scheduler).get('after', [])
     result['queueReason'] = scheduler.get('job', scheduler).get('state_reason')
     result.update(allocation_history(scheduler))

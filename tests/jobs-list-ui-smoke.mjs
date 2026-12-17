@@ -27,7 +27,7 @@ try{
   const at=minutes=>new Date(Date.now()-minutes*60000).toISOString();
   const job=(name,state,extra={})=>{const id=randomUUID();return {id,userId:user.id,username:'alice',name,machine:'gpu-1',project:'vision',cards:1,state,createdAt:at(90),spec:{id,argv:['python','train.py']},...extra};};
   const jobs=[
-    job('long-running-name-that-would-push-columns-around',"RUNNING",{startedAt:at(40),latestAttempt:{id:'A1',ordinal:1,state:'RUNNING',startedAt:Date.now()/1000-2400,finishedAt:null,exitCode:null,failureReason:null}}),
+    job('long-running-name-that-would-push-columns-around',"RUNNING",{startedAt:at(40),gpuRelease:{reason:'idle',attemptId:'A1',releasedAt:Date.now()/1000-600},assignedIndices:[],latestAttempt:{id:'A1',ordinal:1,state:'RUNNING',startedAt:Date.now()/1000-2400,finishedAt:null,exitCode:null,failureReason:null}}),
     job('queued',"PENDING",{queueReason:'等待 1 张空闲显卡。'}),
     job('finished',"SUCCEEDED",{startedAt:at(60),finishedAt:at(30)}),
     job('failed',"FAILED",{startedAt:at(60),finishedAt:at(10),error:'CUDA out of memory',exitCode:137}),
@@ -56,6 +56,15 @@ try{
     }else assert.equal(await page.locator('.jr-head').isVisible(),false);
     assert.match(await page.locator('.jr-row',{hasText:'finished'}).innerText(),/用时 30:00/);
     assert.match(await page.locator('.jr-row',{hasText:'unconfirmed'}).locator('.jr-word').innerText(),/状态待核对/);
+    const released=page.locator('.jr-row',{hasText:'long-running'});
+    await released.getByText('已释放显卡：30 分钟没有用到显卡，任务继续以仅 CPU 运行',{exact:true}).waitFor();
+    await released.click();
+    const note=page.locator('.jr-drawer.on .jr-hint').filter({hasText:'已释放显卡'});
+    await note.waitFor();
+    assert.match(await note.innerText(),/任务继续以仅 CPU 运行.*原申请1 张/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.keyboard.press('Escape');
+    await page.locator('.jr-drawer.on').waitFor({state:'detached'});
     // Count band: one number per state mark, over every task in the list.
     const band=()=>page.locator('.jr-tele li').evaluateAll(items=>items.map(item=>item.innerText.replace(/\s+/g,' ').trim()));
     assert.deepEqual(await band(),['1 运行中','1 排队中','1 待核对','1 失败','1 已完成','0 取消 · 让位']);

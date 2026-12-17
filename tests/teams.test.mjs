@@ -64,7 +64,7 @@ async function fixture(t,{site}={}){
     site.token=await signIn(site,username,password);
   }
   await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),
-    gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:machine.id===shared?[1]:[],jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
+    gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:machine.id===shared?gpus(machine).slice(1).map(gpu=>gpu.index):[],jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
   for(const portal of service.portals)await portal.refreshGPUQ();
   return {dir,service,teamService,audioService,calls,teamCalls,home,team,audio,request,post,call,signIn,enter};
 }

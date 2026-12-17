@@ -10,7 +10,7 @@ const origin='https://borrowed-servers.test',root=resolve(import.meta.dirname,'.
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
 const own={id:'node-5090',cards:8,model:'Fixture 5090',memory:'32 GB'},team={id:'team-6000d',cards:4,model:'Fixture 6000D',memory:'96 GB'};
 const checkedAt='2026-12-05T10:00:00.000Z',userId='admin-a';
-const host=machine=>({id:machine.id,reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:[0]},tasks:[],disks:[],
+const host=machine=>({id:machine.id,reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:machine===own?Array.from({length:machine.cards},(_,i)=>i):[0]},tasks:[],disks:[],
   gpus:Array.from({length:machine.cards},(_,index)=>({index,model:machine.model,memoryUsedMiB:0,memoryTotalMiB:32768,utilization:0,processesAvailable:true,processes:[]}))});
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const until=async(check,label)=>{for(let i=0;i<100&&!check();i++)await new Promise(resolve=>setTimeout(resolve,100));assert.ok(check(),label);};
