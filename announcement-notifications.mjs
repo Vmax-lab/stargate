@@ -1,25 +1,34 @@
+import {isIPv4,isIPv6} from 'node:net';
 import {systemAuthor} from './storage-notices.mjs';
 
-// Only a plain announcement excerpt may leave the site. If either field might
-// identify a person, task or host, keep both behind the site's normal login.
-function linkOnly(service,post){
-  const plain=(post.title+'\n'+post.body).replace(/：(?=\s|\p{Script=Han})/gu,' ').normalize('NFKC').toLowerCase();
-  if(/账号|帐号|用户名|密码|令牌|内网|主机名|地址|工号|学号|手机号|的任务|的作业|任务号|作业号|编号/.test(plain))return true;
-  // Keep prose and common platform terms. Free-form identifiers, URLs, markup,
-  // mentions and host:port pairs are not part of the group format.
-  const prose=plain.replace(/\b(?:gpu|cpu|cli|api|stargate|gpuctl|mig|cuda|gb|gib|notice|maintenance|update)\b/g,'')
-    .replace(/\b\d{1,2}:\d{2}\b/g,'');
-  if(/[^\p{Script=Han}\s0-9。、「」“”‘’《》—,!?;()%+\-]|\d{5}|(?:任务|作业)\s*\d/u.test(prose))return true;
-  const mentions=value=>typeof value==='string'&&value.length>0&&plain.includes(value.normalize('NFKC').toLowerCase());
-  return service.store.users.some(user=>[user.username,user.name,user.id].some(mentions))||
-    service.machines.some(machine=>mentions(machine.id));
+// The publisher chooses what to share. Only network endpoints force a link.
+// Inspect the whole original, including text beyond the Markdown excerpt.
+function linkOnly(post){
+  const text=post.title+'\n'+post.body;
+  for(const [ip] of text.matchAll(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)/g)){
+    const [a,b,c,d]=ip.split('.').map(Number);
+    if(b>255||c>255||d>255)continue;
+    if(a===10||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127)return true;
+  }
+  // A time like 10:00 has no hostname. Accept DNS names, IPv4 and bracketed IPv6.
+  for(const [,host,port] of text.matchAll(/(?<![\w.-])([\w.-]+|\[[a-f\d:.]+\]):(\d{1,5})(?!\w)/gi)){
+    if(Number(port)>65535)continue;
+    if(host.startsWith('[')?isIPv6(host.slice(1,-1)):isIPv4(host)||/[a-z]/i.test(host))return true;
+  }
+  return false;
+}
+
+function escapeMarkdown(value){
+  return value.replace(/[\\`*_{}[\]()<>#!|~]/g,'\\$&')
+    .replace(/^( {0,3})([-+](?=\s)|[-=](?=[-=]+ *$))/gm,'$1\\$2')
+    .replace(/^( {0,3}\d+)\.(?=\s)/gm,'$1\\.');
 }
 
 function groupMessage(post,origin,brief){
   const title=brief?'STARGATE 平台公告':post.title.replace(/\s+/g,' ');
   const chars=[...post.body];
   const body=brief?'请登录本站阅读公告。':chars.slice(0,1200).join('')+(chars.length>1200?'…':'');
-  const text='### '+title+'\n\n'+body+'\n\n[查看站内公告 '+post.id+' · 第 '+post.revision+' 版]('+origin+'/#community/'+post.id+')';
+  const text='### '+escapeMarkdown(title)+'\n\n'+escapeMarkdown(body)+'\n\n[查看站内公告 '+post.id+' · 第 '+post.revision+' 版]('+origin+'/#community/'+post.id+')';
   return {msgtype:'markdown',markdown:{title,text},at:{isAtAll:false}};
 }
 
@@ -36,7 +45,7 @@ export function renderAnnouncement(service,key,origin){
   const [id,revision]=key.split(':');
   const post=service.db.prepare('SELECT * FROM community_posts_v2 WHERE id=? AND revision=?').get(id,revision);
   if(!post||!eligible(post))return null;
-  const brief=linkOnly(service,post);
+  const brief=linkOnly(post);
   return {message:groupMessage(post,origin,brief),brief};
 }
 
@@ -52,5 +61,7 @@ export function announcementStatus(service,row){
   const label={queued:item.attempts?'等待重试':'待发送',sent:item.brief?'已发送站内链接':'已发送',
     unavailable:'未知',sending:'发送中',unknown:'未知，请核对群消息',failed:'发送失败',cancelled:'已取消',
     full:'队列已满，未发送',expired:'已过期，未发送'};
-  return (row.revision===1?'':'第 1 版')+(label[item.state]||'未知');
+  const brief=item.brief||item.state==='queued'&&row.revision===1&&eligible(row)&&linkOnly(row);
+  return (row.revision===1?'':'第 1 版')+(label[item.state]||'未知')+
+    (brief?'（含内网 IP 或主机端口）':'');
 }

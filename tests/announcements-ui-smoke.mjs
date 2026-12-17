@@ -89,14 +89,18 @@ try{
     if(role==='admin'){
       assert.match((await status.allTextContents()).join(' '),/未知/);
       await page.locator('#community-publish-announcement').click();const form=page.locator('#community-compose-form');
-      const sync=form.locator('[name=dingtalk]');
+      const sync=form.locator('[name=dingtalk]'),note=form.locator('#community-dingtalk-note');
       assert.ok(await sync.isVisible()&&await sync.isChecked());
+      assert.equal(await note.textContent(),'全文将发到钉钉群。');
       assert.ok(await form.locator('#community-dingtalk').evaluate(n=>n.getBoundingClientRect().height>=44));
       await sync.focus();await page.keyboard.press('Space');assert.equal(await sync.isChecked(),false);
+      assert.equal(await note.textContent(),'仅在站内发布。');
       await sync.check();
+      assert.equal(await note.textContent(),'全文将发到钉钉群。');
       await form.locator('[name=title]').fill('Targeted '+width);await form.locator('[name=body]').fill('Local editor notice');
       await form.locator('[name=audience]').selectOption('users');await form.locator('[name=audienceUser][value="demo-user-110"]').check();
       assert.equal(await sync.isVisible(),false);
+      assert.equal(await note.textContent(),'定向公告仅在站内发布。');
       await page.locator('#announcement-appearance-editor summary').click();await form.locator('[name=layout]').selectOption('centered');
       await page.screenshot({path:join(shots,`announcement-editor-${width}.png`),fullPage:true});
       await form.locator('[type=submit]').click();await page.locator('.community-composer').waitFor({state:'hidden'});

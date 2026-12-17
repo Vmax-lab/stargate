@@ -105,16 +105,50 @@ test('only a new site-wide human announcement dispatches, once for the original 
   assert.equal(msg.at.isAtAll,false);assert.doesNotMatch(JSON.stringify(msg),/alice|builtin-admin/);
 });
 
-test('keep identifiers, sensitive text and untrusted links out of both markdown fields',async t=>{
+test('announcement 273 wording, CLI examples, names and links remain readable in the group',async t=>{
+  const s=site(t),title='提交任务要写明卡数了';
+  const body='已经在跑的任务不受影响。\n只用 CPU 时请写 -g 0，例子如下。\ngpuctl run -g 0\n10:00 开始，alice 和 bob 在 TITAN 测试。\nhttps://docs.example.org';
+  const post=s.publish({title,body});await s.flush();
+  assert.equal(s.show(post.id).dingtalk,'已发送');
+  assert.ok(s.messages[0].markdown.text.startsWith('### '+title+'\n\n'+body+'\n\n'));
+  assert.equal(s.messages[0].at.isAtAll,false);
+});
+
+test('escape only the author text, preserving the site link and truncating at a Unicode boundary',async t=>{
   const s=site(t);
-  for(const value of ['账号 bob','alice','TITAN','192.0.2.1','[查看](https://host.example.org)','@所有人','任务编号 123','job-14','用户 demo-user-1','小王的任务失败','somehost:8080','J0123456789ab']){
-    const post=s.publish({title:'通知 '+value,body:value});await s.flush();
-    assert.match(s.show(post.id).dingtalk,/已发送站内链接/);
-    const sent=s.messages.at(-1);
-    assert.equal(sent.markdown.title,'STARGATE 平台公告');assert.ok(!JSON.stringify(sent).includes(value));
+  const post=s.publish({title:'**通知**',body:'[查看](https://docs.example.org)\n> 引用\n# 标题\n- 列表\n1. 步骤\n`-g 0` <tag> @所有人'});
+  await s.flush();
+  const {markdown,at}=s.messages[0];
+  assert.ok(markdown.text.includes('### \\*\\*通知\\*\\*\n\n\\[查看\\]\\(https://docs.example.org\\)'));
+  assert.ok(markdown.text.includes('\\> 引用\n\\# 标题\n\\- 列表\n1\\. 步骤\n\\`-g 0\\` \\<tag\\> @所有人'));
+  assert.ok(markdown.text.endsWith(']('+origin+'/#community/'+post.id+')'));
+  assert.deepEqual(at,{isAtAll:false});
+  const prefix='字'.repeat(1199)+'🚀';
+  s.publish({body:prefix+'后文'.repeat(3000)});await s.flush();
+  assert.ok(s.messages[1].markdown.text.includes(prefix+'…\n\n'));
+  assert.ok(Buffer.byteLength(JSON.stringify(s.messages[1]))<5000);
+});
+
+test('only private and tailnet IPv4 ranges or host:port force a link and an admin explanation',async t=>{
+  const s=site(t),ip=(a,b)=>[a,b,1,2].join('.');
+  for(const address of [ip(10,0),ip(10,255),ip(172,16),ip(172,31),ip(192,168),ip(100,64),ip(100,127),
+    'somehost:8080','https://host.example.org:443/path','192.0.2.1:22','[::1]:8000']){
+    const p=s.publish({title:'内部说明',body:'访问'+address+'。'});
+    assert.match(p.dingtalk,/待发送.*内网 IP 或主机端口/);
+    await s.flush();assert.match(s.show(p.id).dingtalk,/已发送站内链接.*内网 IP 或主机端口/);
+    const {markdown}=s.messages.at(-1);
+    assert.equal(markdown.title,'STARGATE 平台公告');
+    assert.ok(!markdown.text.includes(address)&&!markdown.text.includes('内部说明'));
+    assert.ok(markdown.text.includes(origin+'/#community/'+p.id));
   }
-  s.publish({body:'字'.repeat(8000)});await s.flush();
-  assert.ok(Buffer.byteLength(JSON.stringify(s.messages.at(-1)))<5000);
+  for(const fields of [{title:ip(10,1)},{body:'字'.repeat(1300)+ip(172,20)}]){
+    const p=s.publish(fields);await s.flush();assert.match(s.show(p.id).dingtalk,/已发送站内链接/);
+  }
+  for(const address of [ip(110,0),ip(172,15),ip(172,32),ip(192,169),ip(100,63),ip(100,128),'192.0.2.1','10:00','08:30:00']){
+    const p=s.publish({body:address});await s.flush();
+    assert.equal(s.show(p.id).dingtalk,'已发送');
+    assert.ok(s.messages.at(-1).markdown.text.includes(address));
+  }
 });
 
 test('editing, retargeting, deletion and revoking config never requeue or publish stale content',async t=>{
