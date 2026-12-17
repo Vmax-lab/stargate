@@ -1,5 +1,6 @@
 import {approvedMember,memberState} from '../lib/accounts.mjs';
 import {waitFor} from '../lib/context.mjs';
+import {stackExec} from '../lib/stack.mjs';
 export default {features:["各服务器 GPU 实时状态（型号、使用率、显存、温度、谁在用）、数据盘用量", "切换服务器、看排队、平台总状态"],id:'G03',title:'服务器资源与排队（FEATURES 二）',level:'fast',async run(ctx){
   const a=await approvedMember(ctx,'a');
   const state=await waitFor(()=>memberState(ctx,a),s=>s.gpuq?.hosts?.some(h=>h.id===ctx.machine&&h.reachable&&h.gpuq?.connected),{what:'采集器节点状态'});
@@ -14,6 +15,10 @@ export default {features:["各服务器 GPU 实时状态（型号、使用率、
   ctx.check('两块数据盘用量可用',host.disks.length===2&&host.disks.every(d=>['/data1','/data2'].includes(d.mountPoint)&&d.totalBytes>0&&d.usedBytes>=0&&d.availableBytes>0));
   ctx.check('排队信息可用',Array.isArray(host.gpuq.jobs)&&Array.isArray(state.jobs));
   ctx.check('平台总状态为真实执行模式',state.gpuqConnected&&state.executionEnabled&&state.jobsSimulated===false);
+  const {stdout}=await stackExec(ctx.stack,'gray-node-1','runuser','-u','gpuops','--',
+    '/data1/stargate/releases/current/gpu','--json','status');
+  const {daemon}=JSON.parse(stdout);
+  ctx.check('节点正常调度时默认不收回闲置显卡',daemon.observe_only===false&&daemon.release_idle_gpus===false);
   const selected=await ctx.client.call(a.token,'projects.list',{machine:ctx.machine});
   ctx.check('单节点选机接口可用',Array.isArray(selected.result.projects));
 }};

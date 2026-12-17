@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from . import gpu_idle, kept_terminals, mig, mig_auto
+from . import gpu_idle, gpu_release, kept_terminals, mig, mig_auto
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -292,7 +292,6 @@ class Coordinator:
         # submitting user's watcher, but never alter scheduling health or any
         # job/attempt/lease state.
         self._progress_errors: dict[str, str] = {}
-        self.gpu_idle = gpu_idle.Observer(self)
         self._recovery_scans = 0
         persisted_mode = store.get_setting("observe_only", config.observe_only)
         if not isinstance(persisted_mode, bool):
@@ -300,6 +299,7 @@ class Coordinator:
         self._observe_only = persisted_mode
         if store.get_setting("observe_only", None) is None:
             store.set_setting("observe_only", self._observe_only)
+        self.gpu_idle = gpu_idle.Observer(self)
 
     def _invalidate_observation_history(self) -> None:
         """Reset resource observations when the current sample is unavailable."""
@@ -1093,6 +1093,10 @@ class Coordinator:
                     # Stop guests in this same pass; actions go out four at a time.
                     for _ in range(0, self._return_borrowed_cards() + mig.return_borrowed(self), 4):
                         self._process_actions()
+                    # Existing actions, expansion and temporary team recalls have priority.
+                    if self.gpu_idle.release_enabled and self.gpu_idle.fresh_due:
+                        for attempt_id in sorted(self.gpu_idle.fresh_due):
+                            gpu_release.release_due(self, attempt_id)
             except Exception as exc:
                 LOGGER.exception("scheduler tick failed")
                 self._invalidate_observation_history()
@@ -5358,8 +5362,11 @@ class Coordinator:
         value = arguments["observe_only"]
         if not isinstance(value, bool):
             raise ApiError("BAD_REQUEST", "observe_only must be boolean")
+        was_enabled = self.gpu_idle.release_enabled
         self.store.set_setting("observe_only", value)
         self._observe_only = value
+        if self.gpu_idle.release_enabled != was_enabled:
+            self.gpu_idle.interrupt(discard_saved=True)
         self.store.append_event("DAEMON_MODE_CHANGED", payload={"observe_only": value})
         return {"observe_only": value}
 
@@ -5411,6 +5418,7 @@ class Coordinator:
             "health": self._health,
             "error": self._last_error,
             "recovery_scans": self._recovery_scans,
+            "release_idle_gpus": self.gpu_idle.release_enabled,
             "boot_id": self.boot_id,
             "capacity_health": capacity_health,
             "quarantined_gpus": self._quarantine_payloads(),

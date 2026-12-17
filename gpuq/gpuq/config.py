@@ -38,6 +38,7 @@ class Config:
     archive_path: Path = Path("/data1/gpu-scheduler/current/gpuq.pyz")
     # MIG slices ("半张卡"); None keeps every card whole-card only.
     mig: MigSettings | None = None
+    release_idle_gpus: bool = False
 
     @classmethod
     def from_json(cls, path: str | Path) -> "Config":
@@ -65,6 +66,7 @@ class Config:
             "scale_up_restart_timeout_seconds",
             "max_request_bytes",
             "observe_only",
+            "release_idle_gpus",
             "archive_path",
             "mig",
         }
@@ -99,6 +101,8 @@ class Config:
         ):
             raise ValueError("managed_gpu_uuids must be an array of strings")
         values["managed_gpu_uuids"] = tuple(raw_uuids)
+        # Only an explicit JSON true opts a node into idle release.
+        values["release_idle_gpus"] = values.get("release_idle_gpus") is True
         if "mig" in values:
             values["mig"] = parse_settings(values["mig"])
         try:

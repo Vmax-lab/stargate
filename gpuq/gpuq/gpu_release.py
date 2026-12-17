@@ -1,4 +1,4 @@
-"""Atomic idle release for one run. No RPC, timer or scheduler trigger."""
+"""Atomic idle release for one run on explicitly enabled schedulers."""
 from __future__ import annotations
 
 from typing import Any
@@ -14,7 +14,7 @@ def release_due(coordinator: Any, attempt_id: str) -> bool:
     c = coordinator
     with c._lock:
         observer = c.gpu_idle
-        if (c._observe_only or c._health != "ok" or c._recovery_scans < 2
+        if (not observer.release_enabled or c._health != "ok" or c._recovery_scans < 2
                 or attempt_id not in observer.fresh_due):
             return False
         with c.store.transaction() as tx:

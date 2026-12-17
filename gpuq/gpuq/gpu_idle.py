@@ -193,7 +193,9 @@ class Observer:
         try:
             saved = self.c.store.get_setting(SETTING)
             if saved:
-                if saved["boot_id"] == self.c.boot_id:
+                # Observation-only time never counts toward a release, even on the same boot.
+                if (saved["boot_id"] == self.c.boot_id
+                        and saved.get("release_enabled", False) is self.release_enabled):
                     self.windows = {key: Window(**row) for key, row in saved["windows"].items()}
                     self.restoring = set(self.windows)
                 else:
@@ -201,6 +203,10 @@ class Observer:
         except Exception:
             LOGGER.exception("GPU observation unavailable at startup")
             self.interrupt(discard_saved=True)
+
+    @property
+    def release_enabled(self) -> bool:
+        return self.c.config.release_idle_gpus is True and not self.c._observe_only
 
     @property
     def max_gap(self) -> float:
@@ -277,6 +283,7 @@ class Observer:
             if self.windows:
                 self.c.store.set_setting(SETTING, {
                     "boot_id": self.c.boot_id,
+                    "release_enabled": self.release_enabled,
                     "windows": {key: asdict(value) for key, value in self.windows.items()},
                 })
             else:
