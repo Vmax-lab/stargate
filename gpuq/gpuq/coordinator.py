@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from . import kept_terminals, mig, mig_auto
+from . import gpu_idle, kept_terminals, mig, mig_auto
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -292,6 +292,7 @@ class Coordinator:
         # submitting user's watcher, but never alter scheduling health or any
         # job/attempt/lease state.
         self._progress_errors: dict[str, str] = {}
+        self.gpu_idle = gpu_idle.Observer(self)
         self._recovery_scans = 0
         persisted_mode = store.get_setting("observe_only", config.observe_only)
         if not isinstance(persisted_mode, bool):
@@ -303,6 +304,7 @@ class Coordinator:
     def _invalidate_observation_history(self) -> None:
         """Reset resource observations when the current sample is unavailable."""
 
+        self.gpu_idle.interrupt()
         self._recovery_scans = 0
         self._idle_counts.clear()
         self._release_counts.clear()
@@ -1010,6 +1012,7 @@ class Coordinator:
                 )
                 self._scan_progress(attempts)
                 self._gpu_samples_available = False
+                sampled_at = self.monotonic()
                 devices = tuple(self.gpu_provider.snapshot())
                 self._gpu_samples_available = True
                 for attempt in attempts:
@@ -1030,7 +1033,9 @@ class Coordinator:
                 leases = self.store.list_leases()
                 reservations = self.store.list_scale_up_reservations()
                 statuses, status_problems = self._collect_statuses(attempts)
-                devices = mig.expand(self, devices, statuses, leases)
+                tables: dict[str, Any] = {}
+                physical = devices
+                devices = mig.expand(self, devices, statuses, leases, tables=tables)
                 by_uuid = {device.uuid: device for device in devices}
                 self._snapshot = devices
                 self._statuses = statuses
@@ -1067,6 +1072,7 @@ class Coordinator:
                 self._update_quarantines(collisions, devices)
                 self._update_idle_counts(by_uuid, leases)
                 self._recovery_scans += 1
+                self.gpu_idle.observe(sampled_at, attempts, leases, physical, tables)
                 if self._recovery_scans < 2:
                     self._set_health("recovering")
                     return
