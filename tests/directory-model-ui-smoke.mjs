@@ -22,7 +22,7 @@ try{
   let imports=[],cloudConnected=false,campusReachable=true,probes=0,searchDataset='images';const calls=[],errors=[],requests=[],files=new Map(),uploads=new Map(),grants=new Map(),trash=[];let datasets=[{dataset:'images',name:'images',size:3,ownerId:peer,ownerName:'成员乙',uploadedBy:'成员乙',modifiedAt:1700000000}];
   const users=[{id:owner,username:'alice',name:'成员甲',role,enabled:true,approvedAt:'2026-10-14T11:00:00.000Z',total:4,limits:{[machine]:4}},{id:peer,username:'bob',name:'成员乙',role:'member',enabled:true,total:2,limits:{[machine]:2}},{id:'pending-member',username:'pending',name:'待审批成员',role:'member',enabled:true,total:0,limits:{}}];
   const projects=[{project:'vision',ownerId:peer,ownerName:'成员乙',displayName:'共享实验',environmentMode:'oci',lifecycle:{state:'ACTIVE'},git:{url:'https://example.test/team/repo.git',branch:'main',commit:'abc123'}}];
-  const state={machines:[{id:machine,name:'示例服务器',cards:4,model:'Fixture GPU'}],users,jobs:[{id:jobId,nodeJobId:'J111111111111',machine,userId:peer,ownerId:peer,username:'bob',name:'团队训练',project:'vision',cards:1,state:'RUNNING',priority:'normal',assignedIndices:[0],createdAt:'2026-10-14T11:00:00.000Z',argv:['python','train.py']}],executionEnabled:true,execution:{},gpuq:{stale:false,connected:true,checkedAt:'2026-10-14T11:00:00.000Z',hosts:[{id:machine,reachable:true,checkedAt:'2026-10-14T11:00:00.000Z',gpus:Array.from({length:4},(_,index)=>({index,model:'Fixture GPU',utilization:index?0:80,memoryUsedMiB:index?0:1024,memoryTotalMiB:8192,temperatureC:40,processes:[],processesAvailable:true})),disks:[{mountPoint:'/fixture-data',totalBytes:1000,usedBytes:100,availableBytes:900}],tasks:[],gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:[0,1,2,3]}}]},operationalMaintenance:{global:null,machines:{}},announcements:{pending:[]},transfers:{}};
+  const state={machines:[{id:machine,name:'示例服务器',cards:4,model:'Fixture GPU'}],users,jobs:[{id:jobId,nodeJobId:'J111111111111',machine,userId:peer,ownerId:peer,username:'bob',name:'团队训练',project:'vision',cards:1,state:'RUNNING',priority:'normal',assignedIndices:[0],createdAt:'2026-10-14T11:00:00.000Z',argv:['python','train.py']}],executionEnabled:true,execution:{},gpuq:{stale:false,connected:true,checkedAt:'2026-10-14T11:00:00.000Z',hosts:[{id:machine,reachable:true,checkedAt:'2026-10-14T11:00:00.000Z',gpus:Array.from({length:4},(_,index)=>({index,model:'Fixture GPU',utilization:index?0:80,memoryUsedMiB:index?0:1024,memoryTotalMiB:8192,temperatureC:40,processes:[],processesAvailable:true})),disks:[{mountPoint:'/fixture-data',totalBytes:1000,usedBytes:100,availableBytes:900}],tasks:[],gpuq:{connected:true,health:'ok',capabilities:['mig-slice-v1'],migOnDemandMiB:4096,observeOnly:false,schedulableIndices:[0,1,2,3]}}]},operationalMaintenance:{global:null,machines:{}},announcements:{pending:[]},transfers:{}};
   const principal={userId:owner,username:'alice',role,enabled:true},resource=args=>JSON.stringify([args.machine,args.area,args.dataset||args.project,args.ownerId,args.path]);
   if(role==='admin')state.anonymousBusyDisplay=true;
   files.set(JSON.stringify([machine,'dataset','images',undefined,'sample.bin']),Buffer.from('abc'));
@@ -103,9 +103,50 @@ try{
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('[name=workspace-project]').selectOption({label:'共享实验 · 成员乙 · OCI 容器 · '+machine});
   await page.waitForFunction(()=>!document.querySelector('[name=workspace-project]').disabled);
   assert.match(await page.locator('#project-status-detail').textContent(),/abc123/);assert.equal(await page.locator('#project-publish').count(),0);assert.equal(await page.locator('[name=release]').count(),0);
+  // Reopening an unfinished draft keeps its choice. Switching projects must clear it.
+  const openDraft=async()=>{await page.evaluate(()=>document.dispatchEvent(new CustomEvent('gpuq-open-submit')));await page.locator('#work-submit[open]').waitFor();};
+  const closeDraft=async()=>{await page.locator('#close-submit').click();await page.locator('#work-submit').waitFor({state:'hidden'});};
+  await openDraft();await page.locator('#train-form [name=cards]').fill('2');await closeDraft();
+  await openDraft();assert.equal(await page.locator('#train-form [name=cards]').inputValue(),'2');await closeDraft();
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('#project-create>summary').click();await page.locator('[name=new-project]').fill('git-test');await page.locator('[name=new-project-repo]').fill('https://example.test/team/new.git');await page.locator('#project-create-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#project-status-detail').textContent.includes('def456'));
+  await openDraft();assert.equal(await page.locator('#train-form [name=cards]').inputValue(),'');await closeDraft();
   assert.equal(calls.find(row=>row.op==='projects.create').args.repo,'https://example.test/team/new.git');if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('[name=workspace-project]').selectOption({label:'共享实验 · 成员乙 · OCI 容器 · '+machine});await page.waitForFunction(()=>!document.querySelector('[name=workspace-project]').disabled);await page.locator('#pr-switch-sheet').waitFor({state:'hidden'});
   await page.evaluate(()=>document.fonts.ready);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-work.png'),fullPage:true});
+  // Exercise the existing project training entry, including prefilled jobs.
+  const train=page.locator('#train-form'),cards=train.locator('[name=cards]'),cpu=train.locator('[name=cpu-only]');
+  const launch=train.locator('[type=submit]'),cmd=()=>train.locator('#submit-command').textContent();
+  const openTraining=async config=>{
+    await page.evaluate(trainingConfig=>document.dispatchEvent(new CustomEvent('gpuq-open-submit',{detail:{trainingConfig}})),config);
+    await page.locator('#work-submit[open]').waitFor();
+  };
+  const noChoice=async()=>{
+    assert.equal(await cards.inputValue(),'');assert.equal(await launch.isDisabled(),true);
+    assert.equal(await train.locator('#submit-summary').textContent(),'请选择仅 CPU、半张卡或卡数');
+    assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
+  };
+  await openTraining();await noChoice();
+  await train.locator('[name=name]').press('Enter');
+  assert.equal(await cards.evaluate(n=>n===document.activeElement),true);
+  await cards.fill('0');assert.equal(await cpu.isChecked(),true);assert.equal(await launch.isEnabled(),true);
+  assert.match(await cmd(),/-g 0 /);assert.doesNotMatch(await cmd(),/--min-vram|--gpu|--interactive/);
+  await cards.fill('2');assert.equal(await cpu.isChecked(),false);assert.match(await cmd(),/-g 2 /);
+  await cards.fill('5');assert.equal(await launch.isDisabled(),true);assert.equal(await cmd(),'');
+  await cards.fill('');await noChoice();
+  await train.locator('[name=memory]').fill('5');await train.locator('[name=interactive]').check();
+  await cpu.check();assert.equal(await cards.inputValue(),'0');assert.equal(await train.locator('[name=interactive]').isChecked(),false);
+  assert.equal(await train.locator('[name=memory]').inputValue(),'0');
+  await cpu.uncheck();await noChoice();
+  await train.locator('[name=slice]').check();assert.match(await cmd(),/-g 1 --slice/);
+  await train.locator('[name=slice]').uncheck();await noChoice();
+  await openTraining({command:'python prepare.py',cards:2});assert.match(await cmd(),/-g 2 /);
+  await openTraining({command:'python prepare.py'});await noChoice();
+  await openTraining({command:'python prepare.py',cards:0});assert.equal(await cards.inputValue(),'0');
+  assert.match(await cmd(),/-g 0 .*python prepare/);
+  await launch.click();await page.waitForFunction(()=>document.querySelector('#submit-summary').textContent.includes('已提交'));
+  const zero=calls.find(row=>row.op==='jobs.submit').args;
+  assert.deepEqual([zero.cards,zero.cpuOnly,zero.minVramGiB,zero.slice,zero.placement],[0,true,0,undefined,undefined]);
+  assert.equal(await cards.inputValue(),'');assert.equal(await launch.isDisabled(),true);
+  await page.locator('#close-submit').click();await page.locator('#work-submit').waitFor({state:'hidden'});
   await page.locator('[data-pt=settings]').click();await page.locator('#project-network-check').click();await page.locator('#project-network-result').filter({hasText:'https'}).waitFor();await page.screenshot({path:join(shots,role+'-'+width+'-settings.png'),animations:'disabled',fullPage:true});await page.locator('[data-pt=files]').click();await page.screenshot({path:join(shots,role+'-'+width+'-files.png'),animations:'disabled'});
   await page.locator('[data-nav=jobs]').click();await page.locator('.jr-empty').waitFor();await page.screenshot({path:join(shots,role+'-'+width+'-jobs-empty.png'),animations:'disabled'});
   await page.locator('[data-empty-new]').click();
@@ -128,8 +169,10 @@ try{
    }return results;
   });
   for(const value of interactivePolicies){assert.equal(value.restart,'never');assert.match(value.error,/交互终端不能自动重放/);}
+  assert.equal(await page.locator('.jr-sheet.on [type=submit]').isDisabled(),true);
+  await page.locator('.jr-sheet.on [data-step="1"]').click();
   await page.locator('.jr-sheet.on [type=submit]').click();await page.locator('.jr-sheet.on').waitFor({state:'detached'});
-  const submitted=calls.find(row=>row.op==='jobs.submit').args;assert.deepEqual(submitted.argv,['/bin/bash','-c','python train.py --data /datasets --output /outputs']);assert.equal(submitted.cards,1);assert.ok(submitted.project&&submitted.machine===machine&&submitted.key);
+  const submitted=calls.findLast(row=>row.op==='jobs.submit').args;assert.deepEqual(submitted.argv,['/bin/bash','-c','python train.py --data /datasets --output /outputs']);assert.equal(submitted.cards,1);assert.ok(submitted.project&&submitted.machine===machine&&submitted.key);
   await page.locator('[data-scope=all]').click();await page.locator('.jr-row[data-job="'+jobId+'"]').click();await page.locator('.jr-drawer.on [data-log]').filter({hasText:'fixture log'}).waitFor();
   if(process.env.AISPACE_THEME==='1')await (await import('./aispace-layout-checks.mjs')).checkLayout({page,shots,role,width,job:state.jobs[0]});
   await page.keyboard.press('Escape');
