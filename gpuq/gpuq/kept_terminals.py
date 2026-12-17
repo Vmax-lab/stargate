@@ -131,7 +131,7 @@ def reattach(coordinator: Any) -> None:
         uuids = [uuid for uuid, _ in gpus]
         if attempt["state"] != AttemptState.RUNNING.value or any(
             uuid in leased or uuid in coordinator._quarantines or coordinator._external.get(uuid)
-            or uuid in split
+            or uuid in split or uuid in coordinator.gpu_guard.blocked
             or coordinator._idle_counts.get(uuid, 0) < config.idle_confirmations
             for uuid in uuids
         ):

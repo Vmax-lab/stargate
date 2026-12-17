@@ -48,7 +48,7 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from . import gpu_idle, gpu_release, kept_terminals, mig, mig_auto
+from . import gpu_guard, gpu_idle, gpu_release, kept_terminals, mig, mig_auto
 from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
@@ -299,6 +299,7 @@ class Coordinator:
         self._observe_only = persisted_mode
         if store.get_setting("observe_only", None) is None:
             store.set_setting("observe_only", self._observe_only)
+        self.gpu_guard = gpu_guard.Guard()
         self.gpu_idle = gpu_idle.Observer(self)
 
     def _invalidate_observation_history(self) -> None:
@@ -449,6 +450,10 @@ class Coordinator:
                 pids_by_attempt.setdefault(pid_attempt[pid], []).append(pid)
             for actual_attempt, actual_pids in sorted(pids_by_attempt.items()):
                 if any(holder["attempt_id"] == actual_attempt for holder in holders):
+                    continue
+                if actual_attempt in self.gpu_guard.runs:
+                    for pid in actual_pids:
+                        self.gpu_guard.busy(uuid_value, pid, actual_attempt, self.gpu_guard.sampled_at)
                     continue
                 if kept is None:
                     kept = kept_terminals.returned(self.store)
@@ -1035,6 +1040,7 @@ class Coordinator:
                 statuses, status_problems = self._collect_statuses(attempts)
                 tables: dict[str, Any] = {}
                 physical = devices
+                self.gpu_guard.begin(attempts, physical, sampled_at)
                 devices = mig.expand(self, devices, statuses, leases, tables=tables)
                 by_uuid = {device.uuid: device for device in devices}
                 self._snapshot = devices
@@ -1070,9 +1076,9 @@ class Coordinator:
                         )
                 self._external = external
                 self._update_quarantines(collisions, devices)
-                self._update_idle_counts(by_uuid, leases)
                 self._recovery_scans += 1
                 self.gpu_idle.observe(sampled_at, attempts, leases, physical, tables)
+                self._update_idle_counts(by_uuid, leases)
                 if self._recovery_scans < 2:
                     self._set_health("recovering")
                     return
@@ -1083,6 +1089,7 @@ class Coordinator:
                 self._process_actions()
                 self._dependency_waiting = self._reconcile_dependencies()
                 if not self._observe_only and self._health == "ok":
+                    self.gpu_guard.settle(self)
                     kept_terminals.settle(self, self._stray_gpu_pids)
                     kept_terminals.reattach(self)
                     self._schedule_scale_up_restarts()
@@ -1112,6 +1119,7 @@ class Coordinator:
             idle = (
                 uuid_value not in leased
                 and uuid_value not in split
+                and uuid_value not in self.gpu_guard.blocked
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
                 and device.memory_used_mib <= self.config.max_idle_memory_mb
@@ -3257,7 +3265,7 @@ class Coordinator:
                 }
             ):
                 continue
-            if set(attempt["gpu_uuids"]).intersection(self._quarantines):
+            if any(u in self._quarantines or u in self.gpu_guard.blocked for u in attempt["gpu_uuids"]):
                 blocked.add(str(action["id"]))
             elif job.get("share_gpu") and not self._shared_devices_for_job(
                 job, exclude_attempt_id=attempt_id
@@ -3270,6 +3278,13 @@ class Coordinator:
         action: dict[str, Any],
         blocked: StartCapacityBlocked,
     ) -> None:
+        if blocked.pids and self.gpu_guard.runs:
+            owner = mig.owner_lookup(self, self._statuses)
+            if all(owner(pid) in self.gpu_guard.runs for pid in blocked.pids):
+                # Recheck on the next complete scan. Don't quarantine the new holder.
+                self.gpu_guard.busy(blocked.gpu_uuid, None, None, self.gpu_guard.sampled_at)
+                self._idle_counts[blocked.gpu_uuid] = 0
+                return
         attempt_id = str(action["attempt_id"])
         finding = CollisionFinding(
             gpu_uuid=blocked.gpu_uuid,
@@ -3809,6 +3824,8 @@ class Coordinator:
             )
             if any(c.gpu_uuid == gpu_uuid for c in collisions):
                 return []
+        if gpu_uuid in self.gpu_guard.blocked:
+            return []
         shared = []
         for lease in leases:
             if (
@@ -3885,6 +3902,7 @@ class Coordinator:
             if (
                 uuid_value not in leased
                 and uuid_value not in reserved
+                and uuid_value not in self.gpu_guard.blocked
                 and not device.mig_enabled
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
@@ -5033,7 +5051,7 @@ class Coordinator:
                     "memory_total_mb": device.memory_total_mib,
                     "shared_reserved_mb": budget,
                     "shared_jobs": len(shared),
-                    "sharing_headroom_mb": max(
+                    "sharing_headroom_mb": 0 if device.uuid in self.gpu_guard.blocked else max(
                         0,
                         device.memory_total_mib
                         - self.config.max_idle_memory_mb

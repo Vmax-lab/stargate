@@ -449,6 +449,7 @@ def free_slices(coordinator: Any) -> list[GpuDevice]:
             and device.uuid not in state.gone
             and device.mig_parent not in closing
             and device.uuid not in leased
+            and device.uuid not in coordinator.gpu_guard.blocked
             and device.uuid not in coordinator._quarantines
             and not coordinator._external.get(device.uuid)
             # A process on the card that no slice claims could be on any of them.

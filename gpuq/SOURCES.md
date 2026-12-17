@@ -5,6 +5,7 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 | 功能 | 入口 | 回归 |
 |---|---|---|
 | 调度、优先级/FIFO、抢占、指定 GPU、弹性、资源收尾 | `gpuq/coordinator.py`、`policy.py`、`sharing.py`、`hami.py` | `tests/gpuq-priority.test.py`、`gpuq-cancel-draining.test.py`、`gpuq-cgroup-descendants.test.py` |
+| 归还后再次用卡、资源保护与日志 | `gpu_guard.py`、`gpu_idle.py`、`coordinator.py` | `tests/gpuq-idle-guard.test.py` |
 | 运行中整组显卡使用观察 | `gpu_idle.py`、`coordinator.py`、`mig.py` | `tests/gpuq-idle-observe.test.py` |
 | 闲置释放开关与整组租约归还 | `config.py`、`gpu_release.py`、`store.py`、`coordinator.py`、`mig_auto.py`、`gpu_metrics.py` | `tests/gpuq-idle-release.test.py` |
 | 原 key 提交、SQLite 事务、日志与分配历史 | `store.py`、`submission.py` | `tests/gpuq-allocation-history.test.py`、`gpuq-friction.test.py` |
@@ -24,6 +25,10 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 启用后，调度器先处理原有动作、扩卡和团队索回。健康正常、本轮有完整空闲样本且整组连续闲置满 30 分钟时，调用 `gpu_release.release_due`，无需有人排队。每次运行在一次 SQLite 事务里归还整组租约、关闭分配历史、清理本次补位和计时，并写入 `GPU_IDLE_RELEASED` 事件及本次运行的释放标记。任务和进程继续运行，原申请与原分配保留。活动期间读取到的有效卡列表为空，不能给同一次运行重新分卡。再次派卡仍须满足现有的空闲确认和隔离规则。运行结束时清除活动标记，历史和事件继续保留。
 
 GPUQ 的 `status`、`show`、`job_watch` 在本次运行已释放显卡时提供 `gpu_release`。节点把它传给门户，门户按运行编号保留 `gpuRelease`。原申请的 `gpu_count` 和 `cards` 不变，当前分配为零。任务结束后从最后一次运行的分配历史读取释放时刻，重新排队和新的运行不沿用。空进程表或空分配本身都不能证明已释放。
+
+已释放且仍运行的任务在下一轮按持久标记进入守护。关闭新释放后继续守护，`observe_only` 下不发信号。整卡沿用唯一的后台 XML 查询，MIG 使用当前 GI/CI 和进程表。首份结果未到、结果不全或仍有进程待处置时，相关资源暂停派发。不撤销新租户的租约，不把永久释放加入临时接回表。
+
+信号在后台发给用卡进程。任务的 systemd 运行编号必须一致，并以 pidfd 固定目标，核对进程启动时刻和 cgroup。映射用户在 Podman 用户命名空间内重新核对。日志追加失败不撤回释放。只要存在已归还卡的活动任务，回滚必须保留守护能力。
 
 ## 节点命令的卡数
 
