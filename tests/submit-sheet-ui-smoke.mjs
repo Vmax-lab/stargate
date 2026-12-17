@@ -58,6 +58,8 @@ try{
   const count=()=>sheet.locator('[data-cards]').textContent(),pressed=()=>sheet.locator('[data-gpu][aria-pressed=true]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.gpu)));
   const submit=sheet.locator('.jr-actions [type=submit]'),error=sheet.locator('[data-submit-error]');
   const noSideways=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on .jr-sh-body,.jr-sheet.on .jr-card')].every(node=>node.scrollWidth<=node.clientWidth+1)),'no sideways scroll at '+width);
+  // The clock runs normally; it is held only below, to place the sheet's 200 ms focus timer deterministically.
+  await page.clock.install();
   await page.goto(origin);await page.locator('[data-nav=resources][aria-current=page]').waitFor();
   // A free card on the resources page starts a task on that card.
   await page.locator('[data-resource-machine="node-a"] .resource-tower[data-resource-card="5"]').click();
@@ -112,8 +114,18 @@ try{
   await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
   const sent=calls.find(call=>call.op==='jobs.submit').args;
   assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
+  // Focus stays where the visitor put it: a card reached by keyboard before the sheet's 200 ms settle timer fires is
+  // still focused, with its ring, after the timer (the timer only focuses the command when nothing in the sheet has focus).
+  await page.goto(origin+'/#jobs');await page.locator('#jobs-new').waitFor();
+  await page.clock.pauseAt(await page.evaluate(()=>Date.now()+50));
+  await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
+  await page.keyboard.press('Shift');await chip(4).focus();
+  const held=async()=>page.evaluate(()=>{const node=document.activeElement;return {gpu:node?.dataset?.gpu??null,id:node?.id||null,visible:!!node?.matches(':focus-visible'),style:node?getComputedStyle(node).outlineStyle:null,width:node?parseFloat(getComputedStyle(node).outlineWidth):0};});
+  const before=await held();assert.deepEqual([before.gpu,before.visible,before.style,before.width>=2],['4',true,'solid',true],'card focused before the timer '+JSON.stringify(before));
+  await page.clock.runFor(300);
+  const after=await held();assert.deepEqual([after.gpu,after.visible,after.style,after.width>=2],['4',true,'solid',true],'card keeps focus after the settle timer '+JSON.stringify(after));
+  await page.clock.resume();
   // Placed automatically, the cards stay in view but cannot be named.
-  await page.goto(origin+'/#jobs');await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
   await sheet.locator('[name=where]').selectOption('auto');
   assert.equal(await sheet.locator('[data-gpu]:not([disabled])').count(),0);assert.equal(await sheet.locator('.jr-gpu-legend').textContent(),'自动选择服务器时不能指定 GPU。');
   assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 自动选择');

@@ -325,7 +325,9 @@ export function jobsRoom(store,{toast,machines,getPage}){
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；重新提交会沿用同一个编号，不会重复。';error.hidden=false;}
       finally{busy=false;form.querySelector('[type=submit]')?.removeAttribute('disabled');}
     });
-    setTimeout(()=>form.command.focus(),200);
+    // Once the sheet has settled, the command field takes focus, unless the visitor has already moved focus into the
+    // sheet (a card, a field): a fixed timer must not pull focus away from where someone is working.
+    setTimeout(()=>{const active=document.activeElement;if(form.isConnected&&(active===sheet||active===document.body||!active))form.command.focus();},200);
   }
 
   host.addEventListener('click',event=>{
