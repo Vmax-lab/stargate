@@ -26,7 +26,7 @@ export async function uploadLocalFile(call,{machine,context,path,local,key=rando
         if(operation==='data.upload.chunk'&&via!=='relay'){
           try{
             transport ||= await transportFactory(call,{machine,context,path,action:'put',initialGrant,identity:{uploadId:key,totalSize:size}});
-            return {result:await transport.request({offset:args.offset,bytes:chunkData(args.data),final:false})};
+            return {result:await transport.request({offset:args.offset,bytes:chunkData(args.data),final:false},args.lane)};
           }catch(error){
             if(!automatic||!campusRetryable(error))throw error;
             let row;try{row=(await call('data.upload.status',scope)).result;}catch{throw error;}
@@ -50,7 +50,7 @@ export async function uploadLocalFile(call,{machine,context,path,local,key=rando
     };
     const rawChunks=context.area==='dataset'&&via!=='relay';let chunkBytes=512*1024;
     if(rawChunks){transport=await transportFactory(call,{machine,context,path,action:'put',initialGrant,identity:{uploadId:key,totalSize:size}});chunkBytes=transport.chunkBytes||1024**2;}
-    const result=await uploadPersonalFile({call:request,machine,...context,path,key,transferId,size,overwrite:true,chunkBytes,rawChunks,...(context.area==='code'?{ownerExecutable:!!(Number(info.mode)&0o100)}:{}),read:async(offset,length)=>{const bytes=Buffer.alloc(length),part=await file.read(bytes,0,length,offset);return bytes.subarray(0,part.bytesRead);},onProgress:row=>progress({path,...row})});
+    const result=await uploadPersonalFile({call:request,machine,...context,path,key,transferId,size,overwrite:true,chunkBytes,rawChunks,uploadWindow:transport?.uploadWindow,...(context.area==='code'?{ownerExecutable:!!(Number(info.mode)&0o100)}:{}),read:async(offset,length)=>{const bytes=Buffer.allocUnsafe(length),part=await file.read(bytes,0,length,offset);return bytes.subarray(0,part.bytesRead);},onProgress:row=>progress({path,...row})});
     return {...result,machine,path,bytes:size};
   }finally{await file.close();await transport?.close();}
 }

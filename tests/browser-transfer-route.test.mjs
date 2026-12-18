@@ -8,7 +8,7 @@ for(const area of ['code','dataset'])for(const reachable of [false,true])test(`b
  const bytes=Buffer.alloc(1024**2+3,97),saved=[],messages=[];let offset=0,probes=0,campus=0,relay=0;
  const chunk=(at,part)=>{assert.equal(at,offset);assert.deepEqual(part,bytes.subarray(offset,offset+part.length));offset+=part.length;return {offset};};
  t.mock.method(globalThis,'fetch',async(url,options)=>{
-  if(new URL(url).pathname==='/capabilities'){probes++;assert.equal(options.mode,'no-cors');if(!reachable)throw TypeError('campus offline');return {};}
+  if(new URL(url).pathname==='/capabilities'){probes++;assert.equal(options.mode,'cors');if(!reachable)throw TypeError('campus offline');return {};}
   campus++;if(!reachable)throw TypeError('direct retries fail');return {ok:true,json:async()=>({result:chunk(Number(new URL(url).searchParams.get('offset')),Buffer.from(options.body))})};
  });
  const call=async(op,args)=>{if(op==='files.direct-ticket')return grant;assert.equal(args.key,key);if(op==='data.upload.begin'||op==='data.upload.status')return {state:'UPLOADING',offset};if(op==='data.upload.finish')return {state:'COMPLETE'};assert.equal(op,'data.upload.chunk');relay++;return chunk(args.offset,Buffer.from(args.data,'base64'));};
@@ -89,4 +89,73 @@ test('cancelling a browser dataset probe never starts a VPS upload',async t=>{
  t.mock.method(globalThis,'fetch',async()=>{controller.abort();throw controller.signal.reason;});
  const call=async op=>{calls++;assert.equal(op,'files.direct-ticket');return grant;};
  await assert.rejects(uploadBrowserFile(new Blob(['abc']),{machine:'fixture',area:'dataset',dataset:'images',call,path:'sample',key,signal:controller.signal}),{name:'AbortError'});assert.equal(calls,1);
+});
+
+const MiB=1024**2,large={...grant,chunkBytes:16*MiB,maxChunkBytes:16*MiB};
+const datasetOptions={machine:'team-node',area:'dataset',dataset:'images',path:'sample',key};
+test('large browser dataset resumes beyond 10 GiB, including a partial chunk and offline status request',async t=>{
+ const start=11*1024**3,size=start+16*MiB+3,posts=[],reads=[];
+ let offset=start,queries=0;
+ const file={size,slice(from,to){
+  reads.push([from,to]);
+  return {arrayBuffer:async()=>new Uint8Array(to-from).fill(123).buffer};
+ }};
+ t.mock.method(globalThis,'btoa',()=>assert.fail('no Base64 on direct dataset uploads'));
+ t.mock.method(globalThis,'fetch',async(url,{body})=>{
+  assert.equal(url.origin,large.endpoint);
+  if(url.pathname==='/capabilities')return {ok:true};
+  assert.equal(Number(url.searchParams.get('offset')),offset);
+  assert.ok(body instanceof Uint8Array);assert.equal(body[0],123);
+  posts.push([offset,body.byteLength]);
+  if(posts.length===1){offset+=512;throw TypeError('offline');}
+  assert.equal(queries,2);
+  offset+=body.byteLength;
+  return {ok:true,json:async()=>({result:{state:'UPLOADING',offset}})};
+ });
+ const call=async(op,args)=>{
+  assert.equal(args.machine,'team-node');
+  if(op==='files.direct-ticket'){
+   assert.equal(args.uploadId,key);assert.equal(args.maxChunkBytes,16*MiB);return large;
+  }
+  assert.equal(args.key,key);
+  if(op==='data.upload.status'&&++queries===1)throw TypeError('offline');
+  if(op==='data.upload.begin'||op==='data.upload.status')return {state:'UPLOADING',offset};
+  assert.equal(op,'data.upload.finish');assert.equal(offset,size);return {state:'COMPLETE'};
+ };
+ const progress=[];
+ await uploadBrowserFile(file,{...datasetOptions,call,retry:retryClock(),onProgress:r=>progress.push(r.state)});
+ assert.ok(progress.includes('RECONNECTING'));
+ assert.deepEqual(reads,[[start,size-3],[size-3,size]]);
+ assert.deepEqual(posts,[[start,16*MiB],[start+512,16*MiB-512],[size-3,3]]);
+});
+test('a ticket renewed with a smaller limit splits the buffered bytes without rereading',async t=>{
+ let tickets=0,offset=0;
+ const lengths=[];
+ t.mock.method(globalThis,'fetch',async(url,{body})=>{
+  if(url.pathname==='/capabilities')return {ok:true};
+  assert.equal(Number(url.searchParams.get('offset')),offset);lengths.push(body.length);
+  if(tickets===1)return {ok:false,status:403,json:async()=>({code:'FILE_TICKET_EXPIRED'})};
+  offset+=body.length;return {ok:true,json:async()=>({result:{offset}})};
+ });
+ const call=async(op,args)=>{
+  if(op==='files.direct-ticket'){assert.equal(args.uploadId,key);return ++tickets===1?large:grant;}
+  if(op==='data.upload.begin')return {offset:0};
+  assert.equal(op,'data.upload.finish');return {state:'COMPLETE'};
+ };
+ await uploadBrowserFile(new Blob([Buffer.alloc(2*MiB+1)]),{...datasetOptions,call});
+ assert.deepEqual(lengths,[2*MiB+1,MiB,MiB,1]);
+});
+test('unknown offset after a lost response stops without replaying or committing',async t=>{
+ let posts=0;
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(url.pathname==='/capabilities')return {ok:true};
+  posts++;throw TypeError('offline');
+ });
+ const call=async op=>{
+  if(op==='files.direct-ticket')return large;
+  if(op==='data.upload.begin')return {offset:0};
+  assert.equal(op,'data.upload.status');return {state:'UNKNOWN',offset:0};
+ };
+ await assert.rejects(uploadBrowserFile(new Blob(['abc']),{...datasetOptions,call}),/进度未知/);
+ assert.equal(posts,1);
 });

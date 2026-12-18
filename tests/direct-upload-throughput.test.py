@@ -53,6 +53,47 @@ class DirectRequests(unittest.TestCase):
         response=self.client.getresponse();body=response.read();self.assertEqual(response.status,200,body)
         return json.loads(body)['result']
 
+    def test_second_block_arriving_first_is_rejected_before_body_read(self):
+        size=self.direct.MAX_BODY
+        self.start(2*size)
+        self.client.request('POST',f'/v1/files/{self.key}/put?offset={size}',None,
+                            {'Authorization':'Bearer '+self.grant['ticket'],'Content-Length':str(size)})
+        response=self.client.getresponse()
+        self.assertEqual(response.status,409)
+        self.assertEqual(json.loads(response.read())['code'],'UPLOAD_OFFSET_OUT_OF_ORDER')
+        self.assertEqual((self.root/('.upload-'+self.key)).stat().st_size,0)
+
+    def test_failed_first_sync_does_not_allow_second_write_or_advance_original_key(self):
+        size=self.direct.MAX_BODY
+        self.start(size+1)
+        module=self.direct.module('data-uploads')
+        uploads=module.Uploads(self.config,'alice',root=self.root)
+        window=self.direct.UploadWindow()
+        with window.reserve(self.key,0,size,uploads),window.reserve(self.key,size,1,uploads):
+            with self.assertRaises(self.direct.AdmissionError):
+                with window.reserve(self.key,2*size,1,uploads):self.fail()
+            with self.assertRaises(module.OffsetOutOfOrder):uploads.write_request(self.key,size,b'b')
+            with patch.object(os,'fsync',side_effect=OSError('io')),self.assertRaises(OSError):
+                uploads.write_request(self.key,0,b'x')
+            with self.assertRaises(module.OffsetOutOfOrder):uploads.write_request(self.key,size,b'b')
+        self.assertEqual(window.count,0)
+        self.assertEqual(uploads.process('status',{'key':self.key})['offset'],0)
+        self.assertEqual(uploads.write_request(self.key,0,b'a')['offset'],1)
+        self.assertEqual((self.root/('.upload-'+self.key)).read_bytes(),b'a')
+
+    def test_global_window_releases_after_busy(self):
+        from contextlib import ExitStack
+        window=self.direct.UploadWindow()
+        uploads=Mock()
+        uploads.s.read_json.return_value={'offset':0}
+        with ExitStack() as stack:
+            for i in range(8):stack.enter_context(window.reserve(i,0,self.direct.MAX_BODY,uploads))
+            with self.assertRaises(self.direct.AdmissionError) as failure:
+                stack.enter_context(window.reserve(8,0,1,uploads))
+            self.assertEqual(failure.exception.code,'LISTENER_BUSY')
+        self.assertFalse(window.active)
+        with window.reserve(8,0,1,uploads):self.assertEqual(window.count,1)
+
     def test_authentication_expiry_ticket_failures_and_cache_bound(self):
         self.start(1);now=time.time();clock=[now];self.lane.control_check=Mock()
         with patch.object(self.direct.time,'time',side_effect=lambda:clock[0]),patch.object(self.direct.time,'monotonic',side_effect=lambda:clock[0]):

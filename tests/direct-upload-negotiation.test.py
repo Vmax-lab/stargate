@@ -17,7 +17,9 @@ class ChunkNegotiation(unittest.TestCase):
     def test_same_upload_key_negotiates_16mib_and_old_client_still_gets_1mib(self):
         key=f.DirectoryContract.key(self);request={'action':'put','uploadId':key,'dataset':'shared','path':'file.bin','totalSize':32*1024**2,'userId':'alice'}
         old=self.direct.issue(request);self.assertEqual(old['chunkBytes'],1024**2);self.assertEqual(old['maxChunkBytes'],1024**2)
-        large=self.direct.issue({**request,'maxChunkBytes':16*1024**2})
+        self.assertNotIn('uploadWindow',old)
+        large=self.direct.issue({**request,'maxChunkBytes':16*1024**2,'uploadWindow':999})
+        self.assertEqual(large['uploadWindow'],2)
         self.assertEqual(large['grantId'],key);self.assertEqual(large['ticket'],old['ticket'])
         self.assertEqual(large['chunkBytes'],16*1024**2);self.assertEqual(large['maxChunkBytes'],16*1024**2)
         self.assertEqual(self.direct.s.read_json(self.direct.folder/(key+'.json'))['chunkBytes'],1024**2)

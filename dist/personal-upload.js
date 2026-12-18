@@ -1,4 +1,4 @@
-const CHUNK=1024*1024;
+const CHUNK=1024*1024,MAX_CHUNK=16*CHUNK;
 export function datasetDirectorySkip(error,path){
   const link=error?.datasetLink;
   if(error?.code!=='DATASET_DIRECTORY_LINK'||typeof link?.path!=='string'||!path.startsWith(link.path+'/')||typeof link.target!=='string')return;
@@ -8,7 +8,7 @@ export const datasetSkipMessage=link=>`已跳过 ${link.path}：服务器上已�
 
 export const DATASET_DIRECT_HELP='数据集只走校园网直连，避免挤占 VPS 带宽。请连上校园网后用原命令重试，原 key 会续传。';
 // The web pages keep upload keys themselves, so their advice is to try the same files again.
-export const BROWSER_DATASET_HELP='数据集只走校园网直连，避免挤占 VPS 带宽。连上校园网后再试一次，会从断点继续。';
+export const BROWSER_DATASET_HELP='数据集只走校园网直连，校外不支持。请接入校园网，允许浏览器访问本地网络后重试，或带硬盘到机房。';
 const BROWSER_RESUME_HINT='重新上传同一个文件会从断点继续。';
 export const CAMPUS_CONNECTION_HELP='校园直连暂时不可用，请用原命令重试，原 key 和偏移已保留。';
 export const campusRetryable=error=>error?.name!=='AbortError'&&![401,403,404].includes(error?.status)&&!['EACCES','EPERM','ENOENT','ENOTDIR'].includes(error?.code)&&(
@@ -39,7 +39,7 @@ export async function retryCampusFileChunk(send,refresh,options){
 }
 const encode=bytes=>{let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);};
 // One file, one original key, offset resume, atomic finish on the node.
-export async function uploadPersonalFile({call,machine,area='code',project,ownerId,dataset,transferId,ownerExecutable,path,size,read,overwrite=false,key=crypto.randomUUID(),chunkBytes=CHUNK,rawChunks=false,signal,onProgress=()=>{},timeoutMs=7200000,wait=()=>new Promise(resolve=>setTimeout(resolve,1000)),resumeHint}){
+export async function uploadPersonalFile({call,machine,area='code',project,ownerId,dataset,transferId,ownerExecutable,path,size,read,overwrite=false,key=crypto.randomUUID(),chunkBytes=CHUNK,rawChunks=false,uploadWindow=1,signal,onProgress=()=>{},timeoutMs=7200000,wait=()=>new Promise(resolve=>setTimeout(resolve,1000)),resumeHint}){
   const scope={machine,area,...(project?{project}:{}),...(ownerId?{ownerId}:{}),...(dataset?{dataset}:{}),path,key,...(transferId?{transferId}:{})};
   const check=()=>signal?.throwIfAborted();
   const request=async(action,args={})=>{check();const value=await call('data.upload.'+action,{...scope,...args});check();return value;};
@@ -52,14 +52,57 @@ export async function uploadPersonalFile({call,machine,area='code',project,owner
     let offset=result.state==='COMPLETE'?size:result.offset;
     if(!Number.isSafeInteger(offset)||offset<0||offset>size)throw Error('上传偏移超出文件大小，请按原编号查询。');
     onProgress({...result,key,path,totalSize:size});
-    while(offset<size){
-      check();const bytes=await read(offset,Math.min(chunkBytes,size-offset));check();
-      if(bytes.length!==Math.min(chunkBytes,size-offset))throw Error('本地文件大小改变，原断点已保留。');
-      result=await pending(await request('chunk',{offset,data:rawChunks?bytes:encode(bytes)}));
-      offset+=bytes.length;
-      if(result.offset!==undefined&&result.offset!==offset)throw Error('上传偏移不对，请按原编号查询。');
-      onProgress({...result,key,path,totalSize:size,offset});
+    const parallel=area==='dataset'&&rawChunks&&chunkBytes===MAX_CHUNK&&uploadWindow===2;
+    // Only the head of the queue advances progress. Always drain both writes
+    // before checking a gap, closing a transport or attempting final commit.
+    let next=offset,lane=0,gaps=0,spacing=60,width=parallel?2:1;
+    const flight=[];
+    async function send(at,slot){
+      check();
+      const length=Math.min(chunkBytes,size-at),bytes=await read(at,length);
+      check();
+      if(bytes.length!==length)throw Error('本地文件大小改变，原断点已保留。');
+      return pending(await request('chunk',{offset:at,data:rawChunks?bytes:encode(bytes),...(parallel?{lane:slot}:{})}));
     }
+    try{
+      while(offset<size){
+        while(next<size&&flight.length<width){
+          const ahead=flight[0];
+          // A short final body would overtake its predecessor. Space the two
+          // connections by part of an observed round trip, including disk I/O.
+          if(ahead){
+            if(next+chunkBytes>size||ahead.done)break;
+            const delay=spacing-(performance.now()-ahead.started);
+            if(delay>0)await Promise.race([ahead.work,new Promise(resolve=>setTimeout(resolve,delay))]);
+            if(ahead.done)break;
+          }
+          const at=next;
+          next+=Math.min(chunkBytes,size-at);
+          const entry={started:performance.now(),end:next};
+          entry.work=send(at,lane).then(row=>({row}),error=>({error})).then(reply=>{
+            entry.done=true;
+            spacing=Math.min(250,(performance.now()-entry.started)*0.35);
+            return reply;
+          });
+          flight.push(entry);
+          lane=1-lane;
+        }
+        const {work,end}=flight.shift(),{row,error}=await work;
+        if(error){
+          if(!parallel||error.reasonCode!=='UPLOAD_OFFSET_OUT_OF_ORDER'||++gaps>2)throw error;
+          await Promise.all(flight.splice(0).map(entry=>entry.work));
+          const status=await request('status');
+          if(status?.state!=='UPLOADING'||!Number.isSafeInteger(status.offset)||status.offset<offset||status.offset>next)
+            throw Error('上传进度未知，请按原编号续传。');
+          offset=next=status.offset;lane=0;width=1;
+          onProgress({...status,key,path,totalSize:size});
+          continue;
+        }
+        if(row.offset!==undefined&&row.offset!==end)throw Error('上传偏移不对，请按原编号查询。');
+        offset=end;gaps=0;
+        onProgress({...row,key,path,totalSize:size,offset});
+      }
+    }finally{await Promise.all(flight.map(entry=>entry.work));}
     result=await pending(await request('finish',{...(typeof ownerExecutable==='boolean'?{executable:ownerExecutable}:{})}));
     if(result.state!=='COMPLETE')throw Error('上传尚未完成，请按原编号查询或续传。');
     onProgress({...result,key,path,totalSize:size,offset:size});return result;
@@ -69,32 +112,104 @@ export async function selectBrowserTransferRoute(call,args,{route,signal}){
   if(route.via&&route.via!=='auto'&&(args.area!=='dataset'||route.via==='direct'))return;
   if(args.area!=='dataset'){route.via='direct';route.save?.('direct');return;}
   const grant=await call('files.direct-ticket',args);
-  try{await fetch(new URL('/capabilities',grant.endpoint),{mode:'no-cors',cache:'no-store',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(1500)]):AbortSignal.timeout(1500)});}
+  try{
+    const response=await fetch(new URL('/capabilities',grant.endpoint),{
+      mode:'cors',redirect:'error',cache:'no-store',
+      signal:signal?AbortSignal.any([signal,AbortSignal.timeout(1500)]):AbortSignal.timeout(1500),
+    });
+    if(response.ok===false)throw Error('校园入口未就绪。');
+  }
   catch(error){signal?.throwIfAborted();throw Error(BROWSER_DATASET_HELP,{cause:error});}
   route.via='direct';route.save?.('direct');return grant;
 }
 export async function uploadBrowserFile(file,options){
   const {call,signal,route={},onRoute=message=>console.warn(message),key=crypto.randomUUID()}=options;
   const scope={machine:options.machine,area:options.area||'code',...(options.project?{project:options.project}:{}),...(options.ownerId?{ownerId:options.ownerId}:{}),...(options.dataset?{dataset:options.dataset}:{}),path:options.path};
-  let grant;try{grant=await selectBrowserTransferRoute(call,{...scope,action:'put',uploadId:key,totalSize:file.size},{route,signal});}catch(error){error.key=key;throw error;}
-  return uploadPersonalFile({...options,key,resumeHint:BROWSER_RESUME_HINT,size:file.size,read:async(offset,length)=>new Uint8Array(await file.slice(offset,offset+length).arrayBuffer()),call:async(operation,args)=>{
-    if(operation!=='data.upload.chunk'||route.via==='relay')return call(operation,args);
-    const bytes=Uint8Array.from(atob(args.data),c=>c.charCodeAt(0)),end=args.offset+bytes.length;
-    const status=async error=>{let row;try{row=await call('data.upload.status',{...scope,key:args.key});}catch{error.receiptChecked=true;throw error;}
-      if(!Number.isSafeInteger(row?.offset)||row.offset<args.offset||row.offset>end){error.receiptChecked=true;throw error;}return row;};
-    const refresh=async()=>{grant=await call('files.direct-ticket',{...scope,action:'put',uploadId:args.key,totalSize:file.size});};
-    try{return await retryCampusFileChunk(async()=>{
-      if(!grant||grant.expiresAt*1000<=Date.now()+5000)await refresh();
-      const url=new URL('/v1/files/'+encodeURIComponent(grant.grantId)+'/put',grant.endpoint);if(url.protocol!=='https:')throw Error('校园直连需要 HTTPS 地址。');url.searchParams.set('offset',args.offset);url.searchParams.set('final','false');
-      try{
-        const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+grant.ticket,'Content-Type':'application/octet-stream'},body:bytes,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000)});
-        const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error||'上传连接中断，请沿用原编号续传。'),{status:response.status,reasonCode:value.code,nodeError:value.error});return value.result;
-      }catch(error){if(campusRetryable(error)){const row=await status(error);if(row.offset===end)return row;}throw error;}
-    },refresh,{...options.retry,signal});}catch(error){
-      signal?.throwIfAborted();
-      if(scope.area==='dataset'||!campusRetryable(error)){if(campusRetryable(error))error.message+='\n'+BROWSER_DATASET_HELP;throw error;}
-      const row=await status(error);route.via='relay';route.save?.('relay');onRoute('校园直连失败，改经 VPS 继续');
-      return row.offset===end?row:call(operation,{...args,offset:row.offset,data:encode(bytes.subarray(row.offset-args.offset))});
-    }
-  }});
+  const dataset=scope.area==='dataset';
+  const ticket={...scope,action:'put',uploadId:key,totalSize:file.size,
+    ...(dataset?{maxChunkBytes:MAX_CHUNK,overwrite:!!options.overwrite}:{})};
+  let grant;
+  const refresh=async()=>{grant=await call('files.direct-ticket',ticket);};
+  try{
+    grant=await selectBrowserTransferRoute(call,ticket,{route,signal});
+    // A directory shares the probe, but each file needs its own negotiated limit.
+    if(dataset&&!grant)await refresh();
+  }catch(error){error.key=key;throw error;}
+  const bound=()=>grant?.chunkBytes===MAX_CHUNK&&grant.maxChunkBytes===MAX_CHUNK?MAX_CHUNK:CHUNK;
+  return uploadPersonalFile({...options,key,resumeHint:BROWSER_RESUME_HINT,size:file.size,
+    ...(dataset?{chunkBytes:bound(),rawChunks:true,uploadWindow:grant?.uploadWindow,timeoutMs:60000}:{}),
+    read:async(offset,length)=>new Uint8Array(await file.slice(offset,offset+length).arrayBuffer()),
+    call:async(operation,args)=>{
+      if(operation!=='data.upload.chunk'||(!dataset&&route.via==='relay'))return call(operation,args);
+      const bytes=dataset?args.data:Uint8Array.from(atob(args.data),c=>c.charCodeAt(0));
+      const end=args.offset+bytes.length;
+      let offset=args.offset,uncertain=false;
+      const status=async()=>{
+        let row=await call('data.upload.status',{...scope,key});
+        if(grant?.uploadWindow===2&&row?.state==='UPLOADING'&&Number.isSafeInteger(row.offset)){
+          if(row.offset>=0&&row.offset<offset)
+            throw Object.assign(Error('请核对前一块的写入进度。'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+          if(row.offset>end&&row.offset<=file.size)row={...row,offset:end};
+        }
+        if(!Number.isSafeInteger(row?.offset)||row.offset<offset||row.offset>end
+          ||['UNKNOWN','DISPATCHING','ABSENT','CANCELED'].includes(row.state)){
+          throw Error('上传进度未知，请恢复连接后重试。');
+        }
+        offset=row.offset;
+        uncertain=false;
+        return row;
+      };
+      const send=async()=>{
+        // A failed status query must only retry the read, never replay a blind write.
+        if(uncertain){
+          const row=await status();
+          if(offset===end)return row;
+        }
+        while(offset<end){
+          if(!grant||grant.expiresAt*1000<=Date.now()+5000)await refresh();
+          const url=new URL('/v1/files/'+encodeURIComponent(grant.grantId)+'/put',grant.endpoint);
+          if(url.protocol!=='https:')throw Error('校园直连需要 HTTPS 地址。');
+          url.searchParams.set('offset',offset);
+          url.searchParams.set('final','false');
+          // A renewed ticket may have fallen back to the smaller chunk size.
+          const next=Math.min(end,offset+bound());
+          const body=bytes.subarray(offset-args.offset,next-args.offset);
+          const timeout=AbortSignal.timeout(body.length>CHUNK?90000:30000);
+          try{
+            const response=await fetch(url,{method:'POST',redirect:'error',
+              headers:{Authorization:'Bearer '+grant.ticket,'Content-Type':'application/octet-stream'},
+              body,signal:signal?AbortSignal.any([signal,timeout]):timeout});
+            const value=await response.json();
+            if(!response.ok)throw Object.assign(Error(value.error||'上传连接中断，请沿用原编号续传。'),{
+              status:response.status,reasonCode:value.code,nodeError:value.error,
+              code:value.error==='传输中断，请按原编号和偏移续传。'?'RESPONSE_INTERRUPTED':value.code,
+            });
+            if(value.result?.offset!==next)throw Object.assign(Error('上传进度未知。'),{code:'ACK_UNCONFIRMED'});
+            offset=next;
+            if(offset===end)return value.result;
+          }catch(error){
+            signal?.throwIfAborted();
+            if(error instanceof SyntaxError)error.code='RESPONSE_INTERRUPTED';
+            if(campusRetryable(error)){
+              uncertain=true;
+              if(dataset)options.onProgress?.({state:'RECONNECTING',key,path:scope.path,offset,totalSize:file.size});
+              const row=await status();
+              if(offset===end)return row;
+            }
+            throw error;
+          }
+        }
+      };
+      try{return await retryCampusFileChunk(send,refresh,{...options.retry,signal});}
+      catch(error){
+        signal?.throwIfAborted();
+        if(dataset||!campusRetryable(error)){
+          if(campusRetryable(error))throw Error(BROWSER_DATASET_HELP,{cause:error});
+          throw error;
+        }
+        const row=await status();route.via='relay';route.save?.('relay');onRoute('校园直连失败，改经 VPS 继续');
+        return offset===end?row:call(operation,{...args,offset,data:encode(bytes.subarray(offset-args.offset))});
+      }
+    },
+  });
 }

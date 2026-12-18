@@ -397,9 +397,9 @@ func (s *session) request(f frame, body []byte) (out reply, raw []byte) {
 		out.RetryAfterMs = delay
 		return out, nil
 	}
-	// The node can reject authorization before reading the upload body.
+	// The node can reject authorization or an offset before reading the upload body.
 	// Keep the parsed refusal even when closing the socket interrupts the write.
-	if res.StatusCode == http.StatusForbidden {
+	if res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusConflict {
 		out.ReasonCode, out.NodeError = rejectionDetails(payload, f)
 		s.close()
 		<-writeDone
