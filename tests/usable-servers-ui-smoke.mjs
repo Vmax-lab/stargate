@@ -123,6 +123,13 @@ try{
    assert.deepEqual(await page.locator('[name=dataset-machine] option').evaluateAll(rows=>rows.map(row=>row.value)),scenario.usable);
    await page.locator('[data-storage-machine]:not([hidden]) [data-dataset-open=images]').waitFor();await page.locator('#dr-upload-open').click();await page.locator('#dataset-upload[open]').waitFor();
    assert.equal(await page.locator('[name=dataset-machine]').inputValue(),scenario.usable[0]);assert.equal(await page.locator('[data-upload-to]').innerText(),scenario.usable[0]);
+   const upload=page.locator('#dataset-upload');
+   assert.match(await upload.innerText(),/校外不支持/);
+   assert.match(await upload.innerText(),/机房硬盘或数据集入口/);
+   assert.equal(await upload.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+   for(const selector of ['[data-pick-folder]','[data-pick-files]','[data-upload-local]','[type=submit]']){
+    assert.ok((await upload.locator(selector).boundingBox()).height>=43);
+   }
    await noScroll(page);await shot('datasets-upload',false);await page.keyboard.press('Escape');await page.locator('#dataset-upload').waitFor({state:'hidden'});
    // 上传数据集 from the palette opens the same dialog.
    await palette(page,'上传数据集');await page.locator('#dataset-upload[open]').waitFor();assert.equal(await focused(page),'upload-dataset');

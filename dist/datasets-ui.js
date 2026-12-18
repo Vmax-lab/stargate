@@ -1,5 +1,5 @@
 import {storageLimitUI} from './storage-limit-ui.js';
-import {uploadBrowserFile} from './personal-upload.js';
+import {datasetUploadUI,uploadFields} from './dataset-upload-ui.js';
 import {downloadBrowserPath,filePath} from './file-transfer-ui.js';
 import {createTrashUI} from './trash-ui.js';
 import {cloudImportHTML,cloudImportUI} from './cloud-import-ui.js';
@@ -75,7 +75,7 @@ const reveal=node=>requestAnimationFrame(()=>requestAnimationFrame(()=>node.clas
 const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
 
 export function datasetsUI(store,toast){
-  const section=document.querySelector('#page-datasets');let identity='',machineIds='',turn=0,operationTurn=0,active=false,busy=false,selected='',path='.',cursor=null,cloud,localImport,trash;
+  const section=document.querySelector('#page-datasets');let identity='',machineIds='',turn=0,operationTurn=0,active=false,busy=false,selected='',path='.',cursor=null,cloud,localImport,trash,upload;
   const q=s=>section.querySelector(s),machine=()=>q('[name=dataset-machine]')?.value,scope=()=>({machine:machine(),area:'dataset',dataset:selected});
   const card=id=>[...section.querySelectorAll('[data-storage-machine]')].find(node=>node.dataset.storageMachine===id);
   const gauge=id=>[...section.querySelectorAll('[data-gauge]')].find(node=>node.dataset.gauge===id);
@@ -83,9 +83,9 @@ export function datasetsUI(store,toast){
   const actions=[['dr-import-open','ghost','导入'],['dr-upload-open','primary','上传数据集']].map(([id,kind,label])=>{const button=document.createElement('button');button.type='button';button.id=id;button.className='jr-btn dr-action '+kind;button.textContent=label;button.hidden=true;return button;});
   document.querySelector('.heading-actions')?.prepend(...actions);
   for(const action of actions)action.addEventListener('click',event=>{const button=event.currentTarget;if(!q('[name=dataset-machine]'))return;
-    if(button.id==='dr-upload-open'){q('[data-upload-to]').textContent=short(machine());openSheet(q('#dataset-upload'));}
+    if(button.id==='dr-upload-open'){const target=q('[data-upload-to]');target.textContent=short(machine());target.title=machine();upload.preview();openSheet(q('#dataset-upload'));}
     if(button.id==='dr-import-open')openSheet(q('#dr-import-sheet'));});
-  const controls=()=>{for(const button of section.querySelectorAll('[data-dataset-open],[data-dataset-download],[data-dataset-delete],[data-storage-local-import],[data-storage-trash],[data-storage-project],#dataset-upload-form button[type=submit],[data-file-path],#dataset-file-up,#dataset-file-more'))button.disabled=busy||!store.principal||!machine();cloud?.controls();localImport?.controls();trash?.update();};
+  const controls=()=>{for(const button of section.querySelectorAll('[data-dataset-open],[data-dataset-download],[data-dataset-delete],[data-storage-local-import],[data-storage-trash],[data-storage-project],#dataset-upload-form button[type=submit],[data-upload-local],[data-file-path],#dataset-file-up,#dataset-file-more'))button.disabled=busy||!store.principal||!machine();cloud?.controls();localImport?.controls();trash?.update();};
   function showMachine(){const id=machine();for(const node of section.querySelectorAll('[data-gauge]'))node.setAttribute('aria-pressed',String(node.dataset.gauge===id));for(const node of section.querySelectorAll('[data-storage-machine]'))node.hidden=node.dataset.storageMachine!==id;}
   async function run(action){if(busy)return;const token=operationTurn;busy=true;controls();try{await action(()=>token===operationTurn);}catch(error){if(token===operationTurn){status(error.message);toast(error.message);}}finally{if(token===operationTurn){busy=false;controls();}}}
   async function loadCard(id,refresh=false){
@@ -149,11 +149,11 @@ export function datasetsUI(store,toast){
   async function browse(target='.',next=false){const token=operationTurn;path=target;q('[data-dataset-current]').textContent=selected+(path==='.'?'':' / '+path);q('[data-dataset-files]').hidden=false;if(!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">读取中…</p>';let page;try{page=await store.call('files.list',{...scope(),path,limit:1000,...(next&&cursor?{cursor}:{})});}catch(error){if(token===operationTurn&&!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">文件列表未知，请重试。</p>';throw error;}if(token!==operationTurn)return;cursor=page.hasMore?page.nextCursor:null;const html=(page.entries||[]).filter(row=>['file','directory'].includes(row.type)).map(row=>`<button type="button" class="pr-file dr-file" data-file-path="${esc(filePath(path,row.name))}" data-file-type="${row.type}"><span class="pr-file-name mono">${esc(row.name)}${row.type==='directory'?'/':''}</span><span class="pr-file-size">${row.type==='file'?transferBytes(row.size):'目录'}</span><span class="pr-file-get">${row.type==='file'?'下载':'打开'}</span></button>`).join('');if(next)q('[data-dataset-file-list]').insertAdjacentHTML('beforeend',html);else q('[data-dataset-file-list]').innerHTML=html||'<p class="storage-empty">空目录。</p>';q('#dataset-file-up').hidden=path==='.';q('#dataset-file-more').hidden=!cursor;q('[name=upload-dataset]').value=selected;}
   function openDataset(dataset){selected=dataset;void run(async()=>{await browse();q('[data-dataset-files]').scrollIntoView({block:'nearest',behavior:'smooth'});});}
   function build(machines){
-    cloud?.reset();localImport?.reset();
+    upload?.reset();cloud?.reset();localImport?.reset();
     section.innerHTML=`${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}<div class="dr-gauges">${machines.map(row=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" aria-pressed="false"><div class="dr-nm">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>
       <div class="dr-cards">${machines.map(row=>`<article class="dr-machine" data-storage-machine="${esc(row.id)}" hidden>
         <div class="dr-mixes" data-storage-mix aria-label="空间构成"></div>
-        <div class="dr-toolbar"><h2>${esc(short(row.id))} 上的数据集<span class="dr-where" data-ds-where> · /datasets</span></h2><span class="dr-flex"></span><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-local-import>本机导入</button><button type="button" class="jr-link" data-storage-refresh>刷新</button><a class="jr-link" href="#datasets/transfers">传输</a><button type="button" class="jr-link" data-storage-trash>回收站</button></div>
+        <div class="dr-toolbar"><h2>${esc(short(row.id))} 上的数据集<span class="dr-where" data-ds-where> · /datasets</span></h2><span class="dr-flex"></span><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-refresh>刷新</button><a class="jr-link" href="#datasets/transfers">传输</a><button type="button" class="jr-link" data-storage-trash>回收站</button></div>
         <div class="dr-rows" data-storage-datasets data-dataset-list></div>
         <div class="dr-toolbar dr-gap"><h2>项目容器 · /workspace</h2><span class="dr-flex"></span><span class="jr-hint">按合计排序 · 后台定时统计</span>${copyHelp('项目用量','合计是项目文件、它在这台服务器上的任务输出和它自己的容器环境之和，与项目设置和 gpuctl project quota 同一份统计。共用项目同时显示创建人。读不全的标至少，读不到的显示未知。删除可能影响正在运行的任务。')}</div>
         <div class="dr-rows" data-storage-projects></div>
@@ -164,12 +164,7 @@ export function datasetsUI(store,toast){
       <p class="dr-status" data-dataset-status role="status"></p>
       <dialog class="pr-sheet" id="dataset-upload" aria-label="上传数据集"><div class="pr-sheet-in">${sheetHead('上传数据集','到 <span data-upload-to></span>')}
         <form id="dataset-upload-form"><label hidden>服务器<select name="dataset-machine">${machines.map(row=>`<option value="${esc(row.id)}">${esc(row.id)}</option>`).join('')}</select></label>
-          <label>数据集名字<input class="mono" name="upload-dataset" required placeholder="新名字，或已有数据集的名字" spellcheck="false" autocomplete="off"></label>
-          <div class="dr-drop" data-upload-drop><span data-upload-picked>把文件或文件夹拖到这里</span><span class="dr-drop-or"><button type="button" class="jr-link" data-pick-files>选择文件</button> · <button type="button" class="jr-link" data-pick-folder>选择文件夹</button></span></div>
-          <input name="upload-files" type="file" multiple hidden><input name="upload-folder" type="file" webkitdirectory multiple hidden>
-          <details class="dr-more"><summary>放到数据集里的子目录（可选）</summary><label>子目录<input class="mono" name="upload-directory" value="." spellcheck="false"></label></details>
-          <p class="jr-hint">只走校园网直连。断网后再选同一批文件上传，会从断点继续。</p><p class="dr-status" data-upload-status role="status"></p>
-          <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="submit" class="jr-btn primary">上传</button></div></form></div></dialog>
+          ${uploadFields()}</form></div></dialog>
       <dialog class="pr-sheet dr-wide" id="dr-import-sheet" aria-label="导入"><div class="pr-sheet-in">${sheetHead('导入','从链接或云盘拿数据')}<div class="storage-import">${cloudImportHTML(store.users||store.data?.users||[])}</div></div></dialog>
       <dialog class="pr-sheet dr-wide" id="dr-local-import-sheet" aria-label="本机导入"><div class="pr-sheet-in">${sheetHead('本机导入 · <span data-local-import-machine></span>','从数据集入口或 U 盘入库')}${localImportHTML()}</div></dialog>
       <dialog class="pr-sheet" id="dr-trash-sheet" aria-label="回收站"><div class="pr-sheet-in">${sheetHead('回收站','7 天内可恢复')}</div></dialog>`;
@@ -177,13 +172,10 @@ export function datasetsUI(store,toast){
     trash=createTrashUI({call:(...args)=>store.call(...args),getContext:()=>({owner:store.principal?.userId,machine:machine(),enabled:!!store.principal&&!!machine(),isAdmin:store.principal?.role==='admin'}),changed:(row,result)=>{if(row.kind==='dataset'&&!row.inboxSource&&result.state==='RESTORED')showDataset(row.dataset||row.originalPath.split('/').pop());status(result.state==='RESTORED'?'已恢复，统计将在后台更新。':result.state==='PURGED'?'已彻底删除。':'结果未知，请按原编号查询：'+row.key);},toast});
     q('#dr-trash-sheet .pr-sheet-in').append(trash.element);trash.element.querySelector('summary').hidden=true;cloud ||= cloudImportUI(store,section,toast);
     localImport ||= localImportUI(store,section,{getMachine:machine,getDatasets:id=>[...(card(id)?.querySelectorAll('[data-dataset-row]')||[])].map(node=>node.dataset.datasetRow),onImported:(id,dataset,row)=>{if(id===machine()){const owner=store.data?.users?.find(u=>u.id===store.principal?.userId);showDataset(dataset,row?.mode==='merge'?{}:{uploadedBy:store.principal?.userId,ownerName:owner?.name||store.principal?.username,modifiedAt:Date.now()/1000});}},toast});
-    q('[name=dataset-machine]').addEventListener('change',()=>{operationTurn++;busy=false;selected='';q('[data-dataset-files]').hidden=true;q('[data-dataset-file-list]').replaceChildren();status('');showMachine();controls();});
+    q('[name=dataset-machine]').addEventListener('change',()=>{operationTurn++;busy=false;upload.reset();selected='';q('[data-dataset-files]').hidden=true;q('[data-dataset-file-list]').replaceChildren();status('');showMachine();controls();});
     for(const dialog of section.querySelectorAll('dialog'))dialog.addEventListener('cancel',event=>{event.preventDefault();closeSheet(dialog);});
-    const picked=()=>{const files=[...q('[name=upload-files]').files,...q('[name=upload-folder]').files];q('[data-upload-picked]').textContent=files.length?`已选 ${files.length} 个文件 · ${transferBytes(files.reduce((sum,file)=>sum+file.size,0))}`:'把文件或文件夹拖到这里';};
-    for(const name of ['upload-files','upload-folder'])q(`[name=${name}]`).addEventListener('change',picked);
-    const drop=q('[data-upload-drop]');for(const type of ['dragenter','dragover'])drop.addEventListener(type,event=>{if(!event.dataTransfer?.types?.includes('Files'))return;event.preventDefault();drop.classList.add('over');});
-    drop.addEventListener('dragleave',event=>{if(!drop.contains(event.relatedTarget))drop.classList.remove('over');});
-    drop.addEventListener('drop',event=>{drop.classList.remove('over');if(!event.dataTransfer?.files?.length)return;event.preventDefault();q('[name=upload-folder]').value='';q('[name=upload-files]').files=event.dataTransfer.files;picked();});
+    upload=datasetUploadUI(q('#dataset-upload-form'),{store,machine,run,status,showDataset,toast,
+      exists:dataset=>[...card(machine())?.querySelectorAll('[data-dataset-row]')||[]].some(row=>row.dataset.datasetRow===dataset)});
     section.onclick=event=>{const b=event.target.closest('button');if(!b||b.disabled)return;
       if(b.dataset.gauge)return void selectMachine(b.dataset.gauge);
       if(b.hasAttribute('data-sheet-close'))return void closeSheet(b.closest('dialog'));
@@ -191,7 +183,7 @@ export function datasetsUI(store,toast){
       if(b.hasAttribute('data-pick-folder'))return void q('[name=upload-folder]').click();
       if(b.hasAttribute('data-browse-close')){selected='';q('[data-dataset-files]').hidden=true;return;}
       const target=b.closest('[data-storage-machine]')?.dataset.storageMachine;
-      if(b.hasAttribute('data-storage-local-import')){if(target)selectMachine(target);openSheet(q('#dr-local-import-sheet'));localImport?.open();return;}
+      if(b.hasAttribute('data-storage-local-import')||b.hasAttribute('data-upload-local')){if(target)selectMachine(target);if(b.closest('#dataset-upload'))closeSheet(q('#dataset-upload'));openSheet(q('#dr-local-import-sheet'));localImport?.open();return;}
       if(b.hasAttribute('data-storage-refresh'))return void loadCard(target,true);
       if(b.hasAttribute('data-storage-trash')){openSheet(q('#dr-trash-sheet'));trash.element.open=true;return;}
       if(b.dataset.storageProject)return document.dispatchEvent(new CustomEvent('gpuq-open-project',{detail:{userId:store.principal.userId,authGeneration:store.authGeneration,machine:target,project:b.dataset.storageProject,ownerId:b.dataset.ownerId}}));
@@ -202,14 +194,7 @@ export function datasetsUI(store,toast){
       if(b.id==='dataset-file-up')return void run(()=>browse(path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.'));
       if(b.id==='dataset-file-more')return void run(()=>browse(path,true));
     };
-    q('#dataset-upload-form').addEventListener('submit',event=>{event.preventDefault();void run(async current=>{
-      const files=[...q('[name=upload-files]').files,...q('[name=upload-folder]').files].sort((a,b)=>(a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name)),dataset=q('[name=upload-dataset]').value.trim(),folder=q('[name=upload-directory]').value.trim()||'.';if(!files.length)throw Error('请选择文件或目录。');
-      // Each file keeps its upload key until it finishes, so choosing the same files again resumes.
-      const cache='dataset-upload:'+store.principal.userId+':'+machine()+':'+dataset+':'+folder,keys=JSON.parse(localStorage.getItem(cache)||'{}');
-      for(const file of files){const relative=file.webkitRelativePath||file.name,target=folder==='.'?relative:folder+'/'+relative,identity=target+'|'+file.size+'|'+file.lastModified;keys[identity]||=crypto.randomUUID();localStorage.setItem(cache,JSON.stringify(keys));const memory=cache+':'+keys[identity]+':via',route={via:localStorage.getItem(memory),save:via=>localStorage.setItem(memory,via)};await uploadBrowserFile(file,{call:(...args)=>store.call(...args),machine:machine(),area:'dataset',dataset,path:target,key:keys[identity],route,onRoute:message=>{if(current())status(message);},overwrite:true,onProgress:row=>{if(current())status(target+' · '+transferBytes(row.offset)+' / '+transferBytes(file.size));}});if(!current())return;delete keys[identity];localStorage.setItem(cache,JSON.stringify(keys));localStorage.removeItem(memory);}
-      localStorage.removeItem(cache);showDataset(dataset);status('上传完成；统计将在后台更新。');toast('上传完成');
-      q('[name=upload-files]').value='';q('[name=upload-folder]').value='';picked();closeSheet(q('#dataset-upload'));
-    });});
+
   }
   document.addEventListener('gpuq-open-dataset',event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||!q('[name=dataset-machine]'))return;if(busy){toast('请等待当前数据操作完成，再打开数据集。');return;}selectMachine(detail.machine);openDataset(detail.dataset);});
   return ()=>{

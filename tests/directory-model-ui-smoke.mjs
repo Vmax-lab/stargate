@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
@@ -210,6 +210,39 @@ try{
   campusReachable=false;const portalChunks=calls.filter(row=>row.op==='data.upload.chunk').length,uploadsBefore=uploads.size;if(!await page.locator('#dataset-upload[open]').count())await page.locator('#dr-upload-open').click();await page.locator('[name=upload-files]').setInputFiles({name:'again.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(1024**2+3,12)});await page.locator('#dataset-upload-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('数据集只走校园网直连'));assert.equal(probes,2);assert.equal(uploads.size,uploadsBefore);assert.equal(calls.filter(row=>row.op==='data.upload.chunk').length,portalChunks);assert.equal(await page.locator('#dataset-upload[open]').count(),1,'a failed upload keeps the sheet open to retry');
   await page.screenshot({path:join(shots,role+'-'+width+'-datasets-campus-offline.png'),fullPage:true,animations:'disabled'});
   campusReachable=true;await page.locator('#dataset-upload-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('上传完成'));assert.equal(probes,3);assert.equal(uploads.size,uploadsBefore+1);assert.equal([...uploads.values()].at(-1).bytes.length,1024**2+3);
+  const folder=join(temporary,'samples'),sub=join(folder,'nested');
+  await mkdir(sub,{recursive:true});await writeFile(join(sub,'image.jpg'),'abc');await writeFile(join(folder,'a.txt'),'text');
+  await page.locator('#dr-upload-open').click();await page.locator('[name=upload-dataset]').fill('');
+  await page.locator('[name=upload-folder]').setInputFiles(folder);
+  await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
+  assert.equal(await page.locator('[name=upload-dataset]').inputValue(),'samples');
+  assert.match(await page.locator('[data-upload-estimate]').textContent(),/300 Mbps/);
+  const folderSubmit=page.locator('#dataset-upload-form [type=submit]');
+  const checkPause=role==='member'&&width===1440;
+  if(checkPause){
+   const held=Promise.withResolvers(),received=Promise.withResolvers();
+   const block=async route=>{
+    const url=new URL(route.request().url()),grant=grants.get(url.pathname.split('/')[3]);
+    if(grant?.path!=='nested/image.jpg')return route.fallback();
+    received.resolve();await held.promise;await route.abort();
+   };
+   const match=/\/v1\/files\/[^/]+\/put\?/;
+   await page.route(match,block);
+   await folderSubmit.click();await received.promise;
+   const firstKeys=[...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key);
+   assert.equal(firstKeys.length,2);
+   await page.locator('[data-upload-pause]').click();held.resolve();
+   await page.locator('[data-upload-status]').filter({hasText:'已暂停'}).waitFor();
+   await page.unroute(match,block);
+   await page.locator('[name=upload-folder]').setInputFiles(folder);
+   await folderSubmit.click();await page.locator('#dataset-upload').waitFor({state:'hidden'});
+   assert.deepEqual([...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key),firstKeys);
+  }else{
+   await folderSubmit.click();await page.locator('#dataset-upload').waitFor({state:'hidden'});
+  }
+  assert.equal(probes,checkPause?5:4,'one probe per directory attempt');
+  assert.deepEqual([...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.path),['a.txt','nested/image.jpg']);
+  assert.match(await page.locator('[data-dataset-status]').textContent(),/上传完成.*datasets\/samples/);
   const fileDownloaded=page.waitForEvent('download');await page.locator('[data-file-path="sample.bin"]').click();const fileDownload=await fileDownloaded;assert.deepEqual(await readFile(await fileDownload.path()),Buffer.from('abc'));
   const directoryDownloaded=page.waitForEvent('download');await page.locator('[data-dataset-download=images]').click();const directoryDownload=await directoryDownloaded;const tar=await readFile(await directoryDownload.path());assert.ok(tar.includes(Buffer.from('sample.bin')));assert.ok(tar.includes(Buffer.from('abc')));
   await page.locator('[data-dataset-delete=images]').click();await page.locator('.sg-confirm [data-confirm-go]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('7 天'));
