@@ -1,3 +1,5 @@
+import {readFile} from 'node:fs/promises';
+
 // Operator-controlled origins only. Never turn a user URL, wildcard, HTTP
 // address or an entire LAN range into browser connect-src permissions.
 export function directUploadConnectSources(raw='[]'){
@@ -10,4 +12,22 @@ export function directUploadConnectSources(raw='[]'){
     if(url.protocol!=='https:'||!url.hostname||url.username||url.password||url.pathname!=='/'||url.search||url.hash||value!==url.origin)throw Error('Direct upload entries must be exact HTTPS origins');
     return url.origin;
   }))].join(' ');
+}
+
+// The main portal carries its environment across releases. An optional file on
+// the persistent data volume can extend it without changing the release image.
+export async function homeUploadConnectSources(raw,file){
+  const current=directUploadConnectSources(raw);
+  let extra;
+  try{extra=await readFile(file,'utf8');}
+  catch(error){
+    if(error.code==='ENOENT')return current;
+    throw Error('Cannot read direct-upload-origins.json');
+  }
+  try{
+    const merged=new Set([current,directUploadConnectSources(extra)].flatMap(list=>list?list.split(' '):[]));
+    return directUploadConnectSources([...merged]);
+  }catch{
+    throw Error('Check direct-upload-origins.json and GPUQ_DIRECT_UPLOAD_ORIGINS for at most 32 distinct exact HTTPS origins');
+  }
 }

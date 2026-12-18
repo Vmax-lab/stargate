@@ -20,7 +20,7 @@ import {loadTelegramNotifications} from './job-notifications.mjs';
 import {guideTarget,guidePage} from './guide.mjs';
 import {LOGIN_POLICY} from './login-sessions.mjs';
 import {STARBASE_ASSETS} from './frontend-assets.mjs';
-import {directUploadConnectSources} from './direct-upload-policy.mjs';
+import {directUploadConnectSources,homeUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin,returnRoute} from './accounts/oidc.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
@@ -61,7 +61,8 @@ files['/auth/login']='login.html';files['/login.css']='login.css';files['/login.
 files['/task-notes-ui.js']='task-notes-ui.js';files['/submission-keys.js']='submission-keys.js';
 export async function createPortalServer({database,bootstrap,origin,secure=true,statusPath,bridgeSocket,fileBridgeSocket,bridge,notificationConfigPath,fileLanEndpoints=process.env.GPUQ_FILE_LAN_ENDPOINTS||'{}',directUploadOrigins=process.env.GPUQ_DIRECT_UPLOAD_ORIGINS||'[]',teams=[],team}){
   const lanEndpoints=validateFileLanEndpoints(fileLanEndpoints);
-  const uploadConnect=directUploadConnectSources(directUploadOrigins);
+  const uploadConnect=team?directUploadConnectSources(directUploadOrigins)
+    :await homeUploadConnectSources(directUploadOrigins,join(dirname(database),'direct-upload-origins.json'));
   const url=new URL(origin);const clientInfo=await standaloneClientInfo(url.origin);
   // A wrong row stops the portal before anything opens.
   const rows=team?[]:checkTeams(teams,origin,secure);
