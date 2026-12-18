@@ -147,6 +147,12 @@ try{
       assert.deepEqual(info.undersized,[],`${role} ${width} ${label} button height`);
     };
     await checkLayout('sources');
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async value=>{window.copiedInbox=value;},
+    }}));
+    await dialog.locator('[data-copy-inbox]').click();
+    await dialog.locator('#local-import-status').filter({hasText:'Ctrl+L'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.copiedInbox),'/fixture/data1/数据集入口');
     if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(process.env.UI_SCREENSHOTS,role+'-'+width+'-drive.png')});
 
     if(role==='member'&&width===1440){
@@ -216,6 +222,7 @@ try{
     await page.locator(`[data-storage-machine=${m2}] [data-storage-local-import]`).click();
     await dialog.waitFor({state:'visible'});
     await dialog.locator('[data-local-inbox-reason]').filter({hasText:'不在同一块数据盘'}).waitFor();
+    assert.equal(await dialog.locator('[data-copy-inbox]').isVisible(),false);
     await dialog.locator('[data-usb-drive="media:BACKUP_USB"]').waitFor();
     await checkLayout('cross-disk-reason');
     await dialog.locator('[data-sheet-close]').click();await dialog.waitFor({state:'hidden'});

@@ -60,12 +60,13 @@ export function localImportRows(rows=[],estimates=new Map()){
 export function localImportHTML(){
   return `<div class="dr-local-import" data-local-import>
     <div class="dr-local-top">
-      <p class="dr-local-intro">插盘到这台服务器，等桌面识别后刷新。${copyHelp('机房硬盘导入','可用移动硬盘或 U 盘。插在服务器上，在桌面文件管理器中打开盘符，再刷新来源。只读复制并逐文件核对大小。也可把整个目录拷到桌面「数据集入口」快捷方式，拷完再导入，同盘移入。两种方式都能新建或并入团队数据集。','/guide/data')}</p>
+      <p class="dr-local-intro">插盘到这台服务器，等桌面识别后刷新。${copyHelp('机房硬盘导入','可用移动硬盘或 U 盘。插在服务器上，在桌面文件管理器中打开盘符，再刷新来源。只读复制并逐文件核对大小。也可把整个目录拷到桌面「数据集入口」。找不到快捷方式就复制入口路径，在这台服务器的文件管理器里按 Ctrl+L 粘贴打开。若没有权限，请管理员核对桌面账号。拷完再导入，同盘移入。两种方式都能新建或并入团队数据集。','/guide/data')}</p>
       <button type="button" class="jr-btn ghost" id="local-import-refresh">刷新来源</button>
     </div>
     <p class="dr-status" id="local-import-status" role="status"></p>
     <section class="dr-local-block" aria-labelledby="local-inbox-title">
-      <div class="dr-local-block-head"><h3 id="local-inbox-title">数据集入口 · 拷完后移入</h3><span class="mono dr-local-path" data-local-inbox-path></span></div>
+      <div class="dr-local-block-head"><h3 id="local-inbox-title">数据集入口 · 拷完后移入</h3><span class="mono dr-local-path" data-local-inbox-path></span>
+        <button type="button" class="jr-btn ghost" data-copy-inbox hidden>复制入口路径</button></div>
       <div data-local-inbox-list><p class="storage-empty">点击「刷新来源」读取入口目录。</p></div>
     </section>
     <section class="dr-local-block" aria-labelledby="local-usb-title">
@@ -156,6 +157,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     }
     const form=$('#local-import-form');if(form)form.hidden=true;
     const browser=$('[data-local-usb-browser]');if(browser)browser.hidden=true;
+    $('[data-local-inbox-path]').textContent='';$('[data-copy-inbox]').hidden=true;
     const inbox=$('[data-local-inbox-list]');if(inbox)inbox.innerHTML='<p class="storage-empty">点击「刷新来源」读取入口目录。</p>';
     const usb=$('[data-local-usb-list]');if(usb)usb.innerHTML='<p class="storage-empty">点击「刷新来源」读取已挂载 U 盘。</p>';
     const list=$('#local-import-list');if(list)list.innerHTML='<li class="dr-local-empty">暂无机房导入记录。</li>';
@@ -183,6 +185,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
       picked=null;$('#local-import-form').hidden=true;
     }
     const pathEl=$('[data-local-inbox-path]');if(pathEl)pathEl.textContent=inbox.path||'';
+    $('[data-copy-inbox]').hidden=!inbox.available||!inbox.path;
     const inboxBox=$('[data-local-inbox-list]');
     if(!inbox.available){
       inboxBox.innerHTML=`<p class="dr-local-unavailable" data-local-inbox-reason>${esc(inbox.reason||'本节点暂不提供数据集入口。')}</p>`;
@@ -413,6 +416,14 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
 
   section.addEventListener('click',event=>{
     const b=event.target.closest('button');if(!b||b.disabled||!b.closest('[data-local-import]'))return;
+    if(b.hasAttribute('data-copy-inbox'))return void run(async (_call,check)=>{
+      const path=$('[data-local-inbox-path]').textContent;
+      if(!path||b.hidden)return;
+      let copied=false;
+      try{await navigator.clipboard.writeText(path);copied=true;}catch{}
+      check();
+      report(copied?'路径已复制。在这台服务器的文件管理器按 Ctrl+L 粘贴打开。':'请选中入口路径复制，在这台服务器的文件管理器中打开。');
+    });
     if(b.id==='local-import-refresh')return void run(async call=>{
       usbBrowse=null;$('[data-local-usb-browser]').hidden=true;
       await loadAll(call);
