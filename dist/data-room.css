@@ -132,6 +132,10 @@
 .sb .dr-local-sources,.sb .dr-local-tasks,.sb .dr-local-usb-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .sb .dr-local-source,.sb .dr-local-task,.sb .dr-local-usb-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-s);background:var(--bg-1);min-width:0}
 .sb .dr-local-task{align-items:flex-start}
+.sb .dr-local-task progress{width:100%;accent-color:var(--ink)}
+.sb .dr-local-form [data-local-target],.sb .dr-local-task .form-error{overflow-wrap:anywhere}
+.sb .dr-local-browser-head strong{min-width:0;overflow-wrap:anywhere}
+.sb #dr-local-import-sheet .dr-local-top .copy-help-button{min-height:44px;min-width:44px}
 .sb .dr-local-source-main,.sb .dr-local-task-main{min-width:0;flex:1}
 .sb .dr-local-source-title,.sb .dr-local-task-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 .sb .dr-local-meta{margin:4px 0 0;font-size:12px;color:var(--ink-3);line-height:1.5;overflow-wrap:anywhere}

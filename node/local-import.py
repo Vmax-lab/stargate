@@ -467,10 +467,9 @@ def collect_regular_tree(root_path, rel_path=''):
             for name in names:
                 if name.startswith('.trash'):
                     continue
-                try:
-                    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                except OSError:
-                    continue
+                # A disconnected drive can fail partway through enumeration.
+                # Never publish a partial inventory as a successful copy.
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
                 if info.st_dev != device or stat.S_ISLNK(info.st_mode):
                     continue
                 rel = f'{prefix}/{name}' if prefix else name
@@ -798,7 +797,13 @@ def start_local(imports, key, args):
     # USB copy: check the 64 GiB data disk floor immediately before launching background copy.
     require_dataset_space(datasets_base, needed=1)
     s.atomic_json(file, row)
-    imports.launch(key)
+    try:
+        imports.launch(key)
+    except Exception:
+        # start_local holds the operation lock, so a worker cannot advance
+        # the record while we make a failed launch resumable.
+        row.update(state='PAUSED', error='后台复制未能启动，请在导入记录中点「继续」。')
+        s.atomic_json(file, row)
     return imports.view(row)
 
 
@@ -821,7 +826,7 @@ def worker_usb(imports, key):
         mount_path, _ = resolve_usb_mount(row['usbMount'])
         source_rel = d.relative(row.get('sourcePath') or '', empty=True)
         # Verify the source directory is still reachable on the same USB mount.
-        check_fd, _, _ = open_subpath_readonly(mount_path, source_rel)
+        check_fd, source_device, _ = open_subpath_readonly(mount_path, source_rel)
         os.close(check_fd)
 
         datasets_base = d.root(config, 'datasetsRoot')
@@ -871,7 +876,6 @@ def worker_usb(imports, key):
         if row['state'] == 'CANCELED':
             return 0
 
-        source_dir = mount_path / source_rel if source_rel else mount_path
         temp_name = '.import-' + key + '.part'
 
         for item in plan['files']:
@@ -885,8 +889,11 @@ def worker_usb(imports, key):
             # Open source file safely on the USB device without following symlinks.
             src_parent_rel = rel.rsplit('/', 1)[0] if '/' in rel else ''
             src_leaf = rel.rsplit('/', 1)[-1]
-            src_dir_fd, usb_dev, _ = open_subpath_readonly(source_dir, src_parent_rel)
+            parent = '/'.join(part for part in (source_rel, src_parent_rel) if part)
+            src_dir_fd, usb_dev, _ = open_subpath_readonly(mount_path, parent)
             try:
+                if usb_dev != source_device:
+                    raise ValueError('移动硬盘已断开，请接回原盘后继续。')
                 src_fd = os.open(src_leaf, FILE_FLAGS, dir_fd=src_dir_fd)
             finally:
                 os.close(src_dir_fd)

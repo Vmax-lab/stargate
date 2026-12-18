@@ -37,7 +37,7 @@ export function diskGroups(disk){
     return {kind,label,size,rows:[...rows.values()].sort((a,b)=>b.size-a.size)};
   }).filter(group=>group.size!==0||group.kind==='filesystem');
 }
-const MIX_HELP='按项目记账统计，各项相加等于已用。项目按创建人分组，含项目文件、任务输出和容器环境；镜像与容器引擎每人一份；数据集入口是本机导入暂存目录；外部目录是数据盘上不归平台管理的目录；未登记是还没有记账的文件；文件系统开销是日志和元数据。回收站里的内容仍计入原项目，清空后释放。';
+const MIX_HELP='按项目记账统计，各项相加等于已用。项目按创建人分组，含项目文件、任务输出和容器环境；镜像与容器引擎每人一份；数据集入口是机房导入暂存目录；外部目录是数据盘上不归平台管理的目录；未登记是还没有记账的文件；文件系统开销是日志和元数据。回收站里的内容仍计入原项目，清空后释放。';
 export function diskMixHTML(disk){
   const measured=Number.isFinite(disk?.usedBytes)&&Number.isFinite(disk?.totalBytes)&&disk.totalBytes>0;
   const head=`<div class="dr-mix-head"><strong>空间构成</strong><span>${esc(diskLabel(disk||{}))}</span><span class="mono">${esc(disk?.mountPoint||'')}</span><span class="dr-flex"></span><span class="num">已用 ${bytes(measured?disk.usedBytes:null)} / ${bytes(measured?disk.totalBytes:null)}</span>${copyHelp('空间构成',MIX_HELP)}</div>`;
@@ -139,8 +139,8 @@ export function datasetsUI(store,toast){
     }}finally{if(current()){node.dataset.loading='false';find('[data-storage-refresh]').disabled=false;controls();}}
   }
   function selectMachine(id){if(id!==machine()){q('[name=dataset-machine]').value=id;q('[name=dataset-machine]').dispatchEvent(new Event('change',{bubbles:true}));}showMachine();}
-  function showDataset(dataset,meta={}){
-    const place=card(machine())?.querySelector('[data-storage-datasets]');if(!place)return;
+  function showDataset(dataset,meta={},id=machine()){
+    const place=card(id)?.querySelector('[data-storage-datasets]');if(!place)return;
     const row=[...place.querySelectorAll('[data-dataset-row]')].find(node=>node.dataset.datasetRow===dataset);
     if(row)row.querySelector('[data-directory-size]').textContent='未知';
     else{place.querySelector('.storage-empty')?.remove();place.insertAdjacentHTML('beforeend',datasetRows([{dataset,size:null,...meta}]));}
@@ -166,12 +166,15 @@ export function datasetsUI(store,toast){
         <form id="dataset-upload-form"><label hidden>服务器<select name="dataset-machine">${machines.map(row=>`<option value="${esc(row.id)}">${esc(row.id)}</option>`).join('')}</select></label>
           ${uploadFields()}</form></div></dialog>
       <dialog class="pr-sheet dr-wide" id="dr-import-sheet" aria-label="导入"><div class="pr-sheet-in">${sheetHead('导入','从链接或云盘拿数据')}<div class="storage-import">${cloudImportHTML(store.users||store.data?.users||[])}</div></div></dialog>
-      <dialog class="pr-sheet dr-wide" id="dr-local-import-sheet" aria-label="本机导入"><div class="pr-sheet-in">${sheetHead('本机导入 · <span data-local-import-machine></span>','从数据集入口或 U 盘入库')}${localImportHTML()}</div></dialog>
+      <dialog class="pr-sheet dr-wide" id="dr-local-import-sheet" aria-label="机房硬盘导入"><div class="pr-sheet-in">${sheetHead('机房硬盘导入 · <span data-local-import-machine></span>','选择服务器上的文件夹')}${localImportHTML()}</div></dialog>
       <dialog class="pr-sheet" id="dr-trash-sheet" aria-label="回收站"><div class="pr-sheet-in">${sheetHead('回收站','7 天内可恢复')}</div></dialog>`;
     storageLimitUI(section,store,id=>loadCard(id,true),toast);
     trash=createTrashUI({call:(...args)=>store.call(...args),getContext:()=>({owner:store.principal?.userId,machine:machine(),enabled:!!store.principal&&!!machine(),isAdmin:store.principal?.role==='admin'}),changed:(row,result)=>{if(row.kind==='dataset'&&!row.inboxSource&&result.state==='RESTORED')showDataset(row.dataset||row.originalPath.split('/').pop());status(result.state==='RESTORED'?'已恢复，统计将在后台更新。':result.state==='PURGED'?'已彻底删除。':'结果未知，请按原编号查询：'+row.key);},toast});
     q('#dr-trash-sheet .pr-sheet-in').append(trash.element);trash.element.querySelector('summary').hidden=true;cloud ||= cloudImportUI(store,section,toast);
-    localImport ||= localImportUI(store,section,{getMachine:machine,getDatasets:id=>[...(card(id)?.querySelectorAll('[data-dataset-row]')||[])].map(node=>node.dataset.datasetRow),onImported:(id,dataset,row)=>{if(id===machine()){const owner=store.data?.users?.find(u=>u.id===store.principal?.userId);showDataset(dataset,row?.mode==='merge'?{}:{uploadedBy:store.principal?.userId,ownerName:owner?.name||store.principal?.username,modifiedAt:Date.now()/1000});}},toast});
+    localImport ||= localImportUI(store,section,{getMachine:machine,getDatasets:id=>[...(card(id)?.querySelectorAll('[data-dataset-row]')||[])].map(node=>node.dataset.datasetRow),onImported:(id,dataset,row)=>{
+      const owner=store.data?.users?.find(u=>u.id===row.userId);
+      showDataset(dataset,row.mode==='merge'?{}:{uploadedBy:row.userId,ownerName:owner?.name,modifiedAt:row.finishedAt||Date.now()/1000},id);
+    },toast});
     q('[name=dataset-machine]').addEventListener('change',()=>{operationTurn++;busy=false;upload.reset();selected='';q('[data-dataset-files]').hidden=true;q('[data-dataset-file-list]').replaceChildren();status('');showMachine();controls();});
     for(const dialog of section.querySelectorAll('dialog'))dialog.addEventListener('cancel',event=>{event.preventDefault();closeSheet(dialog);});
     upload=datasetUploadUI(q('#dataset-upload-form'),{store,machine,run,status,showDataset,toast,
@@ -200,6 +203,7 @@ export function datasetsUI(store,toast){
   return ()=>{
     const next=JSON.stringify([store.authGeneration,store.principal?.userId]),machines=usableMachines(store),ids=machines.map(row=>row.id).join(',');
     if(next!==identity||ids!==machineIds||!q('[name=dataset-machine]')){identity=next;machineIds=ids;turn++;operationTurn++;busy=false;active=false;build(machines);showMachine();}
+    localImport.restore();
     const visible=!!store.principal&&!section.hidden;for(const action of actions)action.hidden=!visible||!machines.length;
     if(visible&&!active){active=true;for(const row of machines)void loadCard(row.id);}
     if(!visible&&active){active=false;turn++;for(const node of section.querySelectorAll('[data-storage-machine]'))node.dataset.loading='false';}
