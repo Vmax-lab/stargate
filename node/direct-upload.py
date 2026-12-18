@@ -8,12 +8,24 @@ from urllib.parse import parse_qs,urlsplit
 TICKET_LIFETIME=300
 TICKET_RENEW_WINDOW=120
 MAX_BODY=16*1024**2
+PREDECESSOR_WAIT_SECONDS=2
 
 
 class AdmissionError(ValueError):
     def __init__(self, code):
         self.code=code
         super().__init__('上传繁忙，请稍后从原断点继续。')
+
+
+class UploadBlock:
+    def __init__(self,length):
+        self.length=length
+        self.done=threading.Event()
+        self.committed=False
+
+    def wait_for_commit(self):
+        if not self.done.wait(PREDECESSOR_WAIT_SECONDS) or not self.committed:
+            raise AdmissionError('UPLOAD_OFFSET_OUT_OF_ORDER')
 
 
 class UploadWindow:
@@ -31,21 +43,24 @@ class UploadWindow:
         prefix=uploads.s.read_json(uploads.record(key))['offset']
         with self.lock:
             active=self.active.get(key,{})
+            previous=active.get(prefix) if offset!=prefix else None
             if (len(active)>=2 or offset in active or
-                    (offset!=prefix and (offset!=prefix+MAX_BODY or active.get(prefix)!=MAX_BODY))):
+                    (offset!=prefix and (offset!=prefix+MAX_BODY or not previous or previous.length!=MAX_BODY))):
                 raise AdmissionError('UPLOAD_OFFSET_OUT_OF_ORDER')
             if self.count>=8:
                 raise AdmissionError('LISTENER_BUSY')
-            self.active.setdefault(key,{})[offset]=length
+            block=UploadBlock(length)
+            self.active.setdefault(key,{})[offset]=block
             self.count+=1
         try:
-            yield
+            yield previous,block
         finally:
             with self.lock:
                 self.count-=1
                 del self.active[key][offset]
                 if not self.active[key]:
                     del self.active[key]
+            block.done.set()
 
 
 
@@ -151,6 +166,7 @@ def create_server(node):
         def response(self,code,value,raw=False):
             body=value if raw else json.dumps(value).encode()
             self.send_response(code);self.send_header('Content-Length',str(len(body)))
+            if self.close_connection:self.send_header('Connection','close')
             if code==429:self.send_header('Retry-After','1')
             self.send_header('Content-Type','application/octet-stream' if raw else 'application/json')
             origin=self.headers.get('Origin')
@@ -187,11 +203,15 @@ def create_server(node):
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<=length<=MAX_BODY:raise ValueError('单次传输正文不能超过16MiB。')
                 uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root'])
-                with window.reserve(key,offset,length,uploads):
+                with window.reserve(key,offset,length,uploads) as (previous,block):
                     raw=self.rfile.read(length)
                     try:
+                        # Both bodies can arrive concurrently. Wait only for the
+                        # admitted predecessor, outside the listener and file locks.
+                        if previous:previous.wait_for_commit()
                         result=uploads.write_request(key,offset,raw)
                         if len(raw)!=length:raise ValueError('传输中断，请按原编号和偏移续传。')
+                        block.committed=result['state']=='UPLOADING' and result['offset']==offset+length
                     finally:
                         del raw
                 if query.get('final',['false'])[0]=='true':result=uploads.process('finish',{'key':key})

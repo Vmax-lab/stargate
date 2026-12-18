@@ -94,12 +94,14 @@ export async function uploadPersonalFile({call,machine,area='code',project,owner
           const status=await request('status');
           if(status?.state!=='UPLOADING'||!Number.isSafeInteger(status.offset)||status.offset<offset||status.offset>next)
             throw Error('上传进度未知，请按原编号续传。');
+          // Repair one missing block alone. Its ACK reopens the negotiated window.
           offset=next=status.offset;lane=0;width=1;
           onProgress({...status,key,path,totalSize:size});
           continue;
         }
         if(row.offset!==undefined&&row.offset!==end)throw Error('上传偏移不对，请按原编号查询。');
         offset=end;gaps=0;
+        if(parallel)width=2;
         onProgress({...row,key,path,totalSize:size,offset});
       }
     }finally{await Promise.all(flight.map(entry=>entry.work));}
