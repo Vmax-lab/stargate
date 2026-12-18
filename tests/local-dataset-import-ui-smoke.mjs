@@ -120,8 +120,11 @@ try{
     const mixText=await page.locator(`[data-storage-machine=${m1}] [data-storage-mix]`).innerText();
     assert.match(mixText,/数据集入口/);
 
-    // Open local import sheet on m1.
-    await page.locator(`[data-storage-machine=${m1}] [data-storage-local-import]`).click();
+    // Both entry points keep the selected destination.
+    await page.locator('#dr-upload-open').click();
+    await page.locator('[data-upload-local]').click();
+    assert.equal(await page.locator('#dataset-upload[open]').count(),0);
+    assert.equal(await page.locator('[data-local-import-machine]').getAttribute('title'),m1);
     const dialog=page.locator('#dr-local-import-sheet');await dialog.waitFor({state:'visible'});
     await dialog.locator('[data-inbox-item=tiles_uniform_full]').waitFor();
     assert.match(await dialog.locator('[data-inbox-item=copying_batch]').innerText(),/可能还在拷贝/);
@@ -144,6 +147,13 @@ try{
       assert.deepEqual(info.undersized,[],`${role} ${width} ${label} button height`);
     };
     await checkLayout('sources');
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async value=>{window.copiedInbox=value;},
+    }}));
+    await dialog.locator('[data-copy-inbox]').click();
+    await dialog.locator('#local-import-status').filter({hasText:'Ctrl+L'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.copiedInbox),'/fixture/data1/数据集入口');
+    if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(process.env.UI_SCREENSHOTS,role+'-'+width+'-drive.png')});
 
     if(role==='member'&&width===1440){
       // 1) Inbox new dataset import.
@@ -169,10 +179,34 @@ try{
       assert.equal(await dialog.locator('[name=local-import-dataset]').inputValue(),'2026_scans');
       await dialog.locator('#local-import-form [type=submit]').click();
       await dialog.locator('#local-import-list progress').waitFor();
+      assert.match(await dialog.locator('#local-import-list').innerText(),/请勿拔盘/);
       await dialog.locator('[data-local-cancel]').first().click();
       await dialog.locator('[data-local-resume]').first().waitFor();
       await dialog.locator('[data-local-resume]').first().click();
-      await dialog.locator('#local-import-list').filter({hasText:'已完成'}).first().waitFor();
+      await dialog.locator('#local-import-list').filter({hasText:'安全弹出'}).waitFor();
+      assert.match(await dialog.locator('#local-import-list').innerText(),/datasets\/2026_scans/);
+
+      // A copy can finish after closing, changing servers and temporarily losing visibility.
+      await dialog.locator('[data-pick-usb-root="media:LAB_USB"]').click();
+      await dialog.locator('[name=local-import-dataset]').fill('background');
+      await dialog.locator('[data-local-target]').filter({hasText:'团队共用 /datasets/background'}).waitFor();
+      await dialog.locator('#local-import-form [type=submit]').click();
+      const row=dialog.locator('.dr-local-task').filter({hasText:'background'});
+      await row.locator('progress').waitFor();
+      await dialog.locator('[data-sheet-close]').click();
+      await page.locator(`[data-gauge=${m2}]`).click();
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      Object.assign(importsByMachine[m1][0],{state:'SUCCEEDED',filesDone:10,bytes:256*G});
+      await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+      await page.locator('#toast').filter({hasText:'安全弹出'}).waitFor();
+      await page.locator(`[data-storage-machine=${m1}] [data-dataset-open=background]`).waitFor({state:'attached'});
+      assert.equal(await page.locator(`[data-storage-machine=${m2}] [data-dataset-open=background]`).count(),0);
+      await page.locator(`[data-gauge=${m1}]`).click();
+      await page.locator(`[data-storage-machine=${m1}] [data-storage-local-import]`).click();
+      await row.filter({hasText:'安全弹出'}).waitFor();
     }else{
       // Exercise confirm form & USB browser layout on 390 and 320 widths too.
       await dialog.locator('[data-usb-browse="media:LAB_USB"]').click();
@@ -188,6 +222,7 @@ try{
     await page.locator(`[data-storage-machine=${m2}] [data-storage-local-import]`).click();
     await dialog.waitFor({state:'visible'});
     await dialog.locator('[data-local-inbox-reason]').filter({hasText:'不在同一块数据盘'}).waitFor();
+    assert.equal(await dialog.locator('[data-copy-inbox]').isVisible(),false);
     await dialog.locator('[data-usb-drive="media:BACKUP_USB"]').waitFor();
     await checkLayout('cross-disk-reason');
     await dialog.locator('[data-sheet-close]').click();await dialog.waitFor({state:'hidden'});

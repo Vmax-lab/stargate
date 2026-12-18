@@ -460,6 +460,62 @@ class LocalDatasetImportTests(unittest.TestCase):
             self.assertTrue(discarded['discarded'])
             self.assertEqual((Path(self.config['datasetsRoot']) / 'target' / 'big.conflict-1.bin').read_bytes(), payload)
 
+    def test_usb_launch_and_scan_failures_pause_and_resume_the_original_copy(self):
+        source = self.usb_drive / 'train'
+        source.mkdir()
+        (source / 'a.bin').write_bytes(b'abc')
+        (source / 'b.bin').write_bytes(b'def')
+        key = self.key()
+        args = {'operationId': key}
+        original = os.stat
+
+        def interrupted(path, *a, **kw):
+            if path == 'b.bin' and kw.get('dir_fd') is not None:
+                raise OSError(errno.EIO, 'disk disconnected')
+            return original(path, *a, **kw)
+
+        with self._module_loader():
+            with patch.object(self.jobs, 'launch', side_effect=OSError('worker unavailable')):
+                started = self.jobs.process('datasets.import.start', {
+                    'key': key, 'sourceKind': 'usb', 'mode': 'new', 'dataset': 'scans',
+                    'userId': 'carol', 'usbMount': 'media:KINGSTON', 'sourcePath': 'train',
+                })
+            self.assertEqual(started['state'], 'PAUSED')
+            self.assertTrue(started['canResume'])
+            self.jobs.process('datasets.import.resume', args)
+            with patch('os.stat', side_effect=interrupted):
+                self.assertEqual(self.jobs.worker(key), 1)
+            self.assertEqual(self.jobs.process('datasets.import.status', args)['state'], 'PAUSED')
+            self.assertFalse(self.local_mod.plan_path(self.jobs, key).exists())
+            self.jobs.process('datasets.import.resume', args)
+            self.assertEqual(self.jobs.worker(key), 0)
+            done = self.jobs.process('datasets.import.status', args)
+            self.assertEqual((done['state'], done['filesDone'], done['bytes']), ('SUCCEEDED', 2, 6))
+
+    def test_usb_size_change_during_copy_never_publishes_a_short_file(self):
+        source = self.usb_drive / 'data.bin'
+        source.write_bytes(b'abcd')
+        key = self.key()
+        original = os.pread
+
+        def grow(fd, size, offset):
+            data = original(fd, size, offset)
+            with source.open('ab') as out:
+                out.write(b'e')
+            return data
+
+        with self._module_loader():
+            self.jobs.process('datasets.import.start', {
+                'key': key, 'sourceKind': 'usb', 'mode': 'new', 'dataset': 'samples',
+                'userId': 'carol', 'usbMount': 'media:KINGSTON', 'sourcePath': '',
+            })
+            with patch('os.pread', side_effect=grow):
+                self.assertEqual(self.jobs.worker(key), 1)
+            row = self.jobs.process('datasets.import.status', {'operationId': key})
+            self.assertEqual(row['state'], 'PAUSED')
+            self.assertIn('大小核对', row['error'])
+            self.assertFalse((Path(self.config['datasetsRoot']) / 'samples/data.bin').exists())
+
     def test_unknown_status_and_project_rejection(self):
         with self._module_loader():
             unknown = self.jobs.process('datasets.import.status', {'operationId': self.key()})
