@@ -283,8 +283,25 @@ try{
    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
    const peerRow=page.locator('[data-adm-user="'+peer+'"]');await peerRow.locator('[data-adm-edit]').click();const quotaSheet=page.locator('dialog.adm-sheet[aria-label="服务器额度"]');await quotaSheet.waitFor();
-   await quotaSheet.locator('[data-adm-limit]').fill('1');await quotaSheet.locator('[data-adm-total]').fill('2');await quotaSheet.locator('[data-adm-save]').click();await quotaSheet.waitFor({state:'hidden'});
-   const edited=calls.filter(row=>row.op==='policy.save').at(-1).args;assert.equal(edited.userId,peer);assert.equal(edited.total,2);assert.deepEqual(edited.limits,{[machine]:1});assert.equal(users.find(row=>row.id===peer).limits[machine],1);
+   const limit=quotaSheet.locator('[data-adm-limit]'),total=quotaSheet.locator('[data-adm-total]'),save=quotaSheet.locator('[data-adm-save]');
+   assert.equal(await limit.inputValue(),'2','editing preserves the saved limit');
+   const savesBefore=calls.filter(row=>row.op==='policy.save').length;
+   await limit.fill('1');await total.fill('2');await save.click();
+   const error=quotaSheet.locator('[data-adm-error]');
+   assert.match(await error.innerText(),/当前 1 张.*调高每台的「最多」/);
+   assert.ok(await error.evaluate(node=>node.getBoundingClientRect().bottom<=node.closest('dialog').getBoundingClientRect().bottom+1));
+   assert.equal(calls.filter(row=>row.op==='policy.save').length,savesBefore);
+   await limit.fill('3');assert.equal(await error.isVisible(),false);await save.click();await quotaSheet.waitFor({state:'hidden'});
+   const edited=calls.filter(row=>row.op==='policy.save').at(-1).args;
+   assert.equal(edited.userId,peer);assert.equal(edited.total,2);assert.deepEqual(edited.limits,{[machine]:3});
+   assert.equal(users.find(row=>row.id===peer).limits[machine],3);
+
+   await page.locator('[data-adm-user=pending-member] [data-adm-edit]').click();
+   assert.equal(await limit.isDisabled(),true);
+   await quotaSheet.locator('[data-adm-machine]').check();
+   assert.equal(await limit.inputValue(),'4','a newly selected server starts with all its cards');
+   assert.equal(await total.inputValue(),'0','the administrator chooses the simultaneous cap');
+   await quotaSheet.locator('[data-sheet-close]').first().click();await quotaSheet.waitFor({state:'hidden'});
    await page.locator('[data-adm-user=pending-member] [data-adm-full]').click();await page.locator('.sg-confirm [data-confirm-go]').click();await page.locator('.sg-confirm').waitFor({state:'detached'});
    assert.equal(calls.filter(row=>row.op==='policy.full').length,1);assert.equal(users.find(row=>row.id==='pending-member').total,4);await page.locator('[data-adm-user=pending-member] [data-adm-full]').waitFor({state:'detached'});
    await page.evaluate(()=>{location.hash='#admin/maintenance';});const globalToggle=page.locator('[data-adm-scope=all] [data-maintenance-settings]');await globalToggle.waitFor();
