@@ -97,7 +97,7 @@ test('dataset directory selects once, saves the route, and never switches betwee
 });
 test('native route selection sends one TCP-only 1500ms probe and closes the helper',async()=>{
  const requests=[];let closed=0;
- for(const reachable of [false,true])assert.equal(await tcpCampusReachable({endpoint:'https://campus.invalid',certificateSha256:'a'.repeat(64)},{agentFactory:()=>({request:async frame=>{requests.push(frame);if(!reachable)throw Error('TCP timeout');return {value:{ok:true}};},destroy:async()=>{closed++;}})}),reachable);
+ for(const reachable of [false,true])assert.equal(await tcpCampusReachable({endpoint:'https://campus.invalid',certificateSha256:'a'.repeat(64)},{platform:'linux',agentFactory:()=>({request:async frame=>{requests.push(frame);if(!reachable)throw Error('TCP timeout');return {value:{ok:true}};},destroy:async()=>{closed++;}})}),reachable);
  assert.equal(requests.length,2);assert.equal(closed,2);assert.ok(requests.every(frame=>frame.op==='probe'&&frame.tcpOnly===true&&frame.probeTimeoutMs===1500));
 });
 test('macOS route selection uses one plain TCP connection and sends no bytes',async t=>{

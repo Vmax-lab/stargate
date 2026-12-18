@@ -7,6 +7,46 @@ from urllib.parse import parse_qs,urlsplit
 
 TICKET_LIFETIME=300
 TICKET_RENEW_WINDOW=120
+MAX_BODY=16*1024**2
+
+
+class AdmissionError(ValueError):
+    def __init__(self, code):
+        self.code=code
+        super().__init__('上传繁忙，请稍后从原断点继续。')
+
+
+class UploadWindow:
+    # Reserve before allocating a body. At most eight bodies per listener,
+    # two consecutive requests per upload. Never queue a gap for later replay.
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.active={}
+        self.count=0
+
+    @contextlib.contextmanager
+    def reserve(self,key,offset,length,uploads):
+        # Atomic record reads do not wait for a data fsync. The locked
+        # write_request rechecks the durable prefix after the body arrives.
+        prefix=uploads.s.read_json(uploads.record(key))['offset']
+        with self.lock:
+            active=self.active.get(key,{})
+            if (len(active)>=2 or offset in active or
+                    (offset!=prefix and (offset!=prefix+MAX_BODY or active.get(prefix)!=MAX_BODY))):
+                raise AdmissionError('UPLOAD_OFFSET_OUT_OF_ORDER')
+            if self.count>=8:
+                raise AdmissionError('LISTENER_BUSY')
+            self.active.setdefault(key,{})[offset]=length
+            self.count+=1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.count-=1
+                del self.active[key][offset]
+                if not self.active[key]:
+                    del self.active[key]
+
 
 
 class TicketExpired(PermissionError):
@@ -63,7 +103,7 @@ class DirectUploads:
                 self.s.atomic_json(file,row)
         der=ssl.PEM_cert_to_DER_cert(Path(self.c['certificate']).read_text())
         file_info={'path':row['path'],'size':args.get('totalSize')} if action=='put' else module('dataset-files').process(self.n.CONFIG,'files.stat',{'path':row['path']},root=root)
-        return {'available':True,'protocol':'campus-file','grantId':key,'action':action,'file':file_info,'chunkBytes':chunk,'maxChunkBytes':chunk,'ticket':row['ticket'],'endpoint':self.c['endpoint'],'certificateSha256':hashlib.sha256(der).hexdigest(),
+        return {'available':True,'protocol':'campus-file',**({'uploadWindow':2} if action=='put' and args.get('dataset') and chunk==MAX_BODY else {}),'grantId':key,'action':action,'file':file_info,'chunkBytes':chunk,'maxChunkBytes':chunk,'ticket':row['ticket'],'endpoint':self.c['endpoint'],'certificateSha256':hashlib.sha256(der).hexdigest(),
                 'expiresAt':row['expiresAt'],'path':row['path']}
 
     def control_check(self,token):
@@ -103,7 +143,7 @@ class DirectUploads:
 
 
 def create_server(node):
-    direct=DirectUploads(node);config=direct.c
+    direct=DirectUploads(node);config=direct.c;window=UploadWindow()
     class Handler(BaseHTTPRequestHandler):
         protocol_version='HTTP/1.1'
         disable_nagle_algorithm=True
@@ -111,6 +151,7 @@ def create_server(node):
         def response(self,code,value,raw=False):
             body=value if raw else json.dumps(value).encode()
             self.send_response(code);self.send_header('Content-Length',str(len(body)))
+            if code==429:self.send_header('Retry-After','1')
             self.send_header('Content-Type','application/octet-stream' if raw else 'application/json')
             origin=self.headers.get('Origin')
             if origin in config.get('allowedOrigins',[]):self.send_header('Access-Control-Allow-Origin',origin)
@@ -144,15 +185,24 @@ def create_server(node):
                     if origin in config.get('allowedOrigins',[]):self.send_header('Access-Control-Allow-Origin',origin)
                     self.end_headers();self.wfile.write(body);return
                 length=int(self.headers.get('Content-Length','0'))
-                if not 0<=length<=16*1024**2:raise ValueError('单次传输正文不能超过16MiB。')
+                if not 0<=length<=MAX_BODY:raise ValueError('单次传输正文不能超过16MiB。')
                 uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root'])
-                raw=self.rfile.read(length)
-                result=uploads.write_request(key,offset,raw)
-                if len(raw)!=length:raise ValueError('传输中断，请按原编号和偏移续传。')
+                with window.reserve(key,offset,length,uploads):
+                    raw=self.rfile.read(length)
+                    try:
+                        result=uploads.write_request(key,offset,raw)
+                        if len(raw)!=length:raise ValueError('传输中断，请按原编号和偏移续传。')
+                    finally:
+                        del raw
                 if query.get('final',['false'])[0]=='true':result=uploads.process('finish',{'key':key})
                 result.update(protocol=2,path=row['path'],size=result.get('offset'),offset=result.get('offset'))
                 self.response(200,{'ok':True,'result':result})
             except Exception as error:
+                code=getattr(error,'code',None)
+                if code in ('UPLOAD_OFFSET_OUT_OF_ORDER','LISTENER_BUSY'):
+                    self.close_connection=True
+                    return self.response(409 if code=='UPLOAD_OFFSET_OUT_OF_ORDER' else 429,
+                                         {'ok':False,'code':code,'error':str(error)})
                 self.close_connection=True;self.response(403 if isinstance(error,PermissionError) else 400,{'ok':False,'error':str(error)[:400],**({'code':'FILE_TICKET_EXPIRED'} if isinstance(error,TicketExpired) else {}),**({'code':'DATASET_DIRECTORY_LINK','datasetLink':error.dataset_link} if hasattr(error,'dataset_link') else {})})
     server=ThreadingHTTPServer((config['bind'],config['port']),Handler)
     server.daemon_threads=True

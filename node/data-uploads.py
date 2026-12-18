@@ -7,6 +7,10 @@ def module(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 
+class OffsetOutOfOrder(ValueError):
+    code='UPLOAD_OFFSET_OUT_OF_ORDER'
+
+
 class Uploads:
     def __init__(self,config,user,*,root=None,config_path=None):
         self.config,self.user=config,user;self.d=module('local-data');self.s=module('project-store')
@@ -59,6 +63,8 @@ class Uploads:
             with self.locked(key) as record:
                 row=self.s.read_json(record);root=self.d.require_data_path(self.config,row['root'])
                 if row['state'] in ('COMPLETE','CANCELED','COMMITTING'):return self.view(row)
+                if offset!=row['offset']:
+                    raise OffsetOutOfOrder('前一块尚未写完或偏移已改变，请查询原上传进度。')
                 with self.d.parent(root,row['path'],datasets_root=self.config['datasetsRoot'] if row.get('project') else None) as (fd,name):
                     self.write_chunk(row,root,fd,raw,offset,16*1024**2)
                 self.s.atomic_json(record,row)

@@ -68,3 +68,69 @@ for(const modernClient of [false,true])for(const modernNode of [false,true]){
   if(modernClient&&!modernNode)assert.equal(server.requests.at(-1).maxChunkBytes,SMALL);
  });
 }
+
+const windowOptions={machine:'node-a',area:'dataset',dataset:'shared',path:'sample.bin',
+ size:2*LARGE,chunkBytes:LARGE,uploadWindow:2,rawChunks:true,read:async(_,length)=>({length})};
+
+for(const failed of [false,true])test('second block rejected ahead of first, failed sync='+failed,{timeout:4000},async()=>{
+ const key=randomUUID(),second=Promise.withResolvers(),sent=[],progress=[];
+ let durable=0,queries=0,finished=false;
+ const work=uploadPersonalFile({...windowOptions,key,onProgress:r=>progress.push(r.offset),call:async(op,args)=>{
+  assert.equal(args.key,key);
+  if(op==='data.upload.begin')return {state:'UPLOADING',offset:0};
+  if(op==='data.upload.status'){queries++;assert.equal(durable,LARGE);return {state:'UPLOADING',offset:durable};}
+  if(op==='data.upload.finish'){finished=true;assert.equal(durable,2*LARGE);return {state:'COMPLETE',offset:durable};}
+  assert.equal(op,'data.upload.chunk');
+  sent.push([args.lane,args.offset]);
+  if(!args.offset){
+   await second.promise;
+   if(failed)throw Error('sync failed');
+  }else if(!durable){
+   second.resolve();
+   throw Object.assign(Error('gap'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+  }
+  assert.equal(args.offset,durable);
+  durable+=args.data.length;
+  return {state:'UPLOADING',offset:durable};
+ }});
+ if(failed){
+  await assert.rejects(work,/sync failed/);
+  assert.equal(finished,false);assert.equal(Math.max(...progress),0);assert.equal(queries,0);
+ }else{
+  assert.equal((await work).state,'COMPLETE');
+  assert.equal(queries,1);assert.deepEqual(sent,[[0,0],[1,LARGE],[0,LARGE]]);
+ }
+});
+
+test('CLI gives each negotiated request its own transport and recovers a partial write by original key',async()=>{
+ const key=randomUUID(),server=peer(true,2*LARGE,key),agents=[],offsets=[];
+ const initialGrant={...server.grant({action:'put',maxChunkBytes:LARGE}),uploadWindow:2};
+ const t=await createPersonalFileTransport(async(op,args)=>{
+  assert.equal(op,'data.upload.status');assert.equal(args.key,key);
+  return {result:{state:'UPLOADING',offset:LARGE+1}};
+ },{machine:'node-a',context:{area:'dataset',dataset:'shared'},action:'put',path:'sample.bin',
+  identity:{uploadId:key,totalSize:2*LARGE},initialGrant,retry:{sleep:async()=>{}},
+  agentFactory:()=>{const agent={destroy(){this.closed=true;}};agents.push(agent);return agent;},
+  send:async(_,agent,action,args)=>{
+   offsets.push([agents.indexOf(agent),args.offset,args.bytes.length]);
+   if(args.offset===LARGE)throw Object.assign(Error('lost'),{code:'ECONNRESET'});
+   return {offset:args.offset+args.bytes.length};
+  }});
+ assert.equal(t.uploadWindow,2);
+ await Promise.all([0,1].map(i=>t.request({offset:i*LARGE,bytes:Buffer.alloc(2)},i)));
+ await t.close();
+ assert.deepEqual(offsets,[[0,0,2],[1,LARGE,2],[2,LARGE+1,1]]);
+ assert.ok(agents.every(a=>a.closed));
+});
+
+test('a larger or missing advertised window never enables parallel posts',async()=>{
+ for(const uploadWindow of [undefined,3,99]){
+  let offset=0;
+  await uploadPersonalFile({...windowOptions,uploadWindow,call:async(op,args)=>{
+   assert.equal(args.lane,undefined);
+   if(op==='data.upload.chunk'){assert.equal(args.offset,offset);offset+=args.data.length;}
+   return {state:op==='data.upload.finish'?'COMPLETE':'UPLOADING',offset};
+  }});
+  assert.equal(offset,2*LARGE);
+ }
+});

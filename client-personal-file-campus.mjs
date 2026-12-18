@@ -108,7 +108,9 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
   let renewWindow=120;
   const remainingGrant=()=>Math.max(0,Math.min((grantDeadline-monotonic())/1000,
     grant.ttl===undefined?grant.expiresAt-now():Infinity));
-  if(context?.area==='dataset'&&(action==='put'?identity.totalSize:grant.file?.size)>CHUNK){
+  if(action==='put'&&grant.chunkBytes===MAX_CHUNK){
+    request={...request,maxChunkBytes:MAX_CHUNK};
+  }else if(context?.area==='dataset'&&(action==='put'?identity.totalSize:grant.file?.size)>CHUNK){
     request={...request,maxChunkBytes:MAX_CHUNK};
     let offered=(await ticket()).result;
     // Old nodes may accept the requested size without advertising support.
@@ -141,10 +143,18 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
     selected=endpoints.find(row=>row.endpoint===selected.endpoint)??endpoints[0];
     if(reconnect||grant.endpoint!==previous.endpoint||grant.certificateSha256!==previous.certificateSha256||selected.endpoint!==previousEndpoint){await agent.destroy();agent=makeAgent();}
   };
+  let partner;
+  const dual=action==='put'&&context?.area==='dataset'&&grant.chunkBytes===MAX_CHUNK&&grant.uploadWindow===2;
   return {
+    uploadWindow:dual?2:1,
     get chunkBytes(){return grant.chunkBytes;},
-    async request(args){
+    async request(args,lane=0){
       if(closed)fail('Campus file transport is closed');
+      if(dual&&lane===1){
+        partner??=createPersonalFileTransport(call,{machine,context,path,action,identity,initialGrant:grant,
+          agentFactory,send,platform,nativeOptions,retry,now,monotonic});
+        return (await partner).request(args);
+      }
       let firstError;
       try{return await retryCampusFileChunk(async()=>{
         if(remainingGrant()<=renewWindow)await refresh();
@@ -153,6 +163,10 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
           attempted.add(selected.endpoint);
           try{return await send(grant,agent,action,{...args,...(selected.endpoint!==grant.endpoint?{dialEndpoint:selected.endpoint}:{})});}
           catch(error){
+            if(error.reasonCode==='UPLOAD_OFFSET_OUT_OF_ORDER'){
+              await finishCampusOperation(()=>agent.destroy());agent=makeAgent();
+              throw error;
+            }
             if(!campusRetryable(error))throw error;
             firstError??=error;
             const remaining=endpoints.filter(row=>!attempted.has(row.endpoint));
@@ -160,15 +174,27 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
             if(action==='put'&&error.writeMayHaveReachedPeer!==false){
               firstError.writeMayHaveReachedPeer=true;
               let row;try{row=(await call('data.upload.status',{machine,...context,path,key:identity.uploadId})).result;}catch{firstError.receiptChecked=true;throw firstError;}
-              if(row?.offset===args.offset+args.bytes.length)return row;
-              if(!Number.isSafeInteger(row?.offset)||row.offset<args.offset||row.offset>args.offset+args.bytes.length){firstError.receiptChecked=true;throw firstError;}
+              const end=args.offset+args.bytes.length;
+              if(row?.state==='UPLOADING'&&Number.isSafeInteger(row.offset)){
+                if(dual&&row.offset>=0&&row.offset<args.offset)
+                  throw Object.assign(Error('请核对前一块的写入进度。'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+                if(dual&&row.offset>end&&row.offset<=identity.totalSize)return {...row,offset:end};
+                if(row.offset>args.offset&&row.offset<end)
+                  args={...args,offset:row.offset,bytes:args.bytes.subarray(row.offset-args.offset)};
+              }
+              if(row?.offset===end&&!['UNKNOWN','CANCELED'].includes(row.state))return row;
+              if(row?.offset!==args.offset||row?.state!=='UPLOADING'){firstError.receiptChecked=true;throw firstError;}
             }
             if(!remaining.length)throw firstError;
           }
         }
       },()=>refresh(true),retry);}catch(error){if(campusRetryable(error))error.message+='\n'+(context?.area==='dataset'?DATASET_DIRECT_HELP:CAMPUS_CONNECTION_HELP);throw error;}
     },
-    async close(){closed=true;await finishCampusOperation(()=>agent.destroy());}
+    async close(){
+      closed=true;
+      await finishCampusOperation(()=>agent.destroy());
+      if(partner)await finishCampusOperation(async()=>(await partner).close());
+    }
   };
 }
 

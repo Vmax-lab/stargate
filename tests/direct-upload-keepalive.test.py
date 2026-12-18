@@ -51,7 +51,8 @@ class DirectKeepalive(unittest.TestCase):
         self.assertEqual(self.request('GET',f'/v1/files/{self.download_id}/get?offset=0&length=1024'),raw)
         self.assertEqual((self.root/'sample.bin').read_bytes(),raw)
         self.assertEqual(len(self.connections),1)
-        self.assertEqual(self.connections[0].getsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY),1)
+        # Darwin returns a nonzero flag (4), Linux returns 1.
+        self.assertTrue(self.connections[0].getsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY))
 
 
 if __name__=='__main__':unittest.main()
