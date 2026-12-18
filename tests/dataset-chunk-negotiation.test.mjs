@@ -102,6 +102,55 @@ for(const failed of [false,true])test('second block rejected ahead of first, fai
  }
 });
 
+test('a gap repairs one block alone then resumes two in flight on the original key',{timeout:4000},async()=>{
+ const key=randomUUID(),rejected=Promise.withResolvers(),paired=Promise.withResolvers();
+ const sent=[],size=4*LARGE;
+ let queries=0,active=0;
+ const result=await uploadPersonalFile({...windowOptions,key,size,call:async(op,args)=>{
+  assert.equal(args.key,key);
+  if(op==='data.upload.begin')return {state:'UPLOADING',offset:0};
+  if(op==='data.upload.status'){
+   assert.equal(active,0);queries++;
+   return {state:'UPLOADING',offset:LARGE};
+  }
+  if(op==='data.upload.finish'){assert.equal(active,0);return {state:'COMPLETE',offset:size};}
+  assert.equal(op,'data.upload.chunk');
+  const at=args.offset;
+  sent.push(at);active++;
+  try{
+   assert.ok(active<=2);
+   if(at===0)await rejected.promise;
+   if(at===LARGE&&!queries){
+    rejected.resolve();
+    throw Object.assign(Error('gap'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+   }
+   if(at===LARGE){
+    await new Promise(resolve=>setTimeout(resolve,100));
+    assert.equal(active,1);assert.equal(sent.length,3);
+   }
+   if(at===2*LARGE)await paired.promise;
+   if(at===3*LARGE){assert.equal(active,2);paired.resolve();}
+   return {state:'UPLOADING',offset:at+args.data.length};
+  }finally{active--;}
+ }});
+ assert.equal(result.state,'COMPLETE');assert.equal(queries,1);
+ assert.deepEqual(sent,[0,LARGE,LARGE,2*LARGE,3*LARGE]);
+});
+
+test('repeated rejections at one offset stop after two status checks without finishing',async()=>{
+ let queries=0,sends=0;
+ await assert.rejects(uploadPersonalFile({...windowOptions,call:async(op,args)=>{
+  if(op==='data.upload.chunk'){
+   sends++;assert.equal(args.offset,0);
+   throw Object.assign(Error('gap'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+  }
+  if(op==='data.upload.status')queries++;
+  else assert.equal(op,'data.upload.begin');
+  return {state:'UPLOADING',offset:0};
+ }}),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+ assert.equal(queries,2);assert.equal(sends,3);
+});
+
 test('CLI gives each negotiated request its own transport and recovers a partial write by original key',async()=>{
  const key=randomUUID(),server=peer(true,2*LARGE,key),agents=[],offsets=[];
  const initialGrant={...server.grant({action:'put',maxChunkBytes:LARGE}),uploadWindow:2};

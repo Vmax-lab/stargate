@@ -1,5 +1,7 @@
 """Real loopback TLS requests, bounded login reuse and durable request offsets."""
 import hashlib,http.client,importlib.util,io,json,os,shutil,socket,ssl,stat,subprocess,sys,tempfile,threading,time,unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager,nullcontext
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,6 +64,85 @@ class DirectRequests(unittest.TestCase):
         self.assertEqual(response.status,409)
         self.assertEqual(json.loads(response.read())['code'],'UPLOAD_OFFSET_OUT_OF_ORDER')
         self.assertEqual((self.root/('.upload-'+self.key)).stat().st_size,0)
+
+    def overtake(self,*,timeout=False,fail_sync=False):
+        size=self.direct.MAX_BODY
+        window=self.direct.UploadWindow()
+        with patch.object(self.direct,'UploadWindow',return_value=window):
+            self.start(size+1)
+        uploads=self.direct.module('data-uploads').Uploads(self.config,'alice',root=self.root)
+        admitted=threading.Event();waiting=threading.Event()
+        reserve=window.reserve
+        @contextmanager
+        def observe(key,offset,length,store):
+            with reserve(key,offset,length,store) as pair:
+                if offset==0:
+                    block=pair[1]
+                    wait=block.wait_for_commit
+                    def signal():
+                        waiting.set()
+                        wait()
+                    block.wait_for_commit=signal
+                    admitted.set()
+                yield pair
+
+        url=f'/v1/files/{self.key}/put?offset='
+        headers={'Authorization':'Bearer '+self.grant['ticket']}
+        def reply(client):
+            response=client.getresponse()
+            return response.status,json.loads(response.read())
+        def second():
+            client=http.client.HTTPSConnection(self.client.host,self.client.port,timeout=10,context=ssl._create_unverified_context())
+            try:
+                client.request('POST',url+str(size),b'b',headers)
+                return reply(client)
+            finally:client.close()
+
+        with patch.object(window,'reserve',observe),ThreadPoolExecutor(max_workers=1) as pool:
+            # Admit the first request, but withhold its body until the other
+            # TLS connection has read its entire body and is about to wait.
+            self.client.request('POST',url+'0',None,{**headers,'Content-Length':str(size)})
+            self.assertTrue(admitted.wait(5))
+            with patch.object(self.direct,'PREDECESSOR_WAIT_SECONDS',0) if timeout else nullcontext():
+                future=pool.submit(second)
+                self.assertTrue(waiting.wait(5))
+                if timeout:
+                    status,row=future.result(5)
+                    self.assertEqual((status,row['code']),(409,'UPLOAD_OFFSET_OUT_OF_ORDER'))
+                    self.assertEqual(window.count,1)
+                else:
+                    self.assertFalse(future.done())
+                    self.assertEqual(window.count,2)
+                self.assertEqual(uploads.process('status',{'key':self.key})['offset'],0)
+            with patch.object(os,'fsync',side_effect=OSError('io')) if fail_sync else nullcontext():
+                self.client.send(b'a'*size)
+                status,row=reply(self.client)
+            if fail_sync:
+                self.assertEqual(status,400)
+            else:
+                self.assertEqual((status,row['result']['offset']),(200,size))
+            status,row=future.result(5)
+        self.assertEqual(window.count,0)
+        self.assertFalse(window.active)
+        if timeout or fail_sync:
+            self.assertEqual((status,row['code']),(409,'UPLOAD_OFFSET_OUT_OF_ORDER'))
+            offset=uploads.process('status',{'key':self.key})['offset']
+            self.assertEqual(offset,0 if fail_sync else size)
+            if fail_sync:self.request(0,b'a'*size)
+            self.request(size,b'b')
+        else:
+            self.assertEqual((status,row['result']['offset']),(200,size+1))
+        self.assertEqual(self.request(size+1,b'',final=True)['state'],'COMPLETE')
+        self.assertEqual((self.root/'sample.bin').read_bytes(),b'a'*size+b'b')
+
+    def test_admitted_second_body_waits_for_first_durable_write(self):
+        self.overtake()
+
+    def test_admitted_second_body_times_out_without_holding_the_slot(self):
+        self.overtake(timeout=True)
+
+    def test_failed_sync_wakes_second_body_and_preserves_original_offset(self):
+        self.overtake(fail_sync=True)
 
     def test_failed_first_sync_does_not_allow_second_write_or_advance_original_key(self):
         size=self.direct.MAX_BODY
