@@ -50,7 +50,7 @@ function compactTerminalStateJob(job,users){
   // project plus the selected AUTO destination for outputs and allocation.
   // Keep these public references, never reconstruct ownership from labels.
   return {id:view.id,userId:view.userId,name:view.name,machine:view.machine,cards:view.cards,...(view.cpuOnly?{cpuOnly:true}:{}),state:view.state,
-    ...(view.serverCap?{serverCap:view.serverCap,schedulerPriority:view.schedulerPriority}:{}),
+    ...(view.serverCap?{serverCap:view.serverCap,schedulerPriority:view.schedulerPriority,restartPolicy:view.restartPolicy,interactive:view.interactive}:{}),
     ...(view.gpuRelease?{gpuRelease:view.gpuRelease,...(view.slice?{slice:true}:{})}:{}),
     ...(view.after?.length?{after:view.after}:{}),
     ...(view.project!==undefined?{project:view.project}:{}),

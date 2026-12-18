@@ -17,7 +17,7 @@ test('CLI uses projected rank at submit, actual at priority, and keeps JSON mach
     const {operation,args}=JSON.parse(body);
     const result=operation==='community.announcements.pending'?{posts:[]}:
       {...job,...(['jobs.submit','jobs.priority'].includes(operation)?{serverCap:undefined,interactive:args.interactive,schedulerPriority:3}:{}),
-        serverCapPreview:{...cap,alternatives:[{machine:'test-b',used:1,free:3}]}};
+        serverCapPreview:{...cap,waitForOwn:true,alternatives:[{machine:'test-b',used:1,free:3}]}};
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({result,state:{jobs:[job],machines:[],users:[]},principal:{userId,role:'member'}}));
   });
@@ -27,6 +27,7 @@ test('CLI uses projected rank at submit, actual at priority, and keeps JSON mach
   await writeFile(session,JSON.stringify({url,token:'fixture',principal:{userId,role:'member'}}));
   const run=async(...args)=>(await promisify(execFile)(process.execPath,['cli.mjs','--session-file',session,'--url',url,...args])).stdout;
   const train=await run('run','test-a','-g','1','--','true');
+  assert.match(train,/新的正常任务可能要等它结束/);
   assert.match(train,/已正常占用 4 张.*预计.*最低 P0.*被打断后从头重跑，可能覆盖同名输出.*test-b/);
   assert.match(await run('run','test-a','-g','1','--interactive'),/超额，可能随时被关闭/);
   const changed=await run('priority',id,'P3');

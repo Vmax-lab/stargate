@@ -5,7 +5,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import fixture from './fixtures/server-cap.json' with {type:'json'};
-import {normalProjection,SERVER_CARD_LIMIT,capMessage} from '../dist/server-cap.js';
+import {normalProjection,SERVER_CARD_LIMIT,capMessage,capLabel,webHint} from '../dist/server-cap.js';
 import {gpuCardUsage} from '../dist/gpu-allocation.js';
 import {selectMachine,withServerPreview} from '../machine-selection.mjs';
 import {schedulerResult} from '../execution.mjs';
@@ -81,6 +81,30 @@ test('AUTO prefers normal room, suggestions respect grants, freshness, placement
   user.total=4;assert.deepEqual(suggestions(),[]);
   user.role='admin';assert.equal(await pick(),other);
   service.team=true;assert.equal(await pick(),machine);assert.equal(suggestions(),undefined);
+});
+
+test('only a live overflow job of the same submitter on this server can make normal work wait',()=>{
+  const {service,user,jobs}=setup();
+  const own=make({cards:2,limited:true}),job=make({cards:1});
+  const message=()=>withServerPreview(service,user,job,job);
+  jobs[0].cards=3;jobs[0].assignedIndices=[0,1,2];
+  jobs.push({...own,userId:'peer'},{...own,machine:other},{...own,gpuRelease:{}},{...own,state:'PENDING'});
+  assert.equal(capMessage(message(),userId),'');
+  jobs.push(own);
+  assert.match(capMessage(message(),userId),/新的正常任务可能要等它结束/);
+  assert.doesNotMatch(webHint(message(),userId).summary,/P0/);
+  job.cards=5;
+  assert.match(capMessage(message(),userId),/原优先级.*新的正常任务可能要等它结束/);
+});
+
+test('an unidentified legacy job describes the actual no-replay contract',()=>{
+  const job={...make({cards:1,limited:true}),restartPolicy:'never',serverCap:{limited:true,limit:4,used:4}};
+  for(const text of [capMessage(job,userId),capLabel(job),webHint(job,userId).risk]){
+    assert.match(text,/被打断后不会自动重排/);
+    assert.doesNotMatch(text,/从头重跑/);
+  }
+  assert.match(capLabel({...job,interactive:true}),/终端超额，可能随时被关闭/);
+  assert.equal(capLabel({...job,restartPolicy:'on-preempt'}),'本机超额 · P0');
 });
 
 test('the node supersedes forecasts, restoration clears the reason',()=>{

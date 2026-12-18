@@ -225,7 +225,7 @@ try{
   Object.assign(users[0],{total:8,limits:{'node-a':8,'node-b':4,'node-c':4}});
   state.jobs[0].cards=4;
   hostA.gpuq.observeOnly=hostB.gpuq.observeOnly=false;
-  const limited={...state.jobs[0],id:'job-capped',state:'RUNNING',nodeJobId:'Jlimited',cards:1,schedulerPriority:0,
+  const limited={...state.jobs[0],id:'job-capped',state:'RUNNING',restartPolicy:'never',nodeJobId:'Jlimited',cards:1,schedulerPriority:0,
     serverCap:{limit:4,limited:true,used:4,requestedPriority:2,idle:false}};
   const waiting={...state.jobs[0],id:'job-waiting',state:'PENDING',nodeJobId:'Jwaiting',cards:1,schedulerPriority:2};
   state.jobs.push(limited,waiting);
@@ -234,6 +234,7 @@ try{
   assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后从头重跑，可能覆盖同名输出/);
   await hint.locator('summary').focus();await page.keyboard.press('Enter');
   assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后从头重跑，可能覆盖同名输出.*node-b/);
+  assert.match(await hint.innerText(),/新的正常任务可能要等它结束/);
   assert.doesNotMatch(await hint.innerText(),/node-c/);
   await noSideways();
   for(let i=0;i<4;i++)await plus.click();
@@ -248,6 +249,9 @@ try{
   await page.getByText(/已记下 P3.*预计按最低 P0/).first().waitFor();
   assert.equal(await page.locator('[data-priority="P3"]').getAttribute('aria-pressed'),'true');
   assert.equal(waiting.schedulerPriority,3);
+  await page.keyboard.press('Escape');
+  await cappedRow.click();
+  await page.locator('[data-server-cap]').filter({hasText:'被打断后不会自动重排'}).waitFor();
   await noSideways();
   assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' '+motion+' PASS');
  }

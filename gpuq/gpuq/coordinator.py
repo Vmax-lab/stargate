@@ -3837,6 +3837,12 @@ class Coordinator:
                 return []
         if gpu_uuid in self.gpu_guard.blocked:
             return []
+        # A START retry already holds its reservation. Migration of an
+        # exclusive neighbor must not turn it back into a new admission.
+        reserved_start = exclude_attempt_id is not None and any(
+            lease["attempt_id"] == exclude_attempt_id and lease["job_id"] == job["id"]
+            and lease["gpu_uuid"] == gpu_uuid for lease in leases
+        )
         shared = []
         for lease in leases:
             if (
@@ -3846,7 +3852,7 @@ class Coordinator:
                 continue
             holder = self.store.get_attempt(lease["attempt_id"])
             holder_job = self.store.get_job(lease["job_id"])
-            if not holder_job.get("share_gpu") and (forced_idle(job) or forced_idle(holder_job)):
+            if not reserved_start and not holder_job.get("share_gpu") and (forced_idle(job) or forced_idle(holder_job)):
                 return []
             if is_guest(holder_job) != guest:
                 return []

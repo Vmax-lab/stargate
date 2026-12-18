@@ -94,6 +94,15 @@ def native(job):
         row=db.execute('SELECT id FROM jobs WHERE submit_key=?',(job['id'],)).fetchone()
     return row[0] if row else None
 
+def job_status(job,node_id,data):
+    state=data.get('job',data)
+    attempts=data.get('attempts',[])
+    return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
+            'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data)
+                              and not state.get('gpu_release') and state.get('state')!='PENDING' else [],
+            'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
+            **scheduling_status(job,data)}
+
 def job_operation(operation,args):
     fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice'}
     supplied={k:v for k,v in args['job'].items() if k in fields}
@@ -106,7 +115,16 @@ def job_operation(operation,args):
         module('project-store').wait_project_lock(lock,fcntl.LOCK_EX,'任务忙，请按原编号查询。')
         file=folder/(jid+'.json')
         if file.exists():
-            job=module('project-store').read_json(file)
+            try:job=module('project-store').read_json(file)
+            except (ValueError,OSError):
+                if operation!='watch':raise
+                job=None
+            if operation=='watch' and (not isinstance(job,dict) or job.get('id')!=jid):
+                # A damaged executor record must not hide the scheduler's
+                # no-replay policy. Query only, using the original submit key.
+                node_id=native(supplied)
+                if node_id is None:return {'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+                return job_status(supplied,node_id,gpu('show',node_id))
             if operation=='sync' and job!=supplied:raise ValueError('原任务编号已用于不同请求，请恢复原请求。')
         else:
             job=supplied
@@ -153,7 +171,7 @@ def job_operation(operation,args):
             # Scheduler uses the original UUID to prevent repeated submissions.
             result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
                 *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
-                '--console-kind','interactive' if job.get('interactive') else 'batch',
+                '--console-kind',RUNTIME_PROFILE.console_kind(job),
                 '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
                 '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)
             node_id=result['job_id']
@@ -176,12 +194,7 @@ def job_operation(operation,args):
         if 'metadata' in args:
             try:module('task-display').sync(sys.modules[__name__],job,args['metadata'],state)
             except Exception:pass  # Display edits do not change the task result.
-        attempts=data.get('attempts',[])
-        return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
-                'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data)
-                                  and not state.get('gpu_release') and state.get('state')!='PENDING' else [],
-                'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
-                **scheduling_status(job,data)}
+        return job_status(job,node_id,data)
     finally:os.close(lock)
 
 

@@ -283,8 +283,8 @@ class ServerCap(unittest.TestCase):
         self.c._schedule()
         self.assertEqual([self.job(j)["state"] for j in pair + [protected]], ["RUNNING"] * 3)
 
-    def legacy(self, index, terminal=False):
-        raw = self.raw(env={"GPUQ_CONSOLE_OCI": "1"})
+    def legacy(self, index, terminal=False, env=None):
+        raw = self.raw(env={"GPUQ_CONSOLE_OCI": "1"} if env is None else env)
         raw.pop("console_kind")
         key = raw["submit_key"]
         (self.root / "node").mkdir(exist_ok=True)
@@ -302,6 +302,50 @@ class ServerCap(unittest.TestCase):
         self.store.acquire_leases(job["id"], aid, {gpu: index})
         self.store.update_job(job["id"], state=JobState.RUNNING)
         return self.job(job)
+
+    def test_installed_executor_recognizes_legacy_training_and_terminal_records(self):
+        for index in range(4):
+            self.legacy(index)
+        profile = {"STARGATE_CORE_PROFILE": "7IM"}
+        batch, terminal, session, early = [self.legacy(i, env={} if i == 7 else profile) for i in range(4, 8)]
+        folder = self.root / "profiles" / "7IM"
+        folder.mkdir(parents=True)
+        (self.root / "node" / "node-config.json").rename(folder / "node-config.json")
+        (self.root / "terminals").mkdir()
+        for job in [batch, early]:
+            key = job["submit_key"]
+            # An absent interactive flag is the executor's ordinary batch format.
+            (self.root / "jobs" / (key + ".json")).write_text(json.dumps({"id": key, "userId": "member"}))
+        for job, suffix in [(terminal, ".json"), (session, ".session.json")]:
+            key = job["submit_key"]
+            (self.root / "jobs" / (key + ".json")).unlink()
+            (self.root / "terminals" / (key + suffix)).write_text("{}")
+        self.c._schedule()
+        jobs = [batch, terminal, session, early]
+        self.assertEqual([self.store.get_setting(cap.KEY + j["id"])["kind"] for j in jobs],
+                         ["batch", "interactive", "interactive", "batch"])
+        self.assertEqual([self.job(j)["restart_policy"] for j in jobs],
+                         ["on-preempt", "never", "never", "on-preempt"])
+        self.assertFalse(self.store.list_actions())
+
+    def test_migration_never_replays_missing_corrupt_or_unmatched_records(self):
+        for index in range(4):
+            self.legacy(index)
+        jobs = [self.legacy(i) for i in range(4, 8)]
+        for j, value in zip(jobs, [None, "{", {"userId": "peer"}, {"interactive": "unknown"}]):
+            key = j["submit_key"]
+            path = self.root / "jobs" / (key + ".json")
+            if value is None:
+                path.unlink()
+            else:
+                path.write_text(value if isinstance(value, str) else json.dumps(
+                    {"id": key, "userId": "member", **value}))
+        self.c._schedule()
+        for job in jobs:
+            self.assertIsNone(self.store.get_setting(cap.KEY + job["id"])["kind"])
+            self.assertEqual(self.job(job)["restart_policy"], "never")
+            self.assertTrue(self.job(job)["server_cap"]["limited"])
+        self.assertFalse(self.store.list_actions())
 
     def test_upgrade_replay(self):
         for count in (6, 5, 3):
@@ -322,6 +366,8 @@ class ServerCap(unittest.TestCase):
                     self.assertEqual([self.job(j)["state"] for j in old], ["RUNNING"] * count)
                     self.assertEqual([self.job(j)["priority"] for j in old],
                                      [2] * min(count, 4) + [0] * max(0, count - 4))
+                self.assertEqual([self.store.get_setting(cap.KEY + j["id"])["kind"] for j in old],
+                                 ["interactive" if i == 5 else "batch" for i in range(count)])
                 extra = self.submit()
                 self.c._schedule()
                 self.assertEqual(self.job(extra)["priority"], 0 if count >= 4 else 2)
@@ -478,16 +524,141 @@ class ServerCap(unittest.TestCase):
         restored = self.job(extra)
         self.assertEqual({k: restored[k] for k in cap.FIELDS}, {k: request[k] for k in cap.FIELDS})
 
-    def test_node_adapter_and_cli_preserve_optional_fields(self):
+    def scaling(self):
+        job = self.launch(self.submit(gpu_count=4, min_gpu_count=2, elastic_gpu_count=True,
+                           auto_scale_up=True, target_global_batch_size=8, per_device_micro_batch_size=1,
+                           yield_policy="save", checkpoint_capability="epoch-v1", priority=3,
+                           restart_policy="on-preempt"), [0, 1])
+        attempt = self.attempt(job)
+        plan = self.c._plan_scale_up(job, attempt, list(self.c._snapshot[2:4]))
+        checkpoint = str(self.root / "checkpoint")
+        self.store.update_attempt(attempt["id"], state=AttemptState.DRAINING,
+                                  exit_code=0, checkpoint_path=checkpoint)
+        self.c._finalize_scale_attempt(self.attempt(job), self.job(job), plan, {"checkpoint_path": checkpoint})
+        self.assertEqual(self.job(job)["state"], "PENDING")
+        self.assertEqual(self.store.list_leases(job_id=job["id"]), [])
+        return job
+
+    def test_normal_scale_fallback_keeps_maximum_across_scheduler_restart(self):
+        elastic = self.scaling()
+        newcomer = self.submit(priority=4)
+        self.c._schedule_scale_up_restarts()
+        self.assertIsNotNone(self.c._pending_scale_fallback_plan(self.job(elastic)))
+        self.store.close()
+        self.store.open()
+        self.c._schedule()
+        self.assertEqual(len(self.attempt(elastic)["gpu_uuids"]), 2)
+        self.assertTrue(self.attempt(elastic)["launch_resume_checkpoint_path"])
+        self.assertEqual(self.job(elastic)["priority"], 3)
+        self.assertTrue(self.job(elastic)["auto_scale_up"])
+        self.assertEqual(self.job(newcomer)["priority"], 0)
+        self.assertEqual(self.job(newcomer)["server_cap"]["used"], 4)
+
+    def test_scale_restart_neither_loses_nor_double_counts_normal_usage(self):
+        elastic = self.scaling()
+        self.assertEqual(cap._usage(self.c)[OWNER].total, 4)
+        self.assertEqual(self.c._ready_pending_jobs()[0]["priority"], 3)
+        self.c._schedule_scale_up_restarts()
+        self.assertEqual(len(self.attempt(elastic)["gpu_uuids"]), 4)
+        self.assertTrue(self.job(elastic)["auto_scale_up"])
+        self.assertEqual(self.job(elastic)["priority"], 3)
+        self.assertEqual(cap._usage(self.c)[OWNER].total, 4)
+
+    def test_requeued_after_forced_preemption_starts_at_original_rank(self):
+        victim = self.full(priority=4, yield_policy="save", checkpoint_capability="epoch-v1")
+        waiter = self.submit(owner=PEER)
+        self.c._schedule()
+        self.finish(victim, -15)
+        self.assertEqual(self.job(victim)["state"], "PENDING")
+        self.assertIsNone(self.store.get_setting(cap.KEY + victim["id"]))
+        initial = next(j for j in self.store.list_jobs() if j["gpu_count"] == 4)
+        self.finish(initial)
+        self.c._schedule()
+        self.assertEqual(self.job(waiter)["state"], "STARTING")
+        current = self.job(victim)
+        self.assertEqual((current["state"], current["priority"], current["yield_policy"],
+                          current["restart_policy"]), ("STARTING", 4, "save", "never"))
+        self.assertFalse(current["server_cap"]["limited"])
+        self.assertIsNone(self.attempt(victim)["launch_resume_checkpoint_path"])
+
+    def test_rollback_requeue_with_old_effective_columns_recovers_requested(self):
+        victim = self.full(priority=4, yield_policy="save", checkpoint_capability="epoch-v1")
+        self.submit(owner=PEER)
+        self.c._schedule()
+        # A scheduler without server_cap can transition back to PENDING while
+        # leaving both the old effective columns and the extension record.
+        with patch.object(cap, "requeue"):
+            self.finish(victim, -15)
+        self.store.close()
+        self.store.open()
+        initial = next(j for j in self.store.list_jobs() if j["gpu_count"] == 4)
+        self.finish(initial)
+        self.c._schedule()
+        current = self.job(victim)
+        self.assertEqual((current["priority"], current["yield_policy"], current["restart_policy"]),
+                         (4, "save", "never"))
+        self.assertFalse(current["server_cap"]["limited"])
+
+    def test_pending_rank_change_keeps_original_yield_after_rollback(self):
+        victim = self.full(priority=4, yield_policy="save", checkpoint_capability="epoch-v1")
+        self.submit(owner=PEER)
+        self.c._schedule()
+        with patch.object(cap, "requeue"):
+            self.finish(victim, -15)
+        self.c.handle_api("set_priority_rank", {"job_id": victim["id"], "priority": 3})
+        current = self.job(victim)
+        self.assertEqual((current["priority"], current["yield_policy"], current["restart_policy"]),
+                         (3, "save", "never"))
+        self.assertIsNone(self.store.get_setting(cap.KEY + victim["id"]))
+
+    def test_planned_share_can_retry_after_exclusive_host_migrates(self):
+        old = [self.legacy(i) for i in range(5)]
+        host = self.attempt(old[4])
+        self.c._statuses[host["id"]] = F.SimpleNamespace(control_group="/holder", main_pid=1, is_cleanup_ready=False)
+        shared = self.shared(owner=PEER)
+        planned = self.c._plan_start(shared, [self.c._snapshot[4]])
+        self.c._schedule()
+        self.assertTrue(self.job(old[4])["server_cap"]["limited"])
+        self.assertEqual(self.attempt(shared)["state"], "PLANNED")
+        self.assertEqual(self.c._shared_devices_for_job(self.job(shared), exclude_attempt_id=planned["id"]),
+                         [self.c._snapshot[4]])
+        self.assertFalse(self.c._shared_devices_for_job(self.shared(owner=PEER)))
+        self.assertFalse(cap_sharing.candidates(self.c, self.submit(owner="portal:third")))
+        self.c._quarantines = {"GPU-4": "fault"}
+        self.assertFalse(self.c._shared_devices_for_job(self.job(shared), exclude_attempt_id=planned["id"]))
+
+    def node_adapter(self):
         import shutil
         folder = self.root / "adapter"
         folder.mkdir()
-        for name in ("node-executor.py", "runtime-profile.py", "scheduling-policy.py"):
+        for name in ("node-executor.py", "runtime-profile.py", "scheduling-policy.py", "project-store.py", "local-data.py"):
             shutil.copy(Path(__file__).parents[1] / "node" / name, folder / name)
-        (folder / "node-config.json").write_text(json.dumps({"root": str(self.root)}))
+        (folder / "node-config.json").write_text(json.dumps({"root": str(self.root), "cards": 8}))
         loader = importlib.util.spec_from_file_location("test_executor", folder / "node-executor.py")
         node = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(node)
+        return node
+
+    def test_corrupt_job_file_does_not_hide_actual_restart_policy(self):
+        node = self.node_adapter()
+        old = [self.legacy(i) for i in range(5)]
+        key = old[4]["submit_key"]
+        (self.root / "jobs").chmod(0o700)
+        (self.root / "jobs" / (key + ".json")).write_text("{")
+        self.c._schedule()
+        args = {"job": {"id": key, "userId": "member", "project": "demo", "cards": 1, "argv": ["train"]}}
+        node.native = lambda job: old[4]["id"] if job["id"] == key else None
+        node.gpu = F.Mock(return_value=self.c.handle_api("show", {"job_id": old[4]["id"]}))
+        status = node.job_operation("watch", args)
+        self.assertTrue(status["serverCap"]["limited"])
+        self.assertEqual(status["schedulerPolicy"]["restart_policy"], "never")
+        self.assertEqual(status["assignedIndices"], [4])
+        node.gpu.assert_called_once_with("show", old[4]["id"])
+        with self.assertRaises(ValueError):
+            node.job_operation("sync", args)
+
+    def test_node_adapter_and_cli_preserve_optional_fields(self):
+        node = self.node_adapter()
         self.assertNotIn("serverCap", node.scheduling_status({}, {"state": "PENDING"}))
         actual = self.full()
         show = self.c.handle_api("show", {"job_id": actual["id"]})

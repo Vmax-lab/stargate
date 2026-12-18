@@ -75,20 +75,29 @@ export function preview({machines,jobs,gpuq,maintained},user,job){
     }
     alternatives.sort((a,b)=>a.used-b.used||b.free-a.free||a.machine.localeCompare(b.machine));
   }
-  return {...projection,alternatives:alternatives.slice(0,2)};
+  const waitForOwn=jobs.some(row=>row.userId===user.id&&row.machine===job.machine&&(!job.id||job.id!==row.id)&&
+    row.serverCap?.limited&&!row.gpuRelease&&['STARTING','RUNNING','PREEMPTING'].includes(row.state));
+  return {...projection,alternatives:alternatives.slice(0,2),...(waitForOwn?{waitForOwn}:{})};
 }
 
 function largeMessage(){
   return '单项最少申请超过 '+SERVER_CARD_LIMIT+' 张，按原优先级和让位方式运行，计入本人本机用量。';
 }
 
+function interruption(job){
+  if(job.interactive)return '终端超额，可能随时被关闭';
+  if(job.serverCap?.limited&&job.restartPolicy==='never')return '被打断后不会自动重排';
+  return '被打断后从头重跑，可能覆盖同名输出';
+}
+
 export function capMessage(job,viewerId,{priority=false}={}){
   const cap=job?.serverCap??job?.serverCapPreview;
   if(!cap||job.gpuRelease)return '';
-  if(large(job))return largeMessage();
-  if(!cap.limited)return '';
   const who=job.userId&&job.userId!==viewerId?'提交人':'你';
-  const risk=job.interactive?'终端超额，可能随时被关闭。':'可能随时被打断。被打断后从头重跑，可能覆盖同名输出。';
+  const wait=job.serverCapPreview?.waitForOwn?who+'在这台服务器还有超额任务在跑，新的正常任务可能要等它结束。':'';
+  if(large(job))return largeMessage()+wait;
+  if(!cap.limited)return wait;
+  const risk=(job.interactive?'':'可能随时被打断。')+interruption(job)+'。';
   const rank=job.serverCap?'':'预计';
   const usage=job.machine==='auto'?'':'这台'+who+'已正常占用 '+cap.used+' 张，';
   const rankNumber=job.serverCap?.requestedPriority??job.schedulerPriority;
@@ -97,16 +106,17 @@ export function capMessage(job,viewerId,{priority=false}={}){
   const suggestions=job.serverCapPreview?.alternatives?.map(m=>m.machine+'（'+who+'用 '+m.used+' 张，空 '+m.free+(isSlice(job)?' 个切片':' 张')+'）');
   const tip=suggestions?.length?(priority?'可另行提交到 ':'可选 ')+suggestions.join('、')+'。':'';
   const recovery=priority&&job.cards<=cap.limit?'开跑时重算，运行中有名额会自动恢复。':'';
-  return requested+usage+'整项'+rank+'按最低 P0 运行。'+size+'别人等卡且空卡不足时，'+risk+recovery+tip;
+  return requested+usage+'整项'+rank+'按最低 P0 运行。'+size+'别人等卡且空卡不足时，'+risk+recovery+wait+tip;
 }
 
 export function webHint(job,userId){
   const cap=job.serverCap??job.serverCapPreview,detail=capMessage(job,userId);
   if(!detail)return '';
   if(large(job))return {summary:'单项最少超过 '+SERVER_CARD_LIMIT+' 张，保留原策略',detail};
+  if(!cap.limited)return {summary:'本机还有超额任务，正常任务可能要等它结束',detail};
   const usage=job.machine==='auto'?'若超额，':'你已用 '+cap.used+' 张，';
   const rank=job.serverCap?'':'预计';
-  const risk=job.interactive?'终端超额，可能随时被关闭':'被打断后从头重跑，可能覆盖同名输出';
+  const risk=interruption(job);
   const move=job.serverCapPreview?.alternatives?.length?' · 换机建议':'';
   return {summary:usage+rank+'整项最低 P0'+move,risk,detail};
 }
@@ -115,7 +125,7 @@ export function draftMessage(store,job){
   const data=store.data,user=store.users.find(u=>u.id===store.principal?.userId);
   if(!data?.execution?.serverCardLimit||!user||!job.cards||job.borrow||idle(job))return '';
   if(job.machine==='auto'&&job.cards<=SERVER_CARD_LIMIT)
-    return {summary:'若超额，预计整项最低 P0',risk:job.interactive?'终端超额，可能随时被关闭':'被打断后从头重跑，可能覆盖同名输出',
+    return {summary:'若超额，预计整项最低 P0',risk:interruption(job),
       detail:'优先选择正常名额足够的服务器。开跑时按实际占用重算。'};
   const info=preview({...data,jobs:store.jobs,maintained:id=>maintenanceFor(data.operationalMaintenance,id)},user,job);
   return webHint({...job,serverCapPreview:info},user.id);
@@ -123,5 +133,5 @@ export function draftMessage(store,job){
 
 export function capLabel(job){
   if(!job.serverCap?.limited||job.gpuRelease)return '';
-  return '本机超额 · P0'+(job.interactive?' · 终端超额，可能随时被关闭':'');
+  return '本机超额 · P0'+(job.interactive||job.restartPolicy==='never'?' · '+interruption(job):'');
 }
