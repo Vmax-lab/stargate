@@ -9,6 +9,20 @@ TICKET_LIFETIME=300
 TICKET_RENEW_WINDOW=120
 MAX_BODY=16*1024**2
 PREDECESSOR_WAIT_SECONDS=2
+PEM_CERT_BLOCK=re.compile(r'^[ \t]*-----BEGIN CERTIFICATE-----[ \t]*\r?\n(.*?)\r?\n[ \t]*-----END CERTIFICATE-----[ \t]*$',re.DOTALL|re.MULTILINE)
+
+
+def leaf_certificate_der(pem):
+    if not isinstance(pem,str):raise ValueError('节点直连 TLS 证书缺少完整的 PEM 证书块，请联系管理员检查证书文件。')
+    match=PEM_CERT_BLOCK.search(pem.removeprefix('\ufeff'))
+    if not match:raise ValueError('节点直连 TLS 证书缺少完整的 PEM 证书块，请联系管理员检查证书文件。')
+    body=match.group(1)
+    if not re.fullmatch(r'[A-Za-z0-9+/=\r\n \t]+',body):
+        raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。')
+    try:der=ssl.PEM_cert_to_DER_cert(f'{ssl.PEM_HEADER}\n{body}\n{ssl.PEM_FOOTER}\n')
+    except ValueError:raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。') from None
+    if not der:raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。')
+    return der
 
 
 class AdmissionError(ValueError):
@@ -116,7 +130,9 @@ class DirectUploads:
             else:
                 row={'id':key,'ticket':uuid.uuid4().hex,'root':str(root),'path':path,'action':action,'expiresAt':int(now)+TICKET_LIFETIME,'userId':args['userId'],'chunkBytes':stored_chunk}
                 self.s.atomic_json(file,row)
-        der=ssl.PEM_cert_to_DER_cert(Path(self.c['certificate']).read_text())
+        try:pem=Path(self.c['certificate']).read_text(encoding='utf-8')
+        except UnicodeDecodeError:raise ValueError('节点直连 TLS 证书不是有效的 PEM 文本，请联系管理员检查证书文件。') from None
+        der=leaf_certificate_der(pem)
         file_info={'path':row['path'],'size':args.get('totalSize')} if action=='put' else module('dataset-files').process(self.n.CONFIG,'files.stat',{'path':row['path']},root=root)
         return {'available':True,'protocol':'campus-file',**({'uploadWindow':2} if action=='put' and args.get('dataset') and chunk==MAX_BODY else {}),'grantId':key,'action':action,'file':file_info,'chunkBytes':chunk,'maxChunkBytes':chunk,'ticket':row['ticket'],'endpoint':self.c['endpoint'],'certificateSha256':hashlib.sha256(der).hexdigest(),
                 'expiresAt':row['expiresAt'],'path':row['path']}
