@@ -1046,6 +1046,8 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         max_request_bytes=config.max_request_bytes,
         managed_gpu_uuids=tuple(config.managed_gpu_uuids),
     )
+    if getattr(args, "console_kind", None):
+        submission["console_kind"] = args.console_kind
     if getattr(args, "keep_terminal", False):
         submission["keep_terminal"] = True
     return config, submission
@@ -1468,6 +1470,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="半张卡（一个 MIG 切片），用 -g 1 --slice")
     submit.add_argument("--slice-min-mib", type=int, metavar="MIB",
                         help="with --slice: the slice needs at least this much GPU memory")
+    submit.add_argument("--console-kind", choices=("batch", "interactive"), help=argparse.SUPPRESS)
     submit.add_argument("--keep-terminal", action="store_true",
                         help="borrowed GPU terminal: stays open when the owning team takes its GPUs back")
     submit.add_argument(

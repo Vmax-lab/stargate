@@ -23,7 +23,7 @@ from typing import Any, Iterable
 
 from .backends import GpuDevice
 from .gpu_metrics import observe as observe_gpu_metrics
-from .policy import VictimCandidate, is_guest, select_victims
+from .policy import can_reclaim, VictimCandidate, is_guest, select_victims
 
 REQUEST_KEY = "job-slice:"
 CAPABILITY = "mig-slice-v1"
@@ -473,7 +473,7 @@ def _best(free: list[GpuDevice], need: int) -> GpuDevice | None:
     return min(fits, key=lambda device: (per_card[device.mig_parent or ""], device.memory_total_mib, device.index))
 
 
-def _candidates(coordinator: Any, need: int) -> list[VictimCandidate]:
+def _candidates(coordinator: Any, need: int, requester: dict[str, Any] | None = None) -> list[VictimCandidate]:
     """Running slice jobs big enough for this request, as preemption candidates."""
     from .constants import AttemptState
     from . import kept_terminals
@@ -487,6 +487,8 @@ def _candidates(coordinator: Any, need: int) -> list[VictimCandidate]:
                 or attempt["id"] in kept or coordinator._attempt_is_quarantine_affected(attempt)):
             continue
         job = coordinator.store.get_job(attempt["job_id"])
+        if job["id"] in getattr(coordinator, "_cap_migrated", ()) or requester and not can_reclaim(requester, job):
+            continue
         result.append(VictimCandidate(
             attempt_id=attempt["id"], job_id=job["id"], priority=job["priority"], gpu_count=1,
             checkpoint_capability=job["checkpoint_capability"],
@@ -523,7 +525,8 @@ def schedule(coordinator: Any) -> None:
     free = free_slices(coordinator)
     known = [item for item in state.slices.values() if item.usable]
     pending = coordinator._ready_pending_jobs()
-    for job in jobs:
+    from . import server_cap
+    for job in server_cap.ordered(coordinator, jobs):
         need = int(job["slice"].get("min_memory_mib") or 0)
         device = _best(free, need)
         if device is not None:
@@ -547,7 +550,7 @@ def schedule(coordinator: Any) -> None:
             continue
         victims = select_victims(
             requester_priority=job["priority"], requester_gpu_count=1, free_gpu_count=0,
-            dispatch_mode=job["dispatch_mode"], candidates=_candidates(coordinator, need),
+            dispatch_mode=job["dispatch_mode"], candidates=_candidates(coordinator, need, job),
             preempt_idle_only=bool(job.get("preempt_idle_only", False)),
             preempt_opt_in_only=bool(job.get("preempt_opt_in_only", False)),
         )

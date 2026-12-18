@@ -25,7 +25,7 @@ import subprocess
 from typing import Any, Iterable
 
 from .constants import AttemptState, CheckpointCapability, DispatchMode, JobState
-from .policy import VictimCandidate, is_guest, preemption_mode
+from .policy import can_reclaim, VictimCandidate, is_guest, preemption_mode
 from .rpc import ApiError
 from . import kept_terminals, mig
 
@@ -446,7 +446,7 @@ def fill(coordinator: Any, job: dict[str, Any], device: Any, pending: list[dict[
                  and item["priority"] >= job["priority"] and _usable_by(item, card)), None)
     if head is None:
         return None
-    loan = (job.get("yield_policy") in {"now", "save"}
+    loan = (can_reclaim(head, job) and job.get("yield_policy") in {"now", "save"}
             and (head["dispatch_mode"] != DispatchMode.PREEMPT_SAVE.value
                  or job["checkpoint_capability"] == CheckpointCapability.EPOCH_V1.value))
     batch = "queue-backfill:" + head["id"]

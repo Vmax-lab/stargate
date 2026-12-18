@@ -65,7 +65,10 @@ def cloud_files():return module('cloud-files').CloudFiles(sys.modules[__name__])
 
 def scheduling_status(job,data):
     state=data.get('job',data);attempts=data.get('attempts',[])
-    return {'schedulerState':state.get('state'),'schedulerPriority':state.get('priority'),
+    cap=state.get('server_cap')
+    return {**({'serverCap':{'limit':cap.get('limit'),'used':cap.get('used'),'limited':cap.get('limited'),
+                             'requestedPriority':cap.get('requested_priority'),'idle':cap.get('idle')}} if cap else {}),
+            'schedulerState':state.get('state'),'schedulerPriority':state.get('priority'),
             **({'gpuRelease':state['gpu_release']} if state.get('gpu_release') else {}),
             'backfillFor':state.get('backfill_for'),
             'priorityMutable':state.get('state')=='PENDING','queueReason':state.get('state_reason'),
@@ -150,6 +153,7 @@ def job_operation(operation,args):
             # Scheduler uses the original UUID to prevent repeated submissions.
             result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
                 *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
+                '--console-kind','interactive' if job.get('interactive') else 'batch',
                 '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
                 '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)
             node_id=result['job_id']

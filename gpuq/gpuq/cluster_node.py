@@ -14,6 +14,7 @@ import subprocess
 import uuid
 from typing import Any
 
+from . import server_cap
 from .constants import JobState
 from .policy import select_victims
 from .rpc import ApiError
@@ -76,7 +77,9 @@ def offer(coordinator: Any, submission: dict[str, Any], allow_preempt: bool = Tr
         raise ValueError("cluster placement does not support sharing; select --host explicitly")
     if submission["gpu_count"] == 0:
         return {"kind": "idle", "count": 0}  # a CPU-only job needs no free GPU
-    pending = coordinator.store.list_jobs(states=[JobState.PENDING], limit=10000)
+    if server_cap.applies(submission):
+        submission = server_cap.order(coordinator, [submission])[0]
+    pending = server_cap.order(coordinator, coordinator.store.list_jobs(states=[JobState.PENDING], limit=10000))
     if any(not j.get("share_gpu") and j["priority"] >= submission["priority"] for j in pending):
         return {"kind": "busy", "reason": "earlier equal/higher-priority local queue"}
     free = coordinator._free_devices()
@@ -88,7 +91,7 @@ def offer(coordinator: Any, submission: dict[str, Any], allow_preempt: bool = Tr
         victims = select_victims(
             requester_priority=submission["priority"], requester_gpu_count=submission["gpu_count"],
             requester_min_gpu_count=legal[0], free_gpu_count=len(free),
-            dispatch_mode=submission["dispatch_mode"], candidates=coordinator._running_candidates(),
+            dispatch_mode=submission["dispatch_mode"], candidates=coordinator._running_candidates(submission),
             required_gpu_uuids=frozenset(submission["requested_gpu_uuids"]) if submission["placement"] == "pinned" else None,
             free_gpu_uuids=frozenset(d.uuid for d in free),
             preempt_idle_only=bool(submission.get("preempt_idle_only", False)),
@@ -134,6 +137,7 @@ def node_api(coordinator: Any, operation: str, arguments: dict[str, Any]) -> dic
             submitted = coordinator._api_submit(submission)
             job = tx.get_job(submitted["job_id"])
             if job["state"] == "PENDING" and job["id"] not in coordinator._dependency_waiting:
+                job = server_cap.order(coordinator, [job])[0]
                 free = coordinator._free_devices()
                 selected = coordinator._select_free_devices_for_job(job, free)
                 # An empty assignment is the complete allocation for a CPU job.
@@ -143,7 +147,7 @@ def node_api(coordinator: Any, operation: str, arguments: dict[str, Any]) -> dic
                     victims = select_victims(
                         requester_priority=job["priority"], requester_gpu_count=job["gpu_count"],
                         requester_min_gpu_count=coordinator._allowed_gpu_counts(job)[0], free_gpu_count=len(free),
-                        dispatch_mode=job["dispatch_mode"], candidates=coordinator._running_candidates(),
+                        dispatch_mode=job["dispatch_mode"], candidates=coordinator._running_candidates(job),
                         required_gpu_uuids=frozenset(job["requested_gpu_uuids"]) if job["placement"] == "pinned" else None,
                         free_gpu_uuids=frozenset(d.uuid for d in free),
                         preempt_idle_only=bool(job.get("preempt_idle_only", False)),
