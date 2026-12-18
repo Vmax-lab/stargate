@@ -56,21 +56,34 @@ export function adminRoomUI(store,{machines,refresh}){
     function editLimits(user){
       const draft=store.get(user.id);
       sheet.innerHTML=`<div class="pr-sheet-in">${sheetHead('服务器额度',esc(draft.name||draft.username))}
-        <div class="adm-limits">${own().map(m=>`<label class="adm-limit"><input type="checkbox" data-adm-machine="${esc(m.id)}" ${draft.limits[m.id]?'checked':''}><span class="adm-name">${esc(m.id)}</span><span class="adm-sub">${m.cards} × ${esc(m.model||'')}</span><span class="adm-limit-n">最多 <input class="jr-input adm-num" type="number" min="1" max="${m.cards}" data-adm-limit="${esc(m.id)}" value="${draft.limits[m.id]||1}" ${draft.limits[m.id]?'':'disabled'}> / ${m.cards} 张</span></label>`).join('')}</div>
+        <div class="adm-limits">${own().map(m=>`<label class="adm-limit"><input type="checkbox" data-adm-machine="${esc(m.id)}" ${draft.limits[m.id]?'checked':''}><span class="adm-name">${esc(m.id)}</span><span class="adm-sub">${m.cards} × ${esc(m.model||'')}</span><span class="adm-limit-n">最多 <input class="jr-input adm-num" type="number" min="1" max="${m.cards}" data-adm-limit="${esc(m.id)}" value="${draft.limits[m.id]||m.cards}" ${draft.limits[m.id]?'':'disabled'}> / ${m.cards} 张</span></label>`).join('')}</div>
         <label class="adm-total">同时最多用卡（所有服务器加起来） <input class="jr-input adm-num" type="number" min="0" max="${capacity()}" data-adm-total value="${draft.total}"> / ${capacity()} 张</label>
         <p class="adm-hint">每台上限与同时总上限一起生效。已派发到节点的任务占额度；超出额度的任务留在平台等待，不占额度。</p>
-        <p class="jr-error" data-adm-error hidden></p>
+        <p class="jr-error" data-adm-error role="alert" hidden></p>
         <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="button" class="jr-btn primary" data-adm-save>${pending(user)?'批准授权':'保存'}</button></div></div>`;
+      const error=sheet.querySelector('[data-adm-error]');
+      const showError=message=>{
+        error.textContent=message;error.hidden=false;error.scrollIntoView({block:'nearest'});
+      };
+      sheet.oninput=()=>{error.hidden=true;};
       sheet.onchange=event=>{const id=event.target.dataset.admMachine;if(!id)return;const input=sheet.querySelector(`[data-adm-limit="${CSS.escape(id)}"]`);input.disabled=!event.target.checked;};
       sheet.onclick=async event=>{
         if(event.target.closest('[data-sheet-close]')){closeSheet(sheet);return;}
         if(!event.target.closest('[data-adm-save]'))return;
         const limits={};for(const box of sheet.querySelectorAll('[data-adm-machine]'))if(box.checked)limits[box.dataset.admMachine]=Number(sheet.querySelector(`[data-adm-limit="${CSS.escape(box.dataset.admMachine)}"]`).value);
-        const total=Number(sheet.querySelector('[data-adm-total]').value),error=sheet.querySelector('[data-adm-error]');
-        if(!Number.isSafeInteger(total)||total<0||total>capacity()||Object.entries(limits).some(([id,n])=>!Number.isSafeInteger(n)||n<1||n>(own().find(m=>m.id===id)?.cards||0))){error.textContent='额度要是整数，并且不超过服务器的卡数。';error.hidden=false;return;}
+        const total=Number(sheet.querySelector('[data-adm-total]').value);
+        if(!Number.isSafeInteger(total)||total<0||Object.entries(limits).some(([id,n])=>!Number.isSafeInteger(n)||n<1||n>(own().find(m=>m.id===id)?.cards||0)))return showError('额度要是整数，并且不超过服务器的卡数。');
+        const sum=Object.values(limits).reduce((cards,n)=>cards+n,0);
+        if(total>sum){
+          const canRaise=own().some(m=>limits[m.id]>0&&limits[m.id]<m.cards);
+          const advice=canRaise?'请调低总上限，或调高每台的「最多」。'
+            :sum<capacity()?'请调低总上限，或勾选更多服务器。':'请调低总上限。';
+          return showError(sum?`总上限不能超过所选服务器的上限合计（当前 ${sum} 张）。${advice}`
+            :'尚未勾选服务器。请先勾选服务器，或将总上限设为 0。');
+        }
         const button=event.target.closest('[data-adm-save]');button.disabled=true;
         try{await store.save(user.id,{...draft,limits,total});await changed(ctx);if(ctx.signal.aborted)return;closeSheet(sheet);ctx.toast(pending(user)?'已批准授权':'额度已保存');}
-        catch(problem){if(!ctx.signal.aborted){error.textContent=problem.message;error.hidden=false;}}finally{button.disabled=false;}
+        catch(problem){if(!ctx.signal.aborted)showError(problem.message);}finally{button.disabled=false;}
       };
       sheet.addEventListener('cancel',event=>{event.preventDefault();closeSheet(sheet);},{once:true});
       openSheet(sheet);
