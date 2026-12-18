@@ -1,6 +1,8 @@
 // Tasks room, built from the approved prototype: one team list, a drawer per
 // task and one sheet to submit. Every action reuses an existing portal call.
 import {escapeUI as esc,stateWord,trainingReadout,elapsedTraining,missionGPUs,endedJob,usableMachines,noServerText,projectOwnerText,borrowedMachine,BORROWED_NOTE} from './workbench-ui.js';
+import {capLabel,capMessage,draftMessage} from './server-cap.js';
+import {showCapHint} from './server-cap-ui.js';
 import {cardPrompt,cardRequest,placementFromForm} from './gpu-allocation-ui.js';
 import {offersSlices} from './gpu-allocation.js';
 import {downloadBrowserPath} from './file-transfer-ui.js';
@@ -87,7 +89,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const metric=([key,value])=>key+' '+(Number.isInteger(value)?value:value.toFixed(3));
     const running=live&&readout.fresh?[...readout.metrics.slice(0,1).map(metric),readout.eta].filter(Boolean).join(' · '):live&&readout.description!=='进度未上报'?readout.description:'';
     const status=job.state==='FAILED'?jobFailure(job)||'失败':QUEUED.includes(job.state)&&job.queueReason?job.queueReason:running||(endedJob(job)&&jobDuration(job)?'用时 '+jobDuration(job):'');
-    return `<button type="button" class="jr-row" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
+    return `<button type="button" class="jr-row" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${capLabel(job)?`<span class="jr-s">${esc(capLabel(job))}</span>`:''}${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
   }
   // Gauge fills go through CSSOM: the portal CSP blocks inline style attributes.
   const fillTapes=root=>{for(const fill of root.querySelectorAll('[data-p]'))fill.style.setProperty('--p',fill.dataset.p);};
@@ -167,7 +169,8 @@ export function jobsRoom(store,{toast,machines,getPage}){
   }
   function drawerHTML(job){
     const queued=QUEUED.includes(job.state),r=rank(job);
-    return `${job.gpuRelease?`<p class="jr-hint">${esc(gpuReleaseText(job))} · ${esc(formatTimestamp(job.gpuRelease.releasedAt))} · 原申请${job.slice?'半张卡':esc(job.cards)+' 张'}</p>`:''}${readoutsHTML(job)}${trackHTML(job)}
+    const limit=capLabel(job);
+    return `${limit?`<p class="jr-hint" data-server-cap>${esc(limit)} · 期望 P${esc(job.serverCap.requestedPriority)}${job.cards<=job.serverCap.limit?'，有名额时自动恢复':''}</p>`:''}${job.gpuRelease?`<p class="jr-hint">${esc(gpuReleaseText(job))} · ${esc(formatTimestamp(job.gpuRelease.releasedAt))} · 原申请${job.slice?'半张卡':esc(job.cards)+' 张'}</p>`:''}${readoutsHTML(job)}${trackHTML(job)}
       ${job.after?.length?`<p class="jr-hint">依赖：${esc(job.after.map(item=>`${item.name} (${item.id})`).join('、'))}${QUEUED.includes(job.state)?' · '+esc(job.queueReason||'等待依赖'):job.error||job.reason?' · '+esc(job.error||job.reason):''}</p>`:''}
       ${nextStepHTML(job)}
       <div class="jr-tabs" role="tablist"><button role="tab" data-tab="log" aria-selected="${tab==='log'}">日志</button><button role="tab" data-tab="out" aria-selected="${tab==='out'}">输出</button><button role="tab" data-tab="diag" aria-selected="${tab==='diag'}">诊断</button><button role="tab" data-tab="note" aria-selected="${tab==='note'}">留言</button><span class="jr-ul" aria-hidden="true"></span></div>
@@ -245,13 +248,14 @@ export function jobsRoom(store,{toast,machines,getPage}){
           <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
           <div class="jr-field"><label for="jr-command">命令</label><textarea class="jr-input mono" id="jr-command" name="command" rows="3" required spellcheck="false">python train.py --data /datasets --output /outputs</textarea></div>
           <div class="jr-pair cards"><div class="jr-field"><span class="jr-lab" id="jr-cards-l">卡数</span><div class="jr-cards-row"><div class="jr-stepper" data-pending="mission-144" role="group" aria-labelledby="jr-cards-l"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>请选择</span><button type="button" data-step="1" aria-label="增加">+</button></div><button type="button" class="jr-toggle" data-half data-pending="mission-144" aria-pressed="false" hidden title="一个 MIG 切片：显存和算力与另一半互不影响，算 0.5 张额度；多卡、指定 GPU 请用整卡">半张卡</button><button type="button" class="jr-toggle" data-cpu data-pending="mission-144" aria-pressed="false" title="不用显卡，不占卡数额度">仅 CPU</button></div></div>
-            <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动：选空闲最多的服务器</option></select></div></div>
+            <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动选择服务器</option></select></div></div>
         </section>
         <section class="jr-sh-col" aria-labelledby="jr-sh-2"><div class="jr-rule"><span class="jr-rule-idx">02</span><h3 class="jr-rule-name" id="jr-sh-2">指定 GPU（可选）</h3><span class="jr-rule-meta" data-gpu-meta></span></div>
           <div class="jr-field" data-gpu-field><div class="jr-gpus" data-pending="mission-144" role="group" aria-labelledby="jr-sh-2" data-gpus></div><p class="jr-gpu-legend" data-gpu-note></p></div>
           <div class="jr-pair"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
             <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
           ${store.data?.dingtalkTask?'<label class="ding-task"><input type="checkbox" name="notify-dingtalk">结束时在钉钉群通知我</label>':''}
+          <div class="jr-hint" data-server-cap role="status" hidden></div>
           <p class="jr-hint" data-yield-note hidden>被打断后自动重排，从头运行；可能覆盖同名输出。</p>
         </section>
       </div>
@@ -306,7 +310,10 @@ export function jobsRoom(store,{toast,machines,getPage}){
       const inUse=picked.filter(i=>!['free','unknown'].includes(states.get(i))),unread=picked.filter(i=>states.get(i)==='unknown');
       const what=cpu?'仅 CPU，不占卡数额度':half?'半张卡（一个 MIG 切片）':cards+' 张卡'+(picked.length?`（GPU ${picked.join('、')}）`:'');
       const wait=(inUse.length?`。GPU ${inUse.join('、')} 在用，提交后排队等待`:'')+(unread.length?`。GPU ${unread.join('、')} 读数未知，可能要排队`:'');
-      sheet.querySelector('[data-summary]').textContent=cards===null?cardPrompt:!p?'':paused?(global?'平台维护中，暂不接新任务。等维护结束再提交。':`${server} 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。`):`将提交到 ${auto?'空闲最多的服务器（自动）':server} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${wait}${wait?'。':''}`;
+      sheet.querySelector('[data-summary]').textContent=cards===null?cardPrompt:!p?'':paused?(global?'平台维护中，暂不接新任务。等维护结束再提交。':`${server} 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。`):`将提交到 ${auto?'自动选择的服务器':server} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${wait}${wait?'。':''}`;
+      const draft=p&&cards!==null?{...cardRequest(cards),machine:auto?'auto':p.machine,borrow:!auto&&borrowedMachine(store,p.machine),
+        priority:form.priority.value,...(picked.length===cards?{placement:{gpuIndices:picked}}:{})}:null;
+      showCapHint(form.querySelector('[data-server-cap]'),draft?draftMessage(store,draft):'');
       sheet.querySelector('[data-summary-tone]').className=cards===null?'jr-launch-dot':'jr-launch-dot '+(paused?'pause':wait?'queue':'run');
       // A long server name is cut short on a phone; the whole name stays in the tooltip and the summary.
       const label=p?'提交到 '+(auto?'自动选择':server):'提交';sheet.querySelector('[data-submit-label]').textContent=label;submit.title=label;
@@ -367,7 +374,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
         ...(form.elements['notify-dingtalk']?.checked?{dingtalk:true}:{}),
         name:form.name.value.trim()||'train',priority:borrow?'idle':form.priority.value,argv:['/bin/bash','-c',form.command.value],key:crypto.randomUUID(),...(placement?{placement}:{}),...(borrow?{borrow:true}:{})};
       retry=args;busy=true;submit.disabled=true;
-      try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});close();await store.refresh().catch(()=>{});render();toast('已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}
+      try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});close();await store.refresh().catch(()=>{});render();toast(capMessage(job,me)||'已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；不改内容直接重试会沿用原编号，修改后会作为新任务提交。';error.hidden=false;}
       finally{busy=false;submit.disabled=cards===null;}
     });
@@ -394,7 +401,16 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(event.target.closest('[data-copy-link]')){const link=new URL('#jobs/'+job.id,location.href).href;try{await navigator.clipboard.writeText(link);toast('已复制任务链接');}catch{toast(link);}return;}
     const goTab=event.target.closest('[data-goto-tab]');if(goTab){const target=drawer.querySelector(`[role=tab][data-tab="${goTab.dataset.gotoTab}"]`);target?.click();target?.focus();return;}
     const tabButton=event.target.closest('[data-tab]');if(tabButton){tab=tabButton.dataset.tab;for(const b of drawer.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',b===tabButton);for(const pane of drawer.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==tab;placeTabs();loadTab(job);return;}
-    const p=event.target.closest('[data-priority]');if(p&&p.getAttribute('aria-pressed')!=='true'){try{await store.call('jobs.priority',{jobId:job.id,priority:p.dataset.priority});for(const b of drawer.querySelectorAll('[data-priority]'))b.setAttribute('aria-pressed',b===p);placeSeg(p.closest('.jr-seg'));toast('优先级已改为 '+p.dataset.priority);await store.refresh().catch(()=>{});render();}catch(error){toast(error.message);}return;}
+    const p=event.target.closest('[data-priority]');if(p&&p.getAttribute('aria-pressed')!=='true'){try{
+      const result=await store.call('jobs.priority',{jobId:job.id,priority:p.dataset.priority});
+      const actual=rank(result);
+      toast(capMessage(result,store.principal.userId,{priority:true})||(actual===null?'调整结果未知，请按原编号查询。':'当前优先级 P'+actual));
+      await store.refresh().catch(()=>{});render();
+      if(openId===job.id&&actual!==null){
+        for(const b of drawer.querySelectorAll('[data-priority]'))b.setAttribute('aria-pressed',b.dataset.priority==='P'+actual);
+        placeSeg(drawer.querySelector('.jr-foot .jr-seg'));
+      }
+    }catch(error){toast(error.message);}return;}
     if(event.target.closest('[data-cancel]')){confirmSheet({title:'取消这个任务？',body:'占用的卡会马上释放，输出保留。',action:'取消任务',run:async()=>{await store.call('jobs.cancel',{jobId:job.id});toast('已请求取消，占用的卡会释放');await store.refresh().catch(()=>{});render();openJob(job.id);}});return;}
     const out=event.target.closest('[data-out-path]');if(out&&out.hasAttribute('data-out-dir')){loadOutputs(job,out.dataset.outPath);return;}
     const copy=event.target.closest('[data-out-copy]');if(copy){try{await navigator.clipboard.writeText(resultPullCommand(job,copy.dataset.outCopy));toast('已复制下载命令，把 LOCAL_FILE 换成本地路径');}catch{toast(resultPullCommand(job,copy.dataset.outCopy));}return;}
@@ -418,7 +434,11 @@ export function jobsRoom(store,{toast,machines,getPage}){
   function render(){
     const on=getPage()==='jobs'&&!!store.principal;newButton.hidden=!on;history.sync(on);if(!on)return;
     renderRows();requestAnimationFrame(placePill);
-    if(openId){const job=store.jobs.find(item=>item.id===openId);if(job){const chip=drawer.querySelector('.jr-chip');if(chip&&chip.textContent!==stateWord(job))openJob(openId);}}
+    if(openId){const job=store.jobs.find(item=>item.id===openId);if(job){const chip=drawer.querySelector('.jr-chip');if(chip&&chip.textContent!==stateWord(job))openJob(openId);
+      else{
+        const selected=drawer.querySelector('[data-priority][aria-pressed=true]');
+        if((selected&&selected.dataset.priority!=='P'+rank(job))||!!drawer.querySelector('[data-server-cap]')!==!!capLabel(job))openJob(openId);
+      }}}
   }
   return render;
 }

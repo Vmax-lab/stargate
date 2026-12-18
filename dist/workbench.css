@@ -358,3 +358,8 @@
  :where(.sb) .priority-choice{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px}
  :where(.sb) .section-kicker{flex-wrap:wrap;font-size:11px}
 }
+
+/* Both training forms use this two-line summary. */
+.sb [data-server-cap],.sb #training-server-cap{overflow-wrap:anywhere}
+.sb :is([data-server-cap],#training-server-cap) summary{white-space:pre-line;cursor:pointer;list-style:none;font-size:var(--fs-small)}
+.sb :is([data-server-cap],#training-server-cap) summary::-webkit-details-marker{display:none}

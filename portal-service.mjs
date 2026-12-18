@@ -5,6 +5,8 @@ import {dirname} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {DemoService,credential} from './dist/service.js';
 import {readGPUQStatus,visibleGPUQStatus} from './gpuq-status.mjs';
+import {SERVER_CARD_LIMIT} from './dist/server-cap.js';
+import {withServerPreview} from './machine-selection.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
 import {borrowedServer,otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
@@ -48,6 +50,7 @@ function compactTerminalStateJob(job,users){
   // project plus the selected AUTO destination for outputs and allocation.
   // Keep these public references, never reconstruct ownership from labels.
   return {id:view.id,userId:view.userId,name:view.name,machine:view.machine,cards:view.cards,...(view.cpuOnly?{cpuOnly:true}:{}),state:view.state,
+    ...(view.serverCap?{serverCap:view.serverCap,schedulerPriority:view.schedulerPriority}:{}),
     ...(view.gpuRelease?{gpuRelease:view.gpuRelease,...(view.slice?{slice:true}:{})}:{}),
     ...(view.after?.length?{after:view.after}:{}),
     ...(view.project!==undefined?{project:view.project}:{}),
@@ -316,7 +319,7 @@ export class PortalService extends DemoService{
     }else if(args.jobKey!==undefined){
       state.jobs=[];
       for(const job of this.jobRows.matchingKey(args.jobKey))if(!job.machine||canUseMachine(this.store.get(current.userId),job.machine))state.jobs.push({
-        ...publicJob(this.taskDisplayJob(job),this.store.users),...(job.historyExpired?{}:stateCommand(job.spec.argv))
+        ...withServerPreview(this,this.store.get(current.userId),job,publicJob(this.taskDisplayJob(job),this.store.users)),...(job.historyExpired?{}:stateCommand(job.spec.argv))
       });
     }
     return {state,principal:{username:current.username,role:current.role,userId:current.userId}};
@@ -614,7 +617,7 @@ export class PortalService extends DemoService{
       ...(taskChannel(this)?{dingtalkTask:true}:{}),
       taskMetadata:{version:1},operationalMaintenance:this.operationalMaintenance?.(principal),
       demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.displayMasked!==true&&h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
-      execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal,cli),chatMentions:chatMentions(this,principal),
+      execution:{priorityCapabilities:capabilities,...(!this.team?{serverCardLimit:SERVER_CARD_LIMIT}:{})},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal,cli),chatMentions:chatMentions(this,principal),
       ...(principal.role==='admin'?{invitations:this.invitations(),anonymousBusyDisplay}:{}),
       // Our administrators may enter every team's site; there they can go back to ours.
       ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),

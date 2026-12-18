@@ -73,6 +73,21 @@ try{
   await page.evaluate(()=>view());
   assert.equal(await cards.inputValue(),'1','refresh preserves the explicit card count');
   assert.match(await page.locator('#submit-command').textContent(),/--machine auto -g 1 /);
+  await page.evaluate(()=>{
+    store.data.execution.serverCardLimit=4;
+    store.jobs.push({id:'usage',userId:store.principal.userId,machine:machines[0].id,cards:4,state:'RUNNING'});
+    store.data.jobs=store.jobs;
+    const target=document.querySelector('[name=training-target]');
+    target.value='current';target.dispatchEvent(new Event('change',{bubbles:true}));
+    document.dispatchEvent(new CustomEvent('gpuq-open-submit'));
+  });
+  await page.locator('#work-submit[open]').waitFor();
+  await cards.fill('1');
+  const warning=page.locator('#training-server-cap');
+  assert.match(await warning.innerText(),/已用 4 张.*预计.*\n被打断后从头重跑，可能覆盖同名输出/);
+  await page.locator('#train-form [name=interactive]').evaluate(input=>{input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.match(await warning.innerText(),/超额，可能随时被关闭/);
+  await page.locator('#close-submit').click();await page.locator('#work-submit').waitFor({state:'hidden'});
   await page.locator('[data-pt=settings]').click();const management=page.locator('#project-management');await management.locator(':scope>summary').click();await management.locator('.project-trash>summary').click();
   await page.locator('[data-trash-restore]').waitFor({state:'visible'});
   const before=await page.evaluate(()=>calls.filter(c=>c.op==='projects.list').length);

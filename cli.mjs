@@ -12,6 +12,7 @@ import {watchJob} from './job-watch.mjs';
 import {progressText,jobTimingText,backfillText} from './dist/job-progress.js';
 import {diskLabel} from './dist/disk-media.js';
 import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
+import {SERVER_CARD_LIMIT,capMessage} from './dist/server-cap.js';
 import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
@@ -65,6 +66,9 @@ gpuctl pull-status LOCAL_DIRECTORY
 gpuctl ssh [--reconnect SESSION_ID] [--takeover]
 每次 run 都要写明卡数。-g 0 仅 CPU，-g 1 一张卡。指定卡号、共享和半张卡也要写卡数。
 gpuctl run -g 1 [--rank P0..P4] -- python train.py --data /datasets/images --output /outputs （P4 最优先，P0 最低）
+主站每人每台正常用卡上限 ${SERVER_CARD_LIMIT} 张（含管理员），超额整项预计按 P0 运行，仍占个人额度。以节点返回为准。
+单项最少申请超过 ${SERVER_CARD_LIMIT} 张，保留原优先级和让位方式，计入本机用量。其他弹性任务按最大卡数计。
+别人等卡且空卡不足时，超额训练可能被打断。被打断后从头重跑，可能覆盖同名输出。GPU 终端超额，可能随时被关闭。auto 优先选正常名额足够的服务器。
 --priority normal|high|idle：默认 normal=P2，high=P4，idle=P0（可中断，自动重排后从头跑）；与 --rank 分开使用。
 --yield now|save 普通训练默认自动重排：now 从头跑，save 需 --checkpointable 并从 checkpoint 恢复；--restart-policy never 可关闭。交互终端默认 never，不允许明确指定 on-preempt。
 交互终端不自动重排；手动取消或普通失败不自动重跑。
@@ -84,6 +88,7 @@ gpuctl run SERVER -g 1 --slice [--min-vram 40] -- python train.py （半张卡�
 gpuctl logs JOB / watch JOB / diagnostics JOB / cancel JOB
 gpuctl logs JOB --output ./job.log （完整日志，断线后原命令续传）
 gpuctl priority JOB P0|P1|P2|P3|P4 （P4 最优先，P0 最低） / completion JOB / reconcile-resources JOB
+仅排队时可调级。排队不占正常名额，开跑时重算。运行中的超额任务有名额后按开跑顺序恢复原策略。
 gpuctl note TEXT --job JOB / notes / notify JOB on|off|status
 gpuctl files rm PATH --job JOB [--recursive] [--dry-run] / outputs delete --job JOB [--dry-run]
 
@@ -555,6 +560,7 @@ async function main() {
         if (!job?.interactive || job.machine !== machine) fail9("请选择这台服务器上正在运行的 GPU 交互任务。");
         if (job.state !== "RUNNING") fail9("GPU 交互任务尚未运行；使用 gpuctl jobs 查看排队状态。");
         context.project = job.project;context.ownerId=job.ownerId||job.userId;
+        if(job.serverCap?.limited&&!job.gpuRelease)process.stderr.write('GPU 终端超额，可能随时被关闭。\n');
         options.reconnect = job.id;
       }
       const key = randomUUID7(), clientId = randomUUID7(), id2 = options.reconnect || key, openMode = options.reconnect ? "reconnect" : "new";
@@ -850,6 +856,8 @@ ${result.project ? "当前项目：" + result.project : "未选择项目；可�
     return;
   }
   if (command === "run") {
+    const warning=capMessage(result,session.principal.userId);
+    if(warning)console.log(warning);
     console.log(`已提交 ${result.id}
 ${result.machine} · ${allocationLabel(result)} GPU · ${result.state}
 查看日志：gpuctl logs ${result.id}`);
@@ -878,7 +886,9 @@ ${n.body}
     return;
   }
   if (command === "priority") {
-    console.log(`任务 ${result.id}：优先级 ${result.priority || "normal"}${result.priorityPending ? "（等待节点确认）" : ""}`);
+    const warning=capMessage(result,session.principal.userId,{priority:true});
+    if(warning)console.log(warning);
+    console.log(`任务 ${result.id}：优先级 ${Number.isInteger(result.schedulerPriority)?'P'+result.schedulerPriority:result.priority||'未知'}${result.priorityPending ? "（等待节点确认）" : ""}`);
     return;
   }
   if (command === "notify") {
@@ -918,7 +928,7 @@ ${n.body}
       return;
     }
     console.log(result.length ? [...result].slice(-50).reverse().map((j) => `${j.id}  ${j.state}${j.historyExpired?"（明细已清理，输出保留）":j.preempted ? "（让位中断，不会自动重跑）" : j.latestAttempt?.gpusReturned ? "（显卡已被对方团队收回，终端保留，空出来后自动接回）" : ""}
-  ${j.machine} · ${allocationLabel(j)} · ${j.name || "train"} · 优先级 ${Number.isInteger(j.schedulerPriority) ? 'P'+j.schedulerPriority : ["idle", "normal", "high"].includes(j.priority) ? j.priority : "未提供"}${j.schedulerState ? " · 调度 " + j.schedulerState : ""}${j.queueReason ? "\n  排队原因：" + j.queueReason : ""}${backfillText(j)?"\n  "+backfillText(j):""}
+  ${j.machine} · ${allocationLabel(j)} · ${j.name || "train"} · 优先级 ${Number.isInteger(j.schedulerPriority) ? 'P'+j.schedulerPriority : ["idle", "normal", "high"].includes(j.priority) ? j.priority : "未提供"}${j.serverCap?.limited&&!j.gpuRelease?' · 本机超额（期望 P'+j.serverCap.requestedPriority+'）':''}${j.schedulerState ? " · 调度 "  + j.schedulerState : ""}${j.queueReason ? "\n  排队原因：" + j.queueReason : ""}${backfillText(j)?"\n  "+backfillText(j):""}
   ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(j.error||j.reason?' · '+(j.error||j.reason):'')+'\n  ':''}${progressText(j.progress)}${jobTimingText(j) ? "\n  " + jobTimingText(j) : ""}\n  ${gpuMetricsText(j.gpuMetrics)}`).join("\n") : options.key?"当前平台记录中未找到此 key；提交结果仍未知，请保留原 key 继续查询。":"暂无任务。");
     if (result.length > 50) console.log("显示最近 50 条；完整记录：gpuctl jobs --json");
     return;

@@ -1,0 +1,21 @@
+{
+  "limit": 4,
+  "cases": [
+    {"name":"last slot","existing":[{"cards":3}],"candidate":{"cards":1},"used":3,"projected":4,"limited":false},
+    {"name":"whole gang","existing":[{"cards":3}],"candidate":{"cards":2},"used":3,"projected":5,"limited":true},
+    {"name":"five empty","existing":[],"candidate":{"cards":5},"used":0,"projected":5,"limited":false},
+    {"name":"five busy","existing":[{"cards":4}],"candidate":{"cards":5},"used":4,"projected":9,"limited":false},
+    {"name":"eight empty","existing":[],"candidate":{"cards":8},"used":0,"projected":8,"limited":false},
+    {"name":"eight busy","existing":[{"cards":4}],"candidate":{"cards":8},"used":4,"projected":12,"limited":false},
+    {"name":"elastic large","existing":[{"cards":4}],"candidate":{"cards":8,"elastic":{"minCards":5}},"used":4,"projected":12,"limited":false},
+    {"name":"elastic small","existing":[],"candidate":{"cards":8,"elastic":{"minCards":2}},"used":0,"projected":8,"limited":true},
+    {"name":"large running","existing":[{"cards":5,"assigned":[0,1,2,3,4]}],"candidate":{"cards":1},"used":5,"projected":6,"limited":true},
+    {"name":"elastic maximum","existing":[{"cards":4,"assigned":[0,1],"elastic":true}],"candidate":{"cards":1},"used":4,"projected":5,"limited":true},
+    {"name":"same shared card","existing":[{"cards":3},{"cards":1,"pinned":[3]},{"cards":1,"pinned":[3]}],"candidate":{"cards":1,"pinned":[3]},"used":4,"projected":4,"limited":false},
+    {"name":"new shared card","existing":[{"cards":4,"assigned":[0,1,2,3]}],"candidate":{"cards":1,"pinned":[4]},"used":4,"projected":5,"limited":true},
+    {"name":"another slice","existing":[{"cards":3},{"cards":1,"slice":true}],"candidate":{"cards":1,"slice":true},"used":3.5,"projected":4,"limited":false},
+    {"name":"same parent","existing":[{"cards":3},{"cards":1,"slice":true,"assigned":[5]},{"cards":1,"slice":true,"assigned":[5]},{"cards":1,"slice":true,"assigned":[5]}],"candidate":{"cards":1,"slice":true},"used":4,"projected":4.5,"limited":true},
+    {"name":"idle release and CPU","existing":[{"cards":4,"released":true},{"cards":0},{"cards":2,"idle":true},{"cards":3,"limited":true}],"candidate":{"cards":4},"used":0,"projected":4,"limited":false},
+    {"name":"rank alone does not yield","existing":[{"cards":4,"rank":0}],"candidate":{"cards":1},"used":4,"projected":5,"limited":true}
+  ]
+}
