@@ -18,9 +18,10 @@ const shared=MACHINES[1].id,[private1,,private2]=MACHINES.map(machine=>machine.i
 const gpus=machine=>Array.from({length:machine.cards},(_,index)=>({index,uuid:'GPU-'+index,model:machine.model,memoryTotalMiB:24576,memoryUsedMiB:index?0:9000,utilization:index?0:80,
   processesAvailable:true,processes:index?[]:[{pid:4242,name:'home-secret-process',owner:'home-os-user',memoryUsedMiB:9000,scheduling:{jobId:'J0123456789ab',priority:2}}]}));
 
-async function fixture(t,{site}={}){
+async function fixture(t,{site,extraOrigins,directUploadOrigins}={}){
   const dir=await mkdtemp(join(tmpdir(),'teams-')),bootstrap=join(dir,'bootstrap'),status=join(dir,'status.json'),calls=[];
   await writeFile(bootstrap,JSON.stringify({username:'admin',password}));
+  if(extraOrigins)await writeFile(join(dir,'direct-upload-origins.json'),JSON.stringify(extraOrigins),{mode:0o600});
   if(site!==undefined)await writeFile(join(dir,'site.json'),site);
   const bridge=async(machine,operation,args)=>{calls.push({machine,operation,args});
     if(operation==='projects.list')return {projects:[{project:'home-secret-project',ownerId:home.member.id}]};
@@ -33,7 +34,7 @@ async function fixture(t,{site}={}){
       certificateSha256:'a'.repeat(64),expiresAt:Date.now()/1000+300,chunkBytes:1024**2,file:{size:1}};
     return {items:[]};};
   const home={host:'home.test'},team={host:'team.test'},audio={host:'audio.test'};
-  const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,
+  const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,origin:'http://home.test',secure:false,statusPath:status,bridge,directUploadOrigins,
     teams:[{id:'vision',name:'视觉组',origin:'http://team.test',machines:[shared],bridge:teamBridge,directUploadOrigins:[lane]},
       {id:'audio',origin:'http://audio.test/',machines:[shared],bridge:async()=>({items:[]})}]});
   const [,teamService,audioService]=service.portals;
@@ -535,4 +536,12 @@ test('over HTTPS a team host has a __Host- cookie of its own',async t=>{
   assert.equal(minted.statusCode,302);assert.match(minted.headers.location,/^https:\/\/vision\.amax\.home\.test\/auth\/enter\?code=/);
   const to=new URL(minted.headers.location),arrived=await request(to.host,to.pathname+to.search);
   assert.match(arrived.headers['set-cookie'][0],/^__Host-team_session=[a-f0-9]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+});
+
+test('main CSP merges the operator file with its environment and keeps team origins separate',async t=>{
+  const existing='https://old.example.test',extra='https://new.example.test:8443';
+  const f=await fixture(t,{extraOrigins:[existing,extra],directUploadOrigins:JSON.stringify([existing])});
+  const connect=async site=>(await f.request(site.host,'/')).headers['content-security-policy'].split(';').map(v=>v.trim()).find(v=>v.startsWith('connect-src'));
+  assert.equal(await connect(f.home),`connect-src 'self' ${existing} ${extra}`);
+  assert.equal(await connect(f.team),`connect-src 'self' ${lane}`);
 });
