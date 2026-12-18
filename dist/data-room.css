@@ -98,7 +98,23 @@
 .sb .dr-drop{display:grid;place-items:center;gap:8px;padding:34px 16px;text-align:center;color:var(--ink-3);border:1px dashed var(--line-3);border-radius:var(--r-0);transition:transform .3s var(--ease-precise)}
 .sb .dr-drop.over{border-color:var(--ink);border-style:solid;transform:scale(1.01);background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .sb .dr-drop [data-upload-picked]{color:var(--ink-2);font-size:14px}
-.sb .dr-drop .jr-link{min-height:32px}
+.sb #dataset-upload :is(.jr-btn,.jr-link,summary){min-height:44px}
+.sb #dataset-upload-form{gap:12px}
+.sb #dataset-upload-form .dr-drop{padding:18px 12px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+.sb .dr-drop-or,.sb .dr-upload-routes{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sb .dr-upload-routes{justify-content:space-between;font-size:14px}
+.sb .dr-destination{display:grid;gap:6px;color:var(--ink-2);font-size:13px;overflow-wrap:anywhere}
+.sb .dr-destination strong{color:var(--queue);font-weight:500}
+.sb #dataset-upload-form label.dr-keep{display:flex;align-items:center;min-height:44px}
+.sb #dataset-upload-form .dr-keep input{width:18px;height:18px}
+.sb #dataset-upload-form progress{width:100%;accent-color:var(--ink)}
+.sb #dataset-upload-form summary{line-height:1.5;padding:12px 0}
+.sb #dataset-upload-form .jr-actions{flex-wrap:wrap}
+.sb #dataset-upload .pr-sheet-head>div,.sb #dr-local-import-sheet .pr-sheet-head>div{min-width:0;overflow-wrap:anywhere}
+.sb #dataset-upload .dr-status{margin:0;line-height:1.5}
+.sb #dataset-upload [data-upload-estimate]:empty{display:none}
+@media(max-width:760px){.sb #dataset-upload .jr-x{width:44px;height:44px}}
+@media(prefers-reduced-motion:reduce){.sb .dr-drop.over{transform:none;transition:none}}
 .sb .dr-more>summary{font-size:13px;color:var(--ink-3);cursor:pointer}
 .sb .dr-more label{margin-top:10px}
 .sb #dataset-upload-form .jr-hint{margin:0}
@@ -171,3 +187,4 @@
   .sb #dr-local-import-sheet .jr-x{width:44px;height:44px}
 }
 @media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-skrow::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge,.sb .dr-acts,.sb .dr-disk .storage-bar i,.sb .dr-mix-bar::after{transition:none}}
+.sb [data-upload-to],.sb [data-local-import-machine]{display:inline-block;max-width:min(40vw,20em);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}

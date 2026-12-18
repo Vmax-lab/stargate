@@ -13,7 +13,7 @@ export const STARBASE_ASSETS = Object.fromEntries([
   'task-display-ui.js',
   'pass-menu-ui.js', 'signed-out.html', 'signed-out.css', 'signed-out.js',
   'job-history-ui.js',
-  'job-results-ui.js', 'time-format.js', 'trash-ui.js', 'file-transfer-ui.js', 'local-import-ui.js',
+  'job-results-ui.js', 'time-format.js', 'trash-ui.js', 'file-transfer-ui.js', 'local-import-ui.js', 'dataset-upload-ui.js',
   'maintenance-state.js', 'maintenance-experience.css',
   'admin-ui.js', 'admin.css', 'admin-room.js', 'admin-room.css', 'keep-open.js',
   'vendor/fonts/Archivo-Variable.woff2',
