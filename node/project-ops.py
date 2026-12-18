@@ -73,14 +73,18 @@ class ProjectOperations:
                 if shared is None:result['volumes'].append(row)
                 else:shared['kind']='shared'
             return result
-        trash=module('project-purge').Trash(self.config)
+        purge=module('project-purge');trash=purge.Trash(self.config)
         if operation=='projects.retire.list':return trash.listing(args)
         if operation=='projects.retire.status':
-            try:return trash.find(args['key'])[1]
-            except FileNotFoundError:return {'key':args['key'],'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+            key=trash.key(args['key'])
+            try:return trash.find(key)[1]
+            except FileNotFoundError:return {'key':key,'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+            except (OSError,ValueError,RecursionError) as error:return {'key':key,'state':'STUCK','error':purge.stuck_reason(error,reading=True)}
         if operation=='projects.retire.restore':return trash.restore(args)
         if operation=='projects.retire.purge':return trash.purge(args)
-        if operation=='projects.retire.empty':return {'items':[trash.purge({**args,'key':r['key']}) for r in trash.listing()['items']]}
+        if operation=='projects.retire.empty':
+            if not args.get('actor',{}).get('isAdmin'):raise ValueError('只有管理员可以立即清空回收站。')
+            return {'items':[r if r.get('state')!='TRASHED' else trash.purge({**args,'key':r['key']}) for r in trash.listing()['items']]}
         if operation in ('projects.retire','projects.delete'):
             return trash.delete_project(self.store,user,slug,args['key'],args.get('actor',{'userId':args['userId']}))
         if operation in ('files.list','files.get','files.stat'):
