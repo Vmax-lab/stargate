@@ -1,6 +1,31 @@
 """One shared seven-day trash for projects, datasets and task outputs."""
-import contextlib,fcntl,importlib.util,os,shutil,sqlite3,time,uuid
+import contextlib,errno,fcntl,importlib.util,os,shutil,sqlite3,time,uuid
 from pathlib import Path
+
+
+def stuck_detail(error,*,reading=False):
+    code=getattr(error,'code',None)
+    if code=='project_busy':return '回收站条目正忙，请稍后重试'
+    if reading:
+        if code=='changed':return '记录过大'
+        if code=='unsafe_path':return '记录文件异常'
+        if isinstance(error,PermissionError) or getattr(error,'errno',None) in (errno.EACCES,errno.EPERM):return '无权限读取'
+        if isinstance(error,OSError):return '无法读取记录文件'
+        return '记录损坏或格式无效'
+    if isinstance(error,PermissionError) or getattr(error,'errno',None) in (errno.EACCES,errno.EPERM):return '权限不足，可能为容器子 UID 创建的目录'
+    if isinstance(error,FileNotFoundError) or getattr(error,'errno',None)==errno.ENOENT:return '原文件或目录不存在'
+    if getattr(error,'errno',None) in (errno.ENOSPC,errno.EDQUOT):return '磁盘空间或配额不足'
+    if getattr(error,'errno',None)==errno.EROFS:return '文件系统只读'
+    if getattr(error,'errno',None)==errno.EBUSY:return '目录正忙'
+    if getattr(error,'errno',None)==errno.EXDEV:return '与回收站不在同一块盘'
+    if getattr(error,'errno',None) in (errno.ENOTDIR,errno.EISDIR,errno.EEXIST,errno.ENOTEMPTY):return '原路径或目标状态异常'
+    if isinstance(error,OSError):return '文件系统错误'
+    return '记录中的路径无效'
+
+
+def stuck_reason(error,*,reading=False):
+    prefix='记录无法读取' if reading else '未完成搬入回收站'
+    return f'{prefix}：{stuck_detail(error,reading=reading)}。'
 
 
 def module(name):
@@ -124,14 +149,56 @@ class Trash:
     def related_outputs(self,row):
         return [self.output_key(row['key'],job) for job in row.get('outputJobs',[])] if row['kind']=='project' else []
 
+    def read_record(self,file,key):
+        row=self.s.read_json(file)
+        if not isinstance(row,dict) or not isinstance(row.get('state'),str) or not row['state']:
+            raise ValueError('invalid trash record')
+        row['key']=key
+        return row
+
     def find(self,key):
         key=self.key(key)
         for base in self.roots:
             folder=self.folders(base)
             try:
-                row=self.s.read_json(folder/(key+'.json'));row['key']=key;return folder,row
+                return folder,self.read_record(folder/(key+'.json'),key)
             except FileNotFoundError:continue
         raise FileNotFoundError('回收站条目不存在。')
+
+    def _load_target(self,raw_key,action):
+        key=self.key(raw_key)
+        try:return self.find(key)
+        except FileNotFoundError:raise
+        except (ValueError,OSError,RecursionError) as error:
+            raise ValueError(f'无法{action}：该条回收站记录无法读取（{stuck_detail(error,reading=True)}），请联系管理员在服务器上检查处理。') from None
+
+    @contextlib.contextmanager
+    def _locked_record(self,folder,key,action):
+        with contextlib.ExitStack() as stack:
+            try:stack.enter_context(self.locked(folder,key))
+            except ValueError as error:
+                if getattr(error,'code',None)=='project_busy':raise
+                raise ValueError(f'无法{action}：无法锁定该条回收站记录（{stuck_detail(error)}），请联系管理员在服务器上检查处理。') from None
+            except OSError as error:
+                raise ValueError(f'无法{action}：无法锁定该条回收站记录（{stuck_detail(error)}），请联系管理员在服务器上检查处理。') from None
+            try:row=self.read_record(folder/(key+'.json'),key)
+            except FileNotFoundError:raise FileNotFoundError('回收站条目不存在。') from None
+            except (ValueError,OSError,RecursionError) as error:
+                raise ValueError(f'无法{action}：该条回收站记录无法读取（{stuck_detail(error,reading=True)}），请联系管理员在服务器上检查处理。') from None
+            yield row
+
+    def _finish_move(self,folder,row,action):
+        if row['state']=='STUCK':
+            raw=row.get('error')
+            detail=raw.strip().rstrip('。') if isinstance(raw,str) and raw.strip() and '/' not in raw else '未完成搬入回收站'
+            raise ValueError(f'无法{action}：该条目已卡住（{detail}），请管理员在服务器上核对后手动处理。')
+        if row['state']!='MOVING':return row
+        try:return self.move(folder,row)
+        except (ValueError,OSError,KeyError,TypeError) as error:
+            detail=stuck_detail(error)
+            if action=='恢复':
+                raise ValueError(f'无法恢复：该条目此前未能搬入回收站（{detail}），原内容可能仍在原位置。请联系管理员在服务器上检查后再处理。') from None
+            raise ValueError(f'无法彻底清除：该条目此前未能搬入回收站（{detail}），原内容可能仍在原位置。请管理员在服务器上核对后手动处理原目录与该条记录。') from None
 
     def listing(self,args=None):
         rows=[]
@@ -139,41 +206,70 @@ class Trash:
             folder=self.folders(base)
             if not folder.exists():continue
             for file in sorted(folder.glob('*.json')):
-                try:row=self.s.read_json(file)
-                except (ValueError,OSError):continue
-                try:row['key']=self.key(file.stem)
+                try:key=self.key(file.stem)
                 except ValueError:continue
+                try:row=self.read_record(file,key)
+                except FileNotFoundError:continue
+                except (ValueError,OSError,RecursionError) as error:
+                    rows.append({'key':key,'retirementId':key,'state':'STUCK','error':stuck_reason(error,reading=True)})
+                    continue
                 if row['state']=='MOVING':
-                    with self.locked(folder,row['key']):row=self.move(folder,row)
-                if row['state']=='TRASHED':rows.append(row)
+                    try:
+                        with self.locked(folder,key):
+                            try:row=self.read_record(file,key)
+                            except FileNotFoundError:continue
+                            except (ValueError,OSError,RecursionError) as error:
+                                rows.append({'key':key,'retirementId':key,'state':'STUCK','error':stuck_reason(error,reading=True)})
+                                continue
+                            if row['state']=='MOVING':row=self.move(folder,row)
+                    except (ValueError,OSError,KeyError,TypeError) as error:
+                        rows.append({**row,'key':key,'state':'STUCK','error':stuck_reason(error)})
+                        continue
+                if row['state'] in ('TRASHED','STUCK'):
+                    if row['state']=='STUCK':
+                        raw=row.get('error')
+                        if not isinstance(raw,str) or not raw.strip() or '/' in raw:
+                            row={**row,'error':'未完成搬入回收站，请联系管理员检查。'}
+                    rows.append(row)
         return {'items':rows}
 
     def restore(self,args):
-        folder,row=self.find(args['key'])
-        with self.locked(folder,row['key']):
-            key=row['key'];row=self.s.read_json(folder/(key+'.json'));row['key']=key
+        folder,row=self._load_target(args['key'],'恢复')
+        with self._locked_record(folder,row['key'],'恢复') as row:
             if row['state']!='RESTORED':
-                if time.time()>row['retainUntil']:raise ValueError('已超过7天恢复期。')
-                if row['state']=='MOVING':row=self.move(folder,row)
+                row=self._finish_move(folder,row,'恢复')
+                retain=row.get('retainUntil')
+                if not isinstance(retain,(int,float)) or isinstance(retain,bool):
+                    raise ValueError('无法恢复：该条回收站记录缺少有效期信息，请联系管理员检查。')
+                if time.time()>retain:raise ValueError('已超过7天恢复期。')
                 self.trash_outputs(row)
-                path=Path(row['originalPath']);self.base(path)
-                with self.d.parent(folder.parent,str(path.relative_to(folder.parent)),create=True) as (fd,name):
-                    try:os.stat(name,dir_fd=fd,follow_symlinks=False)
-                    except FileNotFoundError:pass
-                    else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
-                    source=self.d.open_directory(folder)
-                    try:
-                        # Match target project ID on regular files when restoring into an inheriting dir (e.g. inbox).
+                try:
+                    path=Path(row['originalPath']);self.base(path)
+                    relative=str(path.relative_to(folder.parent))
+                except (ValueError,KeyError,TypeError) as error:
+                    raise ValueError(f'无法恢复：该条回收站记录路径无效（{stuck_detail(error)}），请联系管理员检查。') from None
+                try:
+                    with self.d.parent(folder.parent,relative,create=True) as (fd,name):
+                        try:os.stat(name,dir_fd=fd,follow_symlinks=False)
+                        except FileNotFoundError:pass
+                        else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
+                        source=self.d.open_directory(folder)
                         try:
-                            q=module('quota-ids');flags,_,_,dst_id,_=q.getx(fd)
-                            if flags&q.FS_XFLAG_PROJINHERIT:
-                                item_fd=os.open(row['key']+'.data',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=source)
-                                try:
-                                    if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
-                                finally:os.close(item_fd)
-                        except OSError:pass
-                        os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd);os.fsync(fd);os.fsync(source)
-                    finally:os.close(source)
+                            # Match target project ID on regular files when restoring into an inheriting dir (e.g. inbox).
+                            try:
+                                q=module('quota-ids');flags,_,_,dst_id,_=q.getx(fd)
+                                if flags&q.FS_XFLAG_PROJINHERIT:
+                                    item_fd=os.open(row['key']+'.data',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=source)
+                                    try:
+                                        if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
+                                    finally:os.close(item_fd)
+                            except OSError:pass
+                            os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd);os.fsync(fd);os.fsync(source)
+                        finally:os.close(source)
+                except FileNotFoundError:
+                    raise ValueError('无法恢复：回收站中的数据不存在，请联系管理员检查。') from None
+                except OSError as error:
+                    raise ValueError(f'无法恢复：移回原位置失败（{stuck_detail(error)}），请联系管理员在服务器上检查目录属主与权限。') from None
                 row.update(state='RESTORED',restoredBy=args.get('actor'),restoredAt=time.time())
                 self.s.atomic_json(folder/(row['key']+'.json'),row)
             for key in self.related_outputs(row):
@@ -183,12 +279,13 @@ class Trash:
 
     def purge(self,args,automatic=False):
         if not automatic and not args.get('actor',{}).get('isAdmin'):raise ValueError('只有管理员可以立即清空回收站。')
-        folder,row=self.find(args['key'])
-        with self.locked(folder,row['key']):
-            key=row['key'];row=self.s.read_json(folder/(key+'.json'));row['key']=key
+        folder,row=self._load_target(args['key'],'彻底清除')
+        with self._locked_record(folder,row['key'],'彻底清除') as row:
             if row['state']=='RESTORED':return row
-            if automatic and time.time()<row['retainUntil']:return row
-            if row['state']=='MOVING':row=self.move(folder,row)
+            if automatic:
+                retain=row.get('retainUntil')
+                if not isinstance(retain,(int,float)) or isinstance(retain,bool) or time.time()<retain:return row
+            row=self._finish_move(folder,row,'彻底清除')
             self.trash_outputs(row)
             fd=self.d.open_directory(folder)
             try:
@@ -233,7 +330,11 @@ class Trash:
     def collect(self):
         results=[]
         for row in self.listing()['items']:
-            if time.time()<row['retainUntil']:continue
+            if row.get('state')!='TRASHED':
+                results.append({'key':row['key'],'kind':row.get('kind'),'state':row.get('state','STUCK'),'error':row.get('error','无法处理该条回收站记录。')})
+                continue
+            retain=row.get('retainUntil')
+            if not isinstance(retain,(int,float)) or isinstance(retain,bool) or time.time()<retain:continue
             # One entry that cannot be removed is skipped; the next ones and the usage sample continue.
             try:results.append(self.purge({'key':row['key']},automatic=True))
             except Exception as error:results.append({'key':row['key'],'kind':row.get('kind'),'state':'UNKNOWN','error':str(error)[:400]})
