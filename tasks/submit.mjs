@@ -70,7 +70,7 @@ export async function firstDispatch(service,job,{usage,RANKS,fail}){
   });
 }
 
-export async function submitTask(service,principal,user,args,{fail,authorizedMachine,jobView,usage}){
+export async function submitTask(service,principal,user,args,{fail,authorizedMachine,jobView}){
   const operation='jobs.submit';
   // Only explicit admission refusals before persistence prove no submission.
   const rejectSubmission=(message,status)=>fail(message,status,status>=500?'TRAINING_ADMISSION_BUSY':'SUBMISSION_REJECTED');
@@ -94,7 +94,7 @@ export async function submitTask(service,principal,user,args,{fail,authorizedMac
   }
   if(request.sourceMachine)authorizedMachine(request.sourceMachine);
   if(request.machineSelection){
-    try{Object.assign(request,await selectMachine(service,user,request,usage));}
+    try{Object.assign(request,await selectMachine(service,user,request));}
     catch(error){error.code=error.status>=500?'TRAINING_ADMISSION_BUSY':'SUBMISSION_REJECTED';throw error;}
   }
   authorizedMachine(request.machine);

@@ -1,3 +1,5 @@
+import {normalProjection} from './dist/server-cap.js';
+import {withServerPreview} from './machine-selection.mjs';
 import {randomUUID} from 'node:crypto';
 import {UUID as uuid,selectFields} from './portal-request-validation.mjs';
 export {bridgeClient} from './execution-bridge.mjs';
@@ -12,7 +14,7 @@ import {projectCall,projectReference,validateProjectFile,UUID} from './projects.
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
 import {checkBorrowing} from './teams.mjs';
-import {gpuCardUsage as usage,drainingResources,isCpuOnly} from './dist/gpu-allocation.js';
+import {gpuCardUsage as usage,drainingResources,isCpuOnly,occupiesGpu} from './dist/gpu-allocation.js';
 import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion} from './job-observation.mjs';
 import {beginTransferUpload} from './transfers.mjs';
 
@@ -43,6 +45,8 @@ export function schedulerResult(job,result){
   job.queueReason=typeof result.queueReason==='string'?result.queueReason.slice(0,400):null;
   job.backfillFor=result.backfillFor||null;
   job.schedulerCheckedAt=job.checkedAt;
+  if(result.serverCap)job.serverCap=result.serverCap;
+  else if(job.state!=='UNKNOWN')delete job.serverCap;
   job.schedulerPriority=Number.isInteger(result.schedulerPriority)?result.schedulerPriority:null;
   job.gpuMetrics=result.gpuMetrics??null;
   job.priority=typeof result.priority==='string'&&Object.hasOwn(RANKS,result.priority)?result.priority:null;
@@ -137,6 +141,17 @@ export function installExecution(service,bridge){
     }});}
     finally{if(dispatched)await service.enqueue(()=>{const current=service.job(job.id);if(current&&!service.closing){current.dispatchFinishedAt=new Date().toISOString();service.save(current);}});}
   };
+  function firstCandidate(candidates){
+    const active=service.store.jobs.filter(occupiesGpu);
+    let winner,best=-1;
+    for(const job of candidates){
+      const requested=queueRank(job);
+      if(requested<=best)continue;
+      const rank=!service.team&&normalProjection(active,job.userId,job)?.limited?0:requested;
+      if(rank>best){winner=job;best=rank;}
+    }
+    return winner;
+  }
   const pump=()=>{
     const current=cycle;if(!current)return;
     // Reserve one lane per machine for first dispatch/cancel and one for old
@@ -155,7 +170,7 @@ export function installExecution(service,bridge){
       // First dispatch uses the node's rank contract, with append order as
       // the FIFO tie-breaker. Cancellations keep the urgent lane available.
       const job=lane==='observe'?candidates[0]:candidates.find(job=>kind(job)==='cancel')??
-        candidates.reduce((best,job)=>!best||queueRank(job)>queueRank(best)?job:best,undefined);
+        firstCandidate(candidates);
       if(!job)continue;
       const operationKind=kind(job);
       current.seen.add(job.id+':'+operationKind);
@@ -272,7 +287,10 @@ export async function executionCall(service,principal,operation,args,readContext
   service.assertMaintenanceAllowed?.(operation,args,principal);
   const authorizedMachine=machine=>assertMachineAccess(service.store.get(principal.userId),machine,service.machines);
   const actor={userId:principal.userId,isAdmin:principal.role==='admin'};
-  const jobView=job=>({...publicJob(job,service.store.users),queueReason:pendingJobReason(service,job)});
+  const jobView=job=>{
+    const view={...publicJob(job,service.store.users),queueReason:pendingJobReason(service,job)};
+    return operation==='jobs.submit'||operation==='jobs.priority'?withServerPreview(service,user,job,view):view;
+  };
   const bridge=(machine,operation,payload)=>readContext?service.bridge(machine,operation,payload,readContext):service.bridge(machine,operation,payload);
   if(operation==='datasets.list'||operation==='datasets.delete'){
     args=selectFields(args,['machine',...(operation==='datasets.delete'?['dataset','key']:[])]);
@@ -381,7 +399,7 @@ export async function executionCall(service,principal,operation,args,readContext
       fail(result.reason||'终端准入被拒绝；未创建会话。',400,'TERMINAL_OPEN_REJECTED');
     return result;
   }
-  if(operation==='jobs.submit')return submitTask(service,principal,user,args,{fail,authorizedMachine,jobView,usage});
+  if(operation==='jobs.submit')return submitTask(service,principal,user,args,{fail,authorizedMachine,jobView});
   if(operation==='jobs.priority'){
     args=selectFields(args,['jobId','priority']);
     const priority=rankValue(args.priority),job=jobById(args.jobId);

@@ -54,7 +54,7 @@ from .sharing import validate_sharing
 from .store_migrate import upgrade_to_cpu_jobs
 from .hami import validate_hami_request
 from .policy import priority_class_contract, validate_yield_policy
-from . import mig
+from . import mig, server_cap
 
 
 APPLICATION_ID = 0x47505131  # SQLite metadata for operator diagnostics.
@@ -1368,6 +1368,16 @@ class Store:
 
     def _job(self, row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
+        if result["owner"].startswith("portal:"):
+            cap = self.get_setting(server_cap.KEY + result["id"])
+            if cap and result["state"] == JobState.PENDING.value:
+                # A rollback daemon may have left the previous attempt's
+                # effective policy in the row. Queue the original request.
+                result.update(cap["requested"])
+            elif cap:
+                result["server_cap"] = server_cap.public(cap)
+                if cap["limited"] and result["share_gpu"]:
+                    result["yield_policy"] = "now"  # the group, never an individual holder
         after = self.get_setting("job-after:" + result["id"], [])
         if after:
             result["after"] = after
@@ -1864,6 +1874,8 @@ class Store:
                 if exists is None:
                     raise StoreNotFoundError(f"job not found: {job_id}")
                 raise StoreConflictError("job state/version changed concurrently")
+            if normalized_state == JobState.PENDING.value:
+                server_cap.requeue(self, connection, job_id)
             if normalized_state == JobState.STARTING.value or normalized_state in TERMINAL_JOB_STATES:
                 self.delete_setting("queue-backfill:" + job_id)
                 self.delete_setting("borrowed-for:" + job_id)
@@ -1919,6 +1931,8 @@ class Store:
             current = self._job(row)
             if current["state"] != JobState.PENDING.value:
                 raise StoreConflictError("priority can only be changed while the job is PENDING")
+            if current["owner"].startswith("portal:") and server_cap.requeue(self, connection, job_id):
+                current = self.get_job(job_id)
             before = {key: current[key] for key in contract}
             if _rank_only:
                 contract = {**before, "priority": contract["priority"]}

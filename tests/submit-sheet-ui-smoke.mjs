@@ -44,6 +44,11 @@ try{
    if(op==='cloud.info')return {aliyunConnected:false,backend:'aliyun',managedExternally:false,disabled:false,status:'disconnected'};
    if(op==='cloud.import.list')return {imports:[]};
    if(op==='transfers.list')return {transfers:[],nextCursor:null};
+   if(op==='jobs.priority'){
+    const job=state.jobs.find(j=>j.id===args.jobId);
+    job.schedulerPriority=Number(args.priority.slice(1));
+    return {...job,serverCapPreview:{limit:4,used:4,limited:true}};
+   }
    if(op==='jobs.logs')return {text:''};
    if(op==='jobs.submit'&&state.operationalMaintenance.global)throw Object.assign(Error('平台维护中，暂不接新任务。'),{status:409});
    if(op==='jobs.submit'&&args.machine==='node-c')throw Object.assign(Error('机器维护状态已改变；未提交训练。'),{status:409});
@@ -215,6 +220,39 @@ try{
   await page.reload();await page.locator('#jobs-new').waitFor();
   await page.evaluate(()=>document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:'node-a',gpu:0}})));
   await chip(0).waitFor();assert.deepEqual(await pressed(),[0]);assert.equal(await count(),'1');
+  // The first PR also runs against older nodes. Forecasts carry no active cap label.
+  state.execution.serverCardLimit=4;
+  Object.assign(users[0],{total:8,limits:{'node-a':8,'node-b':4,'node-c':4}});
+  state.jobs[0].cards=4;
+  hostA.gpuq.observeOnly=hostB.gpuq.observeOnly=false;
+  const limited={...state.jobs[0],id:'job-capped',state:'RUNNING',restartPolicy:'never',nodeJobId:'Jlimited',cards:1,schedulerPriority:0,
+    serverCap:{limit:4,limited:true,used:4,requestedPriority:2,idle:false}};
+  const waiting={...state.jobs[0],id:'job-waiting',state:'PENDING',nodeJobId:'Jwaiting',cards:1,schedulerPriority:2};
+  state.jobs.push(limited,waiting);
+  await page.reload();await page.locator('#jobs-new').click();await plus.click();
+  const hint=sheet.locator('[data-server-cap]');
+  assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后从头重跑，可能覆盖同名输出/);
+  await hint.locator('summary').focus();await page.keyboard.press('Enter');
+  assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后从头重跑，可能覆盖同名输出.*node-b/);
+  assert.match(await hint.innerText(),/新的正常任务可能要等它结束/);
+  assert.doesNotMatch(await hint.innerText(),/node-c/);
+  await noSideways();
+  for(let i=0;i<4;i++)await plus.click();
+  assert.match(await hint.innerText(),/单项最少超过 4 张，保留原策略/);
+  assert.doesNotMatch(await hint.innerText(),/P0/);
+  await cpu.click();assert.equal(await hint.isVisible(),false);
+  await sheet.locator('[data-sheet-x]').click();
+  const cappedRow=page.locator('[data-job="job-capped"]');
+  await cappedRow.getByText('本机超额 · P0').waitFor();
+  await page.locator('[data-job="job-waiting"]').click();
+  await page.locator('[data-priority="P3"]').click();
+  await page.getByText(/已记下 P3.*预计按最低 P0/).first().waitFor();
+  assert.equal(await page.locator('[data-priority="P3"]').getAttribute('aria-pressed'),'true');
+  assert.equal(waiting.schedulerPriority,3);
+  await page.keyboard.press('Escape');
+  await cappedRow.click();
+  await page.locator('[data-server-cap]').filter({hasText:'被打断后不会自动重排'}).waitFor();
+  await noSideways();
   assert.deepEqual(errors,[]);await context.close();console.log('submit sheet '+width+' '+motion+' PASS');
  }
 }finally{await browser.close();if(!process.env.UI_SCREENSHOTS)await rm(temporary,{recursive:true,force:true});}

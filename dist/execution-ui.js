@@ -1,3 +1,4 @@
+import {projectHint,showCapHint} from './server-cap-ui.js';
 import {projectUsage,usageText,usagePartsText} from './storage-usage.js';
 import {diskLabel} from './disk-media.js';
 import {uploadBrowserFile,datasetDirectorySkip,datasetSkipMessage} from './personal-upload.js';
@@ -27,7 +28,7 @@ export function priorityOptions(selected='normal'){return ['normal','idle','high
 export function trainingPriority(value){if(!Object.hasOwn(priorities,value))throw Error('请选择任务优先级。');return value;}
 export function priorityDescription(value){return priorities[value]?.description||'优先级尚未确认。';}
 const rankLabels=['P0 最低','P1 低','P2 普通','P3 较高','P4 最高'];
-export function priorityRankLabel(job){return job.priority!=null&&Number.isInteger(job.schedulerPriority)&&job.schedulerPriority>=0&&job.schedulerPriority<=4?rankLabels[job.schedulerPriority]:priorityLabel(job.priority);}
+export function priorityRankLabel(job){return job.serverCap?.limited&&!job.gpuRelease?'本机超额 · P0':job.priority!=null&&Number.isInteger(job.schedulerPriority)&&job.schedulerPriority>=0&&job.schedulerPriority<=4?rankLabels[job.schedulerPriority]:priorityLabel(job.priority);}
 export function schedulingContractLabel(policy){if(!policy)return '让位/恢复策略未确认';return `${({never:'不让位',now:'允许立即让位',save:'保存后让位'})[policy.yield_policy]||'让位方式未知'} · ${policy.restart_policy==='on-preempt'?(policy.yield_policy==='save'?'自动重排，从 checkpoint 恢复':'自动重排，从头运行'):policy.restart_policy==='never'?'被抢占后不重排':'重启方式未知'}`;}
 export function sampleTime(value){
   return formatTimestamp(value);
@@ -218,7 +219,8 @@ export function executionUI(store,refresh,toast){
     const scroll=document.createElement('div');scroll.className='sheet-scroll';const submit=train.querySelector('[type=submit]');for(const child of [...train.children])if(child!==submit)scroll.append(child);train.append(scroll);
     const checks=document.createElement('section');checks.className='submit-checks';checks.innerHTML='<div class="spread"><h3>提交设置</h3><button class="button quiet" type="button" id="submit-check-refresh">刷新状态</button></div><ul id="submit-check-list" class="checks"></ul>';
     const cli=document.createElement('details');cli.className='submit-cli';cli.innerHTML='<summary>等价命令 · 你的电脑</summary><pre id="submit-command" tabindex="0"></pre><button class="button quiet" type="button" id="copy-submit-command">复制完整命令</button><p class="muted">命令包含当前项目与服务器；请先在自己的电脑登录 gpuctl。</p>';
-    scroll.append(checks,cli);const footer=document.createElement('div');footer.className='sheet-footer glass';footer.innerHTML='<div><p id="submit-summary" class="muted">提交到所选服务器</p><div id="submit-receipt-actions"></div></div>';footer.append(submit);train.append(footer);
+    const capHint=document.createElement('div');capHint.id='training-server-cap';capHint.setAttribute('role','status');capHint.hidden=true;
+    scroll.append(capHint,checks,cli);const footer=document.createElement('div');footer.className='sheet-footer glass';footer.innerHTML='<div><p id="submit-summary" class="muted">提交到所选服务器</p><div id="submit-receipt-actions"></div></div>';footer.append(submit);train.append(footer);
     panel.addEventListener('toggle',()=>{if(panel.open){updatePreflight();showSheet(submitDialog);}else submitDialog.close();});
     submitDialog.addEventListener('close',()=>{if(submitDialog.open)return;submitSelection.invalidate();closeSettings();panel.open=false;});
     submitDialog.addEventListener('cancel',event=>{event.preventDefault();submitSelection.invalidate();closeSettings();dismissSheet(submitDialog);});
@@ -331,6 +333,7 @@ export function executionUI(store,refresh,toast){
     const prefill=query('#submit-prefill');prefill.hidden=!parsedTarget;if(parsedTarget)prefill.innerHTML=`<span>已预填 · ${escape(parsedTarget.machine)} / ${escape(parsedTarget.project||'选择项目')}</span>${infoHTML('识别只预填配置，不会提交训练。目标改变后，需明确改用当前目标。','预填说明')}<button type="button" class="button quiet" id="clear-training-prefill">改用当前目标</button>`;
     const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'",get=name=>query(`[name=${name}]`).value;
     const choice=trainingCards();
+    showCapHint(query('#training-server-cap'),projectHint(store,query('#train-form'),choice,automatic?'auto':machine,borrowedTarget(),acceptedDraft&&submitReceipt?.job));
     query('#copy-submit-command').disabled=choice===null;
     if(choice===null){
       if(!acceptedDraft)query('#submit-summary').textContent=cardPrompt;

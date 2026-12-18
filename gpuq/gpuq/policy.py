@@ -40,6 +40,19 @@ def is_idle_victim(
     return preempt_idle_only is True and priority == 0 and yield_policy == "now"
 
 
+def forced_idle(job: dict[str, Any]) -> bool:
+    return bool(job.get("server_cap", {}).get("limited"))
+
+
+def can_reclaim(requester: dict[str, Any], victim: dict[str, Any]) -> bool:
+    # Neither an equal-rank backfill loan nor a checkpoint adapter permits
+    # reclaiming a forced-idle job for its submitter or a save-only request.
+    return not forced_idle(victim) or (
+        requester["owner"] != victim["owner"] and requester["priority"] > 0
+        and requester["dispatch_mode"] != DispatchMode.PREEMPT_SAVE.value
+    )
+
+
 def victim_in_scope(requester: dict[str, Any], victim: dict[str, Any]) -> bool:
     if requester.get('preempt_idle_only') and not is_idle_victim(
         victim['priority'], victim.get('yield_policy','legacy'), victim.get('preempt_idle_only',False)
@@ -61,6 +74,7 @@ class VictimCandidate:
     yield_policy: str = "legacy"
     restart_policy: str = "on-preempt"
     preempt_idle_only: bool = False
+    shared_group: tuple[VictimCandidate, ...] = ()
 
 
 def validate_yield_policy(value: Any, checkpoint_capability: str, share_gpu: bool) -> str:
