@@ -75,6 +75,7 @@ gpuctl run --machine auto --after JOB_ID[,JOB_ID] [--after JOB_ID] -g 1 -- pytho
 --after 等全部依赖成功后在同一台机器排队；依赖失败或取消则不运行。已派发的依赖作业占额度；额度不足的后继先在平台等待，前驱结束后再派发。
 gpuctl run -g 1 --interactive / ssh --job JOB_ID
 gpuctl run -g 1 --gpu 0 --memory-limit-gib 60 -- python train.py
+gpuctl run -g 1 --dingtalk -- python train.py （仅本次结束时在钉钉群通知我，默认不发）
 gpuctl run SERVER -g 0 -- python prepare.py （也可把 -g 0 换成 --cpu-only，不占显卡或卡数额度）
 gpuctl run SERVER -g 1 --after PREP_JOB_ID -- python train.py （准备成功后再用卡训练）
 gpuctl run SERVER -g 1 --slice [--min-vram 40] -- python train.py （半张卡：一个 MIG 切片，算 0.5 张额度；一个任务只用一个切片）
@@ -157,7 +158,8 @@ function parseCLIOptions(argv) {
     const key = item.slice(2), kind = CLI_OPTIONS.get(key);
     if (!kind) fail9(`Unknown option: ${item}`);
     if (key !== 'after' && Object.hasOwn(options2, key)) fail9(`Duplicate option: ${item}`);
-    if (kind === "flag") {
+    const run=positionals2[0]==='run'||positionals2[0]==='borrow'&&positionals2[1]==='run';
+    if (kind === "flag"||key==='dingtalk'&&run) {
       options2[key] = true;
       continue;
     }
@@ -702,12 +704,14 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       if (cards === 0) context.cpuOnly = true;
       if(options.sync){if(!context.project)fail9('run --sync 请先用 project create/use 选择项目。');await uploadCodeFiles(call,{machine:syncMachine,context,local:options['sync-dir']||process.cwd(),remote:'.',key,stateDirectory:sessionFile+'.uploads',via:options.via});}
       process.stderr.write('工作区：'+(context.project||'默认 OCI 项目')+' · 数据集 /datasets\n');
+      if (options.dingtalk===true) context.dingtalk = true;
       if (options.interactive) context.interactive = true;
       if (borrowing) context.borrow = true;
       if(automatic)context.sourceMachine=developmentMachine;
       if(after?.length)context.after=[...new Set(after)];
       if (memoryLimitGiB !== void 0) context.memoryLimitGiB = memoryLimitGiB;
       const submission = await submitJobWithReceipt(call, { machine: positionals[1], ...automatic ? { machineSelection: { mode: "auto", ...candidates ? { candidates } : {} } } : {}, cards, minVramGiB: Number(options["min-vram"] || 0), name: options.name || "train", ...options.description !== void 0 ? { description: taskDescription(options.description) } : {}, argv: training, key, ...options.priority ? { priority: options.priority } : {}, ...scheduling ? { scheduling } : {}, ...elastic ? { elastic } : {}, ...placement ? { placement } : {}, ...context },session.principal);
+      if(options.dingtalk===true&&submission.result.dingtalk===false)process.stderr.write('本次任务未开启钉钉群通知。请检查本站是否已启用，或是否复用了原提交键。\n');
       result=submission.result;if(submission.receiptRecovered)process.stderr.write("按原 key 找回已登记任务："+result.id+"\n");
     } else if (command === "jobs" && positionals.length === 1) result = targetOwnerId?state.jobs.filter(job=>(job.ownerId||job.userId)===targetOwnerId):state.jobs;
     else if(command==='jobs'&&positionals[1]==='trash'&&positionals.length===2){

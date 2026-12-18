@@ -258,7 +258,7 @@ function publicGpuMetrics(job){
 }
 export function publicJob(job,users=[]){
   if(job.historyExpired){const user=users.find(user=>user.id===job.userId);return {...job,submitter:{name:user?.name??null,username:user?.username??null},message:'任务详细记录已按保留期限清理，输出文件仍保留。'};}
-  const {spec,schedulerPolicy,dispatchPending,dispatchStartedAt,dispatchFinishedAt,submissionReconciliation,nativeTaskDisplay:displayCache,...safe}=job;return {...safe,dispatchPending,gpuMetrics:publicGpuMetrics(job),
+  const {spec,dingtalk,schedulerPolicy,dispatchPending,dispatchStartedAt,dispatchFinishedAt,submissionReconciliation,nativeTaskDisplay:displayCache,...safe}=job;return {...safe,dispatchPending,gpuMetrics:publicGpuMetrics(job),
   ...(job.state==='SUBMITTING'&&dispatchPending!==true?{submissionState:submissionReconciliation?.state||'CHECKING',
     canRetryDispatch:false,error:submissionError(job)}:{}),
   ...projectProgress(job),...jobTiming(job),...taskIdentity(job,users),ownerId:job.ownerId??job.userId,ownerName:users.find(user=>user.id===job.userId)?.name??null,command:spec.argv,

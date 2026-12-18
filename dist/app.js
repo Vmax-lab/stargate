@@ -21,8 +21,9 @@ import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} 
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
-import {renderPass} from './pass-menu-ui.js';
+import {renderPass,installDingTalkSettings} from './pass-menu-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
+const renderDingSettings=installDingTalkSettings(store);
 // The workshop's place in the top bar and phone bar goes before the shell measures the bar.
 if(!WORKSHOP_ENABLED)$('#room-nav [data-nav=workshop]')?.remove();
 // The portal only exists with central identity, and never for a team's own site.
@@ -83,7 +84,7 @@ function render(preserve=false){
   for(const el of document.querySelectorAll('[data-admin-only]'))el.hidden=!admin||el.hasAttribute('data-admin-entry')&&!hasAdminSections();
   for(const el of document.querySelectorAll('[data-page]'))el.hidden=el.dataset.page!==page;
   for(const el of document.querySelectorAll('[data-nav]')){el.classList.toggle('active',el.dataset.nav===page);el.setAttribute('aria-current',el.dataset.nav===page?'page':'false');}
-  renderPass(store,{portal:identityPortal,team:ownAccounts(),site:siteName});renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
+  renderDingSettings();renderPass(store,{portal:identityPortal,team:ownAccounts(),site:siteName});renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:[siteName?siteName+' · 管理台':'管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
   const eyebrows={resources:computeServers(MACHINES).length+' 台服务器 · 实时',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'我提交的',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};

@@ -65,6 +65,8 @@ export async function accountOperation(service,token,operation,args){
       result=operation==='invites.rotate'?accounts.rotateInvite():accounts.disableInvite();break;
     default:throw Error('未知账号操作。');
   }
+  if(operation==='users.delete'||operation==='users.enabled'&&!args.enabled||
+    operation==='users.reset'&&args.userId!==principal.userId)service.dingContacts?.remove(args.userId);
   service.refreshAccounts();service.save();service.audit(principal.username,operation,args.userId,'ok');
   return {result,state:service.state(principal),principal};
 }

@@ -13,5 +13,7 @@ export async function platformCall(store,method,request,resources){
  if(method==='platform.read'&&operation==='state'){if(request.refresh)await store.refresh();return platformSnapshot(store,resources());}
  const allowed=method==='platform.read'?PLATFORM_READS:PLATFORM_WRITES;
  if(!allowed.has(operation))throw Error('此操作未向工坊开放，请使用平台原生面板。');
+ // Only the native form or a direct submission can opt into a public message.
+ if(operation==='jobs.submit'&&args.dingtalk===true)return store.call(operation,{...args,dingtalk:false});
  return store.call(operation,args);
 }

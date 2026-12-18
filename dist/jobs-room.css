@@ -324,3 +324,13 @@
 .job-history-row>div{min-width:0;flex:1;overflow-wrap:anywhere}
 .job-history-row strong,.job-history-row small{display:block}
 .job-history-row button{flex:none}
+
+.sb .ding-task,.sb #train-form .ding-task{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;line-height:1.5}
+.sb #train-form .ding-task[hidden]{display:none}
+.sb .ding-task input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--ink)}
+.sb .ding-contact{width:min(440px,calc(100% - 32px));max-height:90dvh;overflow:auto}
+.sb .ding-contact form{display:grid;gap:16px;min-width:0}
+.sb .ding-contact :is(h2,p){margin:0}
+.sb .ding-contact :is(.modal-head,.modal-actions){display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px}
+.sb .ding-contact .button,.sb .ding-contact input{min-height:44px}
+.sb .ding-contact input{min-width:0;width:100%}

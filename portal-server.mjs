@@ -13,6 +13,7 @@ import {Readable} from 'node:stream';
 import {jsonChunks} from './json-stream.mjs';
 import {renderAnnouncement} from './announcement-notifications.mjs';
 import {loadDingTalk} from './dingtalk.mjs';
+import {renderTask} from './dingtalk-tasks.mjs';
 import {installAlerts} from './dingtalk-alerts.mjs';
 import {notifyMaintenance} from './maintenance.mjs';
 import {loadTelegramNotifications} from './job-notifications.mjs';
@@ -124,7 +125,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
     for(const site of service.portals){
       const directory=site===service?dirname(database):join(dirname(database),'teams',site.site.id);
       const robot=await loadDingTalk(join(directory,'dingtalk.json'),site===service?url.origin:site.site.origin);
-      installAlerts(site,robot,{renderers:{announcement:renderAnnouncement}});
+      installAlerts(site,robot,{renderers:{announcement:renderAnnouncement,task:renderTask}});
     }
     notifyMaintenance(service);
   }
