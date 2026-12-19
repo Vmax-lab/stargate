@@ -15,7 +15,7 @@ import {personalCardQuotaExempt} from './job-submission.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
 import {checkBorrowing} from './teams.mjs';
 import {gpuCardUsage as usage,drainingResources,isCpuOnly,occupiesGpu} from './dist/gpu-allocation.js';
-import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion} from './job-observation.mjs';
+import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion,confirmedUndispatched} from './job-observation.mjs';
 import {beginTransferUpload} from './transfers.mjs';
 
 export const TERMINAL=JOB_TERMINAL;
@@ -26,6 +26,8 @@ const queueRank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriori
 function rankValue(value){if(typeof value!=='string'||!Object.hasOwn(RANKS,value))fail('排队优先级必须为 P0–P4（或 idle/normal/high）。');return value;}
 export function schedulerResult(job,result){
   if((result.latestAttempt?.ordinal??Infinity)<(job.latestAttempt?.ordinal??0))return;
+  // A stale pre-dispatch reply must not finish an already observed native run.
+  if(result.notSubmitted===true&&!confirmedUndispatched(job,result))return;
   if(result.displaySync&&['SYNCED','PRESERVED','UNAVAILABLE'].includes(result.displaySync.state))
     job.nativeDisplay={state:result.displaySync.state,...(typeof result.displaySync.error==='string'?{error:result.displaySync.error.slice(0,200)}:{})};
   if(result.displaySync?.state==='PRESERVED'){
@@ -36,12 +38,13 @@ export function schedulerResult(job,result){
   job.nodeJobId=result.nodeJobId||job.nodeJobId;
   job.state=['PENDING','STARTING','RUNNING','PREEMPTING',...TERMINAL].includes(result.state)?result.state:'UNKNOWN';
   job.assignedIndices=Array.isArray(result.assignedIndices)?result.assignedIndices:null;job.error=result.error||null;job.checkedAt=new Date().toISOString();
-  if(result.notSubmitted===true&&['FAILED','CANCELED'].includes(job.state)){
+  if(result.notSubmitted===true){
     job.notSubmitted=true;
     job.failureCode=typeof result.failureCode==='string'?result.failureCode.slice(0,80):null;
   }
+  if(job.nodeJobId||job.notSubmitted)delete job.submissionReconciliation;
   job.actualCards=job.assignedIndices?.length??null;
-  job.schedulerState=typeof result.schedulerState==='string'?result.schedulerState:result.state;
+  job.schedulerState=job.notSubmitted?'NOT_SUBMITTED':typeof result.schedulerState==='string'?result.schedulerState:result.state;
   job.queueReason=typeof result.queueReason==='string'?result.queueReason.slice(0,400):null;
   job.backfillFor=result.backfillFor||null;
   job.schedulerCheckedAt=job.checkedAt;
@@ -100,13 +103,13 @@ export function installExecution(service,bridge){
         await service.enqueue(()=>{
           const current=service.job(job.id);
           if(!current||service.closing||current.state!=='SUBMITTING'||current.cancelRequested)return;
-          if(result?.state==='FAILED'&&result.notSubmitted===true||
+          if(confirmedUndispatched(current,result)||
             typeof result?.nodeJobId==='string'&&/^J[a-f0-9]{12}$/.test(result.nodeJobId)&&
             ['PENDING','STARTING','RUNNING','PREEMPTING','LOST','UNKNOWN',...TERMINAL].includes(result.state)){
-            persistSchedulerResult(service,current,result);delete current.submissionReconciliation;service.save(current);return;
+            persistSchedulerResult(service,current,result);return;
           }
           const now=Date.now(),old=current.submissionReconciliation||{},attempts=(old.attempts||0)+1;
-          const absent=result?.schedulerState==='NOT_SUBMITTED'&&!result.nodeJobId&&!result.latestAttempt;
+          const absent=result?.schedulerState==='NOT_SUBMITTED'&&!result.nodeJobId&&!result.latestAttempt&&!current.nodeJobId&&!current.latestAttempt;
           const confirmed=absent;
           current.submissionReconciliation={...old,state:confirmed?'NOT_DISPATCHED':'CHECKING',attempts,
             checkedAt:new Date(now).toISOString(),nextCheckAt:new Date(now+submissionDelay(attempts-1)).toISOString(),
@@ -212,6 +215,7 @@ export function installExecution(service,bridge){
 // A node-supplied reason remains authoritative; missing observations are not
 // proof of free cards, a sharing limit, or a new dispatch opportunity.
 export function pendingJobReason(service,job,now=Date.now()){
+  if(job.notSubmitted||job.state==='SUBMITTING'&&job.dispatchPending!==true&&!job.nodeJobId)return null;
   const reported=typeof job.queueReason==='string'&&job.queueReason.trim()?job.queueReason:null;
   if(!['PENDING','QUEUED','SUBMITTING'].includes(job.state)||job.cancelRequested)return reported;
   if(reported)return reported;
@@ -225,7 +229,7 @@ export function pendingJobReason(service,job,now=Date.now()){
   const machine=service.machines.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
   const shared=job.placement?.shared===true||job.spec?.placement?.shared===true;
   // A CPU-only job never waits for cards or card quota.
-  if(fresh&&machine&&!isCpuOnly(job)){
+  if(job.state!=='SUBMITTING'&&fresh&&machine&&!isCpuOnly(job)){
     const native=host.gpuq.jobs||[],occupied=new Set(),draining=new Set();
     const nativeReason=native.find(row=>row.id===job.nodeJobId&&row.state==='PENDING')?.state_reason;
     if(typeof nativeReason==='string'&&nativeReason.trim())return nativeReason.slice(0,400);
@@ -262,7 +266,7 @@ export function pendingJobReason(service,job,now=Date.now()){
     if(usage(jobs,job.userId,job.machine,job)>limit)return `已占用 ${usage(jobs,job.userId,job.machine)}/${limit} 张卡`;
     if(usage(jobs,job.userId,undefined,job)>user.total)return `已占用 ${usage(jobs,job.userId)}/${user.total} 张卡`;
   }
-  return '等待调度器分配，原因未上报';
+  return job.state==='SUBMITTING'?null:'等待调度器分配，原因未上报';
 }
 function publicGpuMetrics(job){
   const metrics=job.gpuMetrics;
@@ -275,7 +279,7 @@ export function publicJob(job,users=[]){
   if(job.historyExpired){const user=users.find(user=>user.id===job.userId);return {...job,submitter:{name:user?.name??null,username:user?.username??null},message:'任务详细记录已按保留期限清理，输出文件仍保留。'};}
   const {spec,dingtalk,schedulerPolicy,dispatchPending,dispatchStartedAt,dispatchFinishedAt,submissionReconciliation,nativeTaskDisplay:displayCache,...safe}=job;return {...safe,dispatchPending,gpuMetrics:publicGpuMetrics(job),
   ...(job.state==='SUBMITTING'&&dispatchPending!==true?{submissionState:submissionReconciliation?.state||'CHECKING',
-    canRetryDispatch:false,error:submissionError(job)}:{}),
+    canRetryDispatch:false,queueReason:null,error:submissionError(job)}:{}),
   ...projectProgress(job),...jobTiming(job),...taskIdentity(job,users),ownerId:job.ownerId??job.userId,ownerName:users.find(user=>user.id===job.userId)?.name??null,command:spec.argv,
   yieldPolicy:['legacy','never','now','save'].includes(schedulerPolicy?.yield_policy)?schedulerPolicy.yield_policy:null,
   restartPolicy:['never','on-preempt'].includes(schedulerPolicy?.restart_policy)?schedulerPolicy.restart_policy:null,
@@ -361,7 +365,9 @@ export async function executionCall(service,principal,operation,args,readContext
       try{
         const options=readContext?{signal:readContext.signal,rpcTimeoutMs:Math.min(27000,Math.max(1,readContext.deadline-Date.now()))}:undefined;
         const value=await (options?service.bridge(job.machine,kind,request,options):service.bridge(job.machine,kind,request));
-        check();return value;
+        check();
+        if(value?.notSubmitted===true&&!confirmedUndispatched(job,value))return {state:'UNKNOWN'};
+        return value;
       }catch(error){
         check();
         const transient=['NODE_CONNECT_FAILED','NODE_TRANSPORT_BUSY','NODE_RESPONSE_TIMEOUT','EXECUTOR_UNAVAILABLE','EXECUTOR_TIMEOUT','EXECUTOR_UNCONFIRMED',
@@ -435,8 +441,11 @@ export async function executionCall(service,principal,operation,args,readContext
     return jobView(job);
   }
   if(operation==='jobs.logs'){
-    const job=jobById(args.jobId);
-    return observeJob(job,'logs',{job:nativeJobSpec(job),...selectFields(args,['download','attemptId','offset'])});
+    const job=jobById(args.jobId);authorizedMachine(job.machine);
+    const result=confirmedUndispatched(job,job)?job:await observeJob(job,'logs',{job:nativeJobSpec(job),...selectFields(args,['download','attemptId','offset'])});
+    if(!confirmedUndispatched(job,result))return result;
+    if(args.download)fail('任务未派发，没有运行日志。',409);
+    return {notSubmitted:true,state:result.state,text:'任务未派发，没有运行日志。'+(result.error||'')};
   }
   if(operation==='jobs.reconcile-resources'){
     const job=jobById(args.jobId);
@@ -453,8 +462,8 @@ export async function executionCall(service,principal,operation,args,readContext
     readContext?.check?.();
     const completion=jobCompletion(job,result);
     observeTerminalResources(service,job,result);
-    if(!TERMINAL.has(job.state)&&result?.nodeJobId&&(completion.completed||
-      ['PENDING','STARTING','RUNNING','PREEMPTING'].includes(result.state)))persistSchedulerResult(service,job,result);
+    if(!TERMINAL.has(job.state)&&(completion.notSubmitted||result?.nodeJobId&&(completion.completed||
+      ['PENDING','STARTING','RUNNING','PREEMPTING'].includes(result.state))))persistSchedulerResult(service,job,result);
     return completion.state==='PENDING'?{...completion,queueReason:pendingJobReason(service,job)}:completion;
   }
   if(operation==='jobs.watch'){
@@ -464,7 +473,7 @@ export async function executionCall(service,principal,operation,args,readContext
     if(TERMINAL.has(job.state)){
       authorizedMachine(job.machine);
       const original=jobView(job);
-      if(!job.nodeJobId&&job.notSubmitted)return {...original,nativeObservation:jobCompletion(job).nativeObservation};
+      if(confirmedUndispatched(job,job))return {...original,nativeObservation:jobCompletion(job).nativeObservation};
       try{
         const result=await observeJob(job,'watch',{job:nativeJobSpec(job)});
         observeTerminalResources(service,job,result);
@@ -475,8 +484,12 @@ export async function executionCall(service,principal,operation,args,readContext
     let result;
     try{result=await observeJob(job,'watch',{job:nativeJobSpec(job)});}
     catch(error){if([401,403].includes(error.status))throw error;return {...jobView(job),state:'UNKNOWN',error:'节点进度查询失败，任务状态待核对。',checkedAt:new Date().toISOString()};}
-    if(!result?.nodeJobId)return jobView(job);
-    try{persistSchedulerResult(service,job,result);return jobView(job);}
+    const notSubmitted=confirmedUndispatched(job,result);
+    if(!result?.nodeJobId&&!notSubmitted)return jobView(job);
+    try{
+      persistSchedulerResult(service,job,result);
+      return notSubmitted?{...jobView(job),nativeObservation:terminalNativeObservation(job,result)}:jobView(job);
+    }
     catch{
       // Keep advisory progress inspectable, but never treat an observation as
       // a saved lifecycle result or release the restored reservation.
@@ -488,9 +501,17 @@ export async function executionCall(service,principal,operation,args,readContext
     args=selectFields(args,['jobId']);
     const job=jobById(args.jobId);authorizedMachine(job.machine);
     const dependencies={after:job.after||[],queueReason:pendingJobReason(service,job)};
-    if(!TERMINAL.has(job.state))return {...await observeJob(job,'diagnostics',{job:nativeJobSpec(job)}),...dependencies};
+    const undispatched=result=>({jobId:job.id,state:result.state,schedulerState:'NOT_SUBMITTED',notSubmitted:true,
+      error:result.error??null,failureCode:result.failureCode??null,...dependencies,queueReason:null,
+      ...(TERMINAL.has(job.state)?{portalTerminal:portalTerminalSnapshot(job)}:{}),nativeObservation:terminalNativeObservation(job,result)});
+    if(confirmedUndispatched(job,job))return undispatched(job);
+    if(!TERMINAL.has(job.state)){
+      const result=await observeJob(job,'diagnostics',{job:nativeJobSpec(job)});
+      return confirmedUndispatched(job,result)?undispatched(result):{...result,...dependencies};
+    }
     try{
       const result=await observeJob(job,'diagnostics',{job:nativeJobSpec(job)});
+      if(confirmedUndispatched(job,result))return undispatched(result);
       const nativeObservation=terminalNativeObservation(job,{...result,state:result.schedulerState});
       return {...result,...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation};
     }catch(error){if([401,403].includes(error.status))throw error;return {jobId:job.id,state:'UNAVAILABLE',...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation:unavailableObservation()};}

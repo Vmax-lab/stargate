@@ -31,7 +31,10 @@ try{
     job('queued',"PENDING",{queueReason:'等待 1 张空闲显卡。'}),
     job('finished',"SUCCEEDED",{startedAt:at(60),finishedAt:at(30)}),
     job('failed',"FAILED",{startedAt:at(60),finishedAt:at(10),error:'CUDA out of memory',exitCode:137}),
-    job('unconfirmed',"UNKNOWN",{startedAt:at(20)})];
+    job('unconfirmed',"UNKNOWN",{startedAt:at(20)}),
+    job('checking',"SUBMITTING",{dispatchPending:false}),
+    job('refused',"FAILED",{notSubmitted:true,finishedAt:at(2),failureCode:'SHARED_VRAM_LIMIT',
+      error:'GPU 0 申请共享显存 24481 MiB，超过上限 24448 MiB。请调低显存或改用整卡。'})];
   service.store.jobs.push(...jobs);service.save();const failedId=jobs[3].id;
   // Only transform and opacity move (visibility only flips at the end of the drawer's slide).
   const movingProperties=()=>[...document.querySelectorAll('#jobs-room *,.jr-layer *,#jobs-new')].flatMap(el=>[getComputedStyle(el),getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]
@@ -67,11 +70,27 @@ try{
     await page.locator('.jr-drawer.on').waitFor({state:'detached'});
     // Count band: one number per state mark, over every task in the list.
     const band=()=>page.locator('.jr-tele li').evaluateAll(items=>items.map(item=>item.innerText.replace(/\s+/g,' ').trim()));
-    assert.deepEqual(await band(),['1 运行中','1 排队中','1 待核对','1 失败','1 已完成','0 取消 · 让位']);
+    assert.deepEqual(await band(),['1 运行中','1 排队中','2 待核对','2 失败','1 已完成','0 取消 · 让位']);
+    const checking=page.locator('.jr-row',{hasText:'checking'});
+    assert.match(await checking.locator('.jr-word').innerText(),/待核对/);
+    await checking.click();
+    assert.doesNotMatch(await page.locator('.jr-drawer.on .jr-hud').innerText(),/排队中|等待调度器/);
+    await page.keyboard.press('Escape');
+    const refusal=page.locator('.jr-row',{hasText:'refused'});
+    assert.match(await refusal.locator('.jr-word').innerText(),/未派发/);
+    await refusal.click();
+    const detail=page.locator('.jr-drawer.on');
+    assert.match(await detail.locator('.jr-next').innerText(),/24448 MiB/);
+    assert.doesNotMatch(await detail.locator('.jr-next').innerText(),/日志末尾/);
+    await detail.locator('[data-tab=diag]').click();
+    await detail.locator('.diagnostic-summary').waitFor();
+    assert.match(await detail.locator('.diagnostic-summary').innerText(),/24448 MiB/);
+    assert.ok(await detail.evaluate(node=>node.scrollWidth<=node.clientWidth),'refusal fits '+width);
+    await page.keyboard.press('Escape');
     // A search narrows the rows, not the band.
     await page.locator('.jr-search').fill('queued');await page.waitForFunction(()=>document.querySelectorAll('.jr-row').length===1);
-    assert.deepEqual(await band(),['1 运行中','1 排队中','1 待核对','1 失败','1 已完成','0 取消 · 让位']);
-    await page.locator('.jr-search').fill('');await page.waitForFunction(()=>document.querySelectorAll('.jr-row').length===5);
+    assert.deepEqual(await band(),['1 运行中','1 排队中','2 待核对','2 失败','1 已完成','0 取消 · 让位']);
+    await page.locator('.jr-search').fill('');await page.waitForFunction(()=>document.querySelectorAll('.jr-row').length===7);
     // Progress column: unconfirmed is hatched and says 未知, never 0 %; a task that reports nothing says so; queued has none.
     const progress=label=>page.locator('.jr-row',{hasText:label}).locator('.jr-progress');
     assert.match(await progress('unconfirmed').innerText(),/未知/);assert.equal(await progress('unconfirmed').locator('.jr-tape.unknown').count(),1);

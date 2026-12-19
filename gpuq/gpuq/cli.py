@@ -1063,6 +1063,11 @@ def cmd_submit(args: argparse.Namespace) -> int:
     try:
         result = client.call("submit", submission, request_id=submission["submit_key"])
     except ProtocolError as exc:
+        if exc.rejection is not None:
+            if not args.json:
+                raise
+            print_result({"ok": False, "error": str(exc), "rejection": exc.rejection}, True)
+            return 2
         raise ProtocolError(
             f"{exc}; submission key={submission['submit_key']} "
             "(reuse with --submit-key to query/retry idempotently)"

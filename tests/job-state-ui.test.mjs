@@ -15,6 +15,15 @@ test('an unconfirmed task keeps its own mark and is never drawn as finished',()=
   assert.ok(jobUnknown({state:'UNKNOWN'}));assert.ok(!jobUnknown({state:'FAILED'}));
 });
 
+test('checking a dispatch is distinct from a real queue or a rejected submission',()=>{
+  const checking={state:'SUBMITTING',dispatchPending:false,submissionState:'CHECKING'};
+  const rejected={state:'FAILED',notSubmitted:true};
+  assert.equal(jobDot(checking),'unknown');assert.equal(jobStage(checking),0);
+  assert.equal(jobDot(rejected),'fail');assert.equal(jobStage(rejected),0);
+  assert.equal(jobDot({state:'SUBMITTING',dispatchPending:true,queueReason:'等待依赖'}),'queue');
+  assert.equal(jobCounts([checking,rejected,{state:'PENDING'}]).queue,1);
+});
+
 test('the timeline of an unconfirmed task stops at the last stage its record proves',()=>{
   assert.equal(jobStage({state:'UNKNOWN'}),1);
   assert.equal(jobStage({state:'UNKNOWN',latestAttempt:{startedAt:1700000000}}),3);

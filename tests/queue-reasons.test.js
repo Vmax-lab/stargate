@@ -38,6 +38,14 @@ test('backfill loan flows through native result, public jobs and CLI feedback wi
 });
 function fill(f){f.host.gpuq.jobs=[{id:'native-running',state:'RUNNING',assigned_gpu_indices:allCards()}];}
 
+test('a submission being checked has no speculative queue reason, even on a full node',()=>{
+  const f=fixture();fill(f);Object.assign(f.job,{state:'SUBMITTING',dispatchPending:false});
+  assert.equal(f.reason(),null);
+  f.job.queueReason='过时的排队原因';assert.equal(f.reason(),null);
+  f.job.dispatchPending=true;f.job.queueReason='等待服务器确认支持半张卡';assert.equal(f.reason(),f.job.queueReason);
+  f.job.queueReason=null;assert.equal(f.reason(),null);
+});
+
 test('full GPU leases explain low utilization and count only earlier same-machine queue records',()=>{
   const f=fixture();fill(f);
   f.service.store.jobs.push(

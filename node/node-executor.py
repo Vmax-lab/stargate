@@ -30,9 +30,25 @@ def projects():
 
 def atomic_json(path,data):return module('project-store').atomic_json(path,data)
 
+class SharedVramLimit(ValueError):
+    """The scheduler explicitly refused this submission before inserting it."""
+
+    def __init__(self,limit):
+        super().__init__('共享显存申请超过显卡上限。')
+        self.limit=limit
+
 def run(argv,timeout=18):
     argv,env=RUNTIME_PROFILE.child_command(argv,ENV,gpu=CONFIG.get('gpu'))
     result=subprocess.run(argv,env=env,text=True,capture_output=True,timeout=timeout)
+    if result.returncode==2 and argv[:3]==[CONFIG.get('gpu'),'--json','submit']:
+        # GPUQ JSON errors arrive on stdout. Never infer a refusal from free text,
+        # a timeout or a generic BAD_SUBMISSION (which includes key conflicts).
+        try:reply=json.loads(result.stdout)
+        except (TypeError,ValueError):reply=None
+        refusal=reply.get('rejection') if isinstance(reply,dict) and reply.get('ok') is False and not reply.get('job_id') else None
+        if isinstance(refusal,dict) and refusal.get('code')=='SHARED_VRAM_LIMIT':
+            limit=refusal.get('limit_mib')
+            if type(limit) is int and limit>=0:raise SharedVramLimit(limit)
     if result.returncode:raise ValueError(result.stderr[-1200:] or '节点操作失败，请按原编号查询。')
     return result.stdout
 
@@ -106,6 +122,14 @@ def job_status(job,node_id,data):
             'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
             **scheduling_status(job,data)}
 
+def reject_submission(folder,job,code,reason):
+    # Preserve the refusal across a lost reply, restart or later change in capacity.
+    jid=job['id']
+    result={'state':'FAILED','notSubmitted':True,'error':reason,'failureCode':code,'assignedIndices':[]}
+    atomic_json(folder/(jid+'.rejected.json'),result)
+    if job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
+    return result
+
 def job_operation(operation,args):
     fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice','outputStorage'}
     supplied={k:v for k,v in args['job'].items() if k in fields}
@@ -138,8 +162,8 @@ def job_operation(operation,args):
                 else:projects().store.admit(job.get('ownerId') or job['userId'],job['project'])
             if operation in ('sync','cancel'):atomic_json(file,job)
         rejected=folder/(jid+'.rejected.json')
-        if rejected.exists():return module('project-store').read_json(rejected)
         node_id=native(job)
+        if node_id is None and rejected.exists():return module('project-store').read_json(rejected)
         canceled=folder/(jid+'.canceled.json')
         cancel_state=module('project-store').read_json(canceled)['state'] if canceled.exists() else None
         if node_id is None and operation=='cancel' and cancel_state!='CANCELED':
@@ -161,23 +185,29 @@ def job_operation(operation,args):
                 with module('terminal-lifecycle').Terminals(sys.modules[__name__]).locked(job):
                     if not (terminal_folder/(jid+'.json')).exists():
                         rejected=module('terminal-lifecycle').Terminals(sys.modules[__name__]).admission({**job,'key':jid,'machine':CONFIG['machine']})
-                        if rejected:
-                            result={'state':'FAILED','notSubmitted':True,'error':rejected['reason'],'failureCode':'TERMINAL_LIMIT','assignedIndices':[]}
-                            atomic_json(folder/(jid+'.rejected.json'),result)
-                            if job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
-                            return result
+                        if rejected:return reject_submission(folder,job,'TERMINAL_LIMIT',rejected['reason'])
                         atomic_json(terminal_folder/(jid+'.json'),job)
                     if not (terminal_folder/(jid+'.session.json')).exists():atomic_json(terminal_folder/(jid+'.session.json'),{'state':'DETACHED','clientId':None,'leaseExpiresAt':0,'lastInteractionAt':time.time()})
             policy=SCHEDULING.normalize_job_policy(args['job'])
             if CONFIG.get('guest'):policy=SCHEDULING.borrowed_policy(policy,job)
             resources=module('job-resources').requested_limits(job,False,CONFIG)
             # Scheduler uses the original UUID to prevent repeated submissions.
-            result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
-                *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
-                '--console-kind',RUNTIME_PROFILE.console_kind(job),
-                '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
-                '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)
-            node_id=result['job_id']
+            try:
+                result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
+                    *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
+                    '--console-kind',RUNTIME_PROFILE.console_kind(job),
+                    '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
+                    '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)
+                node_id=result['job_id']
+            except SharedVramLimit as error:
+                placement=job.get('placement') or {}
+                if not placement.get('shared') or placement['vramMiB']<=error.limit:raise
+                reason=(f"GPU {placement['gpuIndices'][0]} 申请共享显存 {placement['vramMiB']} MiB，"
+                        f"超过上限 {error.limit} MiB。请调低显存或改用整卡。")
+                if job.get('interactive'):
+                    atomic_json(terminal_folder/(jid+'.session.json'),{'state':'CLOSED','leaseExpiresAt':0,
+                                'closedAt':time.time(),'closedReason':'SHARED_VRAM_LIMIT'})
+                return reject_submission(folder,job,'SHARED_VRAM_LIMIT',reason)
         # No GPUQ row for this submit key: safe to resubmit, GPUQ dedups by the original key.
         if node_id is None:return {'state':'UNKNOWN','schedulerState':'NOT_SUBMITTED','error':'未知，请按原编号查询。','assignedIndices':[]}
         data=gpu('show',node_id);state=data.get('job',data)

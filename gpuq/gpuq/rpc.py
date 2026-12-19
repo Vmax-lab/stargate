@@ -18,10 +18,11 @@ from .util import json_dumps
 
 
 class ApiError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, rejection: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.rejection = rejection
 
 
 def prepare_socket_path(path: Path, uid: int) -> None:
@@ -104,6 +105,8 @@ class _RequestHandler(socketserver.BaseRequestHandler):
                 "ok": False,
                 "error": {"code": error.code, "message": error.message},
             }
+            if error.rejection is not None:
+                payload["error"]["rejection"] = error.rejection
         try:
             wire = (json_dumps(payload) + "\n").encode("utf-8")
         except (TypeError, ValueError, OverflowError):

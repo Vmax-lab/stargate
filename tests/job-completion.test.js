@@ -53,6 +53,39 @@ test('acknowledged pre-submission cancellation is complete without inventing a n
  assert.equal(value.notSubmitted,true);assert.equal(value.nodeJobId,null);assert.equal(value.completedAttempt,null);
  assert.equal(value.observedAt,null);assert.equal(value.nativeObservation.manualRecovery.required,false);
  assert.match(value.nativeObservation.message,/未派发/);assert.equal(usage([f.job],f.job.userId),0);assert.deepEqual(f.calls,[]);
+ const diagnostics=await executionCall(f.service,f.principal,'jobs.diagnostics',{jobId:id});
+ assert.equal(diagnostics.state,'CANCELED');assert.equal(diagnostics.schedulerState,'NOT_SUBMITTED');
+ assert.deepEqual(diagnostics.nativeObservation,value.nativeObservation);assert.deepEqual(f.calls,[]);
+});
+test('a stale refusal cannot finish an observed run or release its card',async()=>{
+ const f=fixture('RUNNING');f.job.latestAttempt={ordinal:1,state:'RUNNING'};
+ const old={state:'FAILED',notSubmitted:true,failureCode:'SHARED_VRAM_LIMIT',assignedIndices:[]};
+ const before=structuredClone(f.job);
+ assert.equal(jobCompletion(f.job,old).completed,false);
+ schedulerResult(f.job,old);
+ f.service.bridge=async()=>old;
+ for(const op of ['jobs.completion','jobs.diagnostics','jobs.watch']){
+  const value=await executionCall(f.service,f.principal,op,{jobId:id});
+  assert.equal(value.state,op==='jobs.watch'?'RUNNING':'UNKNOWN');
+  assert.notEqual(value.notSubmitted,true);assert.notEqual(value.completed,true);
+ }
+ assert.deepEqual(f.job,before);assert.equal(usage([f.job],f.job.userId),1);
+});
+test('neither a missing native ID nor a conflicting flag confirms non-dispatch',()=>{
+ const f=fixture('CANCELED');f.job.notSubmitted=true;
+ assert.equal(jobCompletion(f.job).completed,false);
+ delete f.job.nodeJobId;f.job.latestAttempt={ordinal:1};
+ assert.equal(jobCompletion(f.job).completed,false);
+ delete f.job.latestAttempt;delete f.job.notSubmitted;
+ assert.equal(jobCompletion(f.job).nativeObservation.status,'UNKNOWN');
+});
+for(const op of ['jobs.watch','jobs.completion','jobs.diagnostics'])test(op+' shows a refusal received before reconciliation',async()=>{
+ const f=fixture('SUBMITTING');delete f.job.nodeJobId;
+ f.service.bridge=async()=>({state:'FAILED',notSubmitted:true,error:'显存超限',failureCode:'SHARED_VRAM_LIMIT'});
+ const value=await executionCall(f.service,f.principal,op,{jobId:id});
+ assert.equal(value.state,'FAILED');assert.equal(value.nativeObservation.status,'CONFIRMED');
+ assert.equal(value.notSubmitted,true);assert.equal(value.error,'显存超限');
+ assert.equal(f.job.state,op==='jobs.diagnostics'?'SUBMITTING':'FAILED');
 });
 test('terminal reads can confirm original-key cancellation without a native job ID',async()=>{
  for(const operation of ['jobs.completion','jobs.watch']){
