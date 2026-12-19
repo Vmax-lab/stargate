@@ -19,6 +19,12 @@ def saved(path):
     except (OSError,ValueError,TypeError,AttributeError,RecursionError):return None
 
 
+def archive_root(config):
+    """An inaccessible archive must not look like a single-disk node."""
+    try:return module('output-store').archive(config),True
+    except (OSError,ValueError):return None,False
+
+
 class Sample:
     """One reading of samples/quota.json mapped through the registry."""
     def __init__(self,config):
@@ -124,8 +130,10 @@ def roles(config,sample):
 def disks(config,sample,collected):
     d=module('local-data');result=[];assigned=roles(config,sample);trash=(collected or {}).get('trash') or {}
     for mount,_ in sample.disks:
+        measured=trash.get(mount) or {}
         row={'mountPoint':mount,'totalBytes':None,'usedBytes':None,'availableBytes':None,'media':None,
-             'roles':assigned.get(mount,[]),'accounting':'unavailable','items':[],'trashBytes':(trash.get(mount) or {}).get('size')}
+             'roles':assigned.get(mount,[]),'accounting':'unavailable','items':[],
+             'trashBytes':measured.get('size') if measured.get('complete') else None}
         fs=sample.filesystems.get(mount)
         if fs is not None and all(type(fs.get(k)) is int for k in ('totalBytes','usedBytes','availableBytes')):
             row.update({k:fs[k] for k in ('totalBytes','usedBytes','availableBytes')},media=d.disk_media(mount),accounting='quota')
@@ -141,12 +149,16 @@ def cached(ops,result):
     """projects.list {includeUsage:true}: read the samples, O(IDs), no file walk."""
     q=module('quota-ids');sample=Sample(ops.config);collected=saved(ops.store.root/'samples'/'storage-usage.json')
     counts=(collected or {}).get('outputs') if isinstance(collected,dict) else None
+    history,available=archive_root(ops.config)
     registered=set(sample.names.values())
     for row in result['projects']:
         owner=row.get('ownerId') or row.get('userId');project=row['project']
         # Unregistered files mean the project was never tagged: unknown, not zero.
         files=sample.size(q.files_key(owner,project),ops.store.path) if q.files_key(owner,project) in registered else None
-        outputs=sample.size(q.outputs_key(owner,project),ops.store.root,may_vanish=True) if sample.migrated else None
+        outputs=sample.size(q.outputs_key(owner,project),ops.store.root,may_vanish=True) if sample.migrated and available else None
+        if history and outputs:
+            cold=sample.size(q.outputs_key(owner,project),history,may_vanish=True)
+            outputs=({'size':outputs['size']+cold['size'],'complete':True,'archiveBytes':cold['size']} if cold else None)
         environment=sample.size(q.env_key(owner,project),ops.store.path,may_vanish=True) if sample.migrated else None
         row.update(files or {'size':None,'complete':False})
         row.update(sample.limit(q.files_key(owner,project),ops.store.path))
@@ -158,18 +170,41 @@ def cached(ops,result):
 
 def output_counts(ops):
     """Finished-or-not output folders per project, from job records; never sizes."""
-    s=module('project-store');root=ops.store.root;owners={};counts={}
+    s=module('project-store');root=ops.store.root;owners={};counts={};names={};catalog=[]
+    archive,_=archive_root(ops.config)
+    incomplete=set()
     try:
         for file in (root/'jobs').iterdir():
             if file.suffix!='.json' or not s.JOB_ID.fullmatch(file.stem):continue
-            try:job=s.read_json(file);owners[file.stem]=(job.get('ownerId') or job.get('userId'))+'/'+job['project']
+            try:
+                job=s.read_json(file)
+                owners[file.stem]=s.data().name(job.get('ownerId') or job.get('userId'))+'/'+s.data().name(job['project'])
+                names[file.stem]=job.get('name','')
             except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):continue
     except FileNotFoundError:pass
     try:
         with s.directory(root/'outputs') as fd,os.scandir(fd) as entries:
             for entry in entries:
-                if entry.name in owners and entry.is_dir(follow_symlinks=False):counts[owners[entry.name]]=counts.get(owners[entry.name],0)+1
+                if entry.name not in owners:continue
+                if entry.is_symlink():
+                    try:
+                        if archive is None:raise ValueError('无可用归档盘。')
+                        key=owners[entry.name]+'/'+entry.name
+                        if os.readlink(entry.name,dir_fd=fd)!='/job-archive/'+key:raise ValueError('无效归档位置。')
+                        s.private_dir(archive/'projects'/key)
+                    except (OSError,ValueError):
+                        incomplete.add(owners[entry.name]);continue
+                    owner,project=owners[entry.name].split('/')
+                    catalog.append({'ownerId':owner,'project':project,'jobId':entry.name,'name':names[entry.name],
+                                    'path':'projects/'+key,'containerPath':'/job-outputs/'+entry.name})
+                elif not entry.is_dir(follow_symlinks=False):continue
+                counts[owners[entry.name]]=counts.get(owners[entry.name],0)+1
     except FileNotFoundError:pass
+    if archive is not None:
+        catalog.sort(key=lambda row:row['path'])
+        s.atomic_json(archive/'catalog.json',{'checkedAt':datetime.now(timezone.utc).isoformat(),
+                                             'complete':not incomplete,'jobs':catalog})
+    counts.update(dict.fromkeys(incomplete))
     return counts
 
 
@@ -177,14 +212,20 @@ def refresh(ops):
     """Hourly: .trash sizes per disk and output counts, written atomically."""
     s=module('project-store');data=s.data();sample=Sample(ops.config);trash={}
     roots=[ops.store.root,ops.store.path]
-    try:roots.append(data.root(ops.config,'datasetsRoot'))
+    history,available=archive_root(ops.config)
+    if history:roots.append(history)
+    try:
+        datasets=data.root(ops.config,'datasetsRoot')
+        roots.append(datasets)
+        if not available and (mount:=sample.mount(datasets)) is not None:
+            trash[mount]={'size':None,'complete':False}
     except (OSError,ValueError):pass
     try:
         inbox=data.inbox_root(ops.config)
         data.tag_inbox(ops.config)
         roots.append(inbox)
     except (OSError,ValueError):pass
-    for base in roots:
+    for base in dict.fromkeys(roots):
         mount=sample.mount(base)
         if mount is None:continue
         try:(base/'.trash').lstat();value=data.size(base/'.trash',partial=True)

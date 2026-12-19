@@ -1,0 +1,121 @@
+"""One logical output per job. Only the container resolves /job-archive links."""
+import contextlib
+import fcntl
+import importlib.util
+import os
+from pathlib import Path
+
+
+def module(name):
+    spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
+    value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
+
+
+s=module('project-store')
+d=s.data()
+MOUNT=Path('/job-archive')
+
+
+def separate(root,datasets):
+    return root.stat().st_dev!=datasets.stat().st_dev
+
+
+def archive(config,create=False):
+    """Never create a missing mount, or put results in the dataset namespace."""
+    if not config.get('datasetsRoot'):return None
+    root=d.root(config,'root')
+    datasets=d.root(config,'datasetsRoot')
+    if not separate(root,datasets):return None
+    base=datasets.with_name(datasets.name+'-outputs')
+    if not create and not os.path.lexists(base):return None
+    if datasets in d.data_mount_points(config):return None
+    parent=d.require_data_path(config,base.parent)
+    if parent!=base.parent or parent.stat().st_dev!=datasets.stat().st_dev:
+        raise ValueError('归档目录必须在数据集所在的数据盘上。')
+    if base in (d.root(config,'workspacesRoot'),d.inbox_configured_path(config)):
+        raise ValueError('归档目录必须与项目和数据集入口分开。')
+    s.private_dir(base,create=create)
+    if base.stat().st_dev!=datasets.stat().st_dev:raise ValueError('归档盘不可用。')
+    return base
+
+
+def content(config,create=False):
+    base=archive(config,create)
+    if base is None:return None
+    return s.private_dir(base/'projects',create=True)
+
+
+def relative(owner,project,jid):
+    if not s.JOB_ID.fullmatch(jid):raise ValueError('任务编号无效。')
+    return Path(d.name(owner),d.name(project),jid)
+
+
+def target(config,owner,project,jid,create=False):
+    base=content(config,create)
+    if base is None:return None
+    key=relative(owner,project,jid)
+    with d.parent(base,str(key),create=create) as (fd,name):
+        if create:
+            try:os.mkdir(name,0o700,dir_fd=fd)
+            except FileExistsError:raise ValueError('该任务已有归档，请按原任务编号查询。') from None
+    return s.private_dir(base/key)
+
+
+def resolve(config,entry):
+    """Never follow, parse or use a user-supplied link as a host pathname."""
+    if not entry.is_symlink():return s.private_dir(entry)
+    job=s.read_json(d.root(config,'root')/'jobs'/(entry.name+'.json'))
+    owner=job.get('ownerId') or job['userId']
+    key=relative(owner,job['project'],entry.name)
+    if os.readlink(entry)!=str(MOUNT/key):raise ValueError('任务输出链接无效。')
+    path=target(config,owner,job['project'],entry.name)
+    if path is None:raise ValueError('归档盘不可用，请检查数据盘挂载。')
+    return path
+
+
+def direct(config,entry,owner,project):
+    """Explicit archive placement. A single-device node keeps the usual layout."""
+    path=target(config,owner,project,entry.name,True)
+    if path is None:return None
+    try:
+        s.require_workspace_space(path,needed=1)
+        s.quota().assign(config,s.quota().outputs_key(owner,project),path)
+        entry.symlink_to(MOUNT/relative(owner,project,entry.name))
+    except BaseException:
+        with contextlib.suppress(OSError):path.rmdir()
+        raise
+    return path
+
+
+@contextlib.contextmanager
+def activity(config,*,commit=False):
+    """Containers share all outputs. Never wait for a long copy to start a job."""
+    root=d.root(config,'root')
+    fd=os.open(root/'.output-use',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    try:
+        if commit:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        else:
+            fcntl.flock(fd,fcntl.LOCK_SH)
+            os.utime(fd,None)
+        yield os.fstat(fd).st_mtime_ns
+    finally:os.close(fd)
+
+
+def tidy(base,path):
+    """Prune only empty grouping folders. Restore recreates both by descriptor."""
+    for folder in (path.parent,path.parent.parent):
+        with contextlib.suppress(OSError,ValueError):
+            with d.parent(base,str(folder.relative_to(base))) as (fd,name):
+                os.rmdir(name,dir_fd=fd)
+
+
+def link_for_row(config,row):
+    """A whole archived output is restored with the same container alias."""
+    if row['kind']!='output' or row.get('path') or not row.get('jobId'):return None
+    path=Path(row['originalPath'])
+    if path.name!=row['jobId']:return None
+    base=archive(config)
+    if base is None or path.parent.parent.parent!=base/'projects':return None
+    key=relative(path.parent.parent.name,path.parent.name,path.name)
+    entry=d.root(config,'root')/'outputs'/path.name
+    return entry,MOUNT/key

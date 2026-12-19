@@ -23,8 +23,8 @@ const part=row=>Number.isFinite(row?.size)?{size:row.size,complete:row.complete!
 // Unknown parts make a total a lower bound; all parts unknown stays unknown.
 const total=parts=>{const known=parts.filter(row=>Number.isFinite(row.size));return {size:known.length?known.reduce((sum,row)=>sum+row.size,0):null,complete:parts.every(row=>Number.isFinite(row.size)&&row.complete)};};
 // A project's files, its job outputs on this server and its own container environment.
-export function projectUsage(row){const files={...part(row),...Object.fromEntries(['limitBytes','enforced','requestedLimitBytes','desiredLimitBytes','effectiveLimitBytes','graceUntil','limitBlockBytes'].filter(key=>row?.[key]!==undefined).map(key=>[key,row[key]]))},outputs=part(row?.outputs),environment=part(row?.environment);return {files,outputs,environment,total:total([files,outputs,environment])};}
-export const usagePartsText=usage=>`${filesLimitText(usage.files)} · 输出 ${usageText(usage.outputs)} · 环境 ${usageText(usage.environment)}`;
+export function projectUsage(row){const files={...part(row),...Object.fromEntries(['limitBytes','enforced','requestedLimitBytes','desiredLimitBytes','effectiveLimitBytes','graceUntil','limitBlockBytes'].filter(key=>row?.[key]!==undefined).map(key=>[key,row[key]]))},outputs={...part(row?.outputs),...(Number.isFinite(row?.outputs?.archiveBytes)?{archiveBytes:row.outputs.archiveBytes}:{})},environment=part(row?.environment);return {files,outputs,environment,total:total([files,outputs,environment])};}
+export const usagePartsText=usage=>`${filesLimitText(usage.files)} · 输出 ${usageText(usage.outputs)}${usage.outputs.archiveBytes?'（其中归档 '+storageBytes(usage.outputs.archiveBytes)+'）':''} · 环境 ${usageText(usage.environment)}`;
 // A shared project still names the person who created it.
 export const projectOwnerLabel=row=>{const name=row?.ownerName||row?.ownerId||'未知';return row?.shared?'共用 · 创建人 '+name:name;};
 const known=value=>Number.isFinite(value)?value:0;

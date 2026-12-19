@@ -302,10 +302,15 @@ class ProjectStore:
             atomic_json(path/'project.json',meta)
         return self.status(user,slug)
 
-    def workspace_output(self,user,slug,*,jobid,create=True):
+    def workspace_output(self,user,slug,*,jobid,create=True,archive=False):
         if not isinstance(jobid,str) or not JOB_ID.fullmatch(jobid):raise ValueError('任务编号无效。')
         outputs=private_dir(self.root/'outputs',create=create)
-        if not create:return private_dir(outputs/jobid)
+        entry=outputs/jobid
+        if entry.is_symlink():return data().module('output-store').resolve(self.config,entry)
+        if not create:return private_dir(entry)
+        if archive and not entry.exists():
+            path=data().module('output-store').direct(self.config,entry,user,slug)
+            if path is not None:return path
         if created_dir(outputs/jobid) and user and slug:
             q=quota();q.assign(self.config,q.outputs_key(user,slug),outputs/jobid)
         return outputs/jobid
@@ -318,7 +323,8 @@ class ProjectStore:
             folder=copy.runtime_folder(self.config,spec['projectCopy'])
             paths={name:private_dir(folder/name) for name in ('code','home')}
         else:paths=self.dev_paths(spec.get('ownerId') or spec['userId'],spec['project'])
-        return {**paths,'output':self.workspace_output(spec.get('ownerId') or spec['userId'],spec['project'],jobid=jobid),
+        return {**paths,'output':self.workspace_output(spec.get('ownerId') or spec['userId'],spec['project'],jobid=jobid,
+                archive=not terminal and spec.get('outputStorage')=='archive'),
                 'environmentMode':'oci','workspace':True,'readonly':False}
 
     def existing_run_paths(self,user,slug,version,jobid):

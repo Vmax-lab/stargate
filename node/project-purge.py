@@ -47,7 +47,7 @@ def finished_outputs(config):
             if not project:continue
             s.data().name(owner);s.data().name(project)
             path=root/'outputs'/file.stem
-            try:path.lstat()
+            try:path=s.data().module('output-store').resolve(config,path)
             except FileNotFoundError:continue
             rows.append({'jobId':file.stem,'ownerId':owner,'project':project,'path':str(path)})
         except (OSError,ValueError,AttributeError,TypeError,RecursionError):complete=False
@@ -62,7 +62,14 @@ def finished_outputs(config):
 class Trash:
     def __init__(self,config):
         self.config=config;self.d=module('local-data');self.s=module('project-store')
-        self.roots=[self.d.root(config,k) for k in ('datasetsRoot','workspacesRoot','root')]
+        self.roots=[self.d.root(config,k) for k in ('workspacesRoot','root')]
+        self.storage=self.d.module('output-store')
+        self.history=None;self.unavailable=False
+        try:
+            self.roots.append(self.d.root(config,'datasetsRoot'))
+            self.history=self.storage.archive(config)
+            if self.history is not None:self.roots.append(self.history)
+        except (OSError,ValueError):self.unavailable=True
         try:
             info=self.d.inbox_info(config)
             if info['available']:self.roots.append(info['resolved'])
@@ -104,6 +111,10 @@ class Trash:
                 trashfd=self.d.open_directory(folder)
                 try:os.rename(name,payload.name,src_dir_fd=fd,dst_dir_fd=trashfd);os.fsync(fd);os.fsync(trashfd)
                 finally:os.close(trashfd)
+        link=self.storage.link_for_row(self.config,row) if base==self.history else None
+        if link:
+            if link[0].is_symlink() and os.readlink(link[0])==str(link[1]):link[0].unlink()
+            self.storage.tidy(base,source)
         row['state']='TRASHED';self.s.atomic_json(folder/(row['key']+'.json'),row)
         return row
 
@@ -112,7 +123,8 @@ class Trash:
         request={'path':str(path),'kind':kind}
         with self.locked(folder,key):
             record=folder/(key+'.json')
-            if record.exists():
+            initial=not record.exists()
+            if not initial:
                 row=self.s.read_json(record)
                 if row['request']!=request:raise ValueError('原删除编号已用于不同对象。')
                 if row['state']=='MOVING':row=self.move(folder,row)
@@ -125,7 +137,7 @@ class Trash:
                      'state':'MOVING','originalPath':str(path),'actor':actor,'deletedAt':time.time(),
                      'retainUntil':metadata.get('retainUntil',time.time()+7*86400)}
                 self.s.atomic_json(record,row);row=self.move(folder,row)
-            self.trash_outputs(row)
+            self.trash_outputs(row,initial=initial)
             return row
 
     def delete_project(self,store,user,project,key,actor):
@@ -138,16 +150,32 @@ class Trash:
 
     def output_key(self,key,job):return str(uuid.uuid5(uuid.UUID(key),'output:'+job))
 
-    def trash_outputs(self,row):
+    def trash_outputs(self,row,*,initial=False):
         if row['kind']!='project' or row['state']!='TRASHED':return
         root=self.d.root(self.config,'root')
-        for job in row.get('outputJobs',[]):
-            try:self.delete(root/'outputs'/job,self.output_key(row['key'],job),'output',row['actor'],
-                            jobId=job,project=row['project'],userId=row['userId'],projectTrashKey=row['key'],retainUntil=row['retainUntil'])
-            except FileNotFoundError:pass  # An output already removed separately has nothing left to move.
+        def move_output(job,key):
+            # Retries must resume the original disk's move. The live job name
+            # may already refer to new content on the other disk.
+            if not initial:
+                try:_,child=self.find(key)
+                except FileNotFoundError:pass
+                else:
+                    if child['state']=='MOVING':self.delete(child['originalPath'],key,'output',row['actor'])
+                    return
+            path=self.storage.resolve(self.config,root/'outputs'/job)
+            self.delete(path,key,'output',row['actor'],jobId=job,project=row['project'],userId=row['userId'],
+                        projectTrashKey=row['key'],retainUntil=row['retainUntil'])
+        self.each_output(row,move_output)
 
-    def related_outputs(self,row):
-        return [self.output_key(row['key'],job) for job in row.get('outputJobs',[])] if row['kind']=='project' else []
+    def each_output(self,row,action):
+        if row['kind']!='project':return
+        failure=None
+        for job in row.get('outputJobs',[]):
+            try:action(job,self.output_key(row['key'],job))
+            except FileNotFoundError:pass  # Already removed separately.
+            except (OSError,ValueError) as error:
+                if failure is None:failure=error
+        if failure is not None:raise failure
 
     def read_record(self,file,key):
         row=self.s.read_json(file)
@@ -163,6 +191,7 @@ class Trash:
             try:
                 return folder,self.read_record(folder/(key+'.json'),key)
             except FileNotFoundError:continue
+        if self.unavailable:raise ValueError('部分回收站暂时无法读取，请检查数据盘后按原编号重试。')
         raise FileNotFoundError('回收站条目不存在。')
 
     def _load_target(self,raw_key,action):
@@ -231,7 +260,25 @@ class Trash:
                         if not isinstance(raw,str) or not raw.strip() or '/' in raw:
                             row={**row,'error':'未完成搬入回收站，请联系管理员检查。'}
                     rows.append(row)
-        return {'items':rows}
+        return {'items':rows,**({'complete':False} if self.unavailable else {})}
+
+    @contextlib.contextmanager
+    def restore_link(self,link):
+        """Reserve the job name before taking the only payload out of trash."""
+        if not link:
+            yield
+            return
+        entry,target=link
+        try:entry.symlink_to(target)
+        except FileExistsError:
+            if not entry.is_symlink() or os.readlink(entry)!=str(target):
+                raise ValueError('任务目录已被占用，请先移走再恢复。') from None
+            yield
+        else:
+            try:yield
+            except BaseException:
+                if entry.is_symlink() and os.readlink(entry)==str(target):entry.unlink()
+                raise
 
     def restore(self,args):
         folder,row=self._load_target(args['key'],'恢复')
@@ -248,8 +295,20 @@ class Trash:
                     relative=str(path.relative_to(folder.parent))
                 except (ValueError,KeyError,TypeError) as error:
                     raise ValueError(f'无法恢复：该条回收站记录路径无效（{stuck_detail(error)}），请联系管理员检查。') from None
+                link=self.storage.link_for_row(self.config,row) if folder.parent==self.history else None
+                base=folder.parent
+                if row['kind']=='output' and row.get('jobId') and row.get('path'):
+                    # A partial restore must not recreate a deleted job root or
+                    # leave an unreachable subtree on the wrong disk.
+                    try:
+                        entry=self.d.root(self.config,'root')/'outputs'/self.d.name(row['jobId'])
+                        base=self.storage.resolve(self.config,entry)
+                        relative=str(path.relative_to(base))
+                    except (OSError,ValueError,KeyError):
+                        raise ValueError('请先恢复原任务输出目录，再恢复其中的文件。') from None
+                moved=False
                 try:
-                    with self.d.parent(folder.parent,relative,create=True) as (fd,name):
+                    with self.d.parent(base,relative,create=True) as (fd,name):
                         try:os.stat(name,dir_fd=fd,follow_symlinks=False)
                         except FileNotFoundError:pass
                         else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
@@ -264,17 +323,20 @@ class Trash:
                                         if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
                                     finally:os.close(item_fd)
                             except OSError:pass
-                            os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd);os.fsync(fd);os.fsync(source)
+                            with self.restore_link(link):
+                                os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd)
+                            moved=True
+                            os.fsync(fd);os.fsync(source)
                         finally:os.close(source)
                 except FileNotFoundError:
                     raise ValueError('无法恢复：回收站中的数据不存在，请联系管理员检查。') from None
                 except OSError as error:
                     raise ValueError(f'无法恢复：移回原位置失败（{stuck_detail(error)}），请联系管理员在服务器上检查目录属主与权限。') from None
+                finally:
+                    if link and not moved:self.storage.tidy(folder.parent,path)
                 row.update(state='RESTORED',restoredBy=args.get('actor'),restoredAt=time.time())
                 self.s.atomic_json(folder/(row['key']+'.json'),row)
-            for key in self.related_outputs(row):
-                try:self.restore({**args,'key':key})
-                except FileNotFoundError:pass
+            self.each_output(row,lambda job,key:self.restore({**args,'key':key}))
             return row
 
     def purge(self,args,automatic=False):
@@ -313,9 +375,7 @@ class Trash:
             finally:os.close(fd)
             row.update(state='PURGED',purgedBy=args.get('actor'),purgedAt=time.time())
             self.s.atomic_json(folder/(row['key']+'.json'),row)
-            for key in self.related_outputs(row):
-                try:self.purge({**args,'key':key},automatic=automatic)
-                except FileNotFoundError:pass
+            self.each_output(row,lambda job,key:self.purge({**args,'key':key},automatic=automatic))
             return row
 
     def namespace_owner(self,row):

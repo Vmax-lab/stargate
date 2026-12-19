@@ -511,6 +511,12 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
         fd=os.open(Path(config['root'])/'outputs',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         extra.append(fd)
         mounts.append((fd,'/job-outputs',False))
+        storage=module('output-store')
+        history=storage.content(config,create=True)
+        if history is not None:
+            fd=storage.d.open_directory(history)
+            extra.append(fd)
+            mounts.append((fd,str(storage.MOUNT),False))
         # Add helpers without hiding an image's own Conda/venv PATH. No host
         # environment forwarding: the immutable image supplies its base PATH.
         image_path='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'

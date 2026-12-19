@@ -135,8 +135,11 @@ try{
   await sheet.locator('[data-step="1"]').click();assert.equal(await count(),'3');assert.deepEqual(await pressed(),[5,6]);
   await submit.click();await error.waitFor();assert.equal(await error.textContent(),'指定了 2 张 GPU，卡数是 3，请保持一致。');
   assert.equal(calls.some(call=>call.op==='jobs.submit'),false);
+  assert.equal(await sheet.locator('#jr-output-storage').inputValue(),'workspace');
+  await sheet.locator('#jr-output-storage').selectOption('archive');
   await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
   const sent=calls.find(call=>call.op==='jobs.submit').args;
+  assert.equal(sent.outputStorage,'archive');
   assert.equal(sent.dingtalk,true);assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
   // Focus stays where the visitor put it: a card reached by keyboard before the sheet's 200 ms settle timer fires is
   // still focused, with its ring, after the timer (the timer only focuses the command when nothing in the sheet has focus).
