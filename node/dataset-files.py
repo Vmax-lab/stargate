@@ -19,16 +19,20 @@ def datasets(config):
             if folder.name.startswith('.') or folder.is_symlink() or not folder.is_dir():continue
             info=folder.stat()
         except OSError:complete=False;continue
-        uploader=None;modified=info.st_mtime
+        uploader=None;modified=info.st_mtime;uploaded=None
         records=Path(config['root'])/'dataset-uploaders'
         try:
             upload=d.module('project-store').read_json(records/(folder.name+'.json'))
             uploader=upload.get('userId')
-            if type(upload.get('modifiedAt')) in (int,float):modified=max(modified,upload['modifiedAt'])
+            if type(upload.get('modifiedAt')) in (int,float):
+                uploaded=upload['modifiedAt']
+                modified=max(modified,uploaded)
         except (OSError,ValueError,AttributeError):pass
-        # Tagged datasets read the quota sample; the rest (and ones newer than the sample) are measured here.
+        # Only a completed upload can invalidate the sample. A folder's mtime
+        # may be preserved on import and does not track writes in subfolders.
         key=q.dataset_key(folder.name)
-        size=usage.size(key,folder) if key in registered and sampled is not None and sampled>=modified else None
+        stale=uploaded is not None and (sampled is None or uploaded>sampled)
+        size=usage.size(key,folder) if key in registered and not stale else None
         rows.append({'name':folder.name,'dataset':folder.name,**(size or d.size(folder,partial=True)),
                      'uploadedBy':uploader,'modifiedAt':modified})
     return {'datasets':rows,'complete':complete}
