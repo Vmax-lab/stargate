@@ -108,29 +108,34 @@ def sync(path):
 
 def check_remaining(saved,current,*,partial=False):
     """A crash may have stopped either a staged copy or removal of the old tree."""
+    source_device=os.fstat(saved).st_dev
+    target_device=os.fstat(current).st_dev
     with os.scandir(saved) as entries:
         for entry in entries:
             info=entry.stat(follow_symlinks=False)
+            if info.st_dev!=source_device:raise ValueError('暂存内容跨盘，请检查挂载后再清理。')
             if stat.S_ISDIR(info.st_mode):
                 src=os.open(entry.name,d.DIR_FLAGS,dir_fd=saved)
                 try:
                     dst=os.open(entry.name,d.DIR_FLAGS,dir_fd=current)
-                    try:check_remaining(src,dst,partial=partial)
+                    try:
+                        if os.fstat(dst).st_dev!=target_device:raise ValueError('输出目录跨盘，请检查挂载。')
+                        check_remaining(src,dst,partial=partial)
                     finally:os.close(dst)
                 finally:os.close(src)
             else:
                 fd=os.open(entry.name,s.FILE_FLAGS,dir_fd=current)
                 try:other=os.fstat(fd)
                 finally:os.close(fd)
-                if (not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(other.st_mode)
+                if (other.st_dev!=target_device or not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(other.st_mode)
                         or (info.st_size>other.st_size if partial else info.st_size!=other.st_size)):
                     raise ValueError('输出文件缺失或大小变化，请核对两份文件。')
 
 
 def migrate(config,base,entry,key,size,stamp):
     root=entry.parent.parent
-    staging=s.private_dir(base/'.incoming',create=True)
-    switches=s.private_dir(root/'.output-switch',create=True)
+    staging=s.private_dir(base/'.incoming',create=True,same_disk_as=base)
+    switches=s.private_dir(root/'.output-switch',create=True,same_disk_as=root)
     history=store.content(config,True)
     pending=staging/entry.name
     alias=switches/entry.name
@@ -139,12 +144,14 @@ def migrate(config,base,entry,key,size,stamp):
         if (root/'.output-use').stat().st_mtime_ns!=stamp:raise BlockingIOError('有新的输出访问。')
     # Reclaim an interrupted copy before reserving space for its replacement.
     if pending.exists():
+        s.private_dir(pending,same_disk_as=staging)
         with s.directory(pending) as saved,s.directory(entry) as current:
             check_remaining(saved,current,partial=True)
         check()
         shutil.rmtree(pending)
     s.require_workspace_space(base,needed=max(1,size))
     pending.mkdir(mode=0o700)
+    s.private_dir(pending,same_disk_as=staging)
     try:
         owner,project,jid=key.parts
         q=s.quota()
@@ -190,7 +197,7 @@ def recover(config,root,base,stamp):
     notices=[]
     switches=root/'.output-switch'
     if switches.exists():
-        for alias in s.private_dir(switches).iterdir():
+        for alias in s.private_dir(switches,same_disk_as=root).iterdir():
             if not s.JOB_ID.fullmatch(alias.name):continue
             entry=root/'outputs'/alias.name
             try:
@@ -198,14 +205,16 @@ def recover(config,root,base,stamp):
                     job=s.read_json(root/'jobs'/(entry.name+'.json'))
                     key=store.relative(job.get('ownerId') or job['userId'],job['project'],entry.name)
                     if os.readlink(alias)!=str(store.MOUNT/key):raise ValueError('任务输出链接有变更。')
-                    s.private_dir(entry)
+                    s.private_dir(entry,same_disk_as=root)
                     try:
-                        with d.parent(base/'projects',str(key)) as (parent,name):
+                        history=s.private_dir(base/'projects',same_disk_as=base)
+                        with d.parent(history,str(key)) as (parent,name):
                             os.stat(name,dir_fd=parent,follow_symlinks=False)
                     except FileNotFoundError:alias.unlink()
                     else:raise ValueError('发现未完成切换的输出，请核对两份文件。')
                 else:
                     if not entry.is_symlink():raise ValueError('原输出位置有变更。')
+                    s.private_dir(alias,same_disk_as=switches)
                     path=store.resolve(config,entry)
                     with s.directory(alias) as saved,s.directory(path) as current:
                         check_remaining(saved,current)
@@ -228,8 +237,10 @@ def collect(config):
         try:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             with store.activity(config,commit=True) as stamp:pass
-            rows=recover(config,root,base,stamp)
-            rows.extend(sweep(config,root,base,stamp,{row['jobId'] for row in rows}))
+            try:rows=recover(config,root,base,stamp)
+            except (OSError,ValueError) as error:
+                rows=[{'kind':'outputArchive','state':'CHECK','error':str(error)[:200]}]
+            else:rows.extend(sweep(config,root,base,stamp,{row['jobId'] for row in rows}))
             s.atomic_json(base/'last-run.json',{'checkedAt':time.time(),'items':rows})
             return rows
         except BlockingIOError:return [{'kind':'outputArchive','state':'BUSY'}]
@@ -272,7 +283,7 @@ def sweep(config,root,base,stamp,blocked):
             # successful copy finishes this pass without touching newer trees.
             size=None
             if pressure:
-                with s.directory(s.private_dir(entry)) as fd:size=walk(fd)
+                with s.directory(s.private_dir(entry,same_disk_as=root)) as fd:size=walk(fd)
             candidates.append((-size if pressure else finished,jid,key,size))
         except BlockingIOError:raise
         except (OSError,ValueError,AttributeError,RecursionError):
@@ -283,7 +294,7 @@ def sweep(config,root,base,stamp,blocked):
             entry=root/'outputs'/jid
             if size is None:
                 try:
-                    with s.directory(s.private_dir(entry)) as fd:size=walk(fd)
+                    with s.directory(s.private_dir(entry,same_disk_as=root)) as fd:size=walk(fd)
                 except (OSError,ValueError):
                     results.append({**row,'state':'SKIPPED'});continue
             if not size:continue

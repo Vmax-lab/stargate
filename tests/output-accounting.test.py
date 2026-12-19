@@ -3,12 +3,46 @@ import importlib.util
 import os
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('trash_fixture',Path(__file__).with_name('project-output-trash.test.py'))
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 f=fixture.f
+
+
+def quota_plan(config,base):
+    spec=importlib.util.spec_from_file_location('migrate',f.ROOT/'deploy/node/quota-migrate.py')
+    migrate=importlib.util.module_from_spec(spec);spec.loader.exec_module(migrate)
+    release=base/'release';release.mkdir()
+    install=dict(account='nodeops',releaseRoot=str(release),profiles={'test':config},
+                 dataMountPoints=config['dataMountPoints'])
+    with patch.object(migrate.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=os.getuid(),pw_gid=os.getgid())):
+        tool=migrate.Migration(install,f.ROOT/'node')
+    tool.inventory()
+    return tool
+
+
+class OutputQuotaPlan(unittest.TestCase):
+    setUp=f.DirectoryContract.setUp
+    key=f.DirectoryContract.key
+
+    def test_switch_directory_and_interrupted_copy_never_inherit_platform_id(self):
+        switch=Path(self.config['root'])/'.output-switch'
+        (switch/self.key()).mkdir(parents=True)
+        tool=quota_plan(self.config,self.base)
+        self.assertIn((switch.stat().st_dev,switch.stat().st_ino),tool.protect)
+        self.assertFalse(any(row['path']==switch or switch in row['path'].parents for row in tool.plan))
+
+    def test_single_disk_namesake_is_external_even_with_a_projects_tree(self):
+        external=self.base/'datasets-outputs'
+        child=external/'projects'/'alice'/'demo'/self.key()
+        child.mkdir(parents=True)
+        tool=quota_plan(self.config,self.base)
+        self.assertEqual(tool.archives,())
+        self.assertEqual([(row['group'],row['path']) for row in tool.plan
+                          if row['path']==external or external in row['path'].parents],[('external',external)])
 
 
 class OutputAccounting(unittest.TestCase):
@@ -65,6 +99,140 @@ class OutputAccounting(unittest.TestCase):
 
     def retire(self,key=None):
         return self.trash.delete_project(self.store,'alice','demo',key or self.key(),{'userId':'bob'})
+
+    def delete_output(self,jid,key,path='.'):
+        node=SimpleNamespace(CONFIG=self.config,projects=lambda:self.ops)
+        return f.module('outputs-delete').process(node,dict(userId='bob',jobId=jid,key=key,path=path))
+
+    def archive_output(self,jid):
+        archive=f.module('output-archive')
+        with patch.object(archive,'schedule',return_value={jid:1}), \
+             patch.object(archive.shutil,'disk_usage',return_value=SimpleNamespace(total=100,used=50)):
+            self.assertEqual(archive.collect({**self.config,'archiveOutputs':True})[0]['state'],'ARCHIVED')
+        return self.store.workspace_output('','',jobid=jid,create=False)
+
+    def test_replay_after_restore_and_archive_keeps_the_restored_output(self):
+        for relative in ('.','result'):
+            with self.subTest(relative=relative):
+                jid,entry=self.output(cold=False);key=self.key()
+                original=self.delete_output(jid,key,relative)
+                self.trash.restore(original)
+                path=self.archive_output(jid)
+                self.assertTrue(entry.is_symlink())
+                replay=self.delete_output(jid,key,relative)
+                self.assertEqual(replay['state'],'RESTORED')
+                self.assertEqual(replay['retainUntil'],original['retainUntil'])
+                self.assertFalse((self.history/'.trash'/(key+'.json')).exists())
+                self.trash.restore(replay)
+                self.assertEqual((path/'result').read_text(),jid)
+                self.assertEqual(self.store.workspace_output('','',jobid=jid,create=False),path)
+
+    def test_single_delete_resumes_interrupted_move_without_a_live_target(self):
+        jid,path=self.output();key=self.key()
+        entry=self.root/'outputs'/jid
+        unlink=Path.unlink
+        def interrupt(target,*args,**kwargs):
+            if target==entry:raise PermissionError('busy')
+            return unlink(target,*args,**kwargs)
+        with patch.object(Path,'unlink',interrupt),self.assertRaises(PermissionError):
+            self.delete_output(jid,key)
+        self.assertEqual(self.trash.find(key)[1]['state'],'MOVING')
+        row=self.delete_output(jid,key)
+        self.assertFalse(os.path.lexists(entry))
+        self.assertEqual(row['state'],'TRASHED')
+        self.assertEqual(self.delete_output(jid,key),row)
+        self.trash.restore(row)
+        self.assertEqual((path/'result').read_text(),jid)
+
+    def test_delete_key_cannot_be_reused_for_another_path_or_job(self):
+        first,hot=self.output(cold=False);other,cold=self.output()
+        key=self.key()
+        self.delete_output(first,key,'result')
+        with self.assertRaises(ValueError):self.delete_output(first,key)
+        with self.assertRaises(ValueError):self.delete_output(other,key,'result')
+        self.assertTrue(hot.is_dir())
+        self.assertEqual((cold/'result').read_text(),other)
+
+    def test_purged_file_retry_after_archive_preserves_replacement(self):
+        jid,hot=self.output(cold=False);key=self.key()
+        self.delete_output(jid,key,'result')
+        self.trash.purge({'key':key,'actor':{'isAdmin':True}})
+        (hot/'result').write_text('replacement')
+        cold=self.archive_output(jid)
+        self.assertEqual(self.delete_output(jid,key,'result')['state'],'PURGED')
+        self.assertEqual((cold/'result').read_text(),'replacement')
+
+    def test_missing_or_broken_archive_metadata_cannot_look_empty(self):
+        jid,path=self.output();good,_=self.output('bob')
+        self.sample({},{'p:bob/demo:outputs':11})
+        record=self.jobs/(jid+'.json');saved=record.read_bytes()
+        for data in (None,b'{'):
+            with self.subTest(data=data):
+                if data is None:record.unlink()
+                else:record.write_bytes(data)
+                rows,_=self.usage_rows()
+                catalog=self.trash.s.read_json(self.history/'catalog.json')
+                self.assertFalse(catalog['complete'])
+                self.assertEqual([entry['jobId'] for entry in catalog['jobs']],[good])
+                self.assertIsNone(rows['alice']['outputs']['count'])
+                self.assertFalse(rows['alice']['outputs']['complete'])
+                self.assertIsNone(rows['alice']['outputs'].get('archiveBytes'))
+                self.assertEqual(rows['bob']['outputs'],dict(size=11,archiveBytes=11,count=1,complete=True))
+                self.assertEqual((path/'result').read_text(),jid)
+        record.write_bytes(saved)
+        self.assertEqual(self.usage_rows()[0]['alice']['outputs']['count'],1)
+        self.assertTrue(self.trash.s.read_json(self.history/'catalog.json')['complete'])
+
+    def test_unreadable_record_keeps_measured_bytes_but_not_a_partial_count(self):
+        jid,_=self.output();good,_=self.output()
+        self.sample({},{'p:alice/demo:outputs':18})
+        record=self.jobs/(jid+'.json')
+        original=os.open
+        def denied(path,*args,**kwargs):
+            if path==record:raise PermissionError('unreadable job')
+            return original(path,*args,**kwargs)
+        with patch('os.open',denied):
+            rows,_=self.usage_rows()
+        self.assertEqual(rows['alice']['outputs'],dict(size=18,archiveBytes=18,count=None,complete=False))
+        catalog=self.trash.s.read_json(self.history/'catalog.json')
+        self.assertFalse(catalog['complete'])
+        self.assertEqual([entry['jobId'] for entry in catalog['jobs']],[good])
+        self.assertEqual(self.usage_rows()[0]['alice']['outputs']['count'],2)
+
+    def test_missing_workspace_record_is_unknown_but_terminal_without_a_job_is_normal(self):
+        jid,_=self.output(cold=False)
+        self.sample({'p:alice/demo:outputs':5},{})
+        record=self.jobs/(jid+'.json')
+        saved=record.read_bytes();record.unlink()
+        rows,_=self.usage_rows()
+        self.assertIsNone(rows['alice']['outputs']['count'])
+        self.assertEqual(rows['alice']['outputs']['size'],5)
+        self.assertFalse(rows['alice']['outputs']['complete'])
+        terminals=self.root/'terminals';terminals.mkdir()
+        (terminals/record.name).write_bytes(saved)
+        rows,_=self.usage_rows()
+        self.assertEqual(rows['alice']['outputs']['count'],0)
+        self.assertTrue(rows['alice']['outputs']['complete'])
+        self.assertTrue(self.trash.s.read_json(self.history/'catalog.json')['complete'])
+
+    def test_unassigned_output_does_not_turn_a_partial_sample_into_a_complete_one(self):
+        self.output(cold=False)
+        jid,_=self.output(cold=False)
+        (self.jobs/(jid+'.json')).unlink()
+        self.sample({'p:alice/demo:outputs':5},{})
+        rows,_=self.usage_rows()
+        self.assertEqual(rows['alice']['outputs'],dict(size=5,archiveBytes=None,count=1,complete=False))
+        self.assertFalse(self.trash.s.read_json(self.history/'catalog.json')['complete'])
+
+    def test_dual_disk_quota_plan_keeps_archived_and_trashed_job_ids(self):
+        _,live=self.output()
+        jid,other=self.output('bob')
+        row=self.trash.delete(other,self.key(),'output',{},jobId=jid)
+        payload=self.history/'.trash'/(row['key']+'.data')
+        tool=quota_plan(self.config,self.base)
+        self.assertEqual(tool.archives,(self.history,))
+        self.assertEqual([(r['key'],r['path']) for r in tool.plan if self.history in r['path'].parents],
+                         [('p:alice/demo:outputs',live),('p:bob/demo:outputs',payload)])
 
     def test_same_names_use_job_ids_and_quota_survives_trash(self):
         self.output(cold=False)

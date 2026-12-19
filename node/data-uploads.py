@@ -60,8 +60,9 @@ class Uploads:
     def write_request(self,key,offset,raw):
         """One direct HTTP body, with one data sync and one durable offset update."""
         try:
-            with self.locked(key) as record:
-                row=self.s.read_json(record);root=self.d.require_data_path(self.config,row['root'])
+            with self.locked(key) as record, contextlib.ExitStack() as transfer:
+                row=self.s.read_json(record)
+                root=transfer.enter_context(self.d.transfer_root(self.config,row['root']))
                 if row['state'] in ('COMPLETE','CANCELED','COMMITTING'):return self.view(row)
                 if offset!=row['offset']:
                     raise OffsetOutOfOrder('前一块尚未写完或偏移已改变，请查询原上传进度。')
@@ -75,14 +76,18 @@ class Uploads:
 
     def _process(self,action,args):
         key=args['key']
-        with self.locked(key) as record:
+        with self.locked(key) as record, contextlib.ExitStack() as transfer:
             if action=='begin':
                 root=self.target(args);path=self.d.relative(args['path']);size=args['totalSize']
                 if type(size) is not int or size<0:raise ValueError('上传大小必须为非负字节数。')
                 request={'root':str(root),'path':path,'totalSize':size,'executable':bool(args.get('executable',False))}
                 if record.exists():
                     row=self.s.read_json(record)
-                    if row['request']!=request:raise ValueError('原上传编号已用于不同请求，请恢复原请求或开始新上传。')
+                    original=row['request']
+                    if original['root']!=str(root):
+                        current=transfer.enter_context(self.d.transfer_root(self.config,original['root']))
+                        original={**original,'root':str(current)}
+                    if original!=request:raise ValueError('原上传编号已用于不同请求，请恢复原请求或开始新上传。')
                     return self.view(row)
                 with self.d.parent(root,path,create=True,datasets_root=self.config['datasetsRoot'] if args.get('project') else None) as (fd,name):
                     self.s.require_workspace_space(root,needed=size,target_fd=fd)
@@ -91,7 +96,8 @@ class Uploads:
                      'dataset':args.get('dataset'),'project':args.get('project'),'actor':args.get('actor',{'userId':self.user}),'createdAt':time.time()}
                 self.s.atomic_json(record,row);return self.view(row)
             if action=='status' and not record.exists():return {'key':key,'state':'ABSENT','offset':0,'totalSize':None}
-            row=self.s.read_json(record);root=self.d.require_data_path(self.config,row['root'])
+            row=self.s.read_json(record)
+            root=transfer.enter_context(self.d.transfer_root(self.config,row['root']))
             if action in ('status','resume','routes'):return self.view(row)
             if row['state'] in ('COMPLETE','CANCELED'):return self.view(row)
             with self.d.parent(root,row['path'],datasets_root=self.config['datasetsRoot'] if row.get('project') else None) as (fd,name):

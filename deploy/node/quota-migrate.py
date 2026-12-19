@@ -17,6 +17,7 @@ import argparse,contextlib,errno,importlib.util,json,os,pwd,re,signal,stat,subpr
 from datetime import datetime,timezone
 from pathlib import Path
 CONTAINER_TYPE=('.trash','.copies','.copy-exports','.oci')
+STATE_CONTAINERS=('.trash','outputs','.output-switch')
 INSPECT=r'''
 import importlib.util,json,subprocess,sys
 from pathlib import Path
@@ -86,8 +87,10 @@ class Migration:
                     inboxes.add(str(resolved))
         self.inbox=Path(next(iter(inboxes))) if len(inboxes)==1 else None
         archive=self.datasets.with_name(self.datasets.name+'-outputs')
-        self.archives=(archive,) if (not archive.is_symlink() and archive.is_dir() and
-            archive.stat().st_dev==self.datasets.stat().st_dev and archive!=self.inbox) else ()
+        disk=self.datasets.stat().st_dev
+        self.archives=(archive,) if (self.root.stat().st_dev!=disk and archive.parent.stat().st_dev==disk
+            and archive not in (self.inbox,self.workspaces) and not archive.is_symlink()
+            and archive.is_dir() and archive.stat().st_dev==disk) else ()
         self.release=Path(config['releaseRoot']).resolve(strict=True);gpuq=config.get('gpuq') or {}
         self.platform_extra=[Path(gpuq[k]).resolve(strict=True) for k in ('root','log_dir','control_dir') if gpuq.get(k)]
         if gpuq.get('db_path'):self.platform_extra.append(Path(gpuq['db_path']).resolve(strict=True).parent)
@@ -120,7 +123,7 @@ class Migration:
                     except OSError:pass
                 if item in self.mounts:break
         for base in (self.root,self.workspaces,self.datasets):
-            for name in ('.trash','outputs') if base==self.root else ('.trash',) if base==self.datasets else CONTAINER_TYPE:
+            for name in STATE_CONTAINERS if base==self.root else ('.trash',) if base==self.datasets else CONTAINER_TYPE:
                 try:result.add(identity(base/name))
                 except OSError:pass
         if self.inbox is not None:
@@ -144,7 +147,7 @@ class Migration:
         q=self.q;self.protect=self.protected()
         self.add('2 平台运行数据',q.PLATFORM,self.root/'quota')
         for path in children(self.root):
-            if path.name not in ('outputs','.trash','quota') and identity(path) not in self.protect:self.add('2 平台运行数据',q.PLATFORM,path)
+            if path.name not in STATE_CONTAINERS and path.name!='quota' and identity(path) not in self.protect:self.add('2 平台运行数据',q.PLATFORM,path)
         for path in children(self.root,directories=False):self.add('2 平台运行数据',q.PLATFORM,path,'file')
         for path in (self.release,*self.platform_extra):
             if path.is_dir() and not path.is_symlink():self.add('2 平台运行数据',q.PLATFORM,path)

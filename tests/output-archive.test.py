@@ -1,15 +1,87 @@
-"""Use a temporary disk fixture. Only disk topology and quota ioctls are faked."""
+"""Isolated installation and OCI checks plus temporary output and recovery fixtures."""
 import importlib.util
 import os
 from pathlib import Path
 import sqlite3
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec=importlib.util.spec_from_file_location('fixture',Path(__file__).with_name('project-output-trash.test.py'))
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 f=fixture.f
+
+
+class ArchiveStartup(unittest.TestCase):
+    """No mounts or privileged installer actions are needed for these cases."""
+    def setUp(self):
+        self.hot=Path('/work/state')
+        self.datasets=Path('/bulk/datasets')
+        self.archive=self.datasets.with_name('datasets-outputs')
+        self.config=dict(root=str(self.hot),workspacesRoot='/work/projects',
+                         datasetsRoot=str(self.datasets),dataMountPoints=['/work','/bulk'])
+
+    def test_install_prepares_only_a_safe_dual_disk_sibling(self):
+        spec=importlib.util.spec_from_file_location('install',f.ROOT/'deploy/node/install.py')
+        install=importlib.util.module_from_spec(spec);spec.loader.exec_module(install)
+        host=object.__new__(install.Installer)
+        host.config=dict(profiles={'test':self.config},dataMountPoints=self.config['dataMountPoints'])
+        host.directory=Mock()
+        # Stop before packaging. No account lookup or system commands.
+        host.quota_ranges=Mock(side_effect=StopIteration)
+        for case in ('two','one','mount','redirect','inbox','foreign-parent'):
+            with self.subTest(case=case):
+                host.directory.reset_mock()
+                self.config['datasetsRoot']='/bulk' if case=='mount' else str(self.datasets)
+                inbox=self.archive if case=='inbox' else None
+                def info(path,*args,**kwargs):
+                    if case=='foreign-parent' and path==self.datasets.parent:return SimpleNamespace(st_dev=3)
+                    return SimpleNamespace(st_dev=1 if path==self.hot or case=='one' else 2)
+                with patch.object(install,'data_path',side_effect=lambda path,mounts:Path(path)), \
+                     patch.object(host,'inbox_for_profile',return_value=inbox), \
+                     patch.object(Path,'resolve',lambda path,**kwargs:path),patch.object(Path,'stat',info), \
+                     patch('os.path.lexists',return_value=case=='redirect'),self.assertRaises(StopIteration):
+                    host.stage(None)
+                made=[call.args[0] for call in host.directory.call_args_list]
+                self.assertEqual(made.count(self.archive/'projects'),int(case=='two'))
+                self.assertEqual(made.count(self.archive),int(case=='inbox'))
+                self.assertFalse(any(p.is_relative_to('/bulk-outputs') for p in made))
+
+    def test_default_job_and_terminal_do_not_require_archive_creation(self):
+        oci=f.module('personal-oci');storage=f.module('output-store')
+        spec=dict(userId='alice',project='demo')
+        owner=Mock();control=Mock(prepare=lambda *args:([],[]))
+        self.config['archiveOutputs']=False
+        def start(terminal):
+            oci.run_project(self.config,spec,{'code':'code'},terminal,[],1,{'home':2,'output':3},[])
+            return [target for _,target,_ in owner.execute.call_args.args[4]]
+        with patch.object(oci,'PersonalOCI',return_value=owner), \
+             patch.object(oci,'module',side_effect=lambda name:storage if name=='output-store' else control), \
+             patch.object(storage,'content') as history,patch.object(storage.d,'open_directory',return_value=10), \
+             patch('os.open',return_value=9),patch('os.close'),patch('sys.stderr') as warning:
+            for terminal in (False,True):
+                with self.subTest(terminal=terminal):
+                    history.side_effect=[None,self.archive/'projects',PermissionError('unavailable')]
+                    destinations=start(terminal)
+                    history.assert_called_with(self.config)
+                    self.assertIn('/job-outputs',destinations)
+                    self.assertNotIn('/job-archive',destinations)
+                    self.assertIn('/job-archive',start(terminal))
+                    self.assertNotIn('/job-archive',start(terminal))
+                    self.assertTrue(warning.write.called)
+            spec['outputStorage']='archive'
+            history.side_effect=PermissionError('unavailable')
+            with self.assertRaisesRegex(ValueError,'归档'):start(False)
+
+    def test_explicit_dual_disk_request_at_mount_root_never_falls_back(self):
+        storage=f.module('output-store')
+        self.config['datasetsRoot']='/bulk'
+        entry=self.hot/'outputs'/f.DirectoryContract.key(self)
+        with patch('os.path.lexists',return_value=False),patch.object(storage.d,'root',side_effect=lambda cfg,key:Path(cfg[key])), \
+             patch.object(storage.d,'data_mount_points',return_value=[Path('/work'),Path('/bulk')]), \
+             patch.object(storage,'separate',return_value=True),self.assertRaisesRegex(ValueError,'归档'):
+            storage.direct(self.config,entry,'alice','demo')
 
 
 class OutputArchive(unittest.TestCase):
@@ -54,6 +126,92 @@ class OutputArchive(unittest.TestCase):
     def collect(self):return self.archive.collect(self.config)
     def read(self,jid):return self.store.workspace_output('','',jobid=jid,create=False)
     def cold(self,jid,owner='alice'):return self.base_archive/'projects'/owner/'demo'/jid
+
+    def foreign_disk(self,path):
+        inode=path.stat().st_ino
+        original=os.fstat
+        def mounted(fd):
+            info=original(fd)
+            if info.st_ino!=inode:return info
+            fields=list(info);fields[2]+=2
+            return os.stat_result(fields)
+        return patch('os.fstat',mounted)
+
+    def test_direct_retry_recovers_empty_directory_on_either_side_of_publication(self):
+        publish=Path.symlink_to
+        for after in (False,True):
+            with self.subTest(after=after):
+                jid=self.key();entry=self.root/'outputs'/jid
+                self.trash.s.atomic_json(self.jobs/(jid+'.json'),dict(ownerId='alice',project='demo'))
+                def interrupted(link,destination):
+                    if after:publish(link,destination)
+                    raise OSError('interrupted')
+                with patch.object(Path,'symlink_to',interrupted),self.assertRaisesRegex(ValueError,'归档盘'):
+                    self.store.workspace_output('alice','demo',jobid=jid,archive=True)
+                self.assertEqual(entry.is_symlink(),after)
+                self.assertTrue(self.cold(jid).is_dir())
+                inode=self.cold(jid).stat().st_ino
+                path=self.store.workspace_output('alice','demo',jobid=jid,archive=True)
+                self.assertEqual(path.stat().st_ino,inode)
+                (path/'model').write_bytes(b'keep')
+                self.assertEqual(self.store.workspace_output('alice','demo',jobid=jid,archive=True),path)
+                self.assertEqual((self.read(jid)/'model').read_bytes(),b'keep')
+
+    def test_direct_conflict_keeps_unpublished_files_and_existing_working_copy(self):
+        jid=self.key()
+        path=self.storage.target(self.config,'alice','demo',jid,create=True)
+        (path/'model').write_bytes(b'keep')
+        with self.assertRaisesRegex(ValueError,'已有内容'):
+            self.store.workspace_output('alice','demo',jobid=jid,archive=True)
+        self.assertFalse(os.path.lexists(self.root/'outputs'/jid))
+        self.assertEqual((path/'model').read_bytes(),b'keep')
+        hot,entry=self.job()
+        with self.assertRaisesRegex(ValueError,'工作盘'):
+            self.store.workspace_output('alice','demo',jobid=hot,archive=True)
+        self.assertEqual((entry/'checkpoints/model').read_bytes(),b'model')
+        self.assertFalse(self.cold(hot).exists())
+        self.disks.side_effect=self.real_stat
+        self.assertEqual(self.store.workspace_output('alice','demo',jobid=hot,archive=True),entry)
+
+    def test_foreign_archive_subdirectory_cannot_publish_or_receive_output(self):
+        jid=self.key()
+        path=self.storage.target(self.config,'alice','demo',jid,create=True)
+        for folder in (self.base_archive,self.base_archive/'projects',path.parent.parent,path.parent,path):
+            with self.subTest(folder=folder.name),self.foreign_disk(folder):
+                with self.assertRaises(ValueError):
+                    self.store.workspace_output('alice','demo',jobid=jid,archive=True)
+                self.assertFalse(os.path.lexists(self.root/'outputs'/jid))
+        self.assertEqual(list(path.iterdir()),[])
+        self.assertEqual(self.store.workspace_output('alice','demo',jobid=jid,archive=True),path)
+
+    def test_foreign_staging_never_cleans_a_partial_copy_or_moves_the_source(self):
+        jid,entry=self.job()
+        projects=self.storage.content(self.config,True)
+        switches=self.root/'.output-switch';switches.mkdir(mode=0o700)
+        incoming=self.base_archive/'.incoming';incoming.mkdir(mode=0o700)
+        pending=incoming/jid;pending.mkdir(mode=0o700)
+        (pending/'checkpoints').mkdir()
+        partial=pending/'checkpoints/model';partial.write_bytes(b'mo')
+        for folder in (projects,incoming,pending,switches):
+            with self.subTest(folder=folder.name),self.foreign_disk(folder),patch.object(self.archive.shutil,'rmtree') as remove:
+                self.assertEqual([row['state'] for row in self.collect()],['CHECK' if folder==switches else 'DEFERRED'])
+                remove.assert_not_called()
+                self.assertEqual(partial.read_bytes(),b'mo')
+                self.assertEqual(self.read(jid),entry)
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        self.assertEqual((self.read(jid)/'checkpoints/model').read_bytes(),b'model')
+
+    def test_recovery_keeps_private_copy_when_either_device_changes(self):
+        jid,_=self.job()
+        with patch.object(self.archive,'sync',side_effect=OSError('stopped after exchange')):
+            self.assertEqual(self.collect()[0]['state'],'CHECK')
+        saved=self.root/'.output-switch'/jid
+        for folder in (saved,self.cold(jid),self.cold(jid)/'checkpoints'):
+            with self.subTest(folder=folder.name),self.foreign_disk(folder):
+                self.assertEqual([row['state'] for row in self.collect()],['CHECK'])
+                self.assertEqual((saved/'checkpoints/model').read_bytes(),b'model')
+        self.assertEqual(self.collect(),[])
+        self.assertFalse(saved.exists())
 
     def test_project_hierarchy_alias_direct_write_and_single_disk(self):
         jid,entry=self.job()

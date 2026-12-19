@@ -150,18 +150,22 @@ class Trash:
 
     def output_key(self,key,job):return str(uuid.uuid5(uuid.UUID(key),'output:'+job))
 
+    def retry_output(self,key,job,path=''):
+        """The same deletion key stays on its original disk even after restore and migration."""
+        try:folder,row=self.find(key)
+        except FileNotFoundError:return None
+        if row.get('kind')!='output' or row.get('jobId')!=job or row.get('path','')!=path:
+            raise ValueError('原删除编号已用于不同对象。')
+        if row['state']=='MOVING':
+            with self._locked_record(folder,key,'删除') as row:
+                if row['state']=='MOVING':row=self.move(folder,row)
+        return row
+
     def trash_outputs(self,row,*,initial=False):
         if row['kind']!='project' or row['state']!='TRASHED':return
         root=self.d.root(self.config,'root')
         def move_output(job,key):
-            # Retries must resume the original disk's move. The live job name
-            # may already refer to new content on the other disk.
-            if not initial:
-                try:_,child=self.find(key)
-                except FileNotFoundError:pass
-                else:
-                    if child['state']=='MOVING':self.delete(child['originalPath'],key,'output',row['actor'])
-                    return
+            if not initial and self.retry_output(key,job) is not None:return
             path=self.storage.resolve(self.config,root/'outputs'/job)
             self.delete(path,key,'output',row['actor'],jobId=job,project=row['project'],userId=row['userId'],
                         projectTrashKey=row['key'],retainUntil=row['retainUntil'])

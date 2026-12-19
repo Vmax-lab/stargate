@@ -1,5 +1,6 @@
 """Ordinary HDD directories, with descriptor-relative browsing/downloads."""
 import base64,functools,os,stat,time
+from datetime import datetime
 from pathlib import Path
 import importlib.util
 
@@ -11,19 +12,25 @@ def data():
 def datasets(config):
     d=data();root=d.root(config,'datasetsRoot');rows=[];complete=True
     usage=d.module('storage-usage').Sample(config);registered=set(usage.names.values());q=d.module('quota-ids')
+    try:sampled=datetime.fromisoformat(usage.checked).timestamp()
+    except (TypeError,ValueError,OverflowError,OSError):sampled=None
     for folder in sorted(root.iterdir()):
         try:
             if folder.name.startswith('.') or folder.is_symlink() or not folder.is_dir():continue
             info=folder.stat()
         except OSError:complete=False;continue
-        uploader=None
+        uploader=None;modified=info.st_mtime
         records=Path(config['root'])/'dataset-uploaders'
-        try:uploader=d.module('project-store').read_json(records/(folder.name+'.json')).get('userId')
-        except (OSError,ValueError):pass
+        try:
+            upload=d.module('project-store').read_json(records/(folder.name+'.json'))
+            uploader=upload.get('userId')
+            if type(upload.get('modifiedAt')) in (int,float):modified=max(modified,upload['modifiedAt'])
+        except (OSError,ValueError,AttributeError):pass
         # Tagged datasets read the quota sample; the rest (and ones newer than the sample) are measured here.
-        size=usage.size(q.dataset_key(folder.name),folder) if q.dataset_key(folder.name) in registered else None
+        key=q.dataset_key(folder.name)
+        size=usage.size(key,folder) if key in registered and sampled is not None and sampled>=modified else None
         rows.append({'name':folder.name,'dataset':folder.name,**(size or d.size(folder,partial=True)),
-                     'uploadedBy':uploader,'modifiedAt':info.st_mtime})
+                     'uploadedBy':uploader,'modifiedAt':modified})
     return {'datasets':rows,'complete':complete}
 
 def process(config,operation,args,root=None,*,binary=False):

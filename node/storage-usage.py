@@ -149,6 +149,7 @@ def cached(ops,result):
     """projects.list {includeUsage:true}: read the samples, O(IDs), no file walk."""
     q=module('quota-ids');sample=Sample(ops.config);collected=saved(ops.store.root/'samples'/'storage-usage.json')
     counts=(collected or {}).get('outputs') if isinstance(collected,dict) else None
+    unassigned=isinstance(collected,dict) and collected.get('unassignedOutputs')
     history,available=archive_root(ops.config)
     registered=set(sample.names.values())
     for row in result['projects']:
@@ -162,48 +163,67 @@ def cached(ops,result):
         environment=sample.size(q.env_key(owner,project),ops.store.path,may_vanish=True) if sample.migrated else None
         row.update(files or {'size':None,'complete':False})
         row.update(sample.limit(q.files_key(owner,project),ops.store.path))
-        count=counts.get(owner+'/'+project,0) if isinstance(counts,dict) else None
+        count=counts.get(owner+'/'+project,None if unassigned else 0) if isinstance(counts,dict) else None
+        if outputs and collected is not None and (count is None or unassigned):
+            # Keep known counts and measured bytes as lower bounds. An
+            # unassigned job may belong to any project, even one with no bytes.
+            outputs['complete']=False
+            if not outputs['size']:outputs['size']=None
+            if outputs.get('archiveBytes')==0:outputs['archiveBytes']=None
         row['outputs']={**(outputs or {'size':None,'complete':False}),'count':count}
         row['environment']=environment or {'size':None,'complete':False}
     return {**result,'disks':disks(ops.config,sample,collected),'checkedAt':sample.checked}
 
 
-def output_counts(ops):
+def output_counts(ops,*,snapshot=None):
     """Finished-or-not output folders per project, from job records; never sizes."""
-    s=module('project-store');root=ops.store.root;owners={};counts={};names={};catalog=[]
+    s=module('project-store');d=s.data();root=ops.store.root;counts={};catalog=[]
     archive,_=archive_root(ops.config)
-    incomplete=set()
-    try:
-        for file in (root/'jobs').iterdir():
-            if file.suffix!='.json' or not s.JOB_ID.fullmatch(file.stem):continue
-            try:
-                job=s.read_json(file)
-                owners[file.stem]=s.data().name(job.get('ownerId') or job.get('userId'))+'/'+s.data().name(job['project'])
-                names[file.stem]=job.get('name','')
-            except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):continue
-    except FileNotFoundError:pass
+    incomplete=set();unassigned=False
     try:
         with s.directory(root/'outputs') as fd,os.scandir(fd) as entries:
             for entry in entries:
-                if entry.name not in owners:continue
-                if entry.is_symlink():
+                if not s.JOB_ID.fullmatch(entry.name):continue
+                linked=entry.is_symlink()
+                if not linked and not entry.is_dir(follow_symlinks=False):continue
+                try:
+                    job=s.read_json(root/'jobs'/(entry.name+'.json'))
+                    owner=d.name(job.get('ownerId') or job.get('userId'))
+                    project=d.name(job['project'])
+                except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError) as error:
+                    if not linked and isinstance(error,FileNotFoundError):
+                        # A CPU terminal has an output folder but no scheduler job.
+                        terminal=saved(root/'terminals'/(entry.name+'.json'))
+                        if isinstance(terminal,dict) and not terminal.get('interactive'):continue
+                    # An alias can only make a count unknown. Never open its
+                    # target or use it to credit a project without a job record.
+                    if linked:
+                        try:
+                            parts=os.readlink(entry.name,dir_fd=fd).split('/')
+                            if len(parts)==5 and parts[:2]==['','job-archive'] and parts[4]==entry.name:
+                                incomplete.add(d.name(parts[2])+'/'+d.name(parts[3]))
+                                continue
+                        except (OSError,ValueError):pass
+                    unassigned=True
+                    continue
+                group=owner+'/'+project
+                if linked:
                     try:
                         if archive is None:raise ValueError('无可用归档盘。')
-                        key=owners[entry.name]+'/'+entry.name
+                        key=group+'/'+entry.name
                         if os.readlink(entry.name,dir_fd=fd)!='/job-archive/'+key:raise ValueError('无效归档位置。')
                         s.private_dir(archive/'projects'/key)
                     except (OSError,ValueError):
-                        incomplete.add(owners[entry.name]);continue
-                    owner,project=owners[entry.name].split('/')
-                    catalog.append({'ownerId':owner,'project':project,'jobId':entry.name,'name':names[entry.name],
+                        incomplete.add(group);continue
+                    catalog.append({'ownerId':owner,'project':project,'jobId':entry.name,'name':job.get('name',''),
                                     'path':'projects/'+key,'containerPath':'/job-outputs/'+entry.name})
-                elif not entry.is_dir(follow_symlinks=False):continue
-                counts[owners[entry.name]]=counts.get(owners[entry.name],0)+1
+                counts[group]=counts.get(group,0)+1
     except FileNotFoundError:pass
+    if snapshot is not None and unassigned:snapshot['unassignedOutputs']=True
     if archive is not None:
         catalog.sort(key=lambda row:row['path'])
         s.atomic_json(archive/'catalog.json',{'checkedAt':datetime.now(timezone.utc).isoformat(),
-                                             'complete':not incomplete,'jobs':catalog})
+                                             'complete':not incomplete and not unassigned,'jobs':catalog})
     counts.update(dict.fromkeys(incomplete))
     return counts
 
@@ -234,9 +254,9 @@ def refresh(ops):
         old=trash.get(mount,{'size':0,'complete':True})
         trash[mount]={'size':None if old['size'] is None or value['size'] is None else old['size']+value['size'],
                       'complete':old['complete'] and value['complete']}
-    try:outputs=output_counts(ops)
-    except OSError:outputs=None
-    value={'checkedAt':datetime.now(timezone.utc).isoformat(),'trash':trash,'outputs':outputs}
+    value={'checkedAt':datetime.now(timezone.utc).isoformat(),'trash':trash}
+    try:value['outputs']=output_counts(ops,snapshot=value)
+    except OSError:value['outputs']=None
     folder=s.private_dir(ops.store.root/'samples',create=True)
     s.atomic_json(folder/'storage-usage.json',value)
     (folder/'storage-areas.json').unlink(missing_ok=True)

@@ -364,7 +364,8 @@ def terminal_op(operation,args):
 
 def process(operation,args):
     try:
-        if operation in ('projects.retire','projects.retire.restore','projects.delete','outputs.delete'):
+        if (operation in ('projects.retire','projects.retire.restore','projects.delete','outputs.delete')
+                or operation.startswith('files.') and (args.get('runId') or args.get('jobId'))):
             with module('output-store').activity(CONFIG):return process_request(operation,args)
         return process_request(operation,args)
     except OSError as error:

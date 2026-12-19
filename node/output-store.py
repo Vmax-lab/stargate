@@ -22,27 +22,35 @@ def separate(root,datasets):
 
 def archive(config,create=False):
     """Never create a missing mount, or put results in the dataset namespace."""
-    if not config.get('datasetsRoot'):return None
+    if not config.get('datasetsRoot'):
+        if create:raise ValueError('未配置归档盘，请检查数据盘设置。')
+        return None
     root=d.root(config,'root')
     datasets=d.root(config,'datasetsRoot')
     if not separate(root,datasets):return None
+    if datasets in d.data_mount_points(config):
+        if create:raise ValueError('归档盘没有可用的同级目录，请检查数据集目录设置。')
+        return None
     base=datasets.with_name(datasets.name+'-outputs')
-    if not create and not os.path.lexists(base):return None
-    if datasets in d.data_mount_points(config):return None
+    try:base.lstat()
+    except FileNotFoundError:
+        if not create:return None
+    else:create=False
     parent=d.require_data_path(config,base.parent)
     if parent!=base.parent or parent.stat().st_dev!=datasets.stat().st_dev:
         raise ValueError('归档目录必须在数据集所在的数据盘上。')
     if base in (d.root(config,'workspacesRoot'),d.inbox_configured_path(config)):
         raise ValueError('归档目录必须与项目和数据集入口分开。')
-    s.private_dir(base,create=create)
-    if base.stat().st_dev!=datasets.stat().st_dev:raise ValueError('归档盘不可用。')
-    return base
+    return s.private_dir(base,create=create,same_disk_as=datasets)
 
 
 def content(config,create=False):
     base=archive(config,create)
     if base is None:return None
-    return s.private_dir(base/'projects',create=True)
+    try:return s.private_dir(base/'projects',create=create,same_disk_as=base)
+    except FileNotFoundError:
+        if create:raise
+        return None
 
 
 def relative(owner,project,jid):
@@ -54,17 +62,26 @@ def target(config,owner,project,jid,create=False):
     base=content(config,create)
     if base is None:return None
     key=relative(owner,project,jid)
+    existing=False
     with d.parent(base,str(key),create=create) as (fd,name):
         if create:
             try:os.mkdir(name,0o700,dir_fd=fd)
-            except FileExistsError:raise ValueError('该任务已有归档，请按原任务编号查询。') from None
-    return s.private_dir(base/key)
+            except FileExistsError:existing=True
+            os.fsync(fd)
+    path=s.private_dir(base/key,same_disk_as=base)
+    if existing:
+        # A stop before publishing the link can leave only an empty directory.
+        with s.directory(path) as fd,os.scandir(fd) as entries:
+            if next(entries,None) is not None:
+                raise ValueError('归档目录已有内容，请按原任务编号核对，原文件已保留。')
+    return path
 
 
 def resolve(config,entry):
     """Never follow, parse or use a user-supplied link as a host pathname."""
-    if not entry.is_symlink():return s.private_dir(entry)
-    job=s.read_json(d.root(config,'root')/'jobs'/(entry.name+'.json'))
+    root=d.root(config,'root')
+    if not entry.is_symlink():return s.private_dir(entry,same_disk_as=root)
+    job=s.read_json(root/'jobs'/(entry.name+'.json'))
     owner=job.get('ownerId') or job['userId']
     key=relative(owner,job['project'],entry.name)
     if os.readlink(entry)!=str(MOUNT/key):raise ValueError('任务输出链接无效。')
@@ -75,15 +92,25 @@ def resolve(config,entry):
 
 def direct(config,entry,owner,project):
     """Explicit archive placement. A single-device node keeps the usual layout."""
-    path=target(config,owner,project,entry.name,True)
-    if path is None:return None
     try:
+        if os.path.lexists(entry):
+            if archive(config,create=True) is None:return None
+            raise ValueError('工作盘已有该任务输出，请按原任务编号核对存放位置。')
+        path=target(config,owner,project,entry.name,True)
+        if path is None:return None
         s.require_workspace_space(path,needed=1)
         s.quota().assign(config,s.quota().outputs_key(owner,project),path)
+        # Never remove the directory on an uncertain publication. A retry may
+        # already have published the link, or another writer may have used it.
         entry.symlink_to(MOUNT/relative(owner,project,entry.name))
-    except BaseException:
-        with contextlib.suppress(OSError):path.rmdir()
-        raise
+        with s.directory(entry.parent) as fd:os.fsync(fd)
+    except s.ProjectError as error:
+        if error.code=='insufficient_space':
+            raise ValueError('归档盘需要保留 64 GiB 可用空间，请先清理空间。') from None
+        if error.code!='unsafe_path':raise
+        raise ValueError('归档目录不可用，请检查数据盘挂载、目录属主和权限。') from None
+    except OSError:
+        raise ValueError('归档盘暂时无法写入，请检查挂载及权限后按原任务编号重试。') from None
     return path
 
 
