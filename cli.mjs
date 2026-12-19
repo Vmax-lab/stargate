@@ -87,6 +87,7 @@ gpuctl run SERVER -g 1 --slice [--min-vram 40] -- python train.py （半张卡�
 工作区 /workspace 放代码和小文件；批量数据存 /datasets，直接读取，不复制进工作区；任务输出 /outputs。
 未选项目使用默认 OCI 容器。Ctrl+] 只断开终端；exit 结束，GPU 终端结束后释放卡。
 gpuctl logs JOB / watch JOB / diagnostics JOB / cancel JOB
+gpuctl run SERVER --output-storage archive -- COMMAND （大批量结果直接写归档盘）
 gpuctl logs JOB --output ./job.log （完整日志，断线后原命令续传）
 gpuctl priority JOB P0|P1|P2|P3|P4 （P4 最优先，P0 最低） / completion JOB / reconcile-resources JOB
 仅排队时可调级。排队不占正常名额，开跑时重算。运行中的超额任务有名额后按开跑顺序恢复原策略。
@@ -149,7 +150,7 @@ function fail9(message) {
 }
 var CLI_OPTIONS = new Map([
   ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','slice','off','hami','recursive','interactive','pin','sync','cpu-only'].map(key=>[key,'flag']),
-  ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','dingtalk','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output'].map(key=>[key,'value']),
+  ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','dingtalk','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output','output-storage'].map(key=>[key,'value']),
   ['machine','machines'], ['after','after']
 ]);
 function parseCLIOptions(argv) {
@@ -291,6 +292,7 @@ async function main() {
   if(options.via!==undefined&&!['auto','direct','relay','portal'].includes(options.via))fail9('--via 使用 direct、relay 或 portal。');
   if(positionals[0]==='data'&&['put','get','upload','download'].includes(positionals[1])&&options.via!==undefined&&!['auto','direct'].includes(options.via))fail9('数据集只走校园网直连，不支持 --via relay/portal。');
   const customScheduling = ["rank", "yield", "restart-policy", "checkpointable", "mode"].some((k) => Object.hasOwn(options, k));
+  if (options['output-storage']!==undefined && (positionals[0]!=='run'||!['workspace','archive'].includes(options['output-storage']))) fail9('run --output-storage 请选择 workspace 或 archive。');
   if (customScheduling && (positionals[0] !== "run" || options.priority)) fail9("Custom scheduling is only valid for run and cannot mix with --priority presets");
   const scheduling = customScheduling ? schedulingPolicy({rank:options.rank||'P2',yieldPolicy:options.yield||'never',checkpointable:options.checkpointable===true,
     ...(options['restart-policy']!==undefined?{restartPolicy:options['restart-policy']}:{}),...(options.mode!==undefined?{mode:options.mode}:{})},true,options.interactive===true) : null;
@@ -717,7 +719,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       if(automatic)context.sourceMachine=developmentMachine;
       if(after?.length)context.after=[...new Set(after)];
       if (memoryLimitGiB !== void 0) context.memoryLimitGiB = memoryLimitGiB;
-      const submission = await submitJobWithReceipt(call, { machine: positionals[1], ...automatic ? { machineSelection: { mode: "auto", ...candidates ? { candidates } : {} } } : {}, cards, minVramGiB: Number(options["min-vram"] || 0), name: options.name || "train", ...options.description !== void 0 ? { description: taskDescription(options.description) } : {}, argv: training, key, ...options.priority ? { priority: options.priority } : {}, ...scheduling ? { scheduling } : {}, ...elastic ? { elastic } : {}, ...placement ? { placement } : {}, ...context },session.principal);
+      const submission = await submitJobWithReceipt(call, { machine: positionals[1], ...automatic ? { machineSelection: { mode: "auto", ...candidates ? { candidates } : {} } } : {}, cards, minVramGiB: Number(options["min-vram"] || 0), name: options.name || "train", ...options['output-storage']==='archive'?{outputStorage:'archive'}:{}, ...options.description !== void 0 ? { description: taskDescription(options.description) } : {}, argv: training, key, ...options.priority ? { priority: options.priority } : {}, ...scheduling ? { scheduling } : {}, ...elastic ? { elastic } : {}, ...placement ? { placement } : {}, ...context },session.principal);
       if(options.dingtalk===true&&submission.result.dingtalk===false)process.stderr.write('本次任务未开启钉钉群通知。请检查本站是否已启用，或是否复用了原提交键。\n');
       result=submission.result;if(submission.receiptRecovered)process.stderr.write("按原 key 找回已登记任务："+result.id+"\n");
     } else if (command === "jobs" && positionals.length === 1) result = targetOwnerId?state.jobs.filter(job=>(job.ownerId||job.userId)===targetOwnerId):state.jobs;

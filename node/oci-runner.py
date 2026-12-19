@@ -136,6 +136,11 @@ def run_job(capture,*,resource_module):
     capture.phase='PROJECT_PREPARATION'
     store_module=local_module('gpuq_project_store','project-store.py')
     store=store_module.ProjectStore(root,config=cfg)
+    with local_module('output_store','output-store.py').activity(cfg):
+        return execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture)
+
+
+def execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture):
     project=store.runtime_paths(spec,jid,interactive)
     workspace=project['code']
     # Mount by open FD to pin the directory and avoid a path replacement race.

@@ -10,7 +10,7 @@ const FIELDS=new Set([
   'machine','cards','minVramGiB','argv','name','description','key',
   'project','priority','scheduling','elastic','placement',
   'machineSelection','interactive','memoryLimitGiB','sourceMachine',
-  'after','borrow','slice','cpuOnly',
+  'after','borrow','slice','cpuOnly','outputStorage',
 ]);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 
@@ -67,6 +67,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(/[\x00-\x1f]/.test(name))fail('任务名称不能包含换行或控制字符。');
   const description=taskDescription(args.description);
   const request={machine:machineSelection?'auto':args.machine,cards:args.cards,minVramGiB,argv:[...args.argv],name,description,key:args.key,
+    ...(args.outputStorage==='archive'?{outputStorage:'archive'}:{}),
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
     ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
@@ -79,7 +80,7 @@ export function normalizeJobSubmission(args,principal,machines=MACHINES){
 
 export function createSubmittedJob(request,user,prioritySupported,{id=randomUUID(),now=new Date().toISOString()}={}){
   const {machine,cards,minVramGiB,name,key,project,priority,explicit}=request;
-  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{}),...(request.cpuOnly?{cpuOnly:true}:{})};
+  const context={...project,...(request.outputStorage==='archive'?{outputStorage:'archive'}:{}),...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{}),...(request.cpuOnly?{cpuOnly:true}:{})};
   const policy=explicit?{scheduling:structuredClone(explicit)}:prioritySupported?{priority,preemptIdleOnly:true}:{};
   const spec={id,userId:user.id,username:user.username,cards,argv:[...request.argv],name,minVramGiB,...context,...policy,...(request.memoryLimitGiB!==undefined?{memoryLimitGiB:request.memoryLimitGiB}:{})};
   return {id,key,spec,userId:user.id,username:user.username,submitterName:displayName(user.name??user.username),machine,cards,name,description:request.description,...context,

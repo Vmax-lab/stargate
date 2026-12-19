@@ -56,6 +56,9 @@ def storage_collect():
                       ('terminals',lambda:module('terminal-lifecycle').Terminals(sys.modules[__name__]).collect())):
         try:collected+=step()
         except Exception as error:collected.append({'kind':kind,'state':'UNKNOWN','error':str(error)[:400]})
+    if CONFIG.get('archiveOutputs') is True:
+        try:collected+=module('output-archive').collect(CONFIG)
+        except Exception as error:collected.append({'kind':'outputArchive','state':'UNKNOWN','error':str(error)[:400]})
     module('storage-usage').refresh(projects())
     return collected
 
@@ -104,7 +107,7 @@ def job_status(job,node_id,data):
             **scheduling_status(job,data)}
 
 def job_operation(operation,args):
-    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice'}
+    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice','outputStorage'}
     supplied={k:v for k,v in args['job'].items() if k in fields}
     for k,keys in {'scheduling':{'rank','yieldPolicy','restartPolicy','checkpointable','mode'},'placement':{'gpuIndices','shared','vramMiB','smPercent','hami'},'elastic':{'minCards','globalBatch','microBatch','autoExpand'}}.items():
         if isinstance(supplied.get(k),dict):supplied[k]={n:v for n,v in supplied[k].items() if n in keys}
@@ -360,7 +363,11 @@ def terminal_op(operation,args):
 
 
 def process(operation,args):
-    try:return process_request(operation,args)
+    try:
+        if (operation in ('projects.retire','projects.retire.restore','projects.delete','outputs.delete')
+                or operation.startswith('files.') and (args.get('runId') or args.get('jobId'))):
+            with module('output-store').activity(CONFIG):return process_request(operation,args)
+        return process_request(operation,args)
     except OSError as error:
         if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
         path=Path(CONFIG['workspacesRoot'])/(args.get('ownerId') or args.get('userId') or '')/args['project'] if args.get('project') else None
@@ -377,7 +384,9 @@ def process_request(operation,args):
         if args.get('area')=='output':
             jid=args['runId']
             root=projects().store.workspace_output('','',jobid=jid,create=False)
-            return module('dataset-files').process(CONFIG,operation,args,root=root)
+            result=module('dataset-files').process(CONFIG,operation,args,root=root)
+            if operation=='files.list':result['outputStorage']='workspace' if root.parent==projects().store.root/'outputs' else 'archive'
+            return result
         return module('dataset-files').process(CONFIG,operation,args)
     if operation=='files.direct.prepare':return module('direct-upload').DirectUploads(sys.modules[__name__]).issue(args)
     if operation.startswith('data.upload.'):

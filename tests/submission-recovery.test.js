@@ -104,3 +104,11 @@ test('first dispatch uses the current workspace without a Portal storage-prepara
  f.setHandler((_target,op)=>{assert.equal(op,'sync');return {state:'PENDING',nodeJobId:nodeId};});
  await f.start();assert.equal(f.service.store.jobs[0].id,first.result.id);assert.equal(f.service.store.jobs[0].state,'PENDING');assert.deepEqual(f.calls.map(row=>row.op),['sync']);
 });
+
+test('archive placement reaches the original node spec and survives replay',async t=>{
+  const f=await fixture(t),first=await f.submit({outputStorage:'archive'});
+  const again=await f.submit({outputStorage:'archive'});
+  assert.equal(again.result.id,first.result.id);
+  const job=f.service.store.jobs.find(item=>item.id===first.result.id);
+  assert.equal(job.spec.outputStorage,'archive');
+});

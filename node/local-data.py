@@ -39,6 +39,18 @@ def require_data_path(config,path):
         raise ValueError('平台只能访问配置的数据盘，不能访问系统盘。')
     return target
 
+@contextlib.contextmanager
+def transfer_root(config,stored):
+    """A persisted output ticket may span a move. Pin its location for this chunk."""
+    path=Path(stored)
+    if path.parent.name=='outputs' and path.parent==root(config,'root')/'outputs':
+        storage=module('output-store')
+        if not storage.s.JOB_ID.fullmatch(path.name):raise ValueError('任务编号无效。')
+        with storage.activity(config):
+            yield require_data_path(config,storage.resolve(config,path))
+    else:
+        yield require_data_path(config,path)
+
 def open_directory(path):
     path=Path(path)
     if not path.is_absolute() or '..' in path.parts: raise ValueError('数据路径必须位于配置的数据盘内。')

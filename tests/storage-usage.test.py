@@ -115,6 +115,27 @@ class StorageUsage(unittest.TestCase):
         return {'mountPoints':mounts or [str(self.base)],'device':'/dev/fixture','quota':quota,'ids':ids if quota else {},
                 'totalBytes':10**6,'usedBytes':used,'availableBytes':10**6-used}
 
+    def test_upload_newer_than_sample_does_not_use_partial_dataset_size(self):
+        ops=self.ops();q=f.module('quota-ids');key=q.dataset_key('trial')
+        dataset=Path(self.config['datasetsRoot'])/'trial'
+        dataset.mkdir(mode=0o700)
+        (dataset/'images').mkdir()
+        (dataset/'images'/'one').write_bytes(b'first')
+        (dataset/'images'/'two').write_bytes(b'new')
+        os.utime(dataset,(1,1))
+        folder=ops.store.root/'dataset-uploaders'
+        folder.mkdir(mode=0o700,exist_ok=True)
+        (folder/'trial.json').write_text(json.dumps({'userId':'member','modifiedAt':200}))
+        snapshot=[self.fs({'1000':{'bytes':5}},5)]
+        self.write_sample(ops,snapshot,[key],checked='1970-01-01T00:01:40+00:00')
+        row=self.files.datasets(self.config)['datasets'][0]
+        self.assertEqual((row['size'],row['complete'],row['uploadedBy'],row['modifiedAt']),(8,True,'member',200))
+        self.write_sample(ops,[self.fs({'1000':{'bytes':4096}},4096)],checked='1970-01-01T00:05:00+00:00')
+        os.utime(dataset,(400,400))  # A directory timestamp alone is not a completed upload.
+        with patch.object(self.files.data(),'size',side_effect=AssertionError('fresh quota must not scan')):
+            row=self.files.datasets(self.config)['datasets'][0]
+            self.assertEqual((row['size'],row['modifiedAt']),(4096,400))
+
     def test_limits_publish_processed_clamp_and_block_size_but_newer_request_is_pending(self):
         ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo');key=q.files_key('alice','demo')
         raw=500_000_000;target=1_000_000_000;applied=((target+4095)//4096)*4096

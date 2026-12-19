@@ -511,6 +511,17 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
         fd=os.open(Path(config['root'])/'outputs',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         extra.append(fd)
         mounts.append((fd,'/job-outputs',False))
+        storage=module('output-store')
+        try:
+            history=storage.content(config)
+            if history is not None:
+                fd=storage.d.open_directory(history)
+                extra.append(fd)
+                mounts.append((fd,str(storage.MOUNT),False))
+        except (OSError,ValueError):
+            if not terminal and spec.get('outputStorage')=='archive':
+                raise ValueError('无法挂载归档目录，请检查数据盘和目录权限。') from None
+            print('归档盘暂时不可用，本次无法访问已归档的输出。',file=sys.stderr)
         # Add helpers without hiding an image's own Conda/venv PATH. No host
         # environment forwarding: the immutable image supplies its base PATH.
         image_path='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'

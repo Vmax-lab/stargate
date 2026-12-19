@@ -169,7 +169,7 @@ def require_workspace_space(root,reserve_bytes=None,needed=0,*,target_fd=None):
         return result
 
 
-def private_dir(path, create=False):
+def private_dir(path, create=False, *, same_disk_as=None):
     if create:
         try:
             path.mkdir(mode=0o700)
@@ -179,17 +179,21 @@ def private_dir(path, create=False):
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
             fail('unsafe_path', 'Project control directories must be service-owned mode 0700')
+        if same_disk_as is not None:
+            with directory(same_disk_as) as base:
+                if info.st_dev != os.fstat(base).st_dev:
+                    fail('unsafe_path', '输出目录跨盘，请检查数据盘挂载。')
     return path
 
 
-def created_dir(path):
+def created_dir(path, *, same_disk_as=None):
     """private_dir(create=True) that also reports whether this call created it."""
     try:
         path.mkdir(mode=0o700)
         fresh = True
     except FileExistsError:
         fresh = False
-    private_dir(path)
+    private_dir(path,same_disk_as=same_disk_as)
     return fresh
 
 
@@ -302,11 +306,16 @@ class ProjectStore:
             atomic_json(path/'project.json',meta)
         return self.status(user,slug)
 
-    def workspace_output(self,user,slug,*,jobid,create=True):
+    def workspace_output(self,user,slug,*,jobid,create=True,archive=False):
         if not isinstance(jobid,str) or not JOB_ID.fullmatch(jobid):raise ValueError('任务编号无效。')
-        outputs=private_dir(self.root/'outputs',create=create)
-        if not create:return private_dir(outputs/jobid)
-        if created_dir(outputs/jobid) and user and slug:
+        outputs=private_dir(self.root/'outputs',create=create,same_disk_as=self.root)
+        entry=outputs/jobid
+        if entry.is_symlink():return data().module('output-store').resolve(self.config,entry)
+        if not create:return private_dir(entry,same_disk_as=outputs)
+        if archive:
+            path=data().module('output-store').direct(self.config,entry,user,slug)
+            if path is not None:return path
+        if created_dir(entry,same_disk_as=outputs) and user and slug:
             q=quota();q.assign(self.config,q.outputs_key(user,slug),outputs/jobid)
         return outputs/jobid
 
@@ -318,7 +327,8 @@ class ProjectStore:
             folder=copy.runtime_folder(self.config,spec['projectCopy'])
             paths={name:private_dir(folder/name) for name in ('code','home')}
         else:paths=self.dev_paths(spec.get('ownerId') or spec['userId'],spec['project'])
-        return {**paths,'output':self.workspace_output(spec.get('ownerId') or spec['userId'],spec['project'],jobid=jobid),
+        return {**paths,'output':self.workspace_output(spec.get('ownerId') or spec['userId'],spec['project'],jobid=jobid,
+                archive=not terminal and spec.get('outputStorage')=='archive'),
                 'environmentMode':'oci','workspace':True,'readonly':False}
 
     def existing_run_paths(self,user,slug,version,jobid):

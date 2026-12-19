@@ -26,7 +26,7 @@ def index(bundle,rootfs=False):
                 for member in archive:
                     path=member.name.removeprefix('./').rstrip('/')
                     if name=='rootfs.tar':
-                        if not path or path=='.' or path.split('/')[0] in ('proc','sys','dev','run','tmp','workspace','outputs','job-outputs') or path=='home/gpuq' or path.startswith('home/gpuq/') or path in ('etc/hosts','etc/hostname','etc/resolv.conf'):continue
+                        if not path or path=='.' or path.split('/')[0] in ('proc','sys','dev','run','tmp','workspace','outputs','job-outputs','job-archive') or path=='home/gpuq' or path.startswith('home/gpuq/') or path in ('etc/hosts','etc/hostname','etc/resolv.conf'):continue
                         area='rootfs'
                     else:
                         area,prefix=('code','workspace/') if path.startswith('workspace/') else ('home','home/gpuq/')

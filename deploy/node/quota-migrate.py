@@ -17,6 +17,7 @@ import argparse,contextlib,errno,importlib.util,json,os,pwd,re,signal,stat,subpr
 from datetime import datetime,timezone
 from pathlib import Path
 CONTAINER_TYPE=('.trash','.copies','.copy-exports','.oci')
+STATE_CONTAINERS=('.trash','outputs','.output-switch')
 INSPECT=r'''
 import importlib.util,json,subprocess,sys
 from pathlib import Path
@@ -85,6 +86,11 @@ class Migration:
                 if os.stat(resolved).st_dev==os.stat(self.datasets).st_dev and resolved!=self.datasets and self.datasets not in resolved.parents and resolved not in self.datasets.parents:
                     inboxes.add(str(resolved))
         self.inbox=Path(next(iter(inboxes))) if len(inboxes)==1 else None
+        archive=self.datasets.with_name(self.datasets.name+'-outputs')
+        disk=self.datasets.stat().st_dev
+        self.archives=(archive,) if (self.root.stat().st_dev!=disk and archive.parent.stat().st_dev==disk
+            and archive not in (self.inbox,self.workspaces) and not archive.is_symlink()
+            and archive.is_dir() and archive.stat().st_dev==disk) else ()
         self.release=Path(config['releaseRoot']).resolve(strict=True);gpuq=config.get('gpuq') or {}
         self.platform_extra=[Path(gpuq[k]).resolve(strict=True) for k in ('root','log_dir','control_dir') if gpuq.get(k)]
         if gpuq.get('db_path'):self.platform_extra.append(Path(gpuq['db_path']).resolve(strict=True).parent)
@@ -117,7 +123,7 @@ class Migration:
                     except OSError:pass
                 if item in self.mounts:break
         for base in (self.root,self.workspaces,self.datasets):
-            for name in ('.trash','outputs') if base==self.root else ('.trash',) if base==self.datasets else CONTAINER_TYPE:
+            for name in STATE_CONTAINERS if base==self.root else ('.trash',) if base==self.datasets else CONTAINER_TYPE:
                 try:result.add(identity(base/name))
                 except OSError:pass
         if self.inbox is not None:
@@ -141,7 +147,7 @@ class Migration:
         q=self.q;self.protect=self.protected()
         self.add('2 平台运行数据',q.PLATFORM,self.root/'quota')
         for path in children(self.root):
-            if path.name not in ('outputs','.trash','quota') and identity(path) not in self.protect:self.add('2 平台运行数据',q.PLATFORM,path)
+            if path.name not in STATE_CONTAINERS and path.name!='quota' and identity(path) not in self.protect:self.add('2 平台运行数据',q.PLATFORM,path)
         for path in children(self.root,directories=False):self.add('2 平台运行数据',q.PLATFORM,path,'file')
         for path in (self.release,*self.platform_extra):
             if path.is_dir() and not path.is_symlink():self.add('2 平台运行数据',q.PLATFORM,path)
@@ -165,6 +171,13 @@ class Migration:
         for path in children(self.root/'outputs'):
             found=self.job_owner(path.name)
             self.add('5 任务输出',q.outputs_key(*found) if found else q.UNASSIGNED,path)
+        for archive in self.archives:
+            if (archive/'projects').is_symlink():continue
+            for owner in children(archive/'projects'):
+                for project in children(owner):
+                    for path in children(project):
+                        found=self.job_owner(path.name)
+                        self.add('5 任务输出',q.outputs_key(*found) if found else q.UNASSIGNED,path)
         for path in children(self.workspaces/'.copies'):
             row=record(path/'project.json') or (record(self.root/'transfers'/(path.name+'.json')) or {}).get('target') or {}
             self.add('6 复制暂存',self.project_key(row),path)
@@ -174,7 +187,7 @@ class Migration:
             if not path.name.startswith('.'):self.add('7 数据集',q.dataset_key(path.name),path,linked=True)
         if self.inbox is not None:
             self.add('7 数据集入口',q.INBOX,self.inbox,group='datasets',linked=True)
-        for base in (self.datasets,self.workspaces,self.root)+((self.inbox,) if self.inbox is not None else ()):
+        for base in (self.datasets,self.workspaces,self.root)+self.archives+((self.inbox,) if self.inbox is not None else ()):
             for file in sorted((base/'.trash').glob('*.json')) if (base/'.trash').is_dir() else []:
                 row=record(file);payload=base/'.trash'/(file.stem+'.data')
                 if not row or not os.path.lexists(payload) or row.get('state')!='TRASHED':continue
@@ -232,7 +245,7 @@ class Migration:
 
     def external(self):
         """Data-disk directories outside every platform root, from the config only."""
-        known=(self.root,self.workspaces,self.datasets,self.release,*self.platform_extra)+((self.inbox,) if self.inbox is not None else ())
+        known=(self.root,self.workspaces,self.datasets,self.release,*self.platform_extra)+self.archives+((self.inbox,) if self.inbox is not None else ())
         roots=set()
         for path in known:
             try:roots.add(identity(path))
@@ -293,7 +306,7 @@ class Migration:
 
     def cleanup_trash(self,counts):
         dataset_bases=(self.datasets,)+((self.inbox,) if self.inbox is not None else ())
-        for group,bases in (('platform',(self.root,self.workspaces)),('datasets',dataset_bases)):
+        for group,bases in (('platform',(self.root,self.workspaces)+self.archives),('datasets',dataset_bases)):
             if self.only is not None and group!=self.only:continue
             for base in bases:
                 try:fd=os.open(base/'.trash',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)

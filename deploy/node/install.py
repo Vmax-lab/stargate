@@ -391,11 +391,22 @@ class Installer:
     def stage(self, package):
         mounts = self.config['dataMountPoints']
         for profile in self.config['profiles'].values():
+            paths = {}
             for field in ('root', 'workspacesRoot', 'datasetsRoot'):
-                self.directory(data_path(profile[field], mounts))
+                paths[field] = data_path(profile[field], mounts)
+                self.directory(paths[field])
             inbox = self.inbox_for_profile(profile, mounts)
             if inbox is not None:
                 self.directory(inbox)
+            # Only the installer can create a sibling on a root-owned mount.
+            # Leave existing entries (including dangling links) untouched.
+            datasets = paths['datasetsRoot']
+            archive = datasets.with_name(datasets.name + '-outputs')
+            device = datasets.stat().st_dev
+            if (device != paths['root'].stat().st_dev and datasets not in (Path(m).resolve() for m in mounts)
+                    and archive not in (paths['workspacesRoot'], inbox) and not os.path.lexists(archive)
+                    and datasets.parent.stat().st_dev == device and data_path(archive, mounts) == archive):
+                self.directory(archive / 'projects')
         self.quota_ranges()
         self.directory(data_path(self.root, mounts))
         for field in ('root', 'log_dir', 'control_dir'):
