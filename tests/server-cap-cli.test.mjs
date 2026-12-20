@@ -28,7 +28,7 @@ test('CLI uses projected rank at submit, actual at priority, and keeps JSON mach
   const run=async(...args)=>(await promisify(execFile)(process.execPath,['cli.mjs','--session-file',session,'--url',url,...args])).stdout;
   const train=await run('run','test-a','-g','1','--','true');
   assert.match(train,/新的正常任务可能要等它结束/);
-  assert.match(train,/已正常占用 4 张.*预计.*最低 P0.*被打断后从头重跑，可能覆盖同名输出.*test-b/);
+  assert.match(train,/已正常占用 4 张.*预计.*最低 P0.*被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出.*test-b/);
   assert.match(await run('run','test-a','-g','1','--interactive'),/超额，可能随时被关闭/);
   const changed=await run('priority',id,'P3');
   assert.match(changed,/已记下 P3.*最低 P0.*test-b/);assert.match(changed,/优先级 P3/);assert.match(changed,/预计/);

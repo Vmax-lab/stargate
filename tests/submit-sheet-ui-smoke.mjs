@@ -234,9 +234,9 @@ try{
   state.jobs.push(limited,waiting);
   await page.reload();await page.locator('#jobs-new').click();await plus.click();
   const hint=sheet.locator('[data-server-cap]');
-  assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后从头重跑，可能覆盖同名输出/);
+  assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出/);
   await hint.locator('summary').focus();await page.keyboard.press('Enter');
-  assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后从头重跑，可能覆盖同名输出.*node-b/);
+  assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出.*node-b/);
   assert.match(await hint.innerText(),/新的正常任务可能要等它结束/);
   assert.doesNotMatch(await hint.innerText(),/node-c/);
   await noSideways();

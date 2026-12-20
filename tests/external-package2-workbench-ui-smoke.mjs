@@ -84,7 +84,7 @@ try{
   await page.locator('#work-submit[open]').waitFor();
   await cards.fill('1');
   const warning=page.locator('#training-server-cap');
-  assert.match(await warning.innerText(),/已用 4 张.*预计.*\n被打断后从头重跑，可能覆盖同名输出/);
+  assert.match(await warning.innerText(),/已用 4 张.*预计.*\n被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出/);
   await page.locator('#train-form [name=interactive]').evaluate(input=>{input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));});
   assert.match(await warning.innerText(),/超额，可能随时被关闭/);
   await page.locator('#close-submit').click();await page.locator('#work-submit').waitFor({state:'hidden'});

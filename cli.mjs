@@ -68,7 +68,7 @@ gpuctl ssh [--reconnect SESSION_ID] [--takeover]
 gpuctl run -g 1 [--rank P0..P4] -- python train.py --data /datasets/images --output /outputs （P4 最优先，P0 最低）
 主站每人每台正常用卡上限 ${SERVER_CARD_LIMIT} 张（含管理员），超额整项预计按 P0 运行，仍占个人额度。以节点返回为准。
 单项最少申请超过 ${SERVER_CARD_LIMIT} 张，保留原优先级和让位方式，计入本机用量。其他弹性任务按最大卡数计。
-别人等卡且空卡不足时，超额训练可能被打断。被打断后从头重跑，可能覆盖同名输出。GPU 终端超额，可能随时被关闭。auto 优先选正常名额足够的服务器。
+别人等卡且空卡不足时，超额训练被打断后按原编号自动排队，轮到且有足够空卡时从头重跑，可能覆盖同名输出。GPU 终端超额，可能随时被关闭。auto 优先选正常名额足够的服务器。
 本人在该机还有超额任务在跑时，新的正常任务可能要等它结束。弹性任务扩卡和回退重启时保留原正常名额。
 --priority normal|high|idle：默认 normal=P2，high=P4，idle=P0（可中断，自动重排后从头跑）；与 --rank 分开使用。
 --yield now|save 普通训练默认自动重排：now 从头跑，save 需 --checkpointable 并从 checkpoint 恢复；--restart-policy never 可关闭。交互终端默认 never，不允许明确指定 on-preempt。
