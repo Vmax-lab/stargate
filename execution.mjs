@@ -212,6 +212,16 @@ export function installExecution(service,bridge){
 // A node-supplied reason remains authoritative; missing observations are not
 // proof of free cards, a sharing limit, or a new dispatch opportunity.
 export function pendingJobReason(service,job,now=Date.now()){
+  const reason=queueDetail(service,job,now);
+  // The scheduler restores the requested policy on requeue. Even a job whose
+  // original policy was "never" can be back in the queue after a P0 eviction.
+  if(job.state!=='PENDING'||job.cancelRequested||job.latestAttempt?.state!=='PREEMPTED')return reason;
+  const queued='已按原编号自动重新排队，轮到且有足够空卡时会自动启动。';
+  if(reason?.startsWith('checkpointed for automatic scale-up '))return reason;
+  if(!reason||reason.startsWith('preempted immediately by ')||reason.startsWith('checkpointed and preempted by '))return queued;
+  return queued+reason;
+}
+function queueDetail(service,job,now){
   const reported=typeof job.queueReason==='string'&&job.queueReason.trim()?job.queueReason:null;
   if(!['PENDING','QUEUED','SUBMITTING'].includes(job.state)||job.cancelRequested)return reported;
   if(reported)return reported;
