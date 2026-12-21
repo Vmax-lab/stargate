@@ -20,6 +20,7 @@ from .backends import (
     BackendError,
     GpuDevice,
     NvidiaSmiError,
+    UnitIdentityError,
     UnitNotFoundError,
     UserSystemdBackend,
 )
@@ -284,6 +285,7 @@ class Coordinator:
         self._external: dict[str, set[int]] = {}
         self._idle_counts: dict[str, int] = {}
         self._release_counts: dict[str, int] = {}
+        self._deferred_cleanups: set[str] = set()
         # Quarantine is derived from a complete live observation and is never
         # persisted.  Durable leases remain the ownership fence; quarantine
         # only removes ambiguous capacity and affected gangs from scheduling
@@ -2579,7 +2581,23 @@ class Coordinator:
                 payload=self._scale_plan_event_payload(checkpointed),
             )
 
+    def _has_stopping_children(self, attempt: dict[str, Any], status: Any) -> bool:
+        """Keep an authorized stop alive when the launcher exits before its children."""
+        job = self.store.get_job(attempt["job_id"])
+        if job["state"] != JobState.CANCELED.value:
+            # A now request can still be withdrawn before TERM. Only a delivered
+            # signal starts the grace period, even on recovery from DRAINING.
+            if not (
+                job["state"] == JobState.PREEMPTING.value
+                and not is_guest(job)  # Recall already sent KILL instead of TERM.
+                and (attempt.get("preempt_nonce") or "").startswith("now-")
+                and attempt.get("term_deadline_at") is not None
+            ):
+                return False
+        return bool(status.control_group and read_cgroup_tree_processes(status.control_group))
+
     def _reconcile_attempts(self) -> None:
+        self._deferred_cleanups.clear()
         attempts = self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000)
         for attempt in attempts:
             self._repair_preemption_actions(attempt)
@@ -2587,6 +2605,9 @@ class Coordinator:
             if status is None and attempt["id"] not in self._statuses:
                 try:
                     status = self._verified_status(attempt)
+                    # Finalization below must see a unit missed by the first scan.
+                    if status is not None:
+                        self._statuses[attempt["id"]] = status
                 except UnitNotFoundError:
                     status = None
                 except BackendError as exc:
@@ -2610,7 +2631,7 @@ class Coordinator:
                         attempt, "managed systemd unit disappeared"
                     )
                 continue
-            canceled_children = False
+            stopping_children = False
             if (
                 status.is_cleanup_ready
                 and attempt["state"] in {
@@ -2618,18 +2639,21 @@ class Coordinator:
                     AttemptState.KILL_REQUESTED.value,
                     AttemptState.DRAINING.value,
                 }
-                and self.store.get_job(attempt["job_id"])["state"] == JobState.CANCELED.value
-                and status.control_group
             ):
                 try:
-                    canceled_children = bool(read_cgroup_tree_processes(status.control_group))
+                    stopping_children = self._has_stopping_children(attempt, status)
                 except RuntimeError as exc:
+                    self._deferred_cleanups.add(attempt["id"])
+                    self._release_counts[attempt["id"]] = 0
                     self._set_health("degraded", f"{attempt['id']}: {exc}")
                     continue
+                if stopping_children:
+                    self._deferred_cleanups.add(attempt["id"])
+                    self._release_counts[attempt["id"]] = 0
             if (
                 status.is_cleanup_ready
                 and attempt["state"] != AttemptState.DRAINING.value
-                and not canceled_children
+                and not stopping_children
             ):
                 self._on_unit_exited(attempt, status)
                 continue
@@ -2673,7 +2697,7 @@ class Coordinator:
                 if deadline is not None and self.clock() >= deadline:
                     self._enqueue_term_after_checkpoint(attempt)
             elif attempt["state"] == AttemptState.TERM_REQUESTED.value or (
-                attempt["state"] == AttemptState.DRAINING.value and canceled_children
+                attempt["state"] == AttemptState.DRAINING.value and stopping_children
             ):
                 deadline = attempt.get("term_deadline_at")
                 if (
@@ -2683,6 +2707,17 @@ class Coordinator:
                     self._enqueue_kill(attempt)
             elif attempt["state"] == AttemptState.KILL_REQUESTED.value:
                 deadline = attempt.get("kill_deadline_at")
+                if (
+                    stopping_children and deadline is None
+                    and (attempt.get("preempt_nonce") or "").startswith("now-")
+                    and status.invocation_id
+                    and status.invocation_id == attempt.get("invocation_id")
+                    and attempt.get("term_deadline_at") is not None
+                    and self.clock() >= attempt["term_deadline_at"]
+                ):
+                    # A launcher exit used to complete KILL as a no-op, even
+                    # when children remained. Reuse that action on recovery.
+                    self.store.retry_skipped_kill(self._kill_key(attempt))
                 if (
                     deadline is not None
                     and self.clock() >= deadline
@@ -2697,7 +2732,8 @@ class Coordinator:
 
     def _record_unit_identity(self, attempt: dict[str, Any], status: Any) -> None:
         changes: dict[str, Any] = {}
-        if not attempt.get("invocation_id"):
+        # A later service with the same name cannot identify a prior TERM target.
+        if not attempt.get("invocation_id") and attempt.get("term_deadline_at") is None:
             changes["invocation_id"] = status.invocation_id
         if status.main_pid > 0 and not attempt.get("main_pid"):
             changes["main_pid"] = status.main_pid
@@ -2852,13 +2888,16 @@ class Coordinator:
                     expected_version=plan["version"],
                 )
 
+    @staticmethod
+    def _kill_key(attempt: dict[str, Any]) -> str:
+        return f"kill:{attempt['id']}:{attempt.get('preempt_nonce') or 'cancel'}"
+
     def _enqueue_kill(self, attempt: dict[str, Any]) -> None:
         now = self.clock()
         with self.store.transaction() as tx:
             tx.update_attempt(
                 attempt["id"],
                 state=AttemptState.KILL_REQUESTED,
-                kill_deadline_at=None,
                 expected_states=[AttemptState.TERM_REQUESTED, AttemptState.DRAINING],
             )
             tx.enqueue_action(
@@ -2870,14 +2909,16 @@ class Coordinator:
                     "unit_token": attempt["unit_token"],
                     "invocation_id": attempt["invocation_id"],
                 },
-                dedupe_key=f"kill:{attempt['id']}:{attempt.get('preempt_nonce') or 'cancel'}",
+                dedupe_key=self._kill_key(attempt),
                 available_at=now,
             )
 
     def _attempt_gpus_released(self, attempt: dict[str, Any]) -> bool:
         by_uuid = {item.uuid: item for item in self._snapshot}
         status = self._statuses.get(attempt["id"])
-        if status is not None and not status.is_cleanup_ready:
+        if attempt["id"] in self._deferred_cleanups or (
+            status is not None and not status.is_cleanup_ready
+        ):
             self._release_counts[attempt["id"]] = 0
             return False
         if status is not None and status.control_group:
@@ -3245,17 +3286,24 @@ class Coordinator:
             )
         )
 
-    def _blocked_start_action_ids(self) -> set[str]:
-        """Keep new starts off quarantined GPUs without blocking other actions."""
+    def _blocked_action_ids(self) -> set[str]:
+        """Defer unsafe starts and cleanups waiting for children to exit."""
 
         blocked: set[str] = set()
         for action in self.store.list_actions(
             states=[ActionState.PENDING], limit=100_000
         ):
-            if action["action_type"] != ActionType.START_UNIT.value:
-                continue
             attempt_id = action.get("attempt_id")
             if not isinstance(attempt_id, str):
+                continue
+            # Older cleanups must not fail during grace or hold up KILL and
+            # unrelated actions in the same batch.
+            if (
+                action["action_type"] == ActionType.CLEANUP_UNIT.value
+                and attempt_id in self._deferred_cleanups
+            ):
+                blocked.add(str(action["id"]))
+            if action["action_type"] != ActionType.START_UNIT.value:
                 continue
             attempt = self.store.get_attempt(attempt_id)
             job = self.store.get_job(str(action["job_id"]))
@@ -3321,7 +3369,7 @@ class Coordinator:
             self.worker_id,
             limit=4,
             lease_seconds=30.0,
-            exclude_action_ids=self._blocked_start_action_ids(),
+            exclude_action_ids=self._blocked_action_ids(),
         )
         for action in actions:
             claim_token = action["claim_token"]
@@ -3672,6 +3720,13 @@ class Coordinator:
         )
         if attempt["state"] != allowed_state:
             return {"stale": True, "attempt_state": attempt["state"]}
+        # Borrowed cards go back without a grace period. Their initial
+        # TERM action delivers KILL but records the initial action's deadline.
+        hard = kill or is_guest(victim_job) and victim_job["state"] == JobState.PREEMPTING.value
+        deadline_field = "kill_deadline_at" if kill else "term_deadline_at"
+        # Delivery is committed separately from the outbox acknowledgement.
+        if hard and attempt.get(deadline_field) is not None:
+            return {"signal": "KILL", "deadline_at": attempt[deadline_field]}
         if (
             not kill
             and str(attempt.get("preempt_nonce") or "").startswith("now-")
@@ -3690,14 +3745,13 @@ class Coordinator:
             return {"already_exited": True, "unit_missing": True}
         if status is None:
             return {"already_exited": True}
-        if status.is_cleanup_ready and not (
-            victim_job["state"] == JobState.CANCELED.value
-            and status.control_group
-            and read_cgroup_tree_processes(status.control_group)
-        ):
+        if status.is_cleanup_ready and not self._has_stopping_children(attempt, status):
             return {"already_exited": True}
-        # Borrowed cards go back without a grace period.
-        hard = kill or is_guest(victim_job) and victim_job["state"] == JobState.PREEMPTING.value
+        target = {"unit_name": attempt["unit_name"]}
+        if (attempt.get("preempt_nonce") or "").startswith("now-"):
+            if not status.invocation_id or status.invocation_id != attempt.get("invocation_id"):
+                raise UnitIdentityError("cannot confirm the original service before signaling")
+            target["expected_invocation_id"] = status.invocation_id
         method = self.systemd.kill if hard else self.systemd.terminate
         signal_name = "KILL" if hard else "TERM"
         # Commit the delivery intent immediately before the external side
@@ -3715,11 +3769,8 @@ class Coordinator:
                 "invocation_id": attempt.get("invocation_id"),
             },
         )
-        method(
-            unit_name=attempt["unit_name"],
-        )
+        method(**target)
         delivered_at = self.clock()
-        deadline_field = "kill_deadline_at" if kill else "term_deadline_at"
         deadline = attempt.get(deadline_field)
         if deadline is None:
             deadline = delivered_at + self.config.term_grace_seconds
