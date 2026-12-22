@@ -1,10 +1,22 @@
 import * as oidc from 'openid-client';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {chapters} from '../guide.mjs';
 
 const denied=()=>{throw Object.assign(Error('登录验证已失效，请重新从登录入口开始。'),{status:401});};
-// After signing in, go back to the page the person was on. Only an in-app hash is kept,
-// so the address after the callback is always this site's own root.
-export const returnRoute=value=>typeof value==='string'&&/^#[a-z][a-z0-9/_-]{0,127}$/i.test(value)?value:'';
+const guideChapters=new Set(chapters.map(chapter=>chapter.id));
+// After signing in, go back to the page the person was on: either an in-app hash
+// or a known guide chapter (with optional section anchor), always on this site.
+export function returnRoute(value){
+  if(typeof value!=='string'||value.length>128)return '';
+  if(/^#[a-z][a-z0-9/_-]{0,127}$/i.test(value))return value;
+  const guide=/^\/guide(?:\/([a-z-]+))?(#[a-z][a-z0-9-]{0,63})?$/.exec(value);
+  if(guide&&(!guide[1]||guideChapters.has(guide[1])))return value;
+  return '';
+}
+export function returnLocation(value){
+  const route=returnRoute(value);
+  return !route?'/':route.startsWith('/')?route:'/'+route;
+}
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 
 export function centralLogin(service,origin,secure){
@@ -45,6 +57,6 @@ export function centralLogin(service,origin,secure){
     const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
     const token=service.accounts.oidcSession(tokens.claims());
     service.refreshAccounts();service.save();
-    return redirect('/'+transaction.next,[cookie(token),transactionCookie('')]);
+    return redirect(returnLocation(transaction.next),[cookie(token),transactionCookie('')]);
   };
 }

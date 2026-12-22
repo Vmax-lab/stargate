@@ -426,8 +426,8 @@ test('our root is our own site: no entrance, no team code, no remembered site',a
   assert.equal(again.status,302,'signed in already');assert.equal(again.headers.location,'/');
   assert.equal((await f.request(home.host,'/auth/login?prompt=login',{headers:{Cookie}})).status,200);
   assert.equal((await f.request(home.host,'/auth/login')).status,200);
-  // Next to team sites, our guide is for our signed-in members.
-  const moved=await f.request(home.host,'/guide/start');assert.equal(moved.status,302);assert.equal(moved.headers.location,'/auth/login');
+  // Next to team sites, our guide is for our signed-in members, and keeps the chapter across sign-in.
+  const moved=await f.request(home.host,'/guide/start');assert.equal(moved.status,302);assert.equal(moved.headers.location,'/auth/login?next=%2Fguide%2Fstart');
   assert.equal((await f.request(home.host,'/guide/start',{headers:{Cookie}})).status,200);
   assert.equal((await f.request(home.host,'/guide/user',{headers:{Cookie}})).headers.location,'/guide/start');
   // A team's sign-in page has no way to other teams or to us.

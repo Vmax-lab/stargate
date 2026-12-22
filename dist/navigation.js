@@ -5,8 +5,16 @@ const pages=new Set([...roomOrder,'transfers','me','admin']);
 // `#jobs/<id>` opens that task's details on the tasks page.
 export const jobForRoute=route=>/^#?jobs\/([A-Za-z0-9][A-Za-z0-9-]{0,63})$/.exec(String(route??''))?.[1]||null;
 export const postForRoute=route=>/^#?community\/([1-9][0-9]{0,14})$/.exec(String(route??''))?.[1]||null;
-// Where to come back to after signing in: an in-app hash only, so it can never point at another site.
-export const returnRoute=value=>typeof value==='string'&&/^#[a-z][a-z0-9/_-]{0,127}$/i.test(value)?value:null;
+// Where to come back to after signing in: an in-app hash or a known guide chapter on this site.
+export function returnRoute(value){
+  if(typeof value!=='string'||value.length>128)return null;
+  if(/^#[a-z][a-z0-9/_-]{0,127}$/i.test(value))return value;
+  return guideReturnRoute(value);
+}
+export function returnLocation(value){
+  const route=returnRoute(value);
+  return !route?'/':route.startsWith('/')?route:'/'+route;
+}
 export function pageForRoute(route){
   const value=String(route??'').replace(/^#/,'');
   if(jobForRoute(value))return 'jobs';
