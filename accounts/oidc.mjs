@@ -2,7 +2,6 @@ import * as oidc from 'openid-client';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {chapters} from '../guide.mjs';
 
-const denied=()=>{throw Object.assign(Error('登录验证已失效，请重新从登录入口开始。'),{status:401});};
 const guideChapters=new Set(chapters.map(chapter=>chapter.id));
 // After signing in, go back to the page the person was on: either an in-app hash
 // or a known guide chapter (with optional section anchor), always on this site.
@@ -16,6 +15,44 @@ export function returnRoute(value){
 export function returnLocation(value){
   const route=returnRoute(value);
   return !route?'/':route.startsWith('/')?route:'/'+route;
+}
+// Classify browser auth failures into plain-Chinese status pages (expired, denied, or unavailable).
+export function authFailureView(error,{portalOrigin=null,next=null}={}){
+  const status=error?.status,oauthError=typeof error?.error==='string'?error.error:'';
+  const home=typeof portalOrigin==='string'&&/^https?:\/\//.test(portalOrigin)?new URL('/',portalOrigin).href:null;
+  const serviceStatus=home?new URL('/account#amax',portalOrigin).href:null;
+  const safeNext=returnRoute(next??error?.next);
+  const loginHref=safeNext?'/auth/login?next='+encodeURIComponent(safeNext):'/auth/login';
+  if(status===401||['invalid_grant','login_required','interaction_required'].includes(oauthError)){
+    return {
+      httpStatus:401,
+      title:'需要重新登录',
+      message:'当前登录已失效，重新登录后回到刚才的页面。',
+      actions:[
+        {label:'重新登录',href:loginHref,primary:true},
+        ...(home?[{label:'回主站',href:home}]:[]),
+      ],
+    };
+  }
+  if(status===403||oauthError==='access_denied'){
+    return {
+      httpStatus:403,
+      title:'此账号暂不能使用 STARGATE',
+      message:'账号尚未开通 STARGATE、已关闭或仍在同步。请查看服务状态，或联系站务管理员。',
+      actions:serviceStatus
+        ?[{label:'查看服务状态',href:serviceStatus,primary:true},{label:'回主站',href:home}]
+        :[{label:'重新登录',href:loginHref,primary:true}],
+    };
+  }
+  return {
+    httpStatus:status===429?429:503,
+    title:'暂时无法确认账号状态',
+    message:status===429?'登录请求较多，请稍后重试，暂时不用改密码。':'请稍后重试，暂时不用改密码。',
+    actions:[
+      {label:'重试',href:loginHref,primary:true},
+      ...(home?[{label:'回主站',href:home}]:[]),
+    ],
+  };
 }
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 
@@ -52,11 +89,20 @@ export function centralLogin(service,origin,secure){
     }
     const state=current.searchParams.get('state'),transaction=transactions.get(state);
     const browser=(req.headers.cookie||'').split(/;\s*/).find(part=>part.startsWith(transactionName+'='))?.slice(transactionName.length+1);
-    if(!transaction||transaction.expires<Date.now()||!equal(browser,transaction.browser))denied();
+    const owned=!!transaction&&equal(browser,transaction.browser);
+    if(!owned||transaction.expires<Date.now()){
+      if(owned)transactions.delete(state);
+      throw Object.assign(Error('登录验证已失效，请重新从登录入口开始。'),{status:401,...(owned&&transaction.next?{next:transaction.next}:{})});
+    }
     transactions.delete(state);
-    const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
-    const token=service.accounts.oidcSession(tokens.claims());
-    service.refreshAccounts();service.save();
-    return redirect(returnLocation(transaction.next),[cookie(token),transactionCookie('')]);
+    try{
+      const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
+      const token=service.accounts.oidcSession(tokens.claims());
+      service.refreshAccounts();service.save();
+      return redirect(returnLocation(transaction.next),[cookie(token),transactionCookie('')]);
+    }catch(error){
+      if(transaction.next&&error&&typeof error==='object'&&!error.next)error.next=transaction.next;
+      throw error;
+    }
   };
 }
