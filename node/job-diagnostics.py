@@ -312,6 +312,8 @@ def _runner_error(error, phase):
                           **dict(zip(('availableBytes','requestedBytes','hardFloorBytes'),map(int,space.groups()))))
         if getattr(error,'code',None)=='workspace_quota':
             result.update(reason='WORKSPACE_QUOTA',message=message,**getattr(error,'details',{}))
+        if getattr(error,'code',None)=='oci_prepare':
+            result.update(reason='OCI_PREPARATION',message=getattr(error,'summary',message)[:400],**getattr(error,'details',{}))
     return result
 
 

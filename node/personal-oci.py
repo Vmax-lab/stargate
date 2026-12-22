@@ -3,6 +3,23 @@ import contextlib,fcntl,importlib.util,json,os,re,select,shutil,stat,subprocess,
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 STDERR_LIMIT=65536
+PULL_TIMEOUT=1800
+PULL_RETRIES=6
+PULL_RETRY_BASE_DELAY=2
+PREPARE_UUID=re.compile(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+
+class PrepareError(ValueError):
+    def __init__(self,message,*,step,retryable=True,summary=None):
+        self.code='oci_prepare'
+        self.step=step
+        self.retryable=retryable
+        self.summary=summary or message
+        self.details={'step':step,'retryable':retryable}
+        super().__init__(message)
+
+def _is_space_error(text):
+    lower=str(text).lower()
+    return 'no space left on device' in lower or 'disk quota exceeded' in lower or '空间不足' in str(text) or '配额不足' in str(text)
 
 def module(name):
     s=importlib.util.spec_from_file_location(name,HERE/(name+'.py'))
@@ -153,34 +170,111 @@ class PersonalOCI:
         try:return self.s.read_json(self.state_path(slug))
         except FileNotFoundError:return {'image':self.policy['baseImage'],'container':None}
 
-    def workspace_container(self,slug):
+    def _prepare_path(self,job_id):
+        root=getattr(self,'root',None)
+        if not isinstance(job_id,str) or not PREPARE_UUID.fullmatch(job_id) or root is None or getattr(self,'s',None) is None:
+            return None
+        jobs=Path(root)/'jobs'
+        return jobs/(job_id+'.prepare.json') if jobs.is_dir() else None
+
+    def _set_prepare(self,job_id,state,step,message,*,retryable=None,attempt=None,max_attempts=None,started_at=None):
+        path=self._prepare_path(job_id)
+        if path is None:return
+        now=time.time()
+        payload={'state':state,'step':step,'message':message,'updatedAt':now}
+        if started_at is not None:payload['startedAt']=started_at
+        if retryable is not None:payload['retryable']=bool(retryable)
+        if attempt is not None:payload['attempt']=attempt
+        if max_attempts is not None:payload['maxAttempts']=max_attempts
+        attempt_id=os.environ.get('GPUQ_ATTEMPT_ID')
+        if attempt_id:payload['attemptId']=attempt_id
+        try:self.s.atomic_json(path,payload)
+        except OSError:pass
+
+    def _clear_prepare(self,job_id):
+        path=self._prepare_path(job_id)
+        if path is None:return
+        try:path.unlink(missing_ok=True)
+        except OSError:pass
+
+    def pull_base_image(self,image,*,job_id=None,started_at=None,timeout=PULL_TIMEOUT,retries=PULL_RETRIES,base_delay=PULL_RETRY_BASE_DELAY):
+        clock=getattr(self,'monotonic',time.monotonic)
+        wait=getattr(self,'sleep',time.sleep)
+        deadline=clock()+timeout
+        last_error=None;retries_done=0;timed_out=False
+        for attempt in range(retries+1):
+            remaining=deadline-clock()
+            if remaining<=0:timed_out=True;break
+            suffix=f'（下载基础镜像，第 {attempt+1} 次尝试）' if attempt else '（下载基础镜像）'
+            self._set_prepare(job_id,'PREPARING','pull_image','正在准备运行环境，第一次可能要十几分钟'+suffix,
+                              attempt=attempt+1,max_attempts=retries+1,started_at=started_at)
+            try:
+                self.run('pull','--tls-verify=true',image,timeout=remaining)
+                return image
+            except ValueError as error:
+                last_error=error
+                if _is_space_error(error):break
+                if '容器操作超时' in str(error) or deadline-clock()<=0:timed_out=True;break
+                if attempt>=retries:break
+                delay=base_delay*(2**attempt)
+                if deadline-clock()<=delay:timed_out=True;break
+                retries_done=attempt+1
+                wait(delay)
+        if _is_space_error(last_error):
+            summary='下载基础镜像失败：数据盘空间或配额不足，请清理空间后再重试。'
+            self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=False,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+            raise PrepareError(f'{summary}{last_error}',step='pull_image',retryable=False,summary=summary) from None
+        if timed_out:
+            summary=f'下载基础镜像超时（已达 {int(timeout)} 秒上限），可直接重试，已下载的镜像层会复用。'
+            self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=True,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+            detail=f'：{last_error}' if last_error is not None else ''
+            raise PrepareError(summary+detail,step='pull_image',retryable=True,summary=summary) from None
+        tried=f'（已重试 {retries_done} 次）' if retries_done else ''
+        summary=f'下载基础镜像失败{tried}，可直接重试。'
+        self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=True,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+        raise PrepareError(f'{summary}{last_error}',step='pull_image',retryable=True,summary=summary) from None
+
+    def workspace_container(self,slug,*,job_id=None):
+        job_id=job_id or getattr(self,'_active_job_id',None)
         head=self.load(slug)
-        if head.get('container') is not None:return head
+        if head.get('container') is not None:
+            self._clear_prepare(job_id)
+            return head
+        started_at=time.time()
+        self._set_prepare(job_id,'PREPARING','wait','正在准备运行环境，第一次可能要十几分钟（等待同项目运行环境准备）',started_at=started_at)
         # Pull/create is shared initialization, not a reason to fail another
         # admitted job after the short metadata-lock timeout.
         with self.locked(slug,wait=True):
             head=self.load(slug)
             if head.get('container') is None:
                 # The record keeps the pinned reference; a local import only changes where the first container is built from.
-                source=self.preload_base_image(head['image'])
+                source=self.preload_base_image(head['image'],job_id=job_id,started_at=started_at)
                 if source is None:
-                    self.run('pull','--tls-verify=true',head['image'],timeout=1800);source=head['image']
+                    source=self.pull_base_image(head['image'],job_id=job_id,started_at=started_at)
+                self._set_prepare(job_id,'PREPARING','create_container','正在准备运行环境，第一次可能要十几分钟（创建项目运行环境）',started_at=started_at)
                 head['container']='gpuq-dev-'+uuid.uuid4().hex
-                head.update(self.create_container(head['container'],source,slug))
+                try:head.update(self.create_container(head['container'],source,slug))
+                except ValueError as error:
+                    space=_is_space_error(error)
+                    summary='创建项目运行环境失败：数据盘空间或配额不足，请清理空间后再重试。' if space else '创建项目运行环境失败，可直接重试。'
+                    self._set_prepare(job_id,'FAILED','create_container',summary,retryable=not space,started_at=started_at)
+                    raise PrepareError(f'{summary}{error}',step='create_container',retryable=not space,summary=summary) from None
                 self.s.atomic_json(self.state_path(slug),head)
+            self._clear_prepare(job_id)
             return head
 
     def has_image(self,image):
         try:self.run('image','exists',image);return True
         except ValueError:return False
 
-    def preload_base_image(self,image):
+    def preload_base_image(self,image,*,job_id=None,started_at=None):
         """Import the node's own copy of the base image instead of downloading it again.
         Returns the local name to build the container from, or None to use the normal pull.
         The archive's image carries its own local name (baseImageLocal), not the pinned digest."""
         archive,local=self.policy.get('baseImageArchive'),self.policy.get('baseImageLocal')
         if not archive or not local or image!=self.policy.get('baseImage') or not Path(archive).is_file():return None
         if self.has_image(local):return local
+        self._set_prepare(job_id,'PREPARING','load_image','正在准备运行环境，第一次可能要十几分钟（从节点本地导入基础镜像）',started_at=started_at)
         try:self.run('load','-i',archive,timeout=900)
         except ValueError:return None
         return local if self.has_image(local) else None
@@ -460,7 +554,11 @@ print(json.dumps(result))
                 for fd in reversed(held): os.close(fd)
 
     def execute_workspace(self, spec, flags, registry_env):
-        head=self.workspace_container(spec['project']);self.heal_layer(head,spec['project'])
+        prev_job_id=getattr(self,'_active_job_id',None)
+        self._active_job_id=spec.get('id')
+        try:head=self.workspace_container(spec['project'])
+        finally:self._active_job_id=prev_job_id
+        self.heal_layer(head,spec['project'])
         request={'engine':self.command(),'graph':str(self.folder/'graph'),'hostUid':os.getuid(),
                  'container':head['container'],'owner':self.owner,'project':spec['project'],
                  'workspaceLock':str(self.folder/('use-'+('copy-'+spec['projectCopy'] if spec.get('projectCopy') else self.d.name(spec['project']))+'.lock')),

@@ -1,4 +1,4 @@
-import {progressPercent,progressText,jobTiming} from './job-progress.js';
+import {progressPercent,progressText,jobTiming,preparationText} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
 import {captureObject,sharedObject,reducedMotion} from './motion-ui.js';
@@ -83,6 +83,7 @@ export function stateWord(job){
   if(job.cancelRequested&&!endedJob(job))return '正在取消';
   if(job.state==='SUBMITTING'&&job.submissionState==='NOT_DISPATCHED')return '未派发';
   if(job.state==='CANCELED'&&job.preempted===true)return '让位结束';
+  if(['STARTING','RUNNING'].includes(job.state)&&job.preparation?.state==='PREPARING')return '准备环境中';
   return {RUNNING:'运行中',STARTING:'启动中',PENDING:'排队中',QUEUED:'排队中',SUBMITTING:'提交中',FAILED:'失败',UNKNOWN:'状态待核对',SUCCEEDED:'已完成',CANCELED:'已取消',PREEMPTING:'正在让位',PREEMPTED:'让位结束'}[job.state]||'状态未知';
 }
 export function stateHTML(job,word=true){return `<span class="st ${stateClass(job)}"><span class="g" aria-hidden="true"></span>${word?escapeUI(stateWord(job)):''}</span>`;}
@@ -97,7 +98,8 @@ export function trainingReadout(job){
   }
   const rank=key=>({loss:0,val_acc:1,lr:2})[key]??3;
   const metrics=fresh?Object.entries(s.metrics||{}).filter(([key,value])=>Number.isFinite(value)&&!/^epochs?$/i.test(key)).sort(([a],[b])=>rank(a)-rank(b)).slice(0,3):[];
-  const description=p?.stale?(p.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
+  const prep=preparationText(job);
+  const description=!fresh&&prep&&job.preparation?.state==='PREPARING'?prep:p?.stale?(p.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
   return {fresh,percent:fresh?percent:null,eta,epoch:fresh&&s.epochsTotal?`第 ${s.epochsCompleted} / ${s.epochsTotal} 轮`:'',metrics,description,phase:fresh?s.phase||'':'',updatedAt:fresh?s.updatedAt:null,completionPending:fresh&&percent>=100&&!endedJob(job)};
 }
 function shortTime(value){
