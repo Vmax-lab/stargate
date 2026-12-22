@@ -11,7 +11,7 @@ import {fileURLToPath} from 'node:url';
 import {readGPUQStatus} from '../gpuq-status.mjs';
 import {migCardNote} from '../dist/gpu-allocation.js';
 import {resourceCards,resourceServerView,resourceTotals} from '../dist/resources-ui.js';
-import {withoutBorrowed} from '../teams.mjs';
+import {teamHost} from '../teams.mjs';
 import {selectMachine} from '../machine-selection.mjs';
 
 const SPLIT='这张卡已切分（MIG），暂不参与整卡调度',EMPTY='已开启切分但还没切好，暂时用不了';
@@ -61,7 +61,7 @@ test('the resource page names split cards, never counts them free and shows no s
 test('a team never sees a split card as free, borrowed or not',()=>{
   const gpus=[card(0,{enabled:true,instances:0}),card(1)];
   const jobs=[{id:'Jguest',owner:'guest:ours',state:'RUNNING',assigned_gpu_indices:[0]}];
-  const [team]=withoutBorrowed({hosts:[host(gpus,{connected:true,health:'ok',jobs,schedulableIndices:[1]})]}).hosts;
+  const team=teamHost(host(gpus,{connected:true,health:'ok',jobs,schedulableIndices:[1]}),{});
   assert.deepEqual(team.gpus.map(gpu=>gpu.available===true),[false,true]);
   assert.deepEqual(team.gpuq.schedulableIndices,[1]);
 });

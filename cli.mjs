@@ -13,7 +13,7 @@ import {progressText,jobTimingText,backfillText} from './dist/job-progress.js';
 import {diskLabel} from './dist/disk-media.js';
 import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
 import {SERVER_CARD_LIMIT,capMessage} from './dist/server-cap.js';
-import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote} from './dist/gpu-allocation.js';
+import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote,borrowedText,borrowedReadings,loanHint} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
 import {commandPost} from './client-http.mjs';
@@ -481,7 +481,14 @@ async function main() {
       if (positionals.length !== 1 || training.length || options.machines.length > 1 || Object.keys(options).some((k) => !["machines", "url", "session-file", "json"].includes(k))) fail9("Usage: queue [--machine SERVER]");
       const selected = options.machines.length ? machineName(options.machines[0]) : null;
       if (selected && !state.machines.some((m) => m.id === selected)) fail9("这台机器未授权或不存在");
-      result = { stale: state.gpuq?.stale !== false, hosts: (state.gpuq?.hosts || []).filter((h) => !selected || h.id === selected).map((h) => ({ machine: h.id, reachable: h.reachable, checkedAt: state.gpuq.checkedAt, tasks: (h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId), migGpus: (h.gpus||[]).filter((g) => g.mig?.enabled === true).map((g) => ({ index: g.index, instances: g.mig.instances ?? null, note: sliceCardNote(g, h) || migCardNote(g) })) })) };
+      const hosts=(state.gpuq?.hosts||[]).filter(h=>!selected||h.id===selected).map(h=>{
+        const tasks=(h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId)
+          .map(task=>task.source==='borrowed'?{...task,readings:borrowedReadings(h,task),...(h.samplingStale?{samplingStale:true}:{})}:task);
+        const migGpus=(h.gpus||[]).filter(g=>g.mig?.enabled===true)
+          .map(g=>({index:g.index,instances:g.mig.instances??null,note:sliceCardNote(g,h)||migCardNote(g)}));
+        return {machine:h.id,reachable:h.reachable,checkedAt:state.gpuq.checkedAt,tasks,migGpus};
+      });
+      result={stale:state.gpuq?.stale!==false,hosts};
     } else if (command === "task-label") {
       const action = positionals[1], setting = action === "set", allowed = ["machines", "url", "session-file", "json", ...setting ? ["name", "description"] : []];
       if (!["get", "set"].includes(action) || positionals.length !== 4 || training.length || options.machines.length || Object.keys(options).some((k) => !allowed.includes(k))) fail9("Usage: task-label get|set SERVER NODE_JOB_ID [--name TEXT --description TEXT]");
@@ -830,7 +837,8 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     for (const h of result.hosts) {
       console.log(`${h.machine} · ${h.reachable ? "可采集" : "监控不可用"} · ${h.checkedAt || "暂无采集时间"}`);
       for (const card of h.migGpus || []) console.log(`  GPU ${card.index}：${card.note}`);
-      for (const t of h.tasks) console.log(`  ${t.id} · ${t.state} · ${t.name}
+      if(h.tasks.some(t=>t.source==='borrowed'))console.log('  '+loanHint(!result.stale&&!h.tasks.some(t=>t.samplingStale)));
+      for (const t of h.tasks) console.log(t.source==='borrowed'?'  '+borrowedText(t,t.readings):`  ${t.id} · ${t.state} · ${t.name}
   提交者：${t.submitter?.name || "未知"}${t.submitter?.username && t.submitter.username !== t.submitter.name ? "（" + t.submitter.username + "）" : ""}
   描述：${t.description || "未填写描述"}
   分配 GPU：${t.gpuRelease?'已释放显卡':t.assignedGpuIndices?.join(", ") || "—"}`);

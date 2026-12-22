@@ -34,6 +34,7 @@
   --beam:max(0px,min(clamp(60px,5.4vw,84px),var(--fall) + var(--hero) * .82 - var(--rise) - 48px,max(var(--fall) - var(--hero) * .19 - var(--rise) + 35px,var(--past) * 1.6 - 20px)))}
 .sb .resource-arc i.free::before{content:"";position:absolute;left:50%;bottom:100%;width:1px;height:var(--beam);margin-left:-.5px;background:linear-gradient(to top,var(--ink),transparent);opacity:.55;transform-origin:50% 100%}
 .sb .resource-arc i.lent{border-color:var(--prep)}
+.sb .resource-arc i.used.lent{background:var(--prep)}
 .sb .resource-arc i.lent::before{background:linear-gradient(to top,var(--prep),transparent)}
 .sb .resource-arc i.split{background:linear-gradient(to right,var(--line-ctl) 50%,transparent 50%);border:1px solid var(--line-ctl);border-bottom:0}
 .sb .resource-arc i.unknown{height:18px;border:1px solid var(--ink-3);border-bottom:0;background:var(--void) repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 4px)}
@@ -93,6 +94,8 @@
 .sb .resource-tools .resource-info{margin-left:calc(-1 * var(--s-4))}
 .sb .resource-legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:0 0 0 auto;padding:0;list-style:none;font-size:var(--fs-small);color:var(--ink-2)}
 .sb:has(.resource-horizon.empty) .resource-legend{display:none}
+.sb:not(:has(#machine-grid .resource-tower.lent)) .resource-legend li:has(.lent){display:none}
+.sb .resource-swatch.lent{border:1px solid var(--prep);background:var(--prep-bg)}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
 .sb .resource-swatch{display:inline-block;flex:none;width:8px;height:14px;border:1px solid var(--line-3)}
 .sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}
@@ -123,7 +126,7 @@
 .sb .resource-live{position:relative;flex:none;width:6px;height:6px;border-radius:50%;background:var(--run)}
 .sb .resource-live::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--run);opacity:.45;animation:resource-ping var(--t-pulse) var(--ease-out) infinite}
 @keyframes resource-ping{0%{transform:none;opacity:.45}70%,100%{transform:scale(3);opacity:0}}
-.sb .resource-band{grid-column:4/span 8;grid-row:1;align-self:end;display:flex;align-items:flex-start;gap:10px;line-height:22px;margin:0;font-size:var(--fs-small);color:var(--ink-2)}
+.sb .resource-band{overflow-wrap:anywhere;grid-column:4/span 8;grid-row:1;align-self:end;display:flex;align-items:flex-start;gap:10px;line-height:22px;margin:0;font-size:var(--fs-small);color:var(--ink-2)}
 .sb .resource-row-stats{grid-column:12/-1;grid-row:1/span 2;display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-4);margin:0;text-align:right}
 .sb .resource-row-stats>div{display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-1)}
 .sb #page-resources .resource-row-stats .resource-ro-v{justify-content:flex-end}
@@ -131,6 +134,11 @@
 .sb .resource-row-stats .resource-unknown{height:26px;min-width:64px}
 .sb #page-resources .resource-row-stats>div+div{flex-direction:row;align-items:baseline;gap:var(--s-2)}
 .sb #page-resources .resource-row-stats>div+div .resource-ro-v{font-size:var(--fs-row)}
+.sb .resource-loans>summary{display:inline-flex;align-items:center;min-height:44px;margin-block:-11px;cursor:pointer;color:var(--prep);text-decoration:underline;text-decoration-color:var(--line-ctl);text-underline-offset:4px;list-style:none}
+.sb .resource-loans>summary::-webkit-details-marker{display:none}
+.sb .resource-loans>summary::after{content:"";width:6px;height:6px;margin-left:8px;border:solid var(--prep);border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}
+.sb .resource-loans[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+.sb .resource-loans[open]{padding-bottom:var(--s-2)}
 
 /* Bays. A used bay is quiet: a hairline, a dim level and its figures. A free one is a docking port: four bright
    corners around an empty slot, so the eye goes to where work can start. Mine is the only solid white. */
@@ -161,7 +169,8 @@
 /* The level itself is a crisp line that rides on top of the fill. */
 .sb .resource-tower-bar:is(.used,.split)::after{content:"";position:absolute;left:0;right:0;top:100%;height:100%;border-top:1px solid var(--ink-3);transform:translateY(calc(var(--m,0) * -100%));transition:transform var(--t-slow) var(--ease-precise)}
 .sb .resource-tower-bar.free .resource-fill{display:none}
-.sb .resource-tower.free.lent .resource-bay-word{color:var(--prep)}
+.sb .resource-tower.lent .resource-bay-word{color:var(--prep)}
+.sb .resource-tower-bar.lent:is(.used,.split)::after{border-top-color:var(--prep)}
 .sb .resource-tower-bar.lent{background:var(--prep-bg)}
 .sb .resource-tower-bar.split{background:repeating-linear-gradient(to top,var(--line-ctl) 0 3px,transparent 3px 6px) 50% 0/1px 100% no-repeat,linear-gradient(var(--line-2),var(--line-2)) 0 100%/100% 1px no-repeat}
 .sb .resource-tower-bar.unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px)}

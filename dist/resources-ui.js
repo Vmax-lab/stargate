@@ -5,7 +5,7 @@ import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
 import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
-import {migCardNote,sliceCardNote,hostSlices} from './gpu-allocation.js';
+import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -15,8 +15,20 @@ function clock(value,seconds=false){return Number.isFinite(Date.parse(value))?ne
 // Each server says in one line why its cards are not offered as free.
 function rowBand(view,open,production){
   if(!open)return `<p class="resource-band"><i class="resource-swatch closed" aria-hidden="true"></i>还没给你开通：只显示${view.host?.displayMasked?'匿名占用':'读数'}，不计入页头合计。</p>`;
-  if(view.maintenance)return `<p class="resource-band"><i class="resource-swatch pause" aria-hidden="true"></i>维护中 · 自 ${esc(maintenanceTime(view.maintenance.since))} · ${esc(view.maintenance.reason)}。暂停新操作，监控和运行中的任务继续，维护结束后由管理员恢复。</p>`;
+  const loans=loanLines(view);
+  if(view.maintenance)return `<div class="resource-band"><div><i class="resource-swatch pause" aria-hidden="true"></i>维护中 · 自 ${esc(maintenanceTime(view.maintenance.since))} · ${esc(view.maintenance.reason)}。暂停新操作，监控和运行中的任务继续，维护结束后由管理员恢复。${loans?'<br>'+loans:''}</div></div>`;
+  if(loans)return '<div class="resource-band"><div>'+loans+'</div></div>';
   return production&&!view.observed?'<p class="resource-band"><span class="resource-unknown"><span>未知</span></span>节点暂时没有回报；不代表空闲或停机。</p>':'';
+}
+const loansOn=(view,index)=>view.loans.filter(task=>task.assignedGpuIndices.includes(index));
+export function loanLines({loans,host,fresh},query=''){
+  const lines=loans.map(task=>borrowedText(task,borrowedReadings(host,task)))
+    .filter(line=>!query||(host.id+' · '+line).toLocaleLowerCase().includes(query));
+  if(!lines.length)return '';
+  const rows=lines.map(line=>esc(line)).join('<br>');
+  // Keep the cards in reach on a fully lent server. A search shows its hits directly.
+  if(query||lines.length===1&&loans[0].assignedGpuIndices.length===1)return loanHint(fresh)+'<br>'+rows;
+  return loanHint(fresh)+`<details class="resource-loans" data-resource-detail="loans:${esc(host.id)}"><summary>${lines.length} 项借用详情</summary>${rows}</details>`;
 }
 function processPriority(process,admin){
   const s=process.scheduling;
@@ -35,13 +47,13 @@ function processList(gpu,admin,key,jobs,metricsOnly){
   const list=Array.isArray(gpu.processes)?gpu.processes:[],available=gpu.processesAvailable===true&&Array.isArray(gpu.processes);
   const rows=!list.length?`<p class="muted">${available?'未检测到进程。':'采集失败，请稍后刷新。'}</p>`
     :metricsOnly?`<table class="process-table resource-redacted-processes"><thead><tr><th>状态</th><th>显存 MiB</th></tr></thead><tbody>${list.map(p=>`<tr><td>使用中</td><td>${metric(p.memoryUsedMiB)}</td></tr>`).join('')}</tbody></table>`
-    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 MiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid)}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${metric(p.memoryUsedMiB)}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
+    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 MiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid??'—')}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${metric(p.memoryUsedMiB)}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
   return `<details open class="gpu-processes" data-resource-detail="${esc(key)}"><summary>${available?`${list.length} 个进程`:list.length?`${list.length} 个 · 列表不完整`:'采集不可用'}</summary><div class="process-content">${gpu.processesError?'<p class="monitor-warning">进程采集不完整。</p>':''}${rows}</div></details>`;
 }
 const waitingStates=new Set(['PENDING','QUEUED']);
 function queuedTasks(view){
   if(!view.fresh||view.host?.gpuq?.connected===false)return null;
-  const rows=Array.isArray(view.host?.tasks)?view.host.tasks:Array.isArray(view.host?.gpuq?.jobs)?view.host.gpuq.jobs:null;
+  const rows=Array.isArray(view.host?.tasks)?view.host.tasks.filter(task=>task.source!=='borrowed'):Array.isArray(view.host?.gpuq?.jobs)?view.host.gpuq.jobs:null;
   if(!rows)return null;
   return {waiting:rows.filter(row=>waitingStates.has(row.state)),unconfirmed:rows.filter(row=>!row.state||row.state==='UNKNOWN').length};
 }
@@ -49,19 +61,28 @@ function queuedTasks(view){
 // confirmed. Cards that cannot be read are counted apart and never as free;
 // free cards on a server under maintenance are paused, not free.
 export function resourceTotals(views,{usable,mine=new Set()}={}){
-  const counted=usable?views.filter(view=>usable.includes(view.machine.id)):views,sum={free:0,busy:0,mine:0,unknown:0,paused:0,read:0};
+  const counted=usable?views.filter(view=>usable.includes(view.machine.id)):views,sum={free:0,busy:0,mine:0,unknown:0,paused:0,read:0,reclaimable:0,halves:0};
   for(const view of counted)for(let index=0;index<view.count;index++){
     const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine);
     if(state==='unknown'){sum.unknown++;continue;}
     sum.read++;
+    if(!view.maintenance){
+      if(state==='used'&&gpu.reclaimable)sum.reclaimable++;
+      sum.halves+=loansOn(view,index).filter(task=>task.slice).length;
+    }
     if(state==='free')sum[view.maintenance?'paused':'free']++;
-    else if(state==='used'||state==='mine'||gpu.processes.length){sum.busy++;if(state==='mine')sum.mine++;}
+    else if(state==='used'||state==='mine'||gpu.processes.length||loansOn(view,index).length){sum.busy++;if(state==='mine')sum.mine++;}
   }
   // Free half cards (MIG slices) are counted apart, never as a fraction of a card.
   const slices=counted.reduce((n,view)=>n+(view.maintenance||!view.fresh?0:hostSlices(view.host).filter(slice=>slice.state==='free').length),0);
   const queues=counted.filter(view=>view.fresh&&!view.host?.metricsOnly&&!view.host?.displayMasked).map(queuedTasks);
   return {free:sum.read?sum.free:null,busy:sum.read?sum.busy:null,...(sum.mine?{mine:sum.mine}:{}),...(sum.unknown?{unknown:sum.unknown}:{}),...(sum.paused?{paused:sum.paused}:{}),...(slices?{slices}:{}),
+    ...(sum.reclaimable?{reclaimable:sum.reclaimable}:{}),...(sum.halves?{reclaimableSlices:sum.halves}:{}),
     queued:queues.length&&queues.every(reading=>reading!==null&&!reading.unconfirmed)?queues.reduce((n,reading)=>n+reading.waiting.length,0):null};
+}
+export function returnable(totals){
+  const parts=[totals.reclaimable&&totals.reclaimable+' 张',totals.reclaimableSlices&&totals.reclaimableSlices+' 个半卡'].filter(Boolean);
+  return parts.length?'可收回 '+parts.join('、'):'';
 }
 const QUEUE_PREVIEW=5;
 function queue(view){
@@ -92,11 +113,13 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
   const gpus=observed&&validInventory?[...raw].sort((a,b)=>a.index-b.index):[];
   const complete=validInventory&&gpus.length===count;
   const processesComplete=fresh&&complete&&gpus.every(gpu=>gpu.processesAvailable===true&&Array.isArray(gpu.processes));
-  const busy=processesComplete?gpus.filter(gpu=>gpu.processes.length>0).length:null;
+  const loans=borrowedTasks(host);
+  const occupied=gpu=>gpu.processes.length>0||loans.some(task=>task.assignedGpuIndices.includes(gpu.index));
+  const busy=processesComplete?gpus.filter(occupied).length:null;
   // A card in MIG mode takes no whole-card work: never counted as free.
-  const split=processesComplete?gpus.filter(gpu=>gpu.mig?.enabled===true&&!gpu.processes.length).length:null;
+  const split=processesComplete?gpus.filter(gpu=>gpu.mig?.enabled===true&&!occupied(gpu)).length:null;
   const status=masked?'任务中':!production?'暂无采集':observed&&!fresh?'上次采样 · '+clock(host.checkedAt):snapshot?.stale===true?'采集已过期':!fresh?'无法采集':host.gpuq?.observeOnly===true?'仅观察':host.gpuq?.health==='degraded'?'监控在线 · 调度异常':'监控在线';
-  return {machine,quota,host,observed,fresh,count,gpus,complete,validInventory,processesComplete,busy,split,status,checkedAt:host?.checkedAt||snapshot?.checkedAt,maintenance:maintenanceFor(maintenance,machine.id)};
+  return {machine,quota,host,observed,fresh,count,gpus,loans,complete,validInventory,processesComplete,busy,split,status,checkedAt:host?.checkedAt||snapshot?.checkedAt,maintenance:maintenanceFor(maintenance,machine.id)};
 }
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
@@ -106,9 +129,12 @@ function processEvidence(gpu,view){
   return note?(list.length?note+' · '+evidence:note):evidence;
 }
 export function cardState(gpu,view,mine){
-  if(!view.fresh||!view.validInventory||gpu?.processesAvailable!==true||!Array.isArray(gpu.processes)||!gpu.available&&gpuLevel(gpu)===null)return 'unknown';
+  if(!view.fresh||!view.validInventory||!gpu)return 'unknown';
   const issue=view.host?.gpuq?.health==='degraded'?view.host.gpuq.healthIssue:null;
   if(issue?.kind==='managed-gpu-missing'&&Array.isArray(issue.indices)&&issue.indices.includes(gpu.index))return 'unknown';
+  const loans=loansOn(view,gpu.index);
+  if(loans.length)return gpu.mig?.enabled||loans.some(task=>task.slice)?'split':'used';
+  if(gpu.processesAvailable!==true||!Array.isArray(gpu.processes)||!gpu.available&&gpuLevel(gpu)===null)return 'unknown';
   if(gpu.mig?.enabled===true)return 'split';
   if(!gpu.processes.length){
     const scheduler=view.host?.gpuq;
@@ -122,11 +148,14 @@ export function cardState(gpu,view,mine){
 }
 // One card as the new-task sheet shows it: the state and memory read the same way as this page, and who uses it.
 export function cardReading(view,index,mine){
-  const {gpu,tasks}=gpuFacts(view,index,mine),state=gpu?cardState(gpu,view,mine):'unknown',level=state==='unknown'?null:gpuLevel(gpu),task=tasks[0];
-  return {state,lent:state==='free'&&gpu.lent===true,memory:level===null?null:{used:gpu.memoryUsedMiB/1024,total:gpu.memoryTotalMiB/1024},who:task&&['used','split'].includes(state)?nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'':''};
+  const gpu=view.gpus.find(row=>row.index===index),tasks=cardTasks(gpu,view,index);
+  const state=cardState(gpu,view,mine),level=state==='unknown'?null:gpuLevel(gpu),task=tasks[0];
+  const loans=tasks.filter(t=>t.source==='borrowed');
+  return {state,lent:state!=='unknown'&&gpu?.lent===true,...(loans.length?{loans,reclaimable:state==='used'&&!!gpu.reclaimable}:{}),memory:level===null?null:{used:gpu.memoryUsedMiB/1024,total:gpu.memoryTotalMiB/1024},who:task&&['used','split'].includes(state)?nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'':''};
 }
-function gpuTaskSummary(tasks,mine,gpu,view){
-  if(!tasks.length)return processEvidence(gpu,view);
+function gpuTaskSummary(tasks,mine,view,index){
+  const loans=tasks.filter(task=>task.source==='borrowed');
+  if(loans.length)return loans.map(task=>'<span>'+esc(borrowedText(task,borrowedReadings(view.host,task,index)))+'</span>').join('')+'<span>'+loanHint(view.fresh)+'</span>';
   const task=tasks[0],submitter=nativeOwnerLabel(task)||task.submitter?.name||task.submitter?.username||'未知提交者';
   return `<strong title="${esc(task.name)}">${esc(task.name)}</strong><span title="${esc(submitter)}">${esc(submitter)}${mine.has(task.id)?' · 我':''}</span>${tasks.length>1?`<span>另 ${tasks.length-1} 个任务 · 详见进程</span>`:''}`;
 }
@@ -138,24 +167,29 @@ function towers(view,mine,{selectedGPU=null,metricMode='memory'}={}){
   return `<div class="resource-towers" data-resource-towers="${esc(id)}" data-resource-card-count="${view.count}" role="group" aria-label="${esc(id)} 每张显卡的${metricMode==='utilization'?'利用率':'显存'}">${Array.from({length:view.count},(_,index)=>{
     const gpu=byIndex.get(index),memory=gpuLevel(gpu),util=known(gpu?.utilization)&&gpu.utilization<=100?gpu.utilization:null,value=metricMode==='utilization'?util:memory;
     // A MIG card has no whole-card utilization; it still shows as split.
-    const state=value===null&&!gpu?.available&&gpu?.mig?.enabled!==true?'unknown':cardState(gpu,view,mine),chosen=index===selectedGPU;
+    const tasks=cardTasks(gpu,view,index),loan=tasks.some(t=>t.source==='borrowed');
+    const state=value===null&&!loan&&!gpu?.available&&gpu?.mig?.enabled!==true?'unknown':cardState(gpu,view,mine),chosen=index===selectedGPU;
     // Only colour memory backed by this user's linked process evidence. GPU
     // utilization has no per-process attribution in the monitor response.
     const ownMemory=(gpu?.processes||[]).filter(p=>p.task&&mine.has(p.task.id)).reduce((sum,p)=>sum+(known(p.memoryUsedMiB)?p.memoryUsedMiB:0),0);
     const own=state==='mine'?100:metricMode==='memory'&&known(gpu?.memoryUsedMiB)&&gpu.memoryUsedMiB>0?Math.min(100,ownMemory/gpu.memoryUsedMiB*100):0;
-    const tasks=[...new Map((gpu?.processes||[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
-    const lent=state==='free'&&gpu?.lent===true,kind=lent?state+' lent':state;
-    const label=!gpu?'占用未知':gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
+    const kind=state!=='unknown'&&gpu?.lent===true?state+' lent':state;
+    const label=!gpu?'占用未知':view.host?.metricsOnly&&gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
     const free=slices.filter(slice=>slice.card===index&&slice.state==='free').length;
-    const word=state==='split'?'半卡'+(free?` · ${free} 空`:''):state==='free'&&view.maintenance?'空闲 · 暂停':view.host?.displayMasked&&state==='used'?'使用中':WORDS[state];
+    const word=loan&&state!=='unknown'?(state==='split'?'半卡借用':'借用'):state==='split'?'半卡'+(free?` · ${free} 空`:''):state==='free'&&view.maintenance?'空闲 · 暂停':view.host?.displayMasked&&state==='used'?'使用中':WORDS[state];
     const reading=state==='unknown'?'未知':metricMode==='utilization'?(util===null?'—':`${util}<small>%</small>`):known(gpu?.memoryUsedMiB)?`${gib(gpu.memoryUsedMiB)}<small>GiB</small>`:'—';
     const fill=value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`;
-    return `<button type="button" class="resource-tower ${kind}${chosen?' selected':''}" data-resource-card="${index}" data-resource-server="${esc(id)}" aria-pressed="${chosen}" aria-label="查看 GPU ${index} · ${esc(label)}"><span class="resource-bay-label" aria-hidden="true">${String(index).padStart(2,'0')}</span><span class="resource-tower-bar ${kind}" role="img" aria-label="GPU ${index} · ${esc(label)}">${fill}</span><span class="resource-bay-value" aria-hidden="true">${reading}</span><span class="resource-bay-word" aria-hidden="true">${esc(word)}</span></button>`;
+    return `<button type="button" class="resource-tower ${kind}${chosen?' selected':''}" data-resource-card="${index}" data-resource-server="${esc(id)}" aria-pressed="${chosen}" aria-label="查看 GPU ${index} · ${loan?'借用 · ':''}${esc(label)}"><span class="resource-bay-label" aria-hidden="true">${String(index).padStart(2,'0')}</span><span class="resource-tower-bar ${kind}" role="img" aria-label="GPU ${index} · ${esc(label)}">${fill}</span><span class="resource-bay-value" aria-hidden="true">${reading}</span><span class="resource-bay-word" aria-hidden="true">${esc(word)}</span></button>`;
   }).join('')}</div>`;
 }
+// A loan can still hold its lease before CUDA starts or while descendants drain.
+function cardTasks(gpu,view,index){
+  const processes=(gpu?.processes||[]).map(p=>p.task).filter(Boolean);
+  return [...new Map([...loansOn(view,index),...processes].map(t=>[t.id,t])).values()];
+}
 function gpuFacts(view,index,mine){
-  const gpu=view.gpus.find(row=>row.index===index),tasks=[...new Map((Array.isArray(gpu?.processes)?gpu.processes:[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
-  return {gpu,tasks,owner:tasks.length?gpuTaskSummary(tasks,mine,gpu,view):processEvidence(gpu,view)};
+  const gpu=view.gpus.find(row=>row.index===index),tasks=cardTasks(gpu,view,index);
+  return {gpu,tasks,owner:tasks.length?gpuTaskSummary(tasks,mine,view,index):processEvidence(gpu,view)};
 }
 const diskBytes=value=>known(value)?transferBytes(value):'未知';
 function disksHTML(view){
@@ -195,13 +229,14 @@ function cardReadouts(gpu,view){
 }
 function selectedDetail(view,{admin,mine,production,index,idPrefix='',usable=[]},jobs){
   const m=view.machine,h=view.host,{gpu,tasks,owner}=gpuFacts(view,index,mine),state=cardState(gpu,view,mine);
-  // A free card on an opened server can start a task right here, with this card chosen.
-  const startHere=state==='free'&&!view.maintenance&&usable.includes(m.id);
+  const redacted=h?.metricsOnly&&gpu?.available;
+  // The team can select a card it can reclaim just as it can a free one.
+  const startHere=(state==='free'||state==='used'&&gpu.reclaimable)&&!view.maintenance&&usable.includes(m.id);
   const job=tasks.map(task=>task.source==='portal'&&jobs.get(task.id)).find(Boolean);
   const action=startHere?`<button type="button" class="button primary resource-use-card" data-new-job-server="${esc(m.id)}" data-new-job-gpu="${index}">用这张卡新建任务</button>`:job?`<a class="button quiet resource-open-job" href="#jobs/${encodeURIComponent(job.id)}">打开任务 →</a>`:'';
   const warning=!production?'演示模式，无真实采集。':!view.observed?'状态未知，请稍后刷新。':!view.fresh?'上次采样 · '+clock(view.checkedAt):!view.validInventory?'卡号异常，请刷新。':!view.complete?`已采集 ${view.gpus.length} / ${view.count} 张`:'',issue=view.fresh&&h?.gpuq?.health==='degraded'?h.gpuq.healthIssue:null;
   const diagnosis=issue?.kind==='managed-gpu-missing'?'部分 GPU 不可用；调度状态异常。':view.fresh&&h?.gpuq?.health==='degraded'?'调度状态异常；不能据此判断任务可启动。':'';
-  return `<section class="resource-detail" id="${esc(idPrefix)}resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head"><p>选中卡位</p><h3 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h3><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><button type="button" class="button quiet resource-collapse" data-resource-collapse>收起</button></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}">${gpu?.available?'':cardReadouts(gpu,view)}<div class="resource-gpu-who"><div class="resource-gpu-owner">${owner}</div>${action}</div></article>${gpu?.available?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}${h?.metricsOnly?'':`<div class="resource-below">${disksHTML(view)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(view)}</section></div>`}</section>`;
+  return `<section class="resource-detail" id="${esc(idPrefix)}resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head"><p>选中卡位</p><h3 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h3><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><button type="button" class="button quiet resource-collapse" data-resource-collapse>收起</button></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}">${redacted?'':cardReadouts(gpu,view)}<div class="resource-gpu-who"><div class="resource-gpu-owner">${owner}</div>${action}</div></article>${redacted?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}${h?.metricsOnly?'':`<div class="resource-below">${disksHTML(view)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(view)}</section></div>`}</section>`;
 }
 // One row per server: name, spec and sampling; why its cards are not free; its
 // card strip; free and queued counts. The chosen card's readings open under it.
@@ -212,7 +247,7 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
   const status=[...new Set([view.status,scheduler].filter(Boolean))].join(' · ');
   const tag=open?'':'<span class="resource-closed">未开通</span>';
   const free=!open?readout('使用中',totals.busy===null?null:String(totals.busy),`/ ${view.count} 张`,'<small>未开通 · 不计入合计</small>'):view.maintenance?readout('空闲','—','','<small>维护中不接新任务</small>')
-    :readout('空闲',totals.free===null?null:String(totals.free),`/ ${view.count} 张`,`<small>${totals.free===null?'读数未知':totals.unknown?`另 ${totals.unknown} 张未知`:'已确认'}</small>`);
+    :readout('空闲',totals.free===null?null:String(totals.free),`/ ${view.count} 张`,`<small>${totals.free===null?'读数未知':returnable(totals)||(totals.unknown?`另 ${totals.unknown} 张未知`:'已确认')}</small>`);
   const queued=!open||view.host?.displayMasked||view.host?.metricsOnly?'':readout('排队',reading===null?null:String(reading.waiting.length),'个',reading?.unconfirmed?`<small>另 ${reading.unconfirmed} 项待核对</small>`:'');
   return `<article class="resource-row${chosen?' selected':''}${open?'':' closed'}${view.maintenance?' maintenance':''}${open&&totals.free===null?' unread':''}" data-resource-machine="${esc(m.id)}"><div class="resource-row-id"><h2 class="resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-expanded="${chosen}"${chosen?` aria-controls="${esc(idPrefix)}resource-detail"`:''} aria-label="${esc(m.id)} · ${chosen?'收起':'展开'}卡位读数">${serverIdHTML(m.id)}<span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${m.cards} × ${esc(m.model)} · ${esc(capacity)} / 卡</p><p class="resource-state"><span class="resource-status">${tag}${view.fresh?'<i class="resource-live" aria-hidden="true"></i>':''}${esc(status)}</span>${view.observed&&view.checkedAt?`<span class="mono">采样 ${clock(view.checkedAt,true)}</span>`:''}</p></div>${rowBand(view,open,production)}${towers(view,mine,{selectedGPU:chosen?index:null,metricMode})}<dl class="resource-row-stats">${free}${queued}</dl>${chosen?detail:''}</article>`;
 }
@@ -232,7 +267,7 @@ function horizon(views,{mine,open,jump,selected}){
   for(const [order,view] of views.entries()){
     const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2;
     for(let index=0;index<view.count;index++){
-      const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state==='free'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
+      const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state!=='unknown'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
       marks.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-arc="x:${at(lead+index+.5)}"></i>`);
     }
     buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc="${vars({x:+at(span/2),w:span/total,n:letters[order],c:cell(span),
@@ -271,7 +306,7 @@ function unknownWhere(views,mine){
   return where.slice(0,2).join(' · ')+(where.length>2?` 等 ${where.length} 台`:'');
 }
 const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
-const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
+const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['lent','借用'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
 // The compute page shows our own servers only: another team's servers (sent to admins as borrowed) are left out of
 // the cards, the jump strip, the totals and 「未计入」. They are still borrowed from the new-task sheet and the project picker.
 export const computeServers=machines=>machines.filter(machine=>machine.borrowed!==true);
@@ -325,7 +360,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     // D3: the header counts only servers open to this member; the rest are named beside it.
     const counted=views.filter(view=>options.usable.includes(view.machine.id)),totals=resourceTotals(views,{usable:options.usable,mine}),left=views.filter(view=>!counted.includes(view));
     for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);node.classList.toggle('na',value==='—');if(key==='free')summary.style.setProperty('--digits',String(node.textContent.length));}
-    const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:totals.mine?`含我的 ${totals.mine} 张`:'',unknown:unknownWhere(counted,mine),queued:''};
+    const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:[totals.mine?`含我的 ${totals.mine} 张`:'',returnable(totals)].filter(Boolean).join(' · '),unknown:unknownWhere(counted,mine),queued:''};
     for(const node of summary.querySelectorAll('[data-summary-note]'))node.textContent=notes[node.dataset.summaryNote];
     summary.querySelector('[data-summary-excluded]').textContent='未计入：'+([left.length?left.map(view=>view.machine.id).join('、')+' 未开通':'',totals.paused?`维护中的空闲卡 ${totals.paused} 张`:''].filter(Boolean).join(' · ')||'无');
     summary.querySelector('[data-summary-sample]').textContent='采样 '+clock(store.data?.gpuq?.checkedAt,true);

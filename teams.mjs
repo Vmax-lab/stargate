@@ -51,38 +51,85 @@ export async function teamBootstrap(directory){
   return path;
 }
 const member=(service,id)=>service.store.users.some(user=>user.id===id);
+// Site isolation, not a per-owner permission. Teammates still share projects,
+// including those left behind by an account which no longer exists.
+export const foreignAccount=(service,id)=>!member(service,id)&&service.portals?.some(site=>site!==service&&member(site,id));
 // Our administrators see which member of which team runs a task.
 export function teamOwnerName(service,owner){
   const id=/^(?:portal|guest):(.+)$/.exec(owner)?.[1],user=id&&(service.portals||[]).flatMap(portal=>portal.store.users).find(user=>user.id===id);
   return user?user.name||user.username:null;
 }
-// Teams share the scheduler of a server, nothing else. A team sees only its own
-// members' tasks; home members see everything except other teams' tasks.
+// The ordinary catalog stays site-local. Loans never enter this lookup.
 export function otherTeamJob(service,user,job){
   const id=/^(?:portal|guest):(.+)$/.exec(job?.owner)?.[1];
   if(!id||member(service,id))return false;
   return service.team||user?.role!=='admin'&&(service.portals||[]).some(portal=>portal!==service&&member(portal,id));
 }
-// A team's own portal leaves out work that borrows its idle cards: those cards
-// are free to the team. Free cards carry no readings, borrowed or not.
-export function withoutBorrowed(snapshot){
-  return {...snapshot,hosts:snapshot.hosts.map(host=>{
-    const jobs=host.gpuq?.jobs||[],guests=jobs.filter(job=>job.owner?.startsWith('guest:')),ids=new Set(guests.map(job=>job.id));
-    const borrowed=new Set(guests.flatMap(job=>job.assigned_gpu_indices||[]));
-    const held=new Set(jobs.filter(job=>!ids.has(job.id)).flatMap(job=>job.assigned_gpu_indices||[]));
-    const gpus=host.gpus.map(gpu=>{
-      const processes=gpu.processes.filter(process=>!ids.has(process.scheduling?.jobId));
-      // A card in MIG mode is never a free whole card, borrowed or not.
-      const available=gpu.mig?.enabled!==true&&gpu.processesAvailable===true&&!processes.length&&!held.has(gpu.index)
-        &&(borrowed.has(gpu.index)||host.gpuq?.schedulableIndices?.includes(gpu.index));
-      return {...gpu,processes,...(available?{available,...(borrowed.has(gpu.index)?{lent:true}:{}),memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
-    });
-    const free=gpus.filter(gpu=>gpu.available&&borrowed.has(gpu.index)).map(gpu=>gpu.index);
-    // A half card a borrowed job holds is free to the team, like a borrowed whole card.
-    const slices=Array.isArray(host.gpuq?.migSlices)?{migSlices:host.gpuq.migSlices.map(slice=>ids.has(slice.jobId)?{...slice,state:'free',jobId:null,memoryUsedMiB:null}:slice)}:{};
-    return {...host,gpus,gpuq:{...host.gpuq,...slices,jobs:jobs.filter(job=>!ids.has(job.id)),
-      ...(free.length?{schedulableIndices:[...new Set([...(host.gpuq.schedulableIndices||[]),...free])].sort((a,b)=>a-b)}:{})}};
-  })};
+// A loan is visible on the lending server, never a job in the team's database.
+// Resolve only the home account's display name. Accounts can default to the login.
+function borrowedTask(team,machine,job,number){
+  // The node reports indices from the active attempt, even during final cleanup.
+  const indices=Array.isArray(job.assigned_gpu_indices)?job.assigned_gpu_indices.filter(i=>Number.isSafeInteger(i)&&i>=0):[];
+  if(!indices.length||job.gpu_release||['PENDING','QUEUED','SUBMITTING'].includes(job.state))return;
+  const id=job.owner.slice(6),home=team.portals?.find(portal=>!portal.team);
+  const user=home?.store.users.find(user=>user.id===id);
+  if(!user&&team.portals?.some(portal=>portal.team&&member(portal,id)))return;
+  const local=home?.store.jobs.find(row=>row.machine===machine&&row.nodeJobId===job.id&&row.userId===id);
+  // The shell keeps running while its cards are back with the team.
+  if(local?.latestAttempt?.gpusReturned&&local.latestAttempt.id===job.active_attempt_id)return;
+  const display=user?.name?.trim();
+  const submitter=display&&display!==user.username&&display!==id?display:'平台管理员';
+  const label=job.display_metadata?.name||local?.name||job.name;
+  const name=typeof label==='string'?label.replace(/[\p{Cc}\p{Cf}]/gu,'').trim():'';
+  // The ordinal only joins this sample's processes and slices. No real IDs,
+  // description, account, scheduler record or command crosses the boundary.
+  return {id:'borrowed-'+number,source:'borrowed',name:name||'借用任务',
+    submitter:{name:submitter},state:job.state,assignedGpuIndices:indices,...(job.slice?{slice:true}:{})};
+}
+
+// One observation, two uses. Admission and ungranted metrics keep their old
+// view. Only a reader with a server grant gets the read-only loan labels.
+export function teamHost(host,team){
+  const guest=job=>job.owner?.startsWith('guest:');
+  const jobs=host.gpuq?.jobs||[],guests=jobs.filter(guest);
+  // A missing job ID cannot identify an unassociated process.
+  const ids=new Set(guests.map(job=>job.id).filter(Boolean));
+  const borrowed=new Set(guests.flatMap(job=>job.assigned_gpu_indices||[]));
+  const others=jobs.filter(job=>!guest(job)),held=new Set(others.flatMap(job=>job.assigned_gpu_indices||[]));
+  const loans=new Map(),shown=new Set(),free=[];
+  if(team)for(const job of guests){
+    const task=job.id&&borrowedTask(team,host.id,job,loans.size+1);
+    if(!task)continue;
+    loans.set(job.id,task);
+    for(const index of task.assignedGpuIndices)shown.add(index);
+  }
+  const gpus=(host.gpus||[]).map(gpu=>{
+    const observed=Array.isArray(gpu.processes),list=observed?gpu.processes:[];
+    const processes=list.filter(process=>!ids.has(process.scheduling?.jobId));
+    // MIG cards, other leases and unrelated processes still block the whole card.
+    const available=gpu.mig?.enabled!==true&&observed&&gpu.processesAvailable===true&&!processes.length&&!held.has(gpu.index)
+      &&(borrowed.has(gpu.index)||host.gpuq?.schedulableIndices?.includes(gpu.index));
+    if(available&&borrowed.has(gpu.index))free.push(gpu.index);
+    if(shown.has(gpu.index)){
+      for(const process of list){
+        const task=loans.get(process.scheduling?.jobId);
+        if(task?.assignedGpuIndices.includes(gpu.index))processes.push({task,memoryUsedMiB:process.memoryUsedMiB});
+      }
+      return {...gpu,processes,lent:true,...(available?{reclaimable:true}:{})};
+    }
+    if(!available)return {...gpu,processes};
+    if(team)return {...gpu,processes,available};
+    // Only the original admission / metrics-only view masks idle readings.
+    return {...gpu,processes,available,...(borrowed.has(gpu.index)?{lent:true}:{}),
+      memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null};
+  });
+  const slices=host.gpuq?.migSlices?.map(slice=>{
+    if(!ids.has(slice.jobId))return slice;
+    const task=loans.get(slice.jobId);
+    return task?{...slice,jobId:task.id}:{...slice,state:'free',jobId:null,memoryUsedMiB:null};
+  });
+  return {...host,gpus,tasks:[...loans.values()],gpuq:{...host.gpuq,jobs:others,...(slices?{migSlices:slices}:{}),
+    ...(free.length?{schedulableIndices:[...new Set([...(host.gpuq.schedulableIndices||[]),...free])].sort((a,b)=>a-b)}:{})}};
 }
 // Servers that belong to another team; our work there makes way at any moment.
 export const borrowedServer=(service,machine)=>!service.team&&(service.portals||[]).some(portal=>portal.team&&portal.machines.some(row=>row.id===machine));
