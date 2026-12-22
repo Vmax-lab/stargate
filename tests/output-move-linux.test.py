@@ -234,6 +234,26 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         self.assertIsNone(p_old.poll())
         p_old.terminate(); p_old.wait(timeout=5)
 
+    def test_real_linux_safe_symlinks_and_mknod_socket_across_dual_fs(self):
+        import stat
+        jid, out = self.make_job(content=b'sock-and-link')
+        (out / 'abs-link').symlink_to('/workspace/train.py')
+        (out / 'rel-link').symlink_to('sub/model.bin')
+        os.mknod(out / 'ipc.sock', stat.S_IFSOCK | 0o600, 0)
+        self.now[0] = time.time() + 10.0
+
+        r1 = self.archive.collect(self.config, env=self.env())
+        self.assertEqual([r['state'] for r in r1 if r['jobId'] == jid], ['ARCHIVED'])
+        cold = self.archive_base / 'projects' / 'alice' / 'demo' / jid
+        self.assertEqual(os.readlink(cold / 'abs-link'), '/workspace/train.py')
+        self.assertEqual(os.readlink(cold / 'rel-link'), 'sub/model.bin')
+        self.assertTrue(stat.S_ISSOCK(os.lstat(cold / 'ipc.sock').st_mode))
+
+        self.now[0] += 3601
+        r2 = self.archive.collect(self.config, env=self.env())
+        self.assertEqual([r['state'] for r in r2 if r['jobId'] == jid], ['RELEASED'])
+        self.assertFalse((self.root / '.output-switch' / 'v3' / jid).exists())
+
 
 if __name__ == '__main__':
     unittest.main()

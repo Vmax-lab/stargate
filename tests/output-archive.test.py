@@ -375,20 +375,37 @@ class OutputArchive(ArchiveFixture):
         self.assertTrue((switches/bad).is_symlink())
         self.assertEqual((self.read(blocked)/'checkpoints/model').read_bytes(),b'model')
 
-    def test_unidentified_trash_record_and_unreadable_trash_dir_block_sweep(self):
+    def test_corrupt_trash_record_only_skips_matching_job_and_unreadable_dir_checks(self):
         jid,entry=self.job(days=10)
         other,_=self.job()
         trash=self.root/'.trash';trash.mkdir(mode=0o700,exist_ok=True)
         record=trash/(self.key()+'.json')
+        # REVIEW-1 #6: corrupt record referencing jid skips ONLY jid; other still archives!
+        record.write_text('{"kind":"output","jobId":"'+jid+'","broken":')
+        rows=self.collect()
+        states={(r.get('jobId'),r['state']) for r in rows}
+        self.assertIn((jid,'CHECK'),states)
+        self.assertIn((other,'ARCHIVED'),states)
+        self.assertEqual(self.read(jid),entry)
+        # REVIEW-1 #7: last-run.json summarizes counts/bytes and lists CHECK details.
+        last=self.trash.s.read_json(self.base_archive/'last-run.json')
+        self.assertEqual(last['items'],rows)
+        self.assertEqual(last['summary']['ARCHIVED']['count'],1)
+        self.assertEqual(last['summary']['CHECK']['count'],1)
+        self.assertEqual(last['checks'][0]['jobId'],jid)
+        # Completely unidentifiable corrupt record '{' reports CHECK but still does not stop healthy third job!
+        third,_=self.job()
         record.write_text('{')
         rows=self.collect()
-        self.assertEqual([r['state'] for r in rows],['CHECK'])
-        self.assertEqual(self.trash.s.read_json(self.base_archive/'last-run.json')['items'],rows)
-        self.assertEqual(self.read(jid),entry)
-        self.trash.s.atomic_json(record,dict(kind='output',state='MOVING',jobId=jid))
-        self.assertEqual([r['jobId'] for r in self.collect()],[other])
-        self.assertEqual(self.read(jid),entry)
-        # Unreadable .trash or terminals dir produces CHECK instead of treating as empty.
+        self.assertTrue(any(r['state']=='CHECK' and 'jobId' not in r for r in rows))
+        self.assertTrue(any(r.get('jobId')==third and r['state']=='ARCHIVED' for r in rows))
+        # Valid MOVING trash record skips its job cleanly while archiving another healthy job.
+        jid_mv,entry_mv=self.job()
+        self.trash.s.atomic_json(record,dict(kind='output',state='MOVING',jobId=jid_mv))
+        fourth,_=self.job()
+        self.assertTrue(any(r.get('jobId')==fourth and r['state']=='ARCHIVED' for r in self.collect()))
+        self.assertEqual(self.read(jid_mv),entry_mv)
+        # Unreadable .trash or terminals directory itself still fails closed with CHECK.
         directory=self.archive.s.directory
         for folder in (self.root/'.trash',self.root/'terminals'):
             folder.mkdir(mode=0o700,exist_ok=True)
@@ -560,8 +577,9 @@ class DataLossTimings(ArchiveFixture):
 
         # Part A: Naive O-only check sees O still matches S -> would wrongly delete O!
         tx=self.trash.s.read_json(self.v3(jid)/'tx.json')
+        source_m=self.trash.s.read_json(self.v3(jid)/'source.json')
         with self.archive.s.directory(self.v3(jid)/'swap') as o_fd:
-            self.archive.verify_tree(o_fd,tx['source'],allowed_root_ctime_ns=tx['rootCtimeHot'])
+            self.archive.verify_tree(o_fd,source_m,allowed_root_ctime_ns=tx['rootCtimeHot'])
 
         # Part B: Corrupt archive F (truncated, then missing); v3 GC checks BOTH O/S and F/D -> permanent CHECK!
         for case in ('truncated','missing'):
@@ -764,25 +782,25 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         (entry/'checkpoints/second').write_bytes(b'file-2-data')
         self.now[0]=time.time()+10.0
 
-        # Crash 1: after file 1 committed, during file 2 after fsync before tx.json commit!
+        # Crash 1: after file 1 committed (batch_files=1), during file 2 after fsync before progress commit!
         crash_once=[]
         def crash_on_second(stage,j,detail):
             if stage=='after_file_fsync_before_tx_commit' and detail.get('rel')=='checkpoints/second' and not crash_once:
                 crash_once.append(True)
                 raise RuntimeError('power cut before tx commit')
         with self.assertRaises(RuntimeError):
-            self.collect(hook=crash_on_second)
-        # File 1 is in tx['completed'], file 2 is NOT in tx['completed'] even though on disk.
-        tx=self.trash.s.read_json(self.v3(jid)/'tx.json')
-        self.assertIn('checkpoints/model',tx['completed'])
-        self.assertNotIn('checkpoints/second',tx['completed'])
+            self.collect(hook=crash_on_second,batch_files=1)
+        # File 1 is in progress.jsonl, file 2 is NOT committed even though on disk.
+        prog=self.archive._load_progress(self.v3(jid))
+        self.assertIn(('f','checkpoints/model'),prog)
+        self.assertNotIn(('f','checkpoints/second'),prog)
 
         # Track which files get copied on recovery: file 1 must be REUSED (not re-copied), file 2 re-copied!
         copied=[]
         def record_copies(stage,j,detail):
             if stage=='after_file_copy_before_fsync':
                 copied.append(detail['rel'])
-        self.assertEqual(self.collect(hook=record_copies)[0]['state'],'ARCHIVED')
+        self.assertEqual(self.collect(hook=record_copies,batch_files=1)[0]['state'],'ARCHIVED')
         self.assertEqual(copied,['checkpoints/second'])
         self.assertEqual((self.read(jid)/'checkpoints/model').read_bytes(),b'file-1-data')
         self.assertEqual((self.read(jid)/'checkpoints/second').read_bytes(),b'file-2-data')
@@ -797,11 +815,11 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
                 crashed.append(True)
                 raise RuntimeError('half written second')
         with self.assertRaises(RuntimeError):
-            self.collect(hook=crash_mid)
+            self.collect(hook=crash_mid,batch_files=1)
         (entry2/'checkpoints/model').write_bytes(b'CHANGED-1')
         self.now[0]=time.time()+10.0
         copied2=[]
-        self.assertEqual(self.collect(hook=lambda st,j,d:copied2.append(d['rel']) if st=='after_file_copy_before_fsync' else None)[0]['state'],'ARCHIVED')
+        self.assertEqual(self.collect(hook=lambda st,j,d:copied2.append(d['rel']) if st=='after_file_copy_before_fsync' else None,batch_files=1)[0]['state'],'ARCHIVED')
         self.assertEqual(sorted(copied2),['checkpoints/model','checkpoints/second'])
         self.assertEqual((self.read(jid2)/'checkpoints/model').read_bytes(),b'CHANGED-1')
 
@@ -878,10 +896,13 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertEqual((self.cold(jid_late)/'user-late.txt').read_text(),'keep-user-write')
 
     def test_item10_unsupported_entries_space_quota_and_disk_failures(self):
-        # Symlink -> SKIPPED
-        j_sym,p_sym=self.job();(p_sym/'bad').symlink_to('/etc')
+        # Escaping relative symlink -> SKIPPED (REVIEW-1 #1: absolute & in-tree relative symlinks allowed)
+        j_sym,p_sym=self.job();(p_sym/'bad').symlink_to('../escape')
         self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
         (p_sym/'bad').unlink()
+        (p_sym/'checkpoints/escape2').symlink_to('../../escape')
+        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+        (p_sym/'checkpoints/escape2').unlink()
         # Hardlink (nlink=2) -> SKIPPED
         os.link(p_sym/'checkpoints/model',p_sym/'checkpoints/hard')
         self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
@@ -1045,6 +1066,189 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertEqual({r['jobId'] for r in r3 if r['state']=='RELEASED'},{j_big,j_small})
         for row in r3:
             self.assertGreater(row['releasedBytes'],0)
+
+    def test_review1_safe_symlinks_and_sockets_move_verify_and_release(self):
+        jid,entry=self.job(content=b'weights')
+        (entry/'abs-ws').symlink_to('/workspace/code/train.py')
+        (entry/'abs-ds').symlink_to('/datasets/shared/img')
+        (entry/'rel-in').symlink_to('checkpoints/model')
+        (entry/'checkpoints/rel-up-in').symlink_to('../abs-ws')
+        with self.archive.s.directory(entry) as efd:
+            self.archive._create_socket(efd,'ipc.sock',0o600)
+        self.now[0]=time.time()+10.0
+
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        cold=self.cold(jid)
+        self.assertEqual(os.readlink(cold/'abs-ws'),'/workspace/code/train.py')
+        self.assertEqual(os.readlink(cold/'abs-ds'),'/datasets/shared/img')
+        self.assertEqual(os.readlink(cold/'rel-in'),'checkpoints/model')
+        self.assertEqual(os.readlink(cold/'checkpoints/rel-up-in'),'../abs-ws')
+        self.assertTrue(stat.S_ISSOCK(os.lstat(cold/'ipc.sock').st_mode))
+
+        # After 1h retention: verifies files, symlinks (inode+ctime+text), sockets and releases!
+        self.now[0]+=3601
+        self.assertEqual(self.collect()[0]['state'],'RELEASED')
+        self.assertFalse(self.v3(jid).exists())
+        self.assertEqual(os.readlink(cold/'abs-ws'),'/workspace/code/train.py')
+        self.assertTrue(stat.S_ISSOCK(os.lstat(cold/'ipc.sock').st_mode))
+
+        # Tampered symlink text in F before GC -> permanent CHECK, keeps O!
+        jid2,entry2=self.job(content=b'v2')
+        (entry2/'link').symlink_to('/datasets/orig')
+        self.now[0]=max(self.now[0],time.time()+10.0)
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        (self.cold(jid2)/'link').unlink()
+        (self.cold(jid2)/'link').symlink_to('/datasets/tampered')
+        self.now[0]+=3601
+        self.assertEqual(self.collect()[0]['state'],'CHECK')
+        self.assertEqual(os.readlink(self.v3(jid2)/'swap'/'link'),'/datasets/orig')
+
+    def test_review1_no_node_wide_scan_in_ex_lock_and_5s_budget_reports_file_count(self):
+        jid,_=self.job(content=b'ok')
+        in_ex=[False]
+        orig_lock=self.storage.io_lock
+        @contextlib.contextmanager
+        def spy_lock(cfg,*,exclusive=False):
+            with orig_lock(cfg,exclusive=exclusive):
+                if exclusive:in_ex[0]=True
+                try:yield
+                finally:
+                    if exclusive:in_ex[0]=False
+        orig_scan=self.probe.scan_processes
+        def assert_not_in_ex(*a,**kw):
+            self.assertFalse(in_ex[0],'scan_processes must never run inside io_lock(EX)')
+            return orig_scan(*a,**kw)
+        with patch.object(self.storage,'io_lock',spy_lock),patch.object(self.probe,'scan_processes',assert_not_in_ex):
+            self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+
+        # Exceeding 5s EX budget returns SKIPPED with explicit file count.
+        jid2,entry2=self.job(content=b'a')
+        for i in range(5):
+            (entry2/'checkpoints'/f'f{i}').write_bytes(b'x')
+        self.now[0]=time.time()+10.0
+        orig_verify=self.archive.verify_tree
+        def slow_in_ex(root_fd,manifest,**kw):
+            if kw.get('deadline') is not None:
+                raise self.archive.ExBudgetExceededError('budget exceeded')
+            return orig_verify(root_fd,manifest,**kw)
+        with patch.object(self.archive,'verify_tree',side_effect=slow_in_ex):
+            rows=self.collect()
+        hit=[r for r in rows if r.get('jobId')==jid2][0]
+        self.assertEqual(hit['state'],'SKIPPED')
+        self.assertEqual(hit['fileCount'],6)
+        self.assertIn('6 个文件',hit['reason'])
+
+    def test_review1_user_delete_purge_and_restore_during_hold(self):
+        # Case A: TRASHED during HOLD -> stays HOLD before 1h, verifies trash payload & RELEASES after 1h!
+        j_tr,_=self.job(content=b'trashed-in-hold')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        trash=f.module('project-purge').Trash(self.config)
+        row_tr=trash.delete(self.read(j_tr),self.key(),'output',{'userId':'alice'},jobId=j_tr)
+        self.assertEqual(self.collect(),[])  # Not CHECK!
+        self.now[0]+=3601
+        r_tr=self.collect()
+        self.assertEqual([r['state'] for r in r_tr if r.get('jobId')==j_tr],['RELEASED'])
+        self.assertFalse(self.v3(j_tr).exists())
+        # User can still restore from archive trash intact!
+        trash.restore(row_tr)
+        self.assertEqual((self.read(j_tr)/'checkpoints/model').read_bytes(),b'trashed-in-hold')
+
+        # Case B: PURGED during HOLD -> user intent clear, stays HOLD before 1h, RELEASES after 1h!
+        j_pg,_=self.job(content=b'purged-in-hold')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        row_pg=trash.delete(self.read(j_pg),self.key(),'output',{'userId':'alice'},jobId=j_pg)
+        purge_mod=f.module('project-purge')
+        real_rmtree=purge_mod.shutil.rmtree
+        def mac_rmtree(p,*a,**kw):
+            if str(p).startswith('/proc/self/fd/'):
+                return real_rmtree(self.base_archive/'.trash'/Path(p).name,*a,**kw)
+            return real_rmtree(p,*a,**kw)
+        with (contextlib.nullcontext() if sys.platform=='linux' else patch.object(purge_mod.shutil,'rmtree',side_effect=mac_rmtree)):
+            trash.purge({'key':row_pg['key'],'actor':{'isAdmin':True}})
+        self.assertEqual(self.collect(),[])  # Not CHECK!
+        self.now[0]+=3601
+        r_pg=self.collect()
+        self.assertEqual([r['state'] for r in r_pg if r.get('jobId')==j_pg],['RELEASED'])
+        self.assertFalse(self.v3(j_pg).exists())
+
+        # Case C: RESTORED during HOLD -> continues normal HOLD and RELEASES after 1h!
+        j_rs,_=self.job(content=b'restored-in-hold')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        row_rs=trash.delete(self.read(j_rs),self.key(),'output',{'userId':'alice'},jobId=j_rs)
+        trash.restore(row_rs)
+        self.assertEqual(self.collect(),[])  # Continues HOLD despite cold ctime change!
+        self.now[0]+=3601
+        r_rs=self.collect()
+        self.assertEqual([r['state'] for r in r_rs if r.get('jobId')==j_rs],['RELEASED'])
+        self.assertEqual((self.read(j_rs)/'checkpoints/model').read_bytes(),b'restored-in-hold')
+
+        # Negative case: TRASHED payload corrupted -> must NOT release O, marks CHECK!
+        j_bad,_=self.job(content=b'intact-source')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        row_bad=trash.delete(self.read(j_bad),self.key(),'output',{'userId':'alice'},jobId=j_bad)
+        (self.base_archive/'.trash'/(row_bad['key']+'.data')/'checkpoints/model').write_bytes(b'corrupt')
+        self.now[0]+=3601
+        r_bad=self.collect()
+        self.assertEqual([r['state'] for r in r_bad if r.get('jobId')==j_bad],['CHECK'])
+        self.assertEqual((self.v3(j_bad)/'swap'/'checkpoints/model').read_bytes(),b'intact-source')
+
+    def test_review1_scale_20000_small_files_linear_progress_and_resume_last_batch(self):
+        # REVIEW-1 scale test: 20,000 small files across 50 subdirs.
+        # Assert: linear progress writes (not O(N^2)), < 60s total, crash mid-run only re-copies last batch!
+        jid,entry=self.job(content=b'0')
+        (entry/'checkpoints/model').unlink()
+        total_files=20000
+        for d_idx in range(50):
+            sub=entry/'checkpoints'/f'd{d_idx:02d}'
+            sub.mkdir()
+            for f_idx in range(total_files//50):
+                (sub/f'f{f_idx:04d}.txt').write_bytes(b'a')
+        self.now[0]=time.time()+10.0
+
+        # Track progress writes (total bytes & flush count) and copied files across an interruption.
+        t_start=time.monotonic()
+        orig_append=self.archive._append_progress
+        prog_bytes=[0];prog_flushes=[0]
+        def spy_append(tx_dir,batch_recs):
+            prog_flushes[0]+=1
+            orig_append(tx_dir,batch_recs)
+            prog_bytes[0]=(tx_dir/'progress.jsonl').stat().st_size
+
+        # Interrupt inside batch 2 (after 5,000 files flushed in batch 1, abort at file 5,500 before batch 2 flushes).
+        class MidCrash(BaseException):
+            pass
+        run1_copied=[0]
+        def crash_in_batch2(stage,j,detail):
+            if stage=='after_file_copy_before_fsync' and j==jid:
+                run1_copied[0]+=1
+                if run1_copied[0]==5500:
+                    raise MidCrash('interrupted mid-batch 2')
+        with patch.object(self.archive,'_append_progress',side_effect=spy_append):
+            with self.assertRaises(MidCrash):
+                self.collect(hook=crash_in_batch2,batch_files=5000,start_rate=10**9,max_rate=10**9)
+        self.assertEqual(prog_flushes[0],1)
+        self.assertEqual(len(self.archive._load_progress(self.v3(jid))),5000)
+
+        # Resume with production defaults (256 MiB / 5s): must NOT re-copy the 5,000 committed files!
+        run2_copied=[0]
+        def count_run2(stage,j,detail):
+            if stage=='after_file_copy_before_fsync' and j==jid:
+                run2_copied[0]+=1
+        with patch.object(self.archive,'_append_progress',side_effect=spy_append):
+            rows=self.collect(hook=count_run2,start_rate=10**9,max_rate=10**9)
+        elapsed=time.monotonic()-t_start
+        hit=[r for r in rows if r.get('jobId')==jid][0]
+        self.assertEqual(hit['state'],'ARCHIVED')
+        self.assertEqual(hit['fileCount'],total_files)
+        # Reused all 5,000 committed files; only re-copied the 500 unflushed + remaining 14,500 = 15,000!
+        self.assertEqual(run2_copied[0],15000)
+        # Strictly O(N) progress file (~3-6 MiB for 20k files, NEVER quadratic!) & tiny tx.json (< 2 KiB)!
+        self.assertLess((self.v3(jid)/'tx.json').stat().st_size,2048)
+        self.assertLess(prog_bytes[0],8*1024*1024)
+        self.assertLess(prog_flushes[0],20)
+        # Completed well under 60 seconds!
+        self.assertLess(elapsed,60.0)
+        self.assertEqual((self.cold(jid)/'checkpoints/d49/f0399.txt').read_bytes(),b'a')
 
 
 if __name__=='__main__':unittest.main()

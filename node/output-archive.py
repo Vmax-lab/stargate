@@ -1,5 +1,5 @@
 """Online, low-priority, opt-in output archival while other tasks keep running."""
-import argparse, contextlib, ctypes, fcntl, importlib.util, json, math, os, shutil, sqlite3, stat, time
+import argparse, contextlib, ctypes, fcntl, importlib.util, json, math, os, re, shutil, socket, sqlite3, stat, sys, tempfile, time, uuid
 from pathlib import Path
 
 
@@ -14,18 +14,14 @@ store = _load('output_store', 'output-store.py')
 probe = _load('output_probe', 'output-probe.py')
 s, d = store.s, store.d
 
-NORMAL_AGE = 24 * 3600
-PRESSURE_AGE = 3600
-PRESSURE_RATIO = 0.60
-HOLD_SECONDS = 3600
-SETTLE_SECONDS = 2.0
-ROUND_BUDGET = 50 * 60
-EX_BUDGET = 0.5
-CHUNK_BYTES = 1024 * 1024
-GC_BATCH_SIZE = 16
+NORMAL_AGE, PRESSURE_AGE, PRESSURE_RATIO = 24 * 3600, 3600, 0.60
+HOLD_SECONDS, SETTLE_SECONDS, ROUND_BUDGET = 3600, 2.0, 50 * 60
+EX_BUDGET, GC_EX_BUDGET = 5.0, 0.5
+BATCH_BYTES, BATCH_SECONDS, CHUNK_BYTES, GC_BATCH_SIZE = 256 * 1024**2, 5.0, 1024**2, 256
 V3 = 'v3'
 DONE_ELIGIBLE = ('SUCCEEDED', 'FAILED', 'CANCELED')
 DONE_ALL = ('SUCCEEDED', 'FAILED', 'CANCELED', 'LOST')
+JOB_ID_FIELD_RE = re.compile(r'"jobId"\s*:\s*"([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})"')
 
 
 class SourceChangedError(ValueError):
@@ -36,8 +32,12 @@ class SwitchDeferredError(BlockingIOError):
     """Temporary condition prevented publication or GC; keep staged progress."""
 
 
+class ExBudgetExceededError(TimeoutError):
+    """Exclusive-lock verification exceeded the allowed budget."""
+
+
 class SkipEntryError(ValueError):
-    """Output tree contains unsupported entries (symlink, hardlink, FIFO, foreign owner/device)."""
+    """Output tree contains unsupported entries (escaping link, FIFO, device, hardlink, foreign owner/dev)."""
 
 
 def rename_at(src_fd, src_name, dst_fd, dst_name, *, exchange=False):
@@ -68,10 +68,12 @@ def _env(env=None):
         'psi_fn': probe.read_io_psi, 'latency_fn': None, 'slow_training_fn': None,
         'tag_fn': None, 'check_enabled': lambda cfg: cfg.get('archiveOutputs') is True,
         'hook': None, 'start_rate': probe.MIN_RATE, 'max_rate': probe.MAX_RATE,
-        'round_budget': ROUND_BUDGET, 'ex_budget': EX_BUDGET, 'hold_seconds': HOLD_SECONDS,
-        'settle_seconds': SETTLE_SECONDS, 'check_interval': probe.PRESSURE_INTERVAL,
-        'ramp_seconds': probe.RAMP_SECONDS, 'yield_seconds': probe.YIELD_SECONDS,
-        'outputs_mount_id': None, 'archive_mount_id': None, 'rate_controller': None,
+        'round_budget': ROUND_BUDGET, 'ex_budget': EX_BUDGET, 'gc_ex_budget': GC_EX_BUDGET,
+        'hold_seconds': HOLD_SECONDS, 'settle_seconds': SETTLE_SECONDS,
+        'batch_bytes': BATCH_BYTES, 'batch_seconds': BATCH_SECONDS, 'batch_files': None,
+        'check_interval': probe.PRESSURE_INTERVAL, 'ramp_seconds': probe.RAMP_SECONDS,
+        'yield_seconds': probe.YIELD_SECONDS, 'outputs_mount_id': None, 'archive_mount_id': None,
+        'rate_controller': None,
     }
     if env:
         defaults.update(env)
@@ -110,113 +112,235 @@ def _safe_projid(fd):
         return None
 
 
-def _dir_meta(info, projid=None):
-    return {'dev': info.st_dev, 'ino': info.st_ino, 'mode': stat.S_IMODE(info.st_mode),
-            'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
-            'blocks': getattr(info, 'st_blocks', 0), 'projid': projid}
+def _safe_symlink_target(prefix, target):
+    """REVIEW-1 #1: allow absolute targets and relative targets that never escape the output root."""
+    if not target:
+        return False
+    if target.startswith('/'):
+        return True
+    depth = len([p for p in prefix.split('/') if p]) if prefix else 0
+    for part in target.split('/'):
+        if part == '..':
+            depth -= 1
+            if depth < 0:
+                return False
+        elif part and part != '.':
+            depth += 1
+    return True
 
 
-def _file_meta(info, projid=None):
-    return {'dev': info.st_dev, 'ino': info.st_ino, 'nlink': info.st_nlink, 'size': info.st_size,
-            'mode': stat.S_IMODE(info.st_mode), 'atime_ns': info.st_atime_ns,
-            'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
-            'blocks': getattr(info, 'st_blocks', 0), 'projid': projid}
+def _create_socket(parent_fd, name, mode):
+    """Recreate a Unix socket node without content; uses os.mknod(S_IFSOCK) on Linux."""
+    try:
+        os.mknod(name, stat.S_IFSOCK | mode, 0, dir_fd=parent_fd)
+        with contextlib.suppress(OSError, NotImplementedError):
+            os.chmod(name, mode, dir_fd=parent_fd)
+    except PermissionError:
+        if sys.platform != 'darwin':
+            raise
+        tmp = os.path.join(tempfile.gettempdir(), f'.stgsock-{uuid.uuid4().hex[:12]}')
+        sk = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sk.bind(tmp)
+        finally:
+            sk.close()
+        try:
+            os.chmod(tmp, mode)
+            os.replace(tmp, name, dst_dir_fd=parent_fd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp)
 
 
-def _same_file(a, b):
-    return all(a.get(k) == b.get(k) for k in ('dev', 'ino', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
+def _dir_meta(i, pid=None):
+    return {'dev': i.st_dev, 'ino': i.st_ino, 'mode': stat.S_IMODE(i.st_mode), 'mtime_ns': i.st_mtime_ns,
+            'ctime_ns': i.st_ctime_ns, 'blocks': getattr(i, 'st_blocks', 0), 'projid': pid}
 
 
-def _same_dir(a, b, *, allow_time_change=False, allowed_ctime_ns=None):
+def _file_meta(i, pid=None):
+    return {'dev': i.st_dev, 'ino': i.st_ino, 'nlink': i.st_nlink, 'size': i.st_size, 'mode': stat.S_IMODE(i.st_mode),
+            'atime_ns': i.st_atime_ns, 'mtime_ns': i.st_mtime_ns, 'ctime_ns': i.st_ctime_ns,
+            'blocks': getattr(i, 'st_blocks', 0), 'projid': pid}
+
+
+def _link_meta(i, target):
+    return {'dev': i.st_dev, 'ino': i.st_ino, 'nlink': i.st_nlink, 'target': target, 'atime_ns': i.st_atime_ns,
+            'mtime_ns': i.st_mtime_ns, 'ctime_ns': i.st_ctime_ns, 'blocks': getattr(i, 'st_blocks', 0)}
+
+
+def _sock_meta(i):
+    return {'dev': i.st_dev, 'ino': i.st_ino, 'nlink': i.st_nlink, 'mode': stat.S_IMODE(i.st_mode),
+            'mtime_ns': i.st_mtime_ns, 'ctime_ns': i.st_ctime_ns, 'blocks': getattr(i, 'st_blocks', 0)}
+
+
+def _same_file(a, b): return all(a.get(k) == b.get(k) for k in ('dev', 'ino', 'nlink', 'size', 'mtime_ns', 'ctime_ns'))
+def _same_link(a, b): return all(a.get(k) == b.get(k) for k in ('dev', 'ino', 'ctime_ns', 'target'))
+def _same_sock(a, b): return all(a.get(k) == b.get(k) for k in ('dev', 'ino', 'ctime_ns'))
+def _alloc_bytes(m): return int(m.get('blocks') or 0) * 512
+def _entry_count(m): return len(m['files']) + len(m.get('links', ())) + len(m.get('sockets', ()))
+def _valid_finished(v, now): return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v <= now
+def _save_tx(tx_dir, tx): s.atomic_json(tx_dir / 'tx.json', tx)
+def _verify_public_link(entry, key): return entry.is_symlink() and os.readlink(entry) == str(store.MOUNT / key)
+
+
+def _same_dir(a, b, *, allow_time_change=False, allowed_ctime_ns=None, allow_ctime_any=False):
     if a.get('dev') != b.get('dev') or a.get('ino') != b.get('ino'):
         return False
     if allow_time_change:
         return True
     return a.get('mtime_ns') == b.get('mtime_ns') and (
-        a.get('ctime_ns') == b.get('ctime_ns') or (allowed_ctime_ns is not None and a.get('ctime_ns') == allowed_ctime_ns)
+        allow_ctime_any or a.get('ctime_ns') == b.get('ctime_ns') or (allowed_ctime_ns is not None and a.get('ctime_ns') == allowed_ctime_ns)
     )
 
 
-def _alloc_bytes(meta):
-    return int(meta.get('blocks') or 0) * 512
-
-
-def scan_tree(root_fd, *, expected_projid=None):
-    """Build manifest of a single-device, service-owned directory tree."""
+def _walk_tree(root_fd, *, expected_projid=None, expected=None, allowed_root_ctime_ns=None,
+               allow_root_ctime_any=False, partial_ok=False, lease_fn=None, deadline=None, monotonic=time.monotonic):
+    """Single-pass tree scanner & verifier for dirs, regular files, safe symlinks and sockets."""
+    verifying = expected is not None
+    err_cls = SourceChangedError if verifying else SkipEntryError
     root_info = os.fstat(root_fd)
     uid, gid = os.geteuid(), os.getegid()
-    if not stat.S_ISDIR(root_info.st_mode):
-        raise SkipEntryError('输出入口不是目录。')
-    if root_info.st_uid != uid or root_info.st_gid != gid:
-        raise SkipEntryError('包含其他用户的目录，保留原目录。')
+    if not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != uid or root_info.st_gid != gid:
+        raise err_cls('输出入口类型或属主无效，保留原目录。')
     device = root_info.st_dev
-    root_pid = _safe_projid(root_fd)
+    root_pid = None if verifying else _safe_projid(root_fd)
     root_meta = _dir_meta(root_info, root_pid)
-    dirs, files = {}, {}
-    logical_bytes = 0
-    alloc_bytes = _alloc_bytes(root_meta)
+    if verifying and not _same_dir(root_meta, expected['root'], allow_time_change=partial_ok,
+                                   allowed_ctime_ns=allowed_root_ctime_ns, allow_ctime_any=allow_root_ctime_any):
+        raise SourceChangedError('根目录身份或时间发生变化。')
+
+    exp_dirs = expected.get('dirs', {}) if verifying else None
+    exp_files = expected.get('files', {}) if verifying else None
+    exp_links = expected.get('links', {}) if verifying else None
+    exp_socks = expected.get('sockets', {}) if verifying else None
+    dirs, files, links, sockets = {}, {}, {}, {}
+    logical_bytes, alloc_bytes = 0, _alloc_bytes(root_meta)
     tagged_alloc = alloc_bytes if (expected_projid is None or root_pid in (None, expected_projid)) else 0
-    max_ctime = root_info.st_ctime_ns
+    max_ctime, checked, lease_busy = root_info.st_ctime_ns, 0, False
+
+    def add_alloc(meta, pid):
+        nonlocal alloc_bytes, tagged_alloc
+        ab = _alloc_bytes(meta)
+        alloc_bytes += ab
+        if expected_projid is None or pid in (None, expected_projid):
+            tagged_alloc += ab
 
     def walk(fd, prefix):
-        nonlocal logical_bytes, alloc_bytes, tagged_alloc, max_ctime
+        nonlocal logical_bytes, max_ctime, checked, lease_busy
         with os.scandir(fd) as entries:
             items = sorted(entries, key=lambda e: e.name)
         for entry in items:
+            if deadline is not None and (checked & 0xFF) == 0 and monotonic() > deadline:
+                raise ExBudgetExceededError('切换前锁内复核超出时间预算。')
+            checked += 1
             info = entry.stat(follow_symlinks=False)
             if info.st_dev != device or info.st_uid != uid or info.st_gid != gid:
-                raise SkipEntryError('包含跨盘或其他用户的文件，保留原目录。')
+                raise err_cls('包含跨盘或其他用户的文件，保留原目录。')
             rel = f'{prefix}/{entry.name}' if prefix else entry.name
-            if stat.S_ISDIR(info.st_mode):
+            mode = info.st_mode
+            if stat.S_ISDIR(mode):
+                if verifying and rel not in exp_dirs:
+                    raise SourceChangedError(f'出现清单外目录：{rel}')
                 child = os.open(entry.name, d.DIR_FLAGS, dir_fd=fd)
                 try:
                     ci = os.fstat(child)
                     if ci.st_uid != uid or ci.st_gid != gid:
-                        raise SkipEntryError('包含其他用户的目录，保留原目录。')
+                        raise err_cls('包含其他用户的目录，保留原目录。')
                     if ci.st_dev != device or ci.st_ino != info.st_ino:
-                        raise ValueError('扫描期间目录发生变化，保留原目录。')
-                    pid = _safe_projid(child)
+                        raise SourceChangedError('扫描期间目录发生变化，保留原目录。')
+                    pid = None if verifying else _safe_projid(child)
                     meta = _dir_meta(ci, pid)
+                    if verifying and not _same_dir(meta, exp_dirs[rel], allow_time_change=partial_ok):
+                        raise SourceChangedError(f'子目录变化：{rel}')
                     dirs[rel] = meta
-                    ab = _alloc_bytes(meta)
-                    alloc_bytes += ab
-                    if expected_projid is None or pid in (None, expected_projid):
-                        tagged_alloc += ab
-                    max_ctime = max(max_ctime, ci.st_ctime_ns)
+                    if not verifying:
+                        add_alloc(meta, pid)
+                        max_ctime = max(max_ctime, ci.st_ctime_ns)
                     walk(child, rel)
                 finally:
                     os.close(child)
-            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            elif stat.S_ISREG(mode) and info.st_nlink == 1:
+                if verifying and rel not in exp_files:
+                    raise SourceChangedError(f'出现清单外文件：{rel}')
                 child = _open_readonly(entry.name, fd)
                 try:
                     ci = os.fstat(child)
                     if ci.st_uid != uid or ci.st_gid != gid:
-                        raise SkipEntryError('包含其他用户的文件，保留原目录。')
+                        raise err_cls('包含其他用户的文件，保留原目录。')
                     if not stat.S_ISREG(ci.st_mode) or ci.st_nlink != 1 or ci.st_dev != device or ci.st_ino != info.st_ino:
-                        raise ValueError('扫描期间文件发生变化，保留原目录。')
-                    pid = _safe_projid(child)
+                        raise SourceChangedError('扫描期间文件发生变化，保留原目录。')
+                    pid = None if verifying else _safe_projid(child)
                     meta = _file_meta(ci, pid)
+                    if verifying and not _same_file(meta, exp_files[rel]):
+                        raise SourceChangedError(f'文件内容或元数据变化：{rel}')
+                    if lease_fn is not None and not lease_busy and not probe.check_no_writer(child, lease_fn=lease_fn):
+                        lease_busy = True
                     files[rel] = meta
-                    logical_bytes += ci.st_size
-                    ab = _alloc_bytes(meta)
-                    alloc_bytes += ab
-                    if expected_projid is None or pid in (None, expected_projid):
-                        tagged_alloc += ab
-                    max_ctime = max(max_ctime, ci.st_ctime_ns)
+                    if not verifying:
+                        logical_bytes += ci.st_size
+                        add_alloc(meta, pid)
+                        max_ctime = max(max_ctime, ci.st_ctime_ns)
                 finally:
                     os.close(child)
+            elif stat.S_ISLNK(mode) and info.st_nlink == 1:
+                if verifying and rel not in exp_links:
+                    raise SourceChangedError(f'出现清单外符号链接：{rel}')
+                target = os.readlink(entry.name, dir_fd=fd)
+                if not verifying and not _safe_symlink_target(prefix, target):
+                    raise SkipEntryError('包含跳出输出目录的相对符号链接，保留原目录。')
+                meta = _link_meta(info, target)
+                if verifying and not _same_link(meta, exp_links[rel]):
+                    raise SourceChangedError(f'符号链接变化：{rel}')
+                links[rel] = meta
+                if not verifying:
+                    add_alloc(meta, root_pid)
+                    max_ctime = max(max_ctime, info.st_ctime_ns)
+            elif stat.S_ISSOCK(mode) and info.st_nlink == 1:
+                if verifying and rel not in exp_socks:
+                    raise SourceChangedError(f'出现清单外套接字：{rel}')
+                meta = _sock_meta(info)
+                if verifying and not _same_sock(meta, exp_socks[rel]):
+                    raise SourceChangedError(f'套接字变化：{rel}')
+                sockets[rel] = meta
+                if not verifying:
+                    add_alloc(meta, root_pid)
+                    max_ctime = max(max_ctime, info.st_ctime_ns)
             else:
-                raise SkipEntryError('包含链接、多硬链或特殊文件，保留原目录。')
+                raise err_cls('包含管道、设备文件或多硬链，保留原目录。')
 
-    walk(root_fd, '')
-    return {'root': root_meta, 'dirs': dirs, 'files': files, 'logicalBytes': logical_bytes,
-            'allocBytes': alloc_bytes, 'taggedAllocBytes': tagged_alloc, 'maxCtimeNs': max_ctime}
+    try:
+        walk(root_fd, '')
+    except (OSError, ValueError) as err:
+        if verifying and not isinstance(err, (SourceChangedError, ExBudgetExceededError, probe.LeaseUnavailableError)):
+            raise SourceChangedError(str(err)) from None
+        raise
+
+    if verifying and not partial_ok:
+        if (len(dirs) != len(exp_dirs) or len(files) != len(exp_files)
+                or len(links) != len(exp_links) or len(sockets) != len(exp_socks)):
+            raise SourceChangedError('目录或文件清单缺失条目。')
+    if lease_fn is not None and lease_busy:
+        return None
+    return {'root': root_meta, 'dirs': dirs, 'files': files, 'links': links, 'sockets': sockets,
+            'logicalBytes': logical_bytes, 'allocBytes': alloc_bytes,
+            'taggedAllocBytes': tagged_alloc, 'maxCtimeNs': max_ctime}
+
+
+def scan_tree(root_fd, *, expected_projid=None):
+    return _walk_tree(root_fd, expected_projid=expected_projid)
+
+
+def verify_tree(root_fd, manifest, *, allowed_root_ctime_ns=None, allow_root_ctime_any=False,
+                partial_ok=False, lease_fn=None, deadline=None, monotonic=time.monotonic):
+    return _walk_tree(root_fd, expected=manifest, allowed_root_ctime_ns=allowed_root_ctime_ns,
+                      allow_root_ctime_any=allow_root_ctime_any, partial_ok=partial_ok,
+                      lease_fn=lease_fn, deadline=deadline, monotonic=monotonic)
 
 
 def tree_inodes(manifest):
     inodes = {(manifest['root']['dev'], manifest['root']['ino'])}
-    for sec in ('dirs', 'files'):
-        inodes.update((m['dev'], m['ino']) for m in manifest[sec].values())
+    for sec in ('dirs', 'files', 'links', 'sockets'):
+        inodes.update((m['dev'], m['ino']) for m in manifest.get(sec, {}).values())
     return inodes
 
 
@@ -232,54 +356,11 @@ def _open_rel_parent(root_fd, rel, *, create=False):
                     os.mkdir(part, 0o700, dir_fd=fd)
             child = os.open(part, d.DIR_FLAGS, dir_fd=fd)
             if os.fstat(child).st_dev != device:
-                os.close(child)
-                raise ValueError('目录跨盘。')
-            os.close(fd)
-            fd = child
+                os.close(child); raise ValueError('目录跨盘。')
+            os.close(fd); fd = child
         yield fd, parts[-1]
     finally:
         os.close(fd)
-
-
-def verify_tree(root_fd, manifest, *, allowed_root_ctime_ns=None, partial_ok=False):
-    try:
-        live = scan_tree(root_fd)
-    except (OSError, ValueError) as err:
-        raise SourceChangedError(str(err)) from None
-    if not _same_dir(live['root'], manifest['root'], allow_time_change=partial_ok, allowed_ctime_ns=allowed_root_ctime_ns):
-        raise SourceChangedError('根目录身份或时间发生变化。')
-    if partial_ok:
-        if (set(live['dirs']) - set(manifest['dirs'])) or (set(live['files']) - set(manifest['files'])):
-            raise SourceChangedError('旧目录出现清单之外的新增文件或目录。')
-    elif set(live['dirs']) != set(manifest['dirs']) or set(live['files']) != set(manifest['files']):
-        raise SourceChangedError('目录或文件清单发生变化。')
-    for rel, meta in live['dirs'].items():
-        if not _same_dir(meta, manifest['dirs'][rel], allow_time_change=partial_ok):
-            raise SourceChangedError(f'子目录变化：{rel}')
-    for rel, meta in live['files'].items():
-        if not _same_file(meta, manifest['files'][rel]):
-            raise SourceChangedError(f'文件内容或元数据变化：{rel}')
-    return live
-
-
-def check_tree_leases(root_fd, manifest, lease_fn, *, check_deadline=None, monotonic=time.monotonic):
-    for rel in sorted(manifest['files']):
-        if check_deadline is not None and monotonic() > check_deadline:
-            raise SwitchDeferredError('切换前复核超出时间预算，延后处理。')
-        with _open_rel_parent(root_fd, rel) as (parent_fd, name):
-            try:
-                fd = _open_readonly(name, parent_fd)
-            except FileNotFoundError:
-                raise SourceChangedError(f'源文件已消失：{rel}') from None
-            try:
-                info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode) or not _same_file(_file_meta(info), manifest['files'][rel]):
-                    raise SourceChangedError(f'源文件已变化：{rel}')
-                if not probe.check_no_writer(fd, lease_fn=lease_fn):
-                    return False
-            finally:
-                os.close(fd)
-    return True
 
 
 def _expected_projid(config, owner, project):
@@ -309,8 +390,7 @@ def _untag_tree(path):
 
 
 def _tag_archive_tree(config, owner, project, pending, base, ctx):
-    q = s.quota()
-    key = q.outputs_key(owner, project)
+    q, key = s.quota(), s.quota().outputs_key(owner, project)
     if ctx['tag_fn'] is not None:
         val = ctx['tag_fn'](config, key, pending)
         if val is None:
@@ -363,8 +443,7 @@ def _load_db(config):
     jobs, unit_to_job, job_to_units = {}, {}, {}
     with contextlib.closing(sqlite3.connect(Path(config['database']).as_uri() + '?mode=ro', uri=True)) as db:
         cols = {row[1] for row in db.execute('PRAGMA table_info(jobs)')}
-        id_col = 'id' if 'id' in cols else 'NULL'
-        fin_col = 'finished_at' if 'finished_at' in cols else 'NULL'
+        id_col, fin_col = ('id' if 'id' in cols else 'NULL'), ('finished_at' if 'finished_at' in cols else 'NULL')
         for nid, jid, state, fin in db.execute(f'SELECT {id_col}, submit_key, state, {fin_col} FROM jobs'):
             jobs[jid] = {'id': nid, 'state': state, 'finished_at': fin}
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -375,6 +454,34 @@ def _load_db(config):
                     unit_to_job[norm] = jid
                     job_to_units.setdefault(jid, set()).add(norm)
     return jobs, unit_to_job, job_to_units
+
+
+def _fast_ex_check(config, root, jid, key, now, pressure):
+    """REVIEW-1 #4: O(1) DB + active-job argv check inside EX lock (no /proc or full-node scan)."""
+    with contextlib.closing(sqlite3.connect(Path(config['database']).as_uri() + '?mode=ro', uri=True)) as db:
+        cols = {row[1] for row in db.execute('PRAGMA table_info(jobs)')}
+        fin_col = 'finished_at' if 'finished_at' in cols else 'NULL'
+        row = db.execute(f'SELECT state, {fin_col} FROM jobs WHERE submit_key = ?', (jid,)).fetchone()
+        if row is None:
+            return '调度器中无该任务记录'
+        state, fin = row
+        if state == 'LOST':
+            return '任务状态为 LOST，保留原目录'
+        if state not in DONE_ELIGIBLE:
+            return f'任务尚未结束（{state}）'
+        if not _valid_finished(fin, now):
+            return '任务结束时间缺失或无效'
+        if now - fin < (PRESSURE_AGE if pressure else NORMAL_AGE):
+            return '未满保留时间阈值'
+        placeholders = ','.join('?' for _ in DONE_ALL)
+        active = [r[0] for r in db.execute(f'SELECT submit_key FROM jobs WHERE state NOT IN ({placeholders})', DONE_ALL)]
+    for other in active:
+        if other != jid and s.JOB_ID.fullmatch(other):
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                spec = s.read_json(root / 'jobs' / f'{other}.json')
+                if isinstance(spec, dict) and probe.argv_references(spec.get('argv'), jid, key):
+                    return f'等待或启动中的任务 {other[:8]} 参数明确引用了该输出'
+    return None
 
 
 def _scan_proc(root, archive_projects, unit_to_job, job_specs, terminal_specs, ctx):
@@ -391,12 +498,25 @@ def _inspect_node(config, root, archive_projects, ctx):
     for record in records(root / '.trash'):
         try:
             row = s.read_json(record)
-            if row.get('state') not in ('RESTORED', 'PURGED') and row['kind'] == 'output':
-                if not s.JOB_ID.fullmatch(row['jobId']):
+            if not isinstance(row, dict):
+                raise ValueError('回收站记录格式无效')
+            if row.get('state') not in ('RESTORED', 'PURGED') and row.get('kind') == 'output':
+                if not s.JOB_ID.fullmatch(str(row.get('jobId') or '')):
                     raise ValueError('无效的任务编号')
                 trashed_jobs.add(row['jobId'])
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            trash_errors.append({'kind': 'outputArchive', 'state': 'CHECK', 'error': f'回收站记录 {record.stem} 无法识别，请核对后再迁移。'})
+            matched_jid = None
+            with contextlib.suppress(OSError):
+                m = JOB_ID_FIELD_RE.search(record.read_text(encoding='utf-8', errors='replace'))
+                if m:
+                    matched_jid = m.group(1)
+            if matched_jid:
+                trashed_jobs.add(matched_jid)
+            trash_errors.append({
+                'kind': 'outputArchive', 'state': 'CHECK',
+                **({'jobId': matched_jid} if matched_jid else {}),
+                'error': f'回收站记录 {record.stem} 无法识别，已跳过对应任务并保留现场。' if matched_jid else f'回收站记录 {record.stem} 无法识别且无法定位任务编号，请核对。',
+            })
 
     job_specs = {}
     for path in records(root / 'jobs'):
@@ -423,12 +543,11 @@ def _inspect_node(config, root, archive_projects, ctx):
 
     systemd_units = probe.query_systemd_units(run_fn=ctx['systemd_fn'])
     proc_snap = _scan_proc(root, archive_projects, unit_to_job, job_specs, terminal_specs, ctx)
-
-    pending_specs = {}
-    for jid, info in jobs_db.items():
-        if jid in job_specs and info['state'] not in DONE_ALL:
-            if info['state'] != 'RUNNING' or not any(u in proc_snap.live_units for u in job_to_units.get(jid, ())):
-                pending_specs[jid] = job_specs[jid]
+    pending_specs = {
+        jid: job_specs[jid] for jid, info in jobs_db.items()
+        if jid in job_specs and info['state'] not in DONE_ALL
+        and (info['state'] != 'RUNNING' or not any(u in proc_snap.live_units for u in job_to_units.get(jid, ())))
+    }
     for jid, spec in job_specs.items():
         if jid not in jobs_db and not (root / 'jobs' / (jid + '.rejected.json')).exists() and not (root / 'jobs' / (jid + '.canceled.json')).exists():
             pending_specs[jid] = spec
@@ -440,12 +559,9 @@ def _inspect_node(config, root, archive_projects, ctx):
 
 
 def _producer_residual(jid, snap):
-    units = set(snap['job_to_units'].get(jid, ()))
-    if jid in snap['terminal_specs']:
-        units.add(f'amax-term-{jid}.service')
-    for u in units:
-        if u in snap['proc'].live_units or (snap['systemd_units'] is not None and snap['systemd_units'].get(u) is True):
-            return True
+    units = set(snap['job_to_units'].get(jid, ())) | ({f'amax-term-{jid}.service'} if jid in snap['terminal_specs'] else set())
+    if any(u in snap['proc'].live_units or (snap['systemd_units'] is not None and snap['systemd_units'].get(u) is True) for u in units):
+        return True
     if jid in snap['terminal_specs'] and not snap['terminal_specs'][jid].get('interactive'):
         if snap['systemd_units'] is None:
             return snap['terminal_sessions'].get(jid, {}).get('state') not in ('CLOSED', 'EXITED', 'FAILED')
@@ -455,12 +571,7 @@ def _producer_residual(jid, snap):
 
 def _disk_pressure(root):
     disk = shutil.disk_usage(root)
-    ratio = (disk.used / disk.total) if disk.total else 0.0
-    return disk, ratio, (disk.total > 0 and disk.used >= PRESSURE_RATIO * disk.total)
-
-
-def _valid_finished(value, now):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value <= now
+    return disk, (disk.used / disk.total) if disk.total else 0.0, (disk.total > 0 and disk.used >= PRESSURE_RATIO * disk.total)
 
 
 def _eligible_reason(jid, owner, key, snap, now, pressure):
@@ -486,29 +597,82 @@ def _eligible_reason(jid, owner, key, snap, now, pressure):
     return snap['proc'].missing_archive_reason(owner, jid, key)
 
 
-def _save_tx(tx_dir, tx):
-    s.atomic_json(tx_dir / 'tx.json', tx)
+def _load_progress(tx_dir):
+    completed, path = {}, tx_dir / 'progress.jsonl'
+    if not path.exists():
+        return completed
+    with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+        for line in fh:
+            if line.endswith('\n'):
+                with contextlib.suppress(ValueError):
+                    rec = json.loads(line)
+                    if isinstance(rec, dict) and isinstance(rec.get('r'), str) and rec.get('k') in ('f', 'l', 's'):
+                        completed[(rec['k'], rec['r'])] = {'s': rec['s'], 'd': rec['d']}
+    return completed
+
+
+def _write_progress(tx_dir, entries):
+    path, tmp = tx_dir / 'progress.jsonl', tx_dir / f'.progress-{uuid.uuid4().hex}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        for (kind, rel), rec in sorted(entries.items()):
+            fh.write(json.dumps({'k': kind, 'r': rel, 's': rec['s'], 'd': rec['d']}, separators=(',', ':')) + '\n')
+        fh.flush(); os.fsync(fh.fileno())
+    os.replace(tmp, path); sync(tx_dir)
+
+
+def _append_progress(tx_dir, batch_records):
+    if not batch_records:
+        return
+    payload = ''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in batch_records).encode('utf-8')
+    fd = os.open(tx_dir / 'progress.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        view = memoryview(payload)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _cleanup_tx_dir(tx_dir):
+    for name in ('tx.json', 'source.json', 'target.json', 'progress.jsonl'):
+        (tx_dir / name).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        os.rmdir(tx_dir)
+    sync(tx_dir.parent)
 
 
 def _mark_check(tx_dir, tx, message):
     tx['state'], tx['error'] = 'CHECK', str(message)[:200]
     _save_tx(tx_dir, tx)
     return {'kind': 'outputArchive', 'jobId': tx['jobId'], 'ownerId': tx.get('ownerId'),
-            'project': tx.get('project'), 'state': 'CHECK', 'error': tx['error']}
+            'project': tx.get('project'), 'state': 'CHECK', 'error': tx['error'],
+            'allocBytes': tx.get('allocBytes', tx.get('hotBytes', 0))}
 
 
-def _verify_public_link(entry, key):
-    return entry.is_symlink() and os.readlink(entry) == str(store.MOUNT / key)
+def _archive_trash_status(base, jid, cold):
+    """REVIEW-1 #5: recognize user-deleted/purged/restored archive output during HOLD."""
+    best, cold_str = None, str(cold)
+    for rec in records(base / '.trash'):
+        with contextlib.suppress(OSError, ValueError):
+            row = s.read_json(rec)
+            if (isinstance(row, dict) and row.get('kind') == 'output' and row.get('jobId') == jid
+                    and not row.get('path') and row.get('originalPath') == cold_str
+                    and row.get('state') in ('TRASHED', 'PURGED', 'RESTORED')):
+                ts = row.get('deletedAt') or 0
+                if best is None or ts >= best[0]:
+                    best = (ts, row['state'], rec.stem)
+    return (best[1], base / '.trash' / (best[2] + '.data')) if best else (None, None)
 
 
-def _enter_hold(tx_dir, tx, entry, swap, cold, base, key, now, ctx):
+def _enter_hold(tx_dir, tx, source_m, target_m, entry, swap, cold, base, key, now, ctx):
     if not _verify_public_link(entry, key):
         raise ValueError('工作盘链接指向不符，保留两份。')
     s.private_dir(swap, same_disk_as=tx_dir)
     s.private_dir(cold, same_disk_as=base)
     si, ci = os.stat(swap, follow_symlinks=False), os.stat(cold, follow_symlinks=False)
-    if (si.st_dev, si.st_ino) != (tx['source']['root']['dev'], tx['source']['root']['ino']) or \
-       (ci.st_dev, ci.st_ino) != (tx['target']['root']['dev'], tx['target']['root']['ino']):
+    if (si.st_dev, si.st_ino) != (source_m['root']['dev'], source_m['root']['ino']) or \
+       (ci.st_dev, ci.st_ino) != (target_m['root']['dev'], target_m['root']['ino']):
         raise ValueError('换链后目录身份与清单不符。')
     tx.update(state='HOLD', switchedAt=now, holdUntil=now + ctx['hold_seconds'],
               rootCtimeHot=si.st_ctime_ns, rootCtimeCold=ci.st_ctime_ns)
@@ -521,19 +685,18 @@ def _revert_prepared(tx_dir, tx, swap, pending, *, clear_if_missing=False):
     if pending.exists() and tx.get('tagStartedAt') is not None:
         _untag_tree(pending)
     tx['state'] = 'COPYING'
-    for k in ('target', 'tagStartedAt'):
-        tx.pop(k, None)
+    tx.pop('tagStartedAt', None)
+    (tx_dir / 'target.json').unlink(missing_ok=True)
     if clear_if_missing and not pending.exists():
-        tx['completed'] = {}
+        (tx_dir / 'progress.jsonl').unlink(missing_ok=True)
         tx.pop('partial', None)
     _save_tx(tx_dir, tx)
 
 
 def _probe_entry(entry, root, snap, now, ctx, *, expected_pid=None, check_leases=True):
-    """Scan entry and run Point 1 checks (empty, settle, /proc, read lease). Returns (manifest, state, reason)."""
     with s.directory(s.private_dir(entry, same_disk_as=root)) as h_fd:
         m = scan_tree(h_fd, expected_projid=expected_pid)
-        if not m['files'] and m['logicalBytes'] == 0:
+        if _entry_count(m) == 0:
             return m, 'SKIPPED', '空输出目录'
         if m['maxCtimeNs'] > int((now - ctx['settle_seconds']) * 1e9):
             return m, 'SKIPPED', '目录最近刚发生变动，延后处理'
@@ -541,72 +704,61 @@ def _probe_entry(entry, root, snap, now, ctx, *, expected_pid=None, check_leases
             return m, 'SKIPPED', '进程正在访问该输出目录或文件'
         if check_leases:
             try:
-                if not check_tree_leases(h_fd, m, ctx['lease_fn']):
+                if verify_tree(h_fd, m, lease_fn=ctx['lease_fn']) is None:
                     return m, 'SKIPPED', '输出文件存在活跃写者或可写共享映射'
             except probe.LeaseUnavailableError as err:
                 return m, 'DEFERRED', str(err)[:200]
         return m, None, None
 
 
-def _verify_ready(config, root, history, entry, jid, owner, key, source_m, ctx, *, deadline=None):
-    """Re-verify pressure, eligibility, /proc, manifest and leases (Point 2)."""
-    now = ctx['clock']()
-    _, _, pressure = _disk_pressure(root)
-    snap = _inspect_node(config, root, history, ctx)
-    if snap['trash_errors']:
-        return snap['trash_errors'][0]['error'], 'TRASH'
-    reason = _eligible_reason(jid, owner, key, snap, now, pressure)
-    if reason:
-        return reason, 'DEFERRED'
-    if snap['proc'].blocks_tree(tree_inodes(source_m)):
-        return '切换前有进程访问该输出目录或文件。', 'DEFERRED'
-    with s.directory(entry) as h_fd:
-        verify_tree(h_fd, source_m)
-        if not check_tree_leases(h_fd, source_m, ctx['lease_fn'], check_deadline=deadline, monotonic=ctx['monotonic']):
-            return '切换前发现活跃写者。', 'SKIPPED'
-    if deadline is not None and ctx['monotonic']() > deadline:
-        return '切换前复核超出时间预算，延后处理。', 'DEFERRED'
-    return None, None
-
-
 def _run_gc(config, root, base, tx_dir, tx, snap, ctx, *, resuming=False):
-    """DECISIONS §2: per-file lease-guarded verification + unlink, bottom-up rmdir."""
+    """DECISIONS §2 + REVIEW-1 #1/#5: lease-guarded verification + per-entry unlink, bottom-up rmdir."""
     jid, owner, project = tx['jobId'], tx['ownerId'], tx['project']
     key = store.relative(owner, project, jid)
     entry, swap, cold = root / 'outputs' / jid, tx_dir / 'swap', base / 'projects' / key
     row_base = {'kind': 'outputArchive', 'jobId': jid, 'ownerId': owner, 'project': project}
     if not ctx['check_enabled'](config):
         return None
-    if not _verify_public_link(entry, key):
-        return _mark_check(tx_dir, tx, '工作盘输出链接缺失或指向变化，保留两份。')
-    if not swap.exists() or swap.is_symlink():
-        if resuming and not os.path.lexists(swap):
-            (tx_dir / 'tx.json').unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                os.rmdir(tx_dir)
-            sync(tx_dir.parent)
-            return {**row_base, 'state': 'RELEASED', 'releasedBytes': tx.get('hotBytes', 0)}
-        return _mark_check(tx_dir, tx, '旧副本目录异常，保留两份。')
-    if not cold.exists() or cold.is_symlink():
-        return _mark_check(tx_dir, tx, '归档盘副本缺失，保留工作盘旧副本。')
-
-    source_m, target_m = tx.get('source'), tx.get('target')
-    if not isinstance(source_m, dict) or not isinstance(target_m, dict):
+    if resuming and not os.path.lexists(swap):
+        _cleanup_tx_dir(tx_dir)
+        return {**row_base, 'state': 'RELEASED', 'releasedBytes': tx.get('hotBytes', 0)}
+    try:
+        source_m, target_m = s.read_json(tx_dir / 'source.json'), s.read_json(tx_dir / 'target.json')
+    except (OSError, ValueError):
         return _mark_check(tx_dir, tx, '缺少有效迁移清单，保留两份。')
+
+    trash_state, trash_payload = _archive_trash_status(base, jid, cold)
+    verify_dir, allow_cold_ctime_any, require_link = None, False, True
+    if _verify_public_link(entry, key) and cold.exists() and not cold.is_symlink():
+        verify_dir, allow_cold_ctime_any = cold, (trash_state == 'RESTORED')
+    elif not os.path.lexists(entry) and not os.path.lexists(cold):
+        if trash_state == 'TRASHED' and trash_payload.exists() and not trash_payload.is_symlink():
+            verify_dir, allow_cold_ctime_any, require_link = trash_payload, True, False
+        elif trash_state == 'PURGED' and not os.path.lexists(trash_payload):
+            verify_dir, require_link = None, False
+        else:
+            return _mark_check(tx_dir, tx, '工作盘链接与归档副本缺失且无有效回收站记录，保留旧副本。')
+    else:
+        return _mark_check(tx_dir, tx, '工作盘链接或归档副本状态异常，保留两份。')
+
     try:
         s.private_dir(swap, same_disk_as=tx_dir)
-        s.private_dir(cold, same_disk_as=base)
-        with s.directory(swap) as o_fd, s.directory(cold) as f_fd:
-            o_live = verify_tree(o_fd, source_m, allowed_root_ctime_ns=tx.get('rootCtimeHot'), partial_ok=resuming)
-            verify_tree(f_fd, target_m, allowed_root_ctime_ns=tx.get('rootCtimeCold'), partial_ok=False)
+        if verify_dir is not None:
+            s.private_dir(verify_dir, same_disk_as=base)
+        with s.directory(swap) as o_fd:
+            o_live = verify_tree(o_fd, source_m, allowed_root_ctime_ns=tx.get('rootCtimeHot'), partial_ok=resuming, lease_fn=ctx['lease_fn'])
+            if o_live is None:
+                return _mark_check(tx_dir, tx, '旧副本存在活跃写者，保留两份。')
+            if verify_dir is not None:
+                with s.directory(verify_dir) as f_fd:
+                    verify_tree(f_fd, target_m, allowed_root_ctime_ns=tx.get('rootCtimeCold'),
+                                allow_root_ctime_any=allow_cold_ctime_any, partial_ok=False)
             o_inodes = tree_inodes(o_live)
             fresh_proc = _scan_proc(root, base / 'projects', snap['unit_to_job'], snap['job_specs'], snap['terminal_specs'], ctx)
             if fresh_proc.has_write_map(o_inodes):
                 return _mark_check(tx_dir, tx, '旧副本存在可写共享映射，保留两份。')
-            if not check_tree_leases(o_fd, o_live, ctx['lease_fn']):
-                return _mark_check(tx_dir, tx, '旧副本存在活跃写者，保留两份。')
             if fresh_proc.blocks_tree(o_inodes):
-                return {**row_base, 'state': 'HOLD', 'reason': '仍有进程打开旧目录或只读引用，延后清理。'}
+                return {**row_base, 'state': 'HOLD', 'reason': '仍有进程打开旧目录或只读引用，延后清理。', 'allocBytes': tx.get('allocBytes', tx.get('hotBytes', 0))}
     except (OSError, ValueError, probe.LeaseUnavailableError) as err:
         return _mark_check(tx_dir, tx, err)
 
@@ -614,43 +766,62 @@ def _run_gc(config, root, base, tx_dir, tx, snap, ctx, *, resuming=False):
         tx['state'], tx['gcStartedAt'] = 'GC', ctx['clock']()
         _save_tx(tx_dir, tx)
 
-    files = sorted(o_live['files'])
-    for start in range(0, len(files), GC_BATCH_SIZE):
+    work = ([('f', r) for r in sorted(o_live['files'])]
+            + [('l', r) for r in sorted(o_live['links'])]
+            + [('s', r) for r in sorted(o_live['sockets'])])
+    for start in range(0, len(work), GC_BATCH_SIZE):
         if not ctx['check_enabled'](config):
             return {**row_base, 'state': 'GC', 'reason': '自动归档已关闭，暂停清理。'}
         try:
             with store.io_lock(config, exclusive=True):
-                ex_deadline = ctx['monotonic']() + ctx['ex_budget']
-                if not _verify_public_link(entry, key):
+                ex_deadline = ctx['monotonic']() + ctx['gc_ex_budget']
+                if require_link and not _verify_public_link(entry, key):
                     return _mark_check(tx_dir, tx, '清理期间输出链接变化，保留剩余旧副本。')
-                with s.directory(swap) as o_fd, s.directory(cold) as f_fd:
-                    if os.fstat(o_fd).st_ino != source_m['root']['ino'] or os.fstat(f_fd).st_ino != target_m['root']['ino']:
+                with s.directory(swap) as o_fd, (s.directory(verify_dir) if verify_dir is not None else contextlib.nullcontext(None)) as f_fd:
+                    if os.fstat(o_fd).st_ino != source_m['root']['ino'] or (f_fd is not None and os.fstat(f_fd).st_ino != target_m['root']['ino']):
                         return _mark_check(tx_dir, tx, '清理期间目录身份变化，保留剩余旧副本。')
-                    for rel in files[start:start + GC_BATCH_SIZE]:
+                    for kind, rel in work[start:start + GC_BATCH_SIZE]:
                         if ctx['monotonic']() > ex_deadline:
                             return {**row_base, 'state': 'GC', 'reason': '清理让行，下轮继续。'}
                         try:
-                            with _open_rel_parent(o_fd, rel) as (op, on), _open_rel_parent(f_fd, rel) as (fp, fn):
-                                s_fd = _open_readonly(on, op)
-                                try:
-                                    with ctx['lease_fn'](s_fd) as lease:
-                                        si = os.fstat(s_fd)
-                                        if not stat.S_ISREG(si.st_mode) or not _same_file(_file_meta(si), source_m['files'][rel]):
-                                            return _mark_check(tx_dir, tx, f'旧文件已变化，停止清理：{rel}')
-                                        d_fd = _open_readonly(fn, fp)
-                                        try:
-                                            di = os.fstat(d_fd)
-                                            if not stat.S_ISREG(di.st_mode) or not _same_file(_file_meta(di), target_m['files'][rel]):
-                                                return _mark_check(tx_dir, tx, f'归档文件不一致，停止清理：{rel}')
-                                        finally:
-                                            os.close(d_fd)
-                                        if not lease.intact():
-                                            return _mark_check(tx_dir, tx, f'删除前租约被打断，保留两份：{rel}')
-                                        _emit(ctx, 'before_gc_unlink', jid, {'rel': rel})
-                                        os.unlink(on, dir_fd=op)
-                                        _emit(ctx, 'after_gc_unlink', jid, {'rel': rel})
-                                finally:
-                                    os.close(s_fd)
+                            with _open_rel_parent(o_fd, rel) as (op, on), \
+                                    (_open_rel_parent(f_fd, rel) if f_fd is not None else contextlib.nullcontext((None, None))) as (fp, fn):
+                                if kind == 'f':
+                                    s_fd = _open_readonly(on, op)
+                                    try:
+                                        with ctx['lease_fn'](s_fd) as lease:
+                                            si = os.fstat(s_fd)
+                                            if not stat.S_ISREG(si.st_mode) or not _same_file(_file_meta(si), source_m['files'][rel]):
+                                                return _mark_check(tx_dir, tx, f'旧文件已变化，停止清理：{rel}')
+                                            if f_fd is not None:
+                                                d_fd = _open_readonly(fn, fp)
+                                                try:
+                                                    di = os.fstat(d_fd)
+                                                    if not stat.S_ISREG(di.st_mode) or not _same_file(_file_meta(di), target_m['files'][rel]):
+                                                        return _mark_check(tx_dir, tx, f'归档文件不一致，停止清理：{rel}')
+                                                finally:
+                                                    os.close(d_fd)
+                                            if not lease.intact():
+                                                return _mark_check(tx_dir, tx, f'删除前租约被打断，保留两份：{rel}')
+                                            _emit(ctx, 'before_gc_unlink', jid, {'rel': rel})
+                                            os.unlink(on, dir_fd=op)
+                                            _emit(ctx, 'after_gc_unlink', jid, {'rel': rel})
+                                    finally:
+                                        os.close(s_fd)
+                                else:
+                                    si = os.stat(on, dir_fd=op, follow_symlinks=False)
+                                    is_link = (kind == 'l')
+                                    ok_src = (stat.S_ISLNK(si.st_mode) and _same_link(_link_meta(si, os.readlink(on, dir_fd=op)), source_m['links'][rel])) if is_link \
+                                        else (stat.S_ISSOCK(si.st_mode) and _same_sock(_sock_meta(si), source_m['sockets'][rel]))
+                                    if not ok_src:
+                                        return _mark_check(tx_dir, tx, f'旧条目已变化，停止清理：{rel}')
+                                    if f_fd is not None:
+                                        di = os.stat(fn, dir_fd=fp, follow_symlinks=False)
+                                        ok_dst = (stat.S_ISLNK(di.st_mode) and _same_link(_link_meta(di, os.readlink(fn, dir_fd=fp)), target_m['links'][rel])) if is_link \
+                                            else (stat.S_ISSOCK(di.st_mode) and _same_sock(_sock_meta(di), target_m['sockets'][rel]))
+                                        if not ok_dst:
+                                            return _mark_check(tx_dir, tx, f'归档条目不一致，停止清理：{rel}')
+                                    os.unlink(on, dir_fd=op)
                         except (OSError, ValueError, probe.LeaseBusyError, probe.LeaseUnavailableError) as err:
                             return _mark_check(tx_dir, tx, err)
         except BlockingIOError:
@@ -658,7 +829,7 @@ def _run_gc(config, root, base, tx_dir, tx, snap, ctx, *, resuming=False):
 
     try:
         with store.io_lock(config, exclusive=True):
-            if not _verify_public_link(entry, key):
+            if require_link and not _verify_public_link(entry, key):
                 return _mark_check(tx_dir, tx, '清理目录前链接变化，保留两份。')
             with s.directory(swap) as o_fd:
                 for rel in sorted(o_live['dirs'], key=lambda p: (-p.count('/'), p)):
@@ -673,12 +844,8 @@ def _run_gc(config, root, base, tx_dir, tx, snap, ctx, *, resuming=False):
                 if os.listdir(o_fd):
                     return _mark_check(tx_dir, tx, '旧目录根出现清单外文件，保留现场。')
             with s.directory(tx_dir) as t_fd:
-                os.rmdir('swap', dir_fd=t_fd)
-                os.fsync(t_fd)
-            (tx_dir / 'tx.json').unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                os.rmdir(tx_dir)
-            sync(tx_dir.parent)
+                os.rmdir('swap', dir_fd=t_fd); os.fsync(t_fd)
+            _cleanup_tx_dir(tx_dir)
     except BlockingIOError:
         return {**row_base, 'state': 'GC', 'reason': '输出锁忙，延后完成目录清理。'}
     except (OSError, ValueError) as err:
@@ -687,7 +854,6 @@ def _run_gc(config, root, base, tx_dir, tx, snap, ctx, *, resuming=False):
 
 
 def recover(config, root, base, snap, ctx):
-    """Reconcile interrupted v3 transactions and expired HOLD copies; leave legacy switch dirs as CHECK."""
     notices, blocked = [], set()
     switches = root / '.output-switch'
     if not switches.exists():
@@ -725,30 +891,38 @@ def recover(config, root, base, snap, ctx):
         if state == 'CHECK':
             blocked.add(jid)
             notices.append({'kind': 'outputArchive', 'jobId': jid, 'ownerId': owner, 'project': project,
-                            'state': 'CHECK', 'error': tx.get('error', '请人工核对两份输出。')})
+                            'state': 'CHECK', 'error': tx.get('error', '请人工核对两份输出。'),
+                            'allocBytes': tx.get('allocBytes', tx.get('hotBytes', 0))})
         elif state == 'COPYING':
             if os.path.lexists(cold) or entry.is_symlink():
-                blocked.add(jid)
-                notices.append(_mark_check(tx_dir, tx, '迁移状态与磁盘入口不符，保留现场请核对。'))
+                blocked.add(jid); notices.append(_mark_check(tx_dir, tx, '迁移状态与磁盘入口不符，保留现场请核对。'))
         elif state == 'PREPARED':
             if entry.is_symlink():
                 blocked.add(jid)
                 try:
+                    source_m, target_m = s.read_json(tx_dir / 'source.json'), s.read_json(tx_dir / 'target.json')
                     sync(entry.parent); sync(tx_dir)
-                    _enter_hold(tx_dir, tx, entry, swap, cold, base, key, now, ctx)
-                    notices.append({'kind': 'outputArchive', 'jobId': jid, 'ownerId': owner, 'project': project, 'state': 'HOLD'})
+                    _enter_hold(tx_dir, tx, source_m, target_m, entry, swap, cold, base, key, now, ctx)
+                    notices.append({'kind': 'outputArchive', 'jobId': jid, 'ownerId': owner, 'project': project,
+                                    'state': 'HOLD', 'allocBytes': tx.get('allocBytes', tx.get('hotBytes', 0))})
                 except (OSError, ValueError, KeyError) as err:
                     notices.append(_mark_check(tx_dir, tx, err))
             elif os.path.lexists(cold):
-                blocked.add(jid)
-                notices.append(_mark_check(tx_dir, tx, '归档目录已公开但工作盘未切换，保留两份请核对。'))
+                blocked.add(jid); notices.append(_mark_check(tx_dir, tx, '归档目录已公开但工作盘未切换，保留两份请核对。'))
             else:
                 _revert_prepared(tx_dir, tx, swap, pending, clear_if_missing=True)
         elif state == 'HOLD':
             blocked.add(jid)
             if now < tx.get('holdUntil', float('inf')):
-                if not _verify_public_link(entry, key) or not swap.is_dir() or not cold.is_dir():
-                    notices.append(_mark_check(tx_dir, tx, '保留期内目录状态异常，保留两份。'))
+                if not swap.is_dir() or swap.is_symlink():
+                    notices.append(_mark_check(tx_dir, tx, '保留期内旧副本异常，保留现场。'))
+                elif not (_verify_public_link(entry, key) and cold.is_dir() and not cold.is_symlink()):
+                    t_state, t_payload = _archive_trash_status(base, jid, cold)
+                    valid_del = (not os.path.lexists(entry) and not os.path.lexists(cold) and (
+                        (t_state == 'TRASHED' and t_payload.is_dir() and not t_payload.is_symlink())
+                        or (t_state == 'PURGED' and not os.path.lexists(t_payload))))
+                    if not valid_del:
+                        notices.append(_mark_check(tx_dir, tx, '保留期内目录状态异常，保留两份。'))
             else:
                 res = _run_gc(config, root, base, tx_dir, tx, snap, ctx, resuming=False)
                 if res is not None:
@@ -759,12 +933,11 @@ def recover(config, root, base, snap, ctx):
             if res is not None:
                 notices.append(res)
         else:
-            blocked.add(jid)
-            notices.append(_mark_check(tx_dir, tx, f'未知迁移状态：{state}'))
+            blocked.add(jid); notices.append(_mark_check(tx_dir, tx, f'未知迁移状态：{state}'))
     return notices, blocked
 
 
-def _reconcile_staging(pending, cold_dev, source_m, tx, now):
+def _reconcile_staging(tx_dir, pending, cold_dev, source_m, tx, now):
     if os.path.lexists(pending):
         s.private_dir(pending, same_disk_as=pending.parent)
     if (not isinstance(tx, dict) or tx.get('version') != 3 or not isinstance(tx.get('leaseCheckedAt'), (int, float))
@@ -774,30 +947,41 @@ def _reconcile_staging(pending, cold_dev, source_m, tx, now):
     if not pending.exists():
         return {}, None
 
-    valid_completed, valid_partial = {}, None
+    raw_progress, valid, valid_partial = _load_progress(tx_dir), {}, None
+    sec_map = {'f': ('files', _same_file), 'l': ('links', _same_link), 's': ('sockets', _same_sock)}
     with s.directory(pending) as p_fd:
-        def staged_ok(rel, expected_dst):
+        def staged_ok(kind, rel, expected_dst):
             with contextlib.suppress(OSError, ValueError):
                 with _open_rel_parent(p_fd, rel) as (parent_fd, name):
                     info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_dev == cold_dev and _same_file(_file_meta(info), expected_dst)
+                    if info.st_dev != cold_dev or info.st_nlink != 1:
+                        return False
+                    if kind == 'f':
+                        return stat.S_ISREG(info.st_mode) and _same_file(_file_meta(info), expected_dst)
+                    if kind == 'l':
+                        return stat.S_ISLNK(info.st_mode) and _same_link(_link_meta(info, os.readlink(name, dir_fd=parent_fd)), expected_dst)
+                    return stat.S_ISSOCK(info.st_mode) and _same_sock(_sock_meta(info), expected_dst)
             return False
-        for rel, entry in (tx.get('completed') or {}).items():
-            if rel in source_m['files'] and isinstance(entry, dict) and _same_file(entry.get('src', {}), source_m['files'][rel]) and staged_ok(rel, entry.get('dst', {})):
-                valid_completed[rel] = entry
+
+        for (kind, rel), rec in raw_progress.items():
+            sec, cmp_fn = sec_map[kind]
+            src_cur = source_m.get(sec, {}).get(rel)
+            if src_cur is not None and cmp_fn(rec.get('s', {}), src_cur) and staged_ok(kind, rel, rec.get('d', {})):
+                valid[(kind, rel)] = rec
+
         partial = tx.get('partial')
-        if isinstance(partial, dict) and partial.get('rel') in source_m['files'] and partial['rel'] not in valid_completed:
+        if isinstance(partial, dict) and partial.get('rel') in source_m['files'] and ('f', partial['rel']) not in valid:
             rel, off = partial['rel'], partial.get('offset')
-            if type(off) is int and 0 < off < source_m['files'][rel]['size'] and _same_file(partial.get('src', {}), source_m['files'][rel]) and staged_ok(rel, partial.get('dst', {})):
+            if type(off) is int and 0 < off < source_m['files'][rel]['size'] and _same_file(partial.get('src', {}), source_m['files'][rel]) and staged_ok('f', rel, partial.get('dst', {})):
                 valid_partial = partial
-        keep = set(valid_completed) | ({valid_partial['rel']} if valid_partial else set())
+
+        keep_rels = {rel for _, rel in valid} | ({valid_partial['rel']} if valid_partial else set())
         def prune(fd, prefix):
             with os.scandir(fd) as entries:
                 items = list(entries)
             for item in items:
                 rel = f'{prefix}/{item.name}' if prefix else item.name
-                info = item.stat(follow_symlinks=False)
-                if stat.S_ISDIR(info.st_mode):
+                if stat.S_ISDIR(item.stat(follow_symlinks=False).st_mode):
                     child = os.open(item.name, d.DIR_FLAGS, dir_fd=fd)
                     try:
                         prune(child, rel)
@@ -806,51 +990,113 @@ def _reconcile_staging(pending, cold_dev, source_m, tx, now):
                     if rel not in source_m['dirs']:
                         with contextlib.suppress(OSError):
                             os.rmdir(item.name, dir_fd=fd)
-                elif rel not in keep:
+                elif rel not in keep_rels:
                     os.unlink(item.name, dir_fd=fd)
         prune(p_fd, '')
-    return valid_completed, valid_partial
+    return valid, valid_partial
 
 
-def _copy_files(config, entry, pending, tx_dir, tx, source_m, rate_ctrl, deadline, ctx):
-    jid, completed, partial = tx['jobId'], tx['completed'], tx.get('partial')
+def _copy_files(config, entry, pending, tx_dir, tx, source_m, completed, rate_ctrl, deadline, ctx):
+    """REVIEW-1 #2 & #3: copy files/links/sockets with batched fsync and append-only progress.jsonl."""
+    jid, partial = tx['jobId'], tx.get('partial')
+    batch_records, batch_files_to_sync, batch_dirs = [], [], set()
+    batch_bytes, batch_start = 0, ctx['monotonic']()
+
+    def flush_batch(p_fd):
+        nonlocal batch_bytes, batch_start
+        if not batch_records:
+            return
+        cur_p, cur_fd = None, None
+        try:
+            for rel in batch_files_to_sync:
+                parent_rel, name = rel.rsplit('/', 1) if '/' in rel else ('', rel)
+                if parent_rel != cur_p:
+                    if cur_fd is not None:
+                        os.close(cur_fd)
+                    cur_p = parent_rel
+                    if parent_rel == '':
+                        cur_fd = os.dup(p_fd)
+                    else:
+                        with _open_rel_parent(p_fd, rel) as (dp, _):
+                            cur_fd = os.dup(dp)
+                fd = _open_readonly(name, cur_fd)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+        finally:
+            if cur_fd is not None:
+                os.close(cur_fd)
+        for drel in sorted(batch_dirs):
+            if drel == '':
+                os.fsync(p_fd)
+            else:
+                with _open_rel_parent(p_fd, drel) as (dp, dn):
+                    dfd = os.open(dn, d.DIR_FLAGS, dir_fd=dp)
+                    try:
+                        os.fsync(dfd)
+                    finally:
+                        os.close(dfd)
+        _emit(ctx, 'after_file_fsync_before_tx_commit', jid, {
+            'rel': batch_records[-1]['r'], 'rels': [r['r'] for r in batch_records], 'count': len(batch_records),
+        })
+        _append_progress(tx_dir, batch_records)
+        for rec in batch_records:
+            completed[(rec['k'], rec['r'])] = {'s': rec['s'], 'd': rec['d']}
+        batch_records.clear(); batch_files_to_sync.clear(); batch_dirs.clear()
+        batch_bytes, batch_start = 0, ctx['monotonic']()
+
+    def maybe_flush(p_fd):
+        bf = ctx['batch_files']
+        if batch_bytes >= ctx['batch_bytes'] or (ctx['monotonic']() - batch_start) >= ctx['batch_seconds'] or (bf is not None and len(batch_records) >= bf):
+            flush_batch(p_fd)
+
     with s.directory(entry) as h_fd, s.directory(pending) as p_fd:
         for rel in sorted(source_m['dirs']):
             with _open_rel_parent(p_fd, rel, create=True) as (pf, name):
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(name, 0o700, dir_fd=pf)
-        for rel in sorted(source_m['files']):
-            if not ctx['check_enabled'](config):
-                return 'DISABLED'
-            if rel in completed:
-                continue
-            expected = source_m['files'][rel]
-            resume_off = partial['offset'] if isinstance(partial, dict) and partial.get('rel') == rel else 0
-            with _open_rel_parent(h_fd, rel) as (sp, sn), _open_rel_parent(p_fd, rel, create=True) as (dp, dn):
-                src_fd = _open_readonly(sn, sp)
+
+        cached_p, cached_sp, cached_dp = None, None, None
+        try:
+            for rel in sorted(source_m['files']):
+                if not ctx['check_enabled'](config):
+                    flush_batch(p_fd); return 'DISABLED'
+                if ('f', rel) in completed:
+                    continue
+                expected = source_m['files'][rel]
+                resume_off = partial['offset'] if isinstance(partial, dict) and partial.get('rel') == rel else 0
+                parent_rel, fname = rel.rsplit('/', 1) if '/' in rel else ('', rel)
+                if parent_rel != cached_p:
+                    for fd in (cached_sp, cached_dp):
+                        if fd is not None:
+                            os.close(fd)
+                    cached_p = parent_rel
+                    if parent_rel == '':
+                        cached_sp, cached_dp = os.dup(h_fd), os.dup(p_fd)
+                    else:
+                        with _open_rel_parent(h_fd, rel) as (sp, _), _open_rel_parent(p_fd, rel, create=True) as (dp, _):
+                            cached_sp, cached_dp = os.dup(sp), os.dup(dp)
+
+                src_fd = _open_readonly(fname, cached_sp)
                 try:
                     pre = os.fstat(src_fd)
                     if not stat.S_ISREG(pre.st_mode) or not _same_file(_file_meta(pre), expected):
                         raise SourceChangedError(f'读取前源文件变化：{rel}')
                     if resume_off > 0:
-                        dst_fd = os.open(dn, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dp)
-                        os.ftruncate(dst_fd, resume_off)
-                        os.lseek(dst_fd, resume_off, os.SEEK_SET)
-                        os.lseek(src_fd, resume_off, os.SEEK_SET)
+                        dst_fd = os.open(fname, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=cached_dp)
+                        os.ftruncate(dst_fd, resume_off); os.lseek(dst_fd, resume_off, os.SEEK_SET); os.lseek(src_fd, resume_off, os.SEEK_SET)
                     else:
                         with contextlib.suppress(FileNotFoundError):
-                            os.unlink(dn, dir_fd=dp)
-                        dst_fd = os.open(dn, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dp)
-                    offset, paused = resume_off, False
+                            os.unlink(fname, dir_fd=cached_dp)
+                        dst_fd = os.open(fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=cached_dp)
+                    offset, stop = resume_off, None
                     try:
                         while True:
                             if not ctx['check_enabled'](config):
-                                os.fsync(dst_fd); os.fsync(dp)
-                                tx['partial'] = {'rel': rel, 'offset': offset, 'src': expected, 'dst': _file_meta(os.fstat(dst_fd))}
-                                _save_tx(tx_dir, tx)
-                                return 'DISABLED'
+                                stop = 'DISABLED'; break
                             if deadline is not None and ctx['monotonic']() >= deadline:
-                                paused = True; break
+                                stop = 'PAUSED'; break
                             t0 = ctx['monotonic']()
                             chunk = os.read(src_fd, CHUNK_BYTES)
                             if not chunk:
@@ -858,34 +1104,63 @@ def _copy_files(config, entry, pending, tx_dir, tx, source_m, rate_ctrl, deadlin
                             view = memoryview(chunk)
                             while view:
                                 view = view[os.write(dst_fd, view):]
-                            offset += len(chunk)
+                            offset += len(chunk); batch_bytes += len(chunk)
                             if not rate_ctrl.pace(len(chunk), ctx['monotonic']() - t0, deadline=deadline):
-                                paused = True; break
-                        if paused:
-                            os.fsync(dst_fd); os.fsync(dp)
+                                stop = 'PAUSED'; break
+                        if stop is not None:
+                            os.fsync(dst_fd); os.fsync(cached_dp)
+                            dst_partial = _file_meta(os.fstat(dst_fd))
+                            flush_batch(p_fd)
                             if 0 < offset < expected['size']:
-                                tx['partial'] = {'rel': rel, 'offset': offset, 'src': expected, 'dst': _file_meta(os.fstat(dst_fd))}
+                                tx['partial'] = {'rel': rel, 'offset': offset, 'src': expected, 'dst': dst_partial}
                                 _save_tx(tx_dir, tx)
                             elif offset == 0:
                                 with contextlib.suppress(FileNotFoundError):
-                                    os.unlink(dn, dir_fd=dp)
-                            return 'PAUSED'
-                        post = os.fstat(src_fd)
-                        if offset != expected['size'] or not _same_file(_file_meta(post), expected):
+                                    os.unlink(fname, dir_fd=cached_dp)
+                            return stop
+                        if offset != expected['size'] or not _same_file(_file_meta(os.fstat(src_fd)), expected):
                             with contextlib.suppress(FileNotFoundError):
-                                os.unlink(dn, dir_fd=dp)
+                                os.unlink(fname, dir_fd=cached_dp)
                             raise SourceChangedError(f'复制期间源文件变化：{rel}')
                         copy_metadata(src_fd, dst_fd)
                         _emit(ctx, 'after_file_copy_before_fsync', jid, {'rel': rel})
-                        os.fsync(dst_fd); os.fsync(dp)
-                        _emit(ctx, 'after_file_fsync_before_tx_commit', jid, {'rel': rel})
                         dst_meta = _file_meta(os.fstat(dst_fd))
                     finally:
                         os.close(dst_fd)
                 finally:
                     os.close(src_fd)
-            completed[rel], tx['partial'], partial = {'src': expected, 'dst': dst_meta}, None, None
-            _save_tx(tx_dir, tx)
+                if partial is not None:
+                    tx['partial'] = None; partial = None; _save_tx(tx_dir, tx)
+                batch_records.append({'k': 'f', 'r': rel, 's': expected, 'd': dst_meta})
+                batch_files_to_sync.append(rel); batch_dirs.add(parent_rel)
+                maybe_flush(p_fd)
+        finally:
+            for fd in (cached_sp, cached_dp):
+                if fd is not None:
+                    os.close(fd)
+
+        for kind, sec in (('l', 'links'), ('s', 'sockets')):
+            for rel in sorted(source_m.get(sec, {})):
+                if (kind, rel) in completed:
+                    continue
+                expected = source_m[sec][rel]
+                parent_rel = rel.rsplit('/', 1)[0] if '/' in rel else ''
+                with _open_rel_parent(p_fd, rel, create=True) as (dp, dn):
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(dn, dir_fd=dp)
+                    if kind == 'l':
+                        os.symlink(expected['target'], dn, dir_fd=dp)
+                        with contextlib.suppress(OSError, NotImplementedError):
+                            os.utime(dn, ns=(expected['atime_ns'], expected['mtime_ns']), dir_fd=dp, follow_symlinks=False)
+                        dst_meta = _link_meta(os.stat(dn, dir_fd=dp, follow_symlinks=False), expected['target'])
+                    else:
+                        _create_socket(dp, dn, expected['mode'])
+                        dst_meta = _sock_meta(os.stat(dn, dir_fd=dp, follow_symlinks=False))
+                batch_records.append({'k': kind, 'r': rel, 's': expected, 'd': dst_meta})
+                batch_dirs.add(parent_rel)
+                maybe_flush(p_fd)
+
+        flush_batch(p_fd)
         for rel in sorted(source_m['dirs'], key=lambda p: (-p.count('/'), p)):
             with _open_rel_parent(h_fd, rel) as (sp, sn), _open_rel_parent(p_fd, rel) as (dp, dn):
                 sd, dd = os.open(sn, d.DIR_FLAGS, dir_fd=sp), os.open(dn, d.DIR_FLAGS, dir_fd=dp)
@@ -911,7 +1186,7 @@ def migrate(config, root, base, entry, key, snap, rate_ctrl, deadline, ctx):
         except SkipEntryError as err:
             return {**row_base, 'state': 'SKIPPED', 'reason': str(err)[:200]}
         if st is not None:
-            return {**row_base, 'state': st, ('error' if st == 'DEFERRED' else 'reason'): reason}
+            return {**row_base, 'state': st, 'allocBytes': source_m['allocBytes'], ('error' if st == 'DEFERRED' else 'reason'): reason}
 
         history = store.content(config, True)
         v3_staging = s.private_dir(s.private_dir(base / '.incoming', create=True, same_disk_as=base) / V3, create=True, same_disk_as=base)
@@ -922,49 +1197,64 @@ def migrate(config, root, base, entry, key, snap, rate_ctrl, deadline, ctx):
         if (tx_dir / 'tx.json').exists():
             with contextlib.suppress(OSError, ValueError):
                 old_tx = s.read_json(tx_dir / 'tx.json')
-        completed, partial = _reconcile_staging(pending, cold_dev, source_m, old_tx, now)
+        completed, partial = _reconcile_staging(tx_dir, pending, cold_dev, source_m, old_tx, now)
         remaining = sum(
             max(0, max(m['size'], _alloc_bytes(m)) - (partial['offset'] if isinstance(partial, dict) and partial.get('rel') == rel else 0))
-            for rel, m in source_m['files'].items() if rel not in completed
+            for rel, m in source_m['files'].items() if ('f', rel) not in completed
         )
         s.require_workspace_space(base, needed=max(1, remaining))
         s.private_dir(pending, create=True, same_disk_as=v3_staging)
         s.private_dir(tx_dir, create=True, same_disk_as=v3_switches)
 
+        file_count = _entry_count(source_m)
+        s.atomic_json(tx_dir / 'source.json', source_m)
+        if completed or (tx_dir / 'progress.jsonl').exists():
+            _write_progress(tx_dir, completed)
         tx = {'version': 3, 'jobId': jid, 'ownerId': owner, 'project': project, 'state': 'COPYING',
-              'hotDev': source_m['root']['dev'], 'coldDev': cold_dev, 'source': source_m,
-              'hotBytes': source_m['taggedAllocBytes'], 'leaseCheckedAt': now, 'completed': completed, 'partial': partial}
+              'hotDev': source_m['root']['dev'], 'coldDev': cold_dev, 'hotBytes': source_m['taggedAllocBytes'],
+              'logicalBytes': source_m['logicalBytes'], 'allocBytes': source_m['allocBytes'],
+              'fileCount': file_count, 'leaseCheckedAt': now, 'partial': partial}
         _save_tx(tx_dir, tx)
 
         try:
-            copy_state = _copy_files(config, entry, pending, tx_dir, tx, source_m, rate_ctrl, deadline, ctx)
+            copy_state = _copy_files(config, entry, pending, tx_dir, tx, source_m, completed, rate_ctrl, deadline, ctx)
         except SourceChangedError:
             if attempt == 0:
                 continue
-            return {**row_base, 'state': 'SKIPPED', 'reason': '复制期间输出持续变动，延后处理。'}
+            return {**row_base, 'state': 'SKIPPED', 'allocBytes': source_m['allocBytes'], 'reason': '复制期间输出持续变动，延后处理。'}
         if copy_state != 'DONE':
             return {**row_base, 'state': 'PAUSED' if copy_state == 'PAUSED' else 'DEFERRED',
-                    'bytes': source_m['logicalBytes'], 'reason': '达到本轮复制时间预算，保留进度。' if copy_state == 'PAUSED' else '自动归档已关闭。'}
+                    'bytes': source_m['logicalBytes'], 'allocBytes': source_m['allocBytes'],
+                    'reason': '达到本轮复制时间预算，保留进度。' if copy_state == 'PAUSED' else '自动归档已关闭。'}
 
-        # Re-check pressure, eligibility, /proc, tree & read leases (Point 2) lock-free BEFORE tagging.
-        try:
-            reason, kind = _verify_ready(config, root, history, entry, jid, owner, key, source_m, ctx)
-        except SourceChangedError:
-            if attempt == 0:
-                continue
-            return {**row_base, 'state': 'SKIPPED', 'reason': '切换前输出持续变动，延后处理。'}
-        if reason is not None:
-            return {'kind': 'outputArchive', 'state': 'CHECK', 'error': reason} if kind == 'TRASH' else {**row_base, 'state': kind, 'reason': reason}
+        # REVIEW-1 #4: node-wide inspection stays OUTSIDE EX lock.
+        now = ctx['clock']()
+        _, _, pressure = _disk_pressure(root)
+        fresh_snap = _inspect_node(config, root, history, ctx)
+        skip_reason = _eligible_reason(jid, owner, key, fresh_snap, now, pressure)
+        if skip_reason:
+            return {**row_base, 'state': 'DEFERRED', 'allocBytes': source_m['allocBytes'], 'reason': skip_reason}
+        if fresh_snap['proc'].blocks_tree(tree_inodes(source_m)):
+            return {**row_base, 'state': 'DEFERRED', 'allocBytes': source_m['allocBytes'], 'reason': '切换前有进程访问该输出目录或文件。'}
+        with s.directory(entry) as h_fd:
+            try:
+                if verify_tree(h_fd, source_m, lease_fn=ctx['lease_fn']) is None:
+                    return {**row_base, 'state': 'SKIPPED', 'allocBytes': source_m['allocBytes'], 'reason': '切换前发现活跃写者。'}
+            except SourceChangedError:
+                if attempt == 0:
+                    continue
+                return {**row_base, 'state': 'SKIPPED', 'allocBytes': source_m['allocBytes'], 'reason': '切换前输出持续变动，延后处理。'}
 
-        # DECISIONS §6: tag private copy P right before switch, then scan D and prepare symlink O.
         tx['tagStartedAt'] = ctx['clock']()
         _save_tx(tx_dir, tx)
         try:
             _tag_archive_tree(config, owner, project, pending, base, ctx)
             with s.directory(pending) as p_fd:
                 target_m = scan_tree(p_fd)
-            if set(target_m['files']) != set(source_m['files']) or set(target_m['dirs']) != set(source_m['dirs']) or \
-               any(target_m['files'][r]['size'] != sm['size'] for r, sm in source_m['files'].items()):
+            if (set(target_m['files']) != set(source_m['files']) or set(target_m['dirs']) != set(source_m['dirs'])
+                    or set(target_m['links']) != set(source_m['links']) or set(target_m['sockets']) != set(source_m['sockets'])
+                    or any(target_m['files'][r]['size'] != sm['size'] for r, sm in source_m['files'].items())
+                    or any(target_m['links'][r]['target'] != lm['target'] for r, lm in source_m['links'].items())):
                 raise ValueError('归档暂存清单与源清单不一致，保留原目录。')
         except Exception:
             _untag_tree(pending); tx.pop('tagStartedAt', None); _save_tx(tx_dir, tx)
@@ -977,20 +1267,27 @@ def migrate(config, root, base, entry, key, snap, rate_ctrl, deadline, ctx):
         elif os.path.lexists(swap):
             return _mark_check(tx_dir, tx, '旧切换目录残留异常条目，保留现场。')
         swap.symlink_to(store.MOUNT / key); sync(tx_dir)
-        tx.update(target=target_m, state='PREPARED')
-        _save_tx(tx_dir, tx)
+        s.atomic_json(tx_dir / 'target.json', target_m)
+        tx['state'] = 'PREPARED'; _save_tx(tx_dir, tx)
         _emit(ctx, 'after_prepare_before_archive_rename', jid, {})
 
-        retry_copy = False
-        cold = base / 'projects' / key
+        retry_copy, cold = False, base / 'projects' / key
         try:
             with store.io_lock(config, exclusive=True):
                 ex_deadline = ctx['monotonic']() + ctx['ex_budget']
                 if not ctx['check_enabled'](config):
                     raise SwitchDeferredError('自动归档已关闭。')
-                reason, _ = _verify_ready(config, root, history, entry, jid, owner, key, source_m, ctx, deadline=ex_deadline)
-                if reason is not None:
-                    raise SwitchDeferredError(reason)
+                now = ctx['clock']()
+                _, _, pressure = _disk_pressure(root)
+                fast_reason = _fast_ex_check(config, root, jid, key, now, pressure)
+                if fast_reason:
+                    raise SwitchDeferredError(fast_reason)
+                with s.directory(s.private_dir(entry, same_disk_as=root)) as h_fd:
+                    if verify_tree(h_fd, source_m, lease_fn=ctx['lease_fn'], deadline=ex_deadline, monotonic=ctx['monotonic']) is None:
+                        raise SwitchDeferredError('切换前检测到活跃写者。')
+                if ctx['monotonic']() > ex_deadline:
+                    raise ExBudgetExceededError('切换前锁内复核超出时间预算。')
+
                 s.require_workspace_space(base, needed=1)
                 with s.directory(v3_staging) as pp, d.parent(history, str(key), create=True) as (fp, fn), \
                         s.directory(entry.parent) as hp, s.directory(tx_dir) as op:
@@ -1002,7 +1299,12 @@ def migrate(config, root, base, entry, key, snap, rate_ctrl, deadline, ctx):
                     _emit(ctx, 'after_exchange_before_parent_fsync', jid, {})
                     os.fsync(hp); os.fsync(op)
                     _emit(ctx, 'after_exchange_parent_fsync_before_hold_tx', jid, {})
-                    _enter_hold(tx_dir, tx, entry, swap, cold, base, key, ctx['clock'](), ctx)
+                    _enter_hold(tx_dir, tx, source_m, target_m, entry, swap, cold, base, key, ctx['clock'](), ctx)
+        except ExBudgetExceededError:
+            if not os.path.lexists(cold):
+                _revert_prepared(tx_dir, tx, swap, pending)
+            return {**row_base, 'state': 'SKIPPED', 'fileCount': file_count, 'allocBytes': source_m['allocBytes'],
+                    'reason': f'切换前锁内复核超过 {ctx["ex_budget"]:g} 秒预算（共 {file_count} 个文件），跳过本次切换。'}
         except SourceChangedError:
             if not os.path.lexists(cold):
                 _revert_prepared(tx_dir, tx, swap, pending)
@@ -1010,24 +1312,26 @@ def migrate(config, root, base, entry, key, snap, rate_ctrl, deadline, ctx):
         except (BlockingIOError, SwitchDeferredError) as err:
             if not os.path.lexists(cold):
                 _revert_prepared(tx_dir, tx, swap, pending)
-            return {**row_base, 'state': 'BUSY' if type(err) is BlockingIOError else 'DEFERRED', 'reason': str(err) or '输出锁忙，延后切换。'}
+            return {**row_base, 'state': 'BUSY' if type(err) is BlockingIOError else 'DEFERRED',
+                    'allocBytes': source_m['allocBytes'], 'reason': str(err) or '输出锁忙，延后切换。'}
         except (OSError, ValueError, RuntimeError) as err:
             if os.path.lexists(cold) or entry.is_symlink():
                 return _mark_check(tx_dir, tx, err)
             _revert_prepared(tx_dir, tx, swap, pending)
-            return {**row_base, 'state': 'DEFERRED', 'error': str(err)[:200]}
+            return {**row_base, 'state': 'DEFERRED', 'allocBytes': source_m['allocBytes'], 'error': str(err)[:200]}
 
         if retry_copy:
             if attempt == 0:
                 continue
-            return {**row_base, 'state': 'SKIPPED', 'reason': '切换前输出持续变动，延后处理。'}
+            return {**row_base, 'state': 'SKIPPED', 'allocBytes': source_m['allocBytes'], 'reason': '切换前输出持续变动，延后处理。'}
         try:
             with s.directory(swap) as o_fd:
-                if not check_tree_leases(o_fd, source_m, ctx['lease_fn']):
+                if verify_tree(o_fd, source_m, allowed_root_ctime_ns=tx.get('rootCtimeHot'), lease_fn=ctx['lease_fn']) is None:
                     return _mark_check(tx_dir, tx, '换链后检测到旧副本仍有写者，保留两份。')
         except (OSError, ValueError, probe.LeaseUnavailableError) as err:
             return _mark_check(tx_dir, tx, err)
-        return {**row_base, 'bytes': source_m['logicalBytes'], 'allocBytes': source_m['allocBytes'], 'state': 'ARCHIVED'}
+        return {**row_base, 'bytes': source_m['logicalBytes'], 'allocBytes': source_m['allocBytes'],
+                'fileCount': file_count, 'state': 'ARCHIVED'}
     return {**row_base, 'state': 'SKIPPED', 'reason': '输出持续变动，延后处理。'}
 
 
@@ -1061,7 +1365,7 @@ def plan(config, env=None):
                 continue
             if tx.get('state') in ('HOLD', 'GC', 'CHECK'):
                 known_v3.add(tx_dir.name)
-                hb = tx.get('hotBytes') or 0
+                hb = tx.get('allocBytes', tx.get('hotBytes', 0)) or 0
                 if tx['state'] in ('HOLD', 'GC'):
                     counts['holdingCount'] += 1; counts['holdingAllocBytes'] += hb
                 items.append({'jobId': tx_dir.name, 'ownerId': tx.get('ownerId'), 'project': tx.get('project'),
@@ -1082,23 +1386,19 @@ def plan(config, env=None):
                     continue
                 spec = snap['job_specs'].get(name)
                 if not spec:
-                    counts['unknownCount'] += 1
-                    items.append({'jobId': name, 'action': 'SKIP', 'reason': '缺少任务元数据'})
+                    counts['unknownCount'] += 1; items.append({'jobId': name, 'action': 'SKIP', 'reason': '缺少任务元数据'})
                     continue
                 owner, project = spec.get('ownerId') or spec['userId'], spec['project']
                 key = store.relative(owner, project, name)
-                pre_reason = (
-                    '单盘节点无需归档' if not dual_disk else
-                    snap['trash_errors'][0]['error'] if snap['trash_errors'] else
-                    _eligible_reason(name, owner, key, snap, now, pressure)
-                )
+                pre_reason = '单盘节点无需归档' if not dual_disk else _eligible_reason(name, owner, key, snap, now, pressure)
                 m, _, probe_reason = _probe_entry(entry, root, snap, now, ctx,
                                                   expected_pid=_expected_projid(config, owner, project),
                                                   check_leases=(pre_reason is None))
                 reason = pre_reason or probe_reason
                 fin = (snap['jobs_db'].get(name) or {}).get('finished_at')
                 item = {'jobId': name, 'ownerId': owner, 'project': project, 'bytes': m['logicalBytes'],
-                        'allocBytes': m['allocBytes'], 'finishedAt': fin, 'ageSeconds': (now - fin) if _valid_finished(fin, now) else None}
+                        'allocBytes': m['allocBytes'], 'fileCount': _entry_count(m),
+                        'finishedAt': fin, 'ageSeconds': (now - fin) if _valid_finished(fin, now) else None}
                 if reason is None:
                     counts['eligibleCount'] += 1; counts['eligibleAllocBytes'] += m['allocBytes']; counts['eligibleLogicalBytes'] += m['logicalBytes']
                     items.append({**item, 'action': 'MOVE', 'reason': '满足归档条件'})
@@ -1106,8 +1406,7 @@ def plan(config, env=None):
                     counts['skippedCount'] += 1; counts['skippedAllocBytes'] += m['allocBytes']
                     items.append({**item, 'action': 'SKIP', 'reason': reason})
             except (OSError, ValueError, KeyError, TypeError) as err:
-                counts['unknownCount'] += 1
-                items.append({'jobId': name, 'action': 'SKIP', 'reason': str(err)[:200]})
+                counts['unknownCount'] += 1; items.append({'jobId': name, 'action': 'SKIP', 'reason': str(err)[:200]})
     return {'checkedAt': now, 'enabled': config.get('archiveOutputs') is True, 'dualDisk': dual_disk,
             'disk': {'totalBytes': disk.total, 'usedBytes': disk.used, 'usedRatio': round(ratio, 4),
                      'pressure': pressure, 'thresholdAgeSeconds': PRESSURE_AGE if pressure else NORMAL_AGE},
@@ -1115,10 +1414,8 @@ def plan(config, env=None):
 
 
 def sweep(config, root, base, snap, blocked, ctx):
-    if snap['trash_errors']:
-        return list(snap['trash_errors'])
     _, _, pressure = _disk_pressure(root)
-    now, results, candidates, resuming = ctx['clock'](), [], [], set()
+    now, results, candidates, resuming = ctx['clock'](), list(snap['trash_errors']), [], set()
     v3_switches = root / '.output-switch' / V3
     if v3_switches.exists():
         for tx_dir in v3_switches.iterdir():
@@ -1192,6 +1489,20 @@ def sweep(config, root, base, snap, blocked, ctx):
     return results
 
 
+def _build_last_run(checked_at, rows):
+    summary, checks = {}, []
+    for row in rows:
+        st = row.get('state') or 'UNKNOWN'
+        b = summary.setdefault(st, {'count': 0, 'bytes': 0, 'allocBytes': 0, 'releasedBytes': 0})
+        b['count'] += 1
+        for k in ('bytes', 'allocBytes', 'releasedBytes'):
+            b[k] += int(row.get(k) or 0)
+        if st == 'CHECK':
+            checks.append({'jobId': row.get('jobId'), 'ownerId': row.get('ownerId'), 'project': row.get('project'),
+                           'reason': row.get('error') or row.get('reason') or '', 'allocBytes': int(row.get('allocBytes') or 0)})
+    return {'checkedAt': checked_at, 'summary': summary, 'checks': checks, 'items': rows}
+
+
 def collect(config, env=None):
     ctx = _env(env)
     if not ctx['check_enabled'](config):
@@ -1219,7 +1530,7 @@ def collect(config, env=None):
             else:
                 if ctx['check_enabled'](config):
                     rows.extend(sweep(config, root, base, snap, blocked, ctx))
-        s.atomic_json(base / 'last-run.json', {'checkedAt': ctx['clock'](), 'items': rows})
+        s.atomic_json(base / 'last-run.json', _build_last_run(ctx['clock'](), rows))
         return rows
 
 
