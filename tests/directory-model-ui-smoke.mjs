@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {guidePage} from '../guide.mjs';
+import {RESUME_STORAGE_KEY} from '../dist/navigation.js';
 import {refreshVisible} from './starbase-workflows.mjs';
 // Waits until a refresh has rebuilt `selector` (the old element is gone and a new one is there).
 async function rebuilt(page,selector,refresh){
@@ -400,12 +401,14 @@ try{
   await page.goto(origin+'/guide');await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-guide.png'),fullPage:true,animations:'disabled'});
   await page.route(identityOrigin+'/**',route=>route.fulfill({contentType:'text/html',body:'统一门户'}));
   await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
-  await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account');
-  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
+  // Leaving for the main site keeps this tab's place, and the address says where we come from, so it can offer the way back.
+  await page.evaluate(()=>{location.hash='jobs';});await page.locator('[data-nav=jobs][aria-current=page]').waitFor();await page.locator('#account-menu').evaluate(node=>{node.open=true;});
+  await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account?from=amax');
+  await page.goto(origin+'/#resources');assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),RESUME_STORAGE_KEY),'/#jobs');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
   // The top bar leads home and across, in the same order as on the other sites; the menu has one way out and names what
   // it leaves signed in; it lands on our own signed-out page.
-  assert.equal(await page.locator('#sites-home').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account#network');
-  assert.deepEqual(await page.locator('#site-menu a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account#mission',null],['media',identityOrigin+'/account#media',null],['network',identityOrigin+'/account#network',null]]);
+  assert.equal(await page.locator('#sites-home').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
+  assert.deepEqual(await page.locator('#site-menu a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null],['media',identityOrigin+'/account?from=amax#media',null],['network',identityOrigin+'/account?from=amax#network',null]]);
   await page.locator('#site-menu>summary').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'one panel at a time');
   await page.locator('#site-menu [aria-current]').click();assert.equal(await page.locator('#site-menu').getAttribute('open'),null,'the current site only closes the list');
   await page.keyboard.press('Enter');assert.ok(await page.locator('#site-menu [data-site=portal]').isVisible());await page.keyboard.press('Escape');assert.ok(await page.locator('#site-menu>summary').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
