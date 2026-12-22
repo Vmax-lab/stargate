@@ -399,10 +399,16 @@ try{
   await page.route(identityOrigin+'/**',route=>route.fulfill({contentType:'text/html',body:'统一门户'}));
   await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
   await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account');
-  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 STARGATE');
-  // The menu leads back to the portal and names what signing out leaves signed in; it lands on our own signed-out page.
-  assert.equal(await page.locator('#pass-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-logout-all').getAttribute('href'),identityOrigin+'/account');
-  assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。');
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
+  // The top bar leads home and across, in the same order as on the other sites; the menu has one way out and names what
+  // it leaves signed in; it lands on our own signed-out page.
+  assert.equal(await page.locator('#sites-home').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account#network');
+  assert.deepEqual(await page.locator('#site-menu a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account#mission',null],['media',identityOrigin+'/account#media',null],['network',identityOrigin+'/account#network',null]]);
+  await page.locator('#site-menu>summary').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'one panel at a time');
+  await page.locator('#site-menu [aria-current]').click();assert.equal(await page.locator('#site-menu').getAttribute('open'),null,'the current site only closes the list');
+  await page.keyboard.press('Enter');assert.ok(await page.locator('#site-menu [data-site=portal]').isVisible());await page.keyboard.press('Escape');assert.ok(await page.locator('#site-menu>summary').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
+  await page.locator('#account-menu-toggle').click();
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，其他网站已有的登录不受影响。');
   await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);
   await page.locator('#so-portal').waitFor();assert.equal(await page.locator('#so-portal').getAttribute('href'),identityOrigin+'/?left=amax');assert.equal(await page.locator('#so-account').getAttribute('href'),identityOrigin+'/account');
   assert.equal(await page.locator('#so-switch').getAttribute('href'),'/auth/login?prompt=login');await page.screenshot({path:join(shots,role+'-'+width+'-signed-out.png'),fullPage:true,animations:'disabled'});
@@ -413,7 +419,7 @@ try{
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
     assert.equal(await page.getByRole('link',{name:'统一门户管理'}).count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
-    assert.ok(await page.locator('#pass-portal').isHidden());assert.ok(await page.locator('#pass-logout-all').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
+    assert.equal(await page.locator('#sites-home,#site-menu').count(),0);assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
     assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
    }

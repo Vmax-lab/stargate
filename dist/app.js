@@ -21,7 +21,7 @@ import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} 
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
-import {renderPass,installDingTalkSettings} from './pass-menu-ui.js';
+import {renderPass,installSites,installDingTalkSettings} from './pass-menu-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
 const renderDingSettings=installDingTalkSettings(store);
 // The workshop's place in the top bar and phone bar goes before the shell measures the bar.
@@ -64,8 +64,8 @@ document.addEventListener('input',event=>{const el=event.target;if(event.isTrust
 function hasDraft(){for(const el of typed)if(!el.isConnected||!el.value.trim()||!(el.checkVisibility?el.checkVisibility({visibilityProperty:true}):el.getClientRects().length))typed.delete(el);return typed.size>0;}
 function sessionExpired(){const next=returnRoute(location.hash);expiredBar.querySelector('a').href='/auth/login'+(next?'?next='+encodeURIComponent(next):'');expiredBar.hidden=false;}
 function report(error){if(error.status===401&&hasDraft()){sessionExpired();return;}toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
-// A site with a display name shows it next to the wordmark, so nobody acts on the wrong site.
-if(siteName){const label=$('#brand-site');label.textContent=siteName;label.hidden=false;label.closest('.brand')?.setAttribute('aria-label',`STARGATE · ${siteName} 算力`);}
+// A site with a display name shows it under the wordmark, so nobody acts on the wrong site.
+const sites={portal:identityPortal,team:ownAccounts(),site:siteName};installSites(sites);
 // Signing in again comes back to this page.
 function openLogin(){const next=returnRoute(location.hash);location.replace('/auth/login'+(next?'?next='+encodeURIComponent(next):''));}
 // Open the linked post or task after the target page is ready.
@@ -84,7 +84,7 @@ function render(preserve=false){
   for(const el of document.querySelectorAll('[data-admin-only]'))el.hidden=!admin||el.hasAttribute('data-admin-entry')&&!hasAdminSections();
   for(const el of document.querySelectorAll('[data-page]'))el.hidden=el.dataset.page!==page;
   for(const el of document.querySelectorAll('[data-nav]')){el.classList.toggle('active',el.dataset.nav===page);el.setAttribute('aria-current',el.dataset.nav===page?'page':'false');}
-  renderDingSettings();renderPass(store,{portal:identityPortal,team:ownAccounts(),site:siteName});renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
+  renderDingSettings();renderPass(store,sites);renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:[siteName?siteName+' · 管理台':'管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
   const eyebrows={resources:computeServers(MACHINES).length+' 台服务器 · 实时',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'我提交的',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
@@ -111,13 +111,13 @@ function render(preserve=false){
   shell.update();
   adminConsole.update();
 }
-// Our administrators enter every team's site from here; inside one they find the way back.
+// Our administrators enter every team's site from here; inside one the top bar leads back.
 function renderSiteLinks(logged){
   const link=(href,text)=>Object.assign(document.createElement('a'),{href,textContent:text,className:'button quiet'});
-  const box=$('#site-links'),sites=logged?store.data?.teamSites||[]:[],home=logged&&typeof store.data?.platformHome==='string'?store.data.platformHome:null;
+  const box=$('#site-links'),teams=logged?store.data?.teamSites||[]:[];
   // Rebuild only when the links change, so the polling refresh keeps keyboard focus in the menu.
-  const key=JSON.stringify([sites,home]);if(box.dataset.key===key)return;box.dataset.key=key;
-  box.replaceChildren(...sites.map(site=>link(site.url,'进入团队 · '+site.name)),...(home?[link(home,'返回主站')]:[]));
+  const key=JSON.stringify(teams);if(box.dataset.key===key)return;box.dataset.key=key;
+  box.replaceChildren(...teams.map(site=>link(site.url,'进入团队 · '+site.name)));
   box.hidden=!box.childElementCount;
 }
 function renderResources(){
@@ -142,7 +142,6 @@ document.addEventListener('click',async event=>{
     case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(was&&identityPortal?'/signed-out.html':'/auth/login'));break;}
   }}catch(e){report(e);}
 });
-$('#edit-profile').addEventListener('click',()=>{const link=identityPortalLink('/account');if(link)location.assign(link);});
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 adminRoomUI(store,{machines:MACHINES,refresh:()=>render(true)});
 if(store.principal)defaultPage();render();openPendingDetail();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();

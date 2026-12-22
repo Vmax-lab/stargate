@@ -87,13 +87,14 @@ try{
   assert.deepEqual((await context.cookies(team)).map(cookie=>cookie.name),['team_session'],'only the team session, kept by the team host');
   assert.deepEqual(await context.cookies(home),[],'nothing of the team reaches our host');
   assert.equal(await page.locator('a.guide-top').evaluate(link=>link.href),team+'/guide');
-  assert.equal(await page.locator('#brand-site').textContent(),'视觉组','the team site names its team next to the wordmark');
+  assert.equal(await page.locator('#brand-site').textContent(),'视觉组团队站 · 独立账号','the team site says whose it is and that its accounts are its own');
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
   assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
-  assert.equal(await page.locator('#current-account .current-account-role').textContent(),'视觉组 · 成员');
-  assert.equal(await page.locator('#pass-portal').isHidden(),true,'no way to our portal from a team site');
-  assert.equal(await page.locator('#pass-scope').textContent(),'只退出视觉组。');
+  assert.equal(await page.locator('#current-account .current-account-role').textContent(),'成员');
+  assert.equal(await page.locator('#sites-home').evaluate(link=>link.textContent+link.href),'回团队首页'+team+'/');
+  assert.equal(await page.locator('#site-menu').count(),0,'no way to our portal or other sites from a team site');assert.ok(await page.locator('#pass-devices').isHidden());
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出当前团队站。');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     const geometry=await inspectGeometry(page,{roots:['#room-nav']});
@@ -246,16 +247,15 @@ try{
     await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
     await admin.locator('#account-menu-toggle').click();
     assert.equal(await admin.locator('#current-account .current-account-user').textContent(),'@admin','signed in on the team host as its first account');
-    assert.equal(await admin.locator('#current-account .current-account-role').textContent(),'视觉组 · 管理员');
+    assert.equal(await admin.locator('#current-account .current-account-role').textContent(),'管理员');
+    assert.equal(await admin.locator('#brand-site').textContent(),'正在代管视觉组');assert.equal(await admin.locator('#switch-label').textContent(),'结束代管并返回');
   };
   await enterTeam();
-  const back=admin.locator('#site-links a',{hasText:'返回主站'});
+  const back=admin.locator('#sites-home',{hasText:'返回 STARGATE'});
   assert.ok(await back.isVisible());assert.equal(await back.evaluate(link=>link.href),home+'/');
   for(const width of [1440,390,320]){
     await admin.setViewportSize({width,height:900});
-    // Measure once the menu has finished opening.
-    await back.evaluate(node=>Promise.all(node.closest('.account-popover').getAnimations().map(animation=>animation.finished)));
-    const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回主站 at '+width+': '+JSON.stringify(box));
+    const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
   }
   await admin.setViewportSize({width:1440,height:1000});
   await back.click();await admin.waitForURL(home+'/');
