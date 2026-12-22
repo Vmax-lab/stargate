@@ -1,5 +1,6 @@
 import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} from './maintenance-state.js';
-import {routePresentation,transferBytes} from './data-route.js';
+import {routePresentation} from './data-route.js';
+import {storageBytes} from './storage-usage.js';
 import {usableMachines} from './workbench-ui.js';
 import {keepOpen} from './keep-open.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -14,17 +15,31 @@ export function transferGroups(rows){
     {id:'done',name:'已完成',rows:rows.filter(row=>done.has(row.state))}
   ].filter(group=>group.rows.length);
 }
+// The flight of one transfer, a small sibling of a task's trajectory: solid as far as the bytes went, dotted for the
+// rest. Stopped, the line breaks where it will be picked up again; unknown, it is hatched, never drawn as progress.
+// x runs evenly along the curve, so a share of the bytes is the same share of the width.
+const LIFT=120,n=value=>+value.toFixed(2),px=t=>1+98*t,py=t=>38-LIFT*t*(1-t);
+const curve=(a,b)=>`M${n(px(a))} ${n(py(a))}Q${n((px(a)+px(b))/2)} ${n(py(a)-LIFT*(1-2*a)*(b-a)/2)} ${n(px(b))} ${n(py(b))}`;
+const dot=(t,name)=>`<path class="${name}" d="M${n(px(t))} ${n(py(t))}h0"/>`;
+const waiting=new Set(['PENDING','QUEUED']);
+function flightHTML(state,share){
+  if(share===null)return `<path class="${waiting.has(state)?'ahead':'lost'}" d="${curve(0,1)}"/>${dot(0,'end')}${dot(1,'goal')}`;
+  const broken=attention.has(state),ahead=Math.min(1,share+(broken?.04:0)),x=px(share),y=py(share);
+  return `${ahead<1?`<path class="ahead" d="${curve(ahead,1)}"/>`:''}${share>0?`<path class="flown" d="${curve(0,share)}"/>`:''}${dot(0,'end')}${dot(1,'goal')}${state==='PAUSED'?`<path class="halt" d="M${n(x-.8)} ${n(y-6)}v12M${n(x+.8)} ${n(y-6)}v12"/>`:dot(share,'craft')}`;
+}
 export function transferCard(row){
-  const state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN';
+  const state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN',over=done.has(state);
   const r=row.result||{},bytes=r.bytes??(r.totalBytes!==undefined&&r.remainingBytes!==undefined?r.totalBytes-r.remainingBytes:null),total=r.totalBytes??row.totalBytes;
   const route=routePresentation(row.lastConfirmedRoute||r.lastConfirmedRoute||row.route||r.route),known=Number.isFinite(bytes)&&bytes>=0&&Number.isFinite(total)&&total>0&&bytes<=total;
-  const progress=known?`<progress max="${total}" value="${bytes}" aria-label="已传输 ${esc(transferBytes(bytes))}，共 ${esc(transferBytes(total))}"></progress>`:'';
-  return `<div class="transfer-card-heading"><h3>${esc(row.name||row.reference?.dataset||'数据传输')}</h3><span class="transfer-state" data-state="${state}">${esc(stateNames[state])}</span></div>
-    <p class="transfer-endpoints">${esc(row.from?row.from+' → '+row.machine:row.machine)}<span>${esc(kindNames[row.kind]||'传输')} · ${esc(row.owner?.name||row.owner?.username||'')}</span></p>
-    <div class="transfer-meter"><span>${esc(transferBytes(bytes))}<small> / ${esc(transferBytes(total))}</small></span><span class="transfer-route" data-route="${esc(route.kind)}">${route.kind==='unknown'?'':'最近确认 · '}${esc(route.label)}</span></div>${progress}
+  const share=known?bytes/total:null,percent=known?Math.floor(share*100):null,sent=storageBytes(bytes??undefined),all=storageBytes(total??undefined);
+  const reading=over?`<div class="transfer-size">${esc(state==='SUCCEEDED'&&Number.isFinite(total)?all:sent+' / '+all)}</div>`
+    :`<div class="transfer-flight" data-state="${state}"${known?` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="已传输 ${esc(sent)}，共 ${esc(all)}"`:''}><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${flightHTML(state,share)}</svg><b>${known?percent+'%':waiting.has(state)?'尚未开始':'<span class="dr-unk">未知</span>'}</b><small>${esc(known?sent+' / '+all:(Number.isFinite(bytes)?'已传 '+sent+' · ':'')+'共 '+all)}</small></div>`;
+  return `<div class="transfer-main"><h3>${esc(row.name||row.reference?.dataset||'数据传输')}</h3>
+    <p class="transfer-endpoints"><span class="mono">${esc(row.from?row.from+' → '+row.machine:row.machine)}</span><span>${esc([kindNames[row.kind]||'传输',row.owner?.name||row.owner?.username,route.kind==='unknown'?'':route.label].filter(Boolean).join(' · '))}</span></p>
     ${row.error||r.error?`<p class="transfer-error" role="status">${esc(row.error||r.error)}</p>`:r.path?`<p class="transfer-path">${esc(r.path)}</p>`:''}
-    <div class="transfer-card-actions"><button class="button quiet" type="button" data-transfer-action="status" data-id="${esc(row.id)}">核对状态</button>${!done.has(row.state)?`<button class="button danger" type="button" data-transfer-action="cancel" data-id="${esc(row.id)}">终止传输</button>`:''}${['FAILED','PAUSED'].includes(row.state)&&row.kind==='copy'&&!row.cancelRequested?`<button type="button" class="button transfer-resume" data-transfer-action="resume" data-id="${esc(row.id)}">继续传输</button>`:''}</div>
-    <details class="transfer-details"><summary>任务详情</summary><p>任务编号 <code>${esc(row.id)}</code></p><p>后台状态 <code>${esc(row.state)}</code></p><p>${esc(route.note)}${['PAUSED','FAILED','CANCELED'].includes(row.state)?' 未完成文件保留；本机上传需在原客户端继续。':''}</p></details>`;
+    <details class="transfer-details"><summary>详情</summary><p>任务编号 <code>${esc(row.id)}</code></p><p>后台状态 <code>${esc(row.state)}</code> · ${esc(route.label)}</p><p>${esc(route.note)}${['PAUSED','FAILED','CANCELED'].includes(row.state)?' 未完成文件保留；本机上传需在原客户端继续。':''}</p></details></div>
+    ${reading}<span class="transfer-state" data-state="${state}">${esc(stateNames[state])}</span>
+    <div class="transfer-card-actions">${['FAILED','PAUSED'].includes(row.state)&&row.kind==='copy'&&!row.cancelRequested?`<button type="button" class="button transfer-resume" data-transfer-action="resume" data-id="${esc(row.id)}">继续传输</button>`:''}<button class="button quiet" type="button" data-transfer-action="status" data-id="${esc(row.id)}">核对状态</button>${!done.has(row.state)?`<button class="button quiet transfer-stop" type="button" data-transfer-action="cancel" data-id="${esc(row.id)}">终止传输</button>`:''}</div>`;
 }
 export function transfersUI(store,toast){
   const section=document.querySelector('#page-transfers');let identity='',busy=false,generation=0,cursor=0,records=new Map(),pendingReveal=null,pendingCopy=null;
@@ -42,14 +57,14 @@ export function transfersUI(store,toast){
   section.addEventListener('input',event=>{if(event.target.closest('#transfer-copy-form')){pendingCopy=null;section.querySelector('#transfer-copy-form [type=submit]').textContent='开始后台复制';}});
   section.addEventListener('change',event=>{if(event.target.closest('#transfer-copy-form'))pendingCopy=null;if(['transfer-from','transfer-machine'].includes(event.target.name))maintenanceControls();});
   function renderRecords(){
-    const list=section.querySelector('#transfer-list');keepOpen(list,()=>{list.replaceChildren();let first=true;
+    const list=section.querySelector('#transfer-list');keepOpen(list,()=>{list.replaceChildren();
     for(const group of transferGroups([...records.values()])){
-      const block=document.createElement('section');block.className='transfer-group'+(first?' hero-frame':'');first=false;block.dataset.transferGroup=group.id;block.setAttribute('aria-labelledby','transfer-group-'+group.id);
+      const block=document.createElement('section');block.className='transfer-group';block.dataset.transferGroup=group.id;block.setAttribute('aria-labelledby','transfer-group-'+group.id);
       block.innerHTML=`<div class="transfer-group-heading"><h3 id="transfer-group-${group.id}">${group.name}</h3><span>${group.rows.length} 项${cursor?' · 已加载':''}</span></div>`;
       let parent=block;
       for(const [index,row] of group.rows.entries()){
         if(group.id==='attention'&&index===3){parent=document.createElement('details');parent.className='transfer-overflow';parent.innerHTML=`<summary>还有 ${group.rows.length-3} 项需要处理</summary>`;block.append(parent);}
-        const node=document.createElement('article');node.className='panel transfer-card';node.dataset.transferId=row.id;node.dataset.state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN';node.innerHTML=transferCard(row);parent.append(node);
+        const node=document.createElement('article');node.className='transfer-card';node.dataset.transferId=row.id;node.dataset.state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN';node.innerHTML=transferCard(row);parent.append(node);
       }
       list.append(block);
     }
@@ -82,7 +97,7 @@ export function transfersUI(store,toast){
   section.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.id==='transfer-refresh')return load();if(b.id==='transfer-more')return load(true);if(!b.dataset.transferAction)return;b.disabled=true;const token=generation;try{await store.call('transfers.'+b.dataset.transferAction,{id:b.dataset.id});if(token===generation)await load();}catch(error){if(token===generation)toast(error.message);}finally{if(token===generation)b.disabled=false;}});
   return active=>{
     const machines=usableMachines(store),next=store.principal?JSON.stringify([store.authGeneration,store.principal.userId,machines.map(m=>m.id)]):'';
-    if(next!==identity){identity=next;generation++;busy=false;cursor=0;records.clear();activities(false);const enabled=store.production&&!!store.principal,options=machines.map(m=>`<option value="${esc(m.id)}">${esc(m.name||m.id)}</option>`).join('');section.innerHTML=`<nav class="data-room-tabs" aria-label="数据集内容"><a href="#datasets">数据集</a><a href="#datasets/transfers" aria-current="page">传输与导入</a></nav><div class="transfer-section-heading"><div><span class="data-eyebrow">DATA / ACTIVITIES</span><h3>传输记录</h3></div><button class="button quiet" id="transfer-refresh" ${enabled?'':'disabled'}>刷新状态</button></div><p id="transfer-status" role="status">${enabled?'刷新可查看已有任务。':'当前为演示或旧后台，未启用真实传输。'}</p><div id="transfer-list"></div><button class="button" id="transfer-more" hidden>下一页</button><details id="transfer-copy" class="transfer-copy"><summary class="button primary">复制到另一台服务器</summary><form id="transfer-copy-form" class="panel"><div class="transfer-form-heading"><span class="transfer-eyebrow">SERVER TO SERVER</span><h3>复制数据集目录</h3><p>关闭网页后，后台继续传输；复制保留源目录。</p></div><label>源服务器<select name="transfer-from">${options}</select></label><label>目标服务器<select name="transfer-machine">${options}</select></label><label>数据集目录名<input name="transfer-reference" placeholder="例如 images" required></label><label>目标数据集名称<input name="transfer-name" placeholder="留空则同名"></label><button class="button primary" type="submit" ${enabled?'':'disabled'}>开始后台复制</button></form></details><details class="transfer-cli-help"><summary>在命令行中使用</summary><p>上传目录：<code>gpuctl data upload</code><br>传输操作：<code>gpuctl transfer --help</code></p></details>`;}
+    if(next!==identity){identity=next;generation++;busy=false;cursor=0;records.clear();activities(false);const enabled=store.production&&!!store.principal,options=(chosen=0)=>machines.map((m,index)=>`<option value="${esc(m.id)}"${index===chosen?' selected':''}>${esc(m.name||m.id)}</option>`).join('');section.innerHTML=`<nav class="data-room-tabs" aria-label="数据集内容"><a href="#datasets">数据集</a><a href="#datasets/transfers" aria-current="page">传输与导入</a></nav><div class="transfer-top"><div class="transfer-section-heading"><h3>传输记录</h3><p id="transfer-status" role="status">${enabled?'刷新可查看已有任务。':'当前为演示或旧后台，未启用真实传输。'}</p><button class="button quiet" id="transfer-refresh" ${enabled?'':'disabled'}>刷新状态</button></div><details id="transfer-copy" class="transfer-copy"><summary class="button">复制到另一台服务器</summary><form id="transfer-copy-form"><p>把一个数据集目录复制到另一台服务器。关闭网页后，后台继续传输；复制保留源目录。</p><label>源服务器<select name="transfer-from">${options()}</select></label><label>目标服务器<select name="transfer-machine">${options(1)}</select></label><label>数据集目录名<input name="transfer-reference" placeholder="例如 images" required></label><label>目标数据集名称<input name="transfer-name" placeholder="留空则同名"></label><button class="button primary" type="submit" ${enabled?'':'disabled'}>开始后台复制</button></form></details></div><div id="transfer-list"></div><button class="button" id="transfer-more" hidden>下一页</button><details class="transfer-cli-help"><summary>在命令行中使用</summary><p>上传目录：<code>gpuctl data upload</code><br>传输操作：<code>gpuctl transfer --help</code></p></details>`;}
     maintenanceControls();if(active&&!busy)load();
   };
 }
