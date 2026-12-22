@@ -130,7 +130,8 @@ try{
       // Switching the metric moves fills by transform only, and labels follow the metric.
       await page.locator('[data-resource-metric=utilization]').click();
       // Shared .button colour feedback comes from the design system; everything this page draws moves by transform or opacity.
-      const moving=await page.evaluate(()=>document.getAnimations().filter(animation=>!animation.effect.target.closest('.button')).map(animation=>animation.transitionProperty||animation.effect.getKeyframes().flatMap(frame=>Object.keys(frame).filter(key=>!['offset','computedOffset','easing','composite'].includes(key)))).flat());
+      // A panel that hides after it has moved away flips visibility once, with no duration: nothing is animated.
+      const moving=await page.evaluate(()=>document.getAnimations().filter(animation=>animation.effect.getTiming().duration>0&&!animation.effect.target.closest('.button')).map(animation=>animation.transitionProperty||animation.effect.getKeyframes().flatMap(frame=>Object.keys(frame).filter(key=>!['offset','computedOffset','easing','composite'].includes(key)))).flat());
       assert.ok(moving.every(property=>['transform','opacity'].includes(property)),moving.join());
       if(motion==='reduce')assert.equal(moving.filter(property=>property==='transform').length,0,'reduced motion does not move the fills');
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/利用率 %/);
