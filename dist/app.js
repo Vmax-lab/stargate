@@ -55,8 +55,8 @@ const isAdmin=()=>store.principal?.role==='admin';
 const own=()=>store.users.find(u=>u.id===store.principal?.userId);
 store.onAuthChange(()=>{MACHINES.length=0;});
 const placeToast=toastPosition($('#toast'));
-const rocket='<svg class="toast-rocket" width="12" height="18" viewBox="0 0 12 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 1c2.2 2 3 4.5 3 7v5H3V8c0-2.5.8-5 3-7z"/><path d="M3 13l-2 3M9 13l2 3M6 13v4"/></svg>';
-function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?rocket:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:450,easing:'cubic-bezier(.34,1.32,.5,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
+const ascent='<span class="toast-ascent" aria-hidden="true"><svg viewBox="0 0 34 18" fill="none" stroke="currentColor"><path d="M1 16.5h8C14 16.5 17 3 33 2.5"/></svg><i></i></span>';
+function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?ascent:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
 // When the sign-in runs out while someone is typing (a form field or text box, not search or the terminal), the page stays put: a bar offers signing in
 // in a new tab, and this tab carries on once the session is back. Nothing typed is thrown away.
 const typed=new Set(),expiredBar=$('#session-expired');

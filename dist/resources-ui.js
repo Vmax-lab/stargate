@@ -216,6 +216,25 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
   const queued=!open||view.host?.displayMasked||view.host?.metricsOnly?'':readout('排队',reading===null?null:String(reading.waiting.length),'个',reading?.unconfirmed?`<small>另 ${reading.unconfirmed} 项待核对</small>`:'');
   return `<article class="resource-row${chosen?' selected':''}${open?'':' closed'}${view.maintenance?' maintenance':''}${open&&totals.free===null?' unread':''}" data-resource-machine="${esc(m.id)}"><div class="resource-row-id"><h2 class="resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-expanded="${chosen}"${chosen?` aria-controls="${esc(idPrefix)}resource-detail"`:''} aria-label="${esc(m.id)} · ${chosen?'收起':'展开'}卡位读数">${serverIdHTML(m.id)}<span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${m.cards} × ${esc(m.model)} · ${esc(capacity)} / 卡</p><p class="resource-state"><span class="resource-status">${tag}${view.fresh?'<i class="resource-live" aria-hidden="true"></i>':''}${esc(status)}</span>${view.observed&&view.checkedAt?`<span class="mono">采样 ${clock(view.checkedAt,true)}</span>`:''}</p></div>${rowBand(view,open,production)}${towers(view,mine,{selectedGPU:chosen?index:null,metricMode})}<dl class="resource-row-stats">${free}${queued}</dl>${chosen?detail:''}</article>`;
 }
+// The horizon: every card of every server as one mark on a planet's limb, grouped by server in the order of the
+// rows below, so the first screen already shows where a card is free. The marks repeat the bays' states and are
+// decorative; the button under each group names the server, says what it offers and jumps to its row.
+// Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM.
+const ARC_GAP=1.6,ARC_MIN=3;
+function horizon(views,{mine,open,jump,selected}){
+  const spans=views.map(view=>Math.max(view.count,ARC_MIN)),total=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1);
+  let from=0;const marks=[],buttons=[];
+  for(const [order,view] of views.entries()){
+    const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2;
+    for(let index=0;index<view.count;index++){
+      const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state==='free'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
+      marks.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-arc-x="${at(lead+index+.5)}"></i>`);
+    }
+    buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc-x="${at(span/2)}" data-arc-w="${(span/total).toFixed(5)}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}</span></button>`);
+    from+=span+ARC_GAP;
+  }
+  return `<div class="resource-arc" data-arc-cards="${total.toFixed(2)}" aria-hidden="true">${marks.join('')}</div><nav class="resource-switch" aria-label="跳到服务器">${buttons.join('')}</nav>`;
+}
 export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',usable=[]}={}){
   const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance}));
   if(!views.length)return '<div class="monitor-empty">暂无服务器，请联系管理员。<button type="button" class="button" data-resource-contact>去协作区</button></div>';
@@ -223,9 +242,9 @@ export function resourceCards({machines=[],limits={},snapshot,admin=false,manage
   const selected=selectedMachine===null?null:views.find(view=>view.machine.id===selectedMachine)||views[0];
   const jobsById=new Map(jobs.map(job=>[job.id,job])),mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id));
   const index=selected&&Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0,open=view=>usable.includes(view.machine.id);
-  // Phones get a strip to jump between servers; it says why a server offers nothing.
+  // One button per server: under its marks on the horizon, or a strip to swipe on phones; it says why a server offers nothing.
   const jump=view=>{const totals=resourceTotals([view],{mine});return !open(view)?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
-  return `<nav class="resource-switch" aria-label="跳到服务器">${views.map(view=>`<button type="button" data-resource-jump="${esc(view.machine.id)}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}</span></button>`).join('')}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
+  return `${horizon(views,{mine,open,jump,selected})}${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
     detail:view===selected?selectedDetail(view,{admin:management,mine,production,index,idPrefix,usable},jobsById):''})).join('')}`;
 }
 export function monitorSummary(snapshot,production){
@@ -253,23 +272,25 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
   const summary=document.createElement('div');summary.className='resource-summary';summary.hidden=true;
-  summary.innerHTML=`<dl aria-label="平台显卡与排队任务">${SUMMARY.map(([key,label,unit])=>`<div><dt>${label}</dt><dd class="resource-ro-v"><span class="resource-num" data-summary="${key}">未知</span> <small>${unit}</small></dd><dd class="resource-ro-t" data-summary-note="${key}"></dd></div>`).join('')}</dl><div class="resource-summary-note"><span data-summary-excluded></span><span class="mono" data-summary-sample></span>${info('totals','了解合计口径',help.totals)}</div>`;
+  summary.innerHTML=`<dl aria-label="平台显卡与排队任务">${SUMMARY.map(([key,label,unit])=>`<div><dt>${label}</dt><dd class="resource-ro-v"><span class="resource-num" data-summary="${key}">未知</span> <small>${unit}</small></dd><dd class="resource-ro-t" data-summary-note="${key}"></dd></div>`).join('')}</dl><div class="resource-horizon"><i class="resource-limb" aria-hidden="true"></i></div><div class="resource-summary-note"><span data-summary-excluded></span><span class="mono" data-summary-sample></span>${info('totals','了解合计口径',help.totals)}</div>`;
   document.querySelector('.heading-actions').append(summary);
   const chrome=document.createElement('div');chrome.className='resource-chrome';chrome.hidden=true;
-  chrome.innerHTML=`<div class="resource-rule"><span class="mono">01</span><h2>服务器与卡位</h2><span class="mono" data-resource-rule-meta></span></div><div class="resource-tools"><div class="resource-metric-switch" role="group" aria-label="卡位读数"><button type="button" data-resource-metric="memory" aria-pressed="true">显存</button><button type="button" data-resource-metric="utilization" aria-pressed="false">利用率</button></div>${info('memory','了解卡位读数',help.memory+help.sample)}<ul class="resource-legend" aria-label="图例">${LEGEND.map(([key,label])=>`<li><i class="resource-swatch ${key}" aria-hidden="true"></i>${label}</li>`).join('')}</ul></div>`;
+  chrome.innerHTML=`<div class="resource-rule"><h2>服务器与卡位</h2><span class="mono" data-resource-rule-meta></span></div><div class="resource-tools"><div class="resource-metric-switch" role="group" aria-label="卡位读数"><button type="button" data-resource-metric="memory" aria-pressed="true">显存</button><button type="button" data-resource-metric="utilization" aria-pressed="false">利用率</button></div>${info('memory','了解卡位读数',help.memory+help.sample)}<ul class="resource-legend" aria-label="图例">${LEGEND.map(([key,label])=>`<li><i class="resource-swatch ${key}" aria-hidden="true"></i>${label}</li>`).join('')}</ul></div>`;
   grid.before(chrome);
-  let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map();const expanded=new Map(),selectedGPUs=new Map();
+  let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map(),arriving=true;const expanded=new Map(),selectedGPUs=new Map();
   const identity=()=>store.principal?store.principal.userId+'|'+store.principal.role:null;
   const row=id=>grid.querySelector(`[data-resource-machine="${CSS.escape(id)}"]`);
   function applyMeasurements(){
     const nextLevels=new Map(),visible=getPage()==='resources'&&!document.hidden,still=reducedMotion();
     for(const towers of grid.querySelectorAll('[data-resource-card-count]'))towers.style.setProperty('--gpu-count',String(Number(towers.dataset.resourceCardCount)||1));
+    for(const mark of summary.querySelectorAll('[data-arc-x]')){mark.style.setProperty('--x',mark.dataset.arcX);if(mark.dataset.arcW)mark.style.setProperty('--w',mark.dataset.arcW);}
+    for(const arc of summary.querySelectorAll('[data-arc-cards]'))arc.style.setProperty('--cards',arc.dataset.arcCards);
     for(const disk of grid.querySelectorAll('[data-resource-disk-level]'))disk.style.setProperty('--p',String(Number(disk.dataset.resourceDiskLevel)/100));
     for(const tape of grid.querySelectorAll('[data-resource-tape]'))tape.style.setProperty('--p',tape.dataset.resourceTape);
     for(const fill of grid.querySelectorAll('[data-resource-level]')){
       const value=Number(fill.dataset.resourceLevel),key=fill.dataset.resourceFillKey,sample=fill.dataset.resourceSample,confirmed=fill.dataset.resourceConfirmed==='true',previous=levels.get(key);
       const newSample=Number.isFinite(Date.parse(sample))&&Date.parse(sample)>Date.parse(previous?.sample),trusted=confirmed&&previous?.confirmed,prior=trusted?newSample?previous.value:sample===previous.sample?previous.prior:null:null;
-      fill.style.setProperty('--m',String(value/100));nextLevels.set(key,{value,sample,confirmed,prior});
+      fill.style.setProperty('--m',String(value/100));fill.parentElement.style.setProperty('--m',String(value/100));nextLevels.set(key,{value,sample,confirmed,prior});
       const line=fill.parentElement.querySelector('.resource-previous'),delta=fill.parentElement.querySelector('.resource-delta'),edge=fill.parentElement.querySelector('.resource-sample-edge');
       if(line){line.hidden=prior===null||prior===undefined;if(!line.hidden)line.style.bottom=prior+'%';}
       if(visible&&fill.getClientRects().length&&trusted&&newSample&&value!==previous.value){
@@ -290,7 +311,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(!views.some(view=>view.machine.id===selected))selected=null;
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
     const html=resourceCards({machines:shown,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
-    if(html!==resourceHTML){resourceHTML=html;grid.innerHTML=html;const jumps=grid.querySelector(':scope>.resource-switch');chrome.querySelector('.resource-switch')?.remove();if(jumps)chrome.querySelector('.resource-rule').after(jumps);}
+    if(html!==resourceHTML){resourceHTML=html;grid.innerHTML=html;const sky=summary.querySelector('.resource-horizon'),arc=[...grid.querySelectorAll(':scope>:is(.resource-arc,.resource-switch)')];for(const old of sky.querySelectorAll(':is(.resource-arc,.resource-switch)'))old.remove();sky.append(...arc);sky.classList.toggle('empty',!arc.length);if(arriving&&arc.length){arriving=false;arc[0].classList.add('rise');}}
     chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
     chrome.querySelector('[data-resource-rule-meta]').textContent='卡位读数：'+(metricMode==='utilization'?'利用率 %':'显存 GiB');
     for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
@@ -304,7 +325,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);if(focusDetail&&focusDetail===detail.dataset.resourceDetail||focusInfo&&focusInfo===detail.dataset.resourceInfo)detail.querySelector('summary')?.focus({preventScroll:true});}
     for(const region of grid.querySelectorAll('.process-content')){const previous=scrollPositions.get(regionKey(region));if(previous){region.scrollTop=previous.top;region.scrollLeft=previous.left;}}
     if(focusSelect)grid.querySelector(`[data-resource-select="${CSS.escape(focusSelect)}"]`)?.focus({preventScroll:true});
-    if(focusJump)chrome.querySelector(`[data-resource-jump="${CSS.escape(focusJump)}"]`)?.focus({preventScroll:true});
+    if(focusJump)summary.querySelector(`[data-resource-jump="${CSS.escape(focusJump)}"]`)?.focus({preventScroll:true});
     if(focusCard){const [server,card]=[focusCard.slice(0,focusCard.lastIndexOf(':')),focusCard.slice(focusCard.lastIndexOf(':')+1)];grid.querySelector(`[data-resource-server="${CSS.escape(server)}"][data-resource-card="${CSS.escape(card)}"]`)?.focus({preventScroll:true});}
     if(focusCollapse)grid.querySelector('[data-resource-collapse]')?.focus({preventScroll:true});
     applyMeasurements();
@@ -316,7 +337,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   }
   function show(id){selected=id;render();row(id)?.scrollIntoView({block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
-    const button=event.target.closest('button');if(!button||button.disabled||!grid.contains(button)&&!chrome.contains(button))return;
+    const button=event.target.closest('button');if(!button||button.disabled||![grid,chrome,summary].some(part=>part.contains(button)))return;
     if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
     if(button.dataset.resourceSelect){if(selected===button.dataset.resourceSelect)fold();else{selected=button.dataset.resourceSelect;render();}return;}
     if(button.dataset.resourceJump){show(button.dataset.resourceJump);return;}
@@ -334,6 +355,8 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   });
   // Esc folds the open readings when focus is inside that server's row.
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&selected!==null&&getPage()==='resources'&&row(selected)?.contains(document.activeElement)&&!document.activeElement.closest('details[open]'))fold();});
+  // The beams rise again on each visit, never on a refresh.
+  document.addEventListener('gpuq-route-entered',event=>{const arc=event.detail?.next==='resources'&&summary.querySelector('.resource-arc');if(arc){arc.classList.remove('rise');arc.getBoundingClientRect();arc.classList.add('rise');}});
   document.addEventListener('gpuq-open-resource',event=>{if(event.detail?.userId!==store.principal?.userId||getPage()!=='resources')return;show(event.detail.machine);});
   store.onAuthChange(()=>{grid.replaceChildren();summary.hidden=chrome.hidden=true;actor=null;selected=null;metricMode='memory';resourceHTML='';levels.clear();expanded.clear();selectedGPUs.clear();});
   return render;

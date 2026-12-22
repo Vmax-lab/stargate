@@ -32,8 +32,8 @@ export function shellUI(store,{navigate,getPage,toast}){
     // Rooms enter as in the approved design: the heading and the first blocks rise in turn.
     const target=q(`[data-page="${CSS.escape(next)}"]`);
     if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,5);
-      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:600,delay:index*50,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}));}
-    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:500,easing:'cubic-bezier(.34,1.32,.5,1)'});
+      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:480,delay:index*45,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}));}
+    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:500,easing:'cubic-bezier(.16,1,.3,1)'});
   }
   document.addEventListener('click',event=>{
     if(!account.contains(event.target))account.open=false;
@@ -44,10 +44,18 @@ export function shellUI(store,{navigate,getPage,toast}){
   });
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&account.open){account.open=false;q('#account-menu-toggle').focus();}});
   function sky(){const reading=skyReading();q('#sky-utc').textContent=reading.utc;q('#sky-utc').dateTime=new Date().toISOString();q('#sky-moon-label').textContent=reading.moon;q('#sky-moon-path').setAttribute('d',reading.path);q('#sky-mars').textContent=reading.mars;}
-  sky();setInterval(()=>{if(!document.hidden)sky();},1000);
+  // Where the light stands on the horizon (resources.css): it crosses the page from left to right between 6:00 and
+  // 18:00 of the visitor's clock, and at night a dimmer glow passes back behind the planet.
+  let sunMinute=-1;
+  function sun(now=new Date()){
+    const minute=now.getHours()*60+now.getMinutes();if(minute===sunMinute)return;sunMinute=minute;
+    const turn=((minute/60-6+24)%24)/12,day=turn<=1;
+    document.body.style.setProperty('--sun',(.08+.84*(day?turn:2-turn)).toFixed(4));document.body.style.setProperty('--day',(day?Math.sin(Math.PI*turn):0).toFixed(3));
+  }
+  sun();sky();setInterval(()=>{if(!document.hidden){sky();sun();}},1000);
   addEventListener('scroll',()=>q('#app-topbar')?.classList.toggle('scrolled',scrollY>4),{passive:true});
   installWordmark();new ResizeObserver(updateIndicator).observe(nav);addEventListener('resize',()=>{for(const animation of entrance)animation.cancel();underline?.cancel();updateIndicator();});document.fonts?.ready.then(updateIndicator);
   matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',event=>{if(event.matches){for(const animation of document.getAnimations())if(Number.isFinite(animation.effect?.getComputedTiming().endTime))animation.finish();q('#startup-wordmark').hidden=true;}});
   store.onAuthChange(()=>{control.close();account.open=false;scrolls.clear();});
-  return {update,route,control,syncStatus(state,time){q('#sync-label').textContent=state==='syncing'?'正在同步':state==='failed'?'同步失败，请刷新':'已同步 '+new Date(time||Date.now()).toLocaleTimeString('zh-CN',{hour12:false});q('#refresh-state').title=q('#sync-label').textContent;}};
+  return {update,route,control,syncStatus(state,time){q('#refresh-state').dataset.state=state;q('#sync-label').textContent=state==='syncing'?'正在同步':state==='failed'?'同步失败，请刷新':'已同步 '+new Date(time||Date.now()).toLocaleTimeString('zh-CN',{hour12:false});q('#refresh-state').title=q('#sync-label').textContent;}};
 }
