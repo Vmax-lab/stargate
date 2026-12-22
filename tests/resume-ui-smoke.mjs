@@ -91,6 +91,6 @@ try{
   console.log('PASS /resume UI smoke: single-use, dual tabs, forged storage, disabled storage, team 404');
 }finally{
   await browser?.close();
-  if(server)await new Promise(resolve=>server.close(resolve));
+  if(server)await new Promise(resolve=>{server.closeAllConnections?.();server.close(resolve);});
   await rm(dir,{recursive:true,force:true});
 }

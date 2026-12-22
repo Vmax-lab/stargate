@@ -117,7 +117,7 @@ test('main site serves /resume ignoring query params while ordinary team site re
   });
   for(const portal of service.portals)clearInterval(portal.executionTimer);
   await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
-  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections?.();server.close(resolve);}));
 
   const get=(host,path)=>new Promise((resolve,reject)=>{
     import('node:http').then(({default:http})=>{
@@ -131,6 +131,7 @@ test('main site serves /resume ignoring query params while ordinary team site re
   const ok=await get(`home.test:${port}`,'/resume?next=https://evil.example');
   assert.equal(ok.status,200);
   assert.match(ok.headers['cache-control'],/no-store/);
+  assert.match(ok.text,/<meta name="color-scheme" content="dark"\s*\/?>/);
   assert.match(ok.text,/src="\/resume\.js"/);
   assert.doesNotMatch(ok.text,/evil\.example/);
 
