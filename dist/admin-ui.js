@@ -1,4 +1,5 @@
 // Section modules own their requests and controls. The frame owns access and lifetime.
+import {memberForRoute} from './navigation.js';
 export const ADMIN_SECTIONS=Object.freeze([
   {id:'members',title:'成员与额度',order:10},
   {id:'maintenance',title:'维护模式',order:20},
@@ -29,10 +30,15 @@ export const registerAdminSection=section=>registry.register(section);
 export const hasAdminSections=()=>registry.list().length>0;
 export const onAdminSectionsChange=listener=>registry.subscribe(listener);
 export function adminSectionForRoute(route){
+  if(memberForRoute(route))return 'members';
   const value=String(route??'').replace(/^#/,'');
   return /^admin\/[a-z][a-z0-9-]{0,63}$/.test(value)?value.slice(6):ADMIN_SECTIONS[0].id;
 }
-export const adminHashForRoute=route=>String(route??'').replace(/^#/,'')==='admin'?'#admin':'#admin/'+adminSectionForRoute(route);
+export function adminHashForRoute(route){
+  const memberId=memberForRoute(route);
+  if(memberId)return '#admin/members/'+memberId;
+  return String(route??'').replace(/^#/,'')==='admin'?'#admin':'#admin/'+adminSectionForRoute(route);
+}
 
 export function createAdminUI(store,{getPage,navigate,toast},sections=registry){
   const q=selector=>document.querySelector(selector),root=q('#page-admin'),frame=q('#admin-frame'),denied=q('#admin-denied'),content=q('#admin-content');
@@ -60,10 +66,25 @@ export function createAdminUI(store,{getPage,navigate,toast},sections=registry){
       retry.addEventListener('click',()=>{if(current()){stop(definition.id);update();}});el.replaceChildren(message,retry);};
     try{Promise.resolve(definition.mount(el,ctx)).catch(failed);}catch{failed();}
   }
+  function updateDeniedNote(active,allowed){
+    if(!denied||typeof denied.querySelector!=='function')return;
+    let note=denied.querySelector('[data-admin-denied-note]');
+    if(!note){
+      note=document.createElement('p');
+      note.dataset.adminDeniedNote='1';
+      note.setAttribute('role','status');
+      const link=denied.querySelector('a');
+      if(link)denied.insertBefore(note,link);else denied.append(note);
+    }
+    const targeting=active&&!allowed&&!!memberForRoute(location.hash);
+    note.textContent=targeting?'你当前不是管理员，无法查看成员与额度页面。':'';
+    note.hidden=!targeting;
+  }
   function update(){
     const active=getPage()==='admin',allowed=permitted(),rows=sections.list();
     if(!active||!allowed){stopAll();content.replaceChildren();}
     frame.hidden=!allowed||!rows.length;denied.hidden=allowed;
+    updateDeniedNote(active,allowed);
     if(!active||!allowed)return;
     if(!rows.length){stopAll();navigate('work');return;}
     const key=identity();
@@ -74,9 +95,13 @@ export function createAdminUI(store,{getPage,navigate,toast},sections=registry){
       if(content.children[index]!==entry.el)content.insertBefore(entry.el,content.children[index]||null);
       for(const listener of entry.listeners){try{listener();}catch{console.warn('后台区块更新未完成');}}
     }
+    const targetMember=memberForRoute(location.hash);
     const requested=location.hash==='#admin'?null:adminSectionForRoute(location.hash),id=sections.get(requested)?requested:rows[0].id;selectedSection=id;root.dataset.adminCurrentSection=id;
     if(requested&&!sections.get(requested))history.replaceState(null,'','#admin/'+id);
-    if(!root.hidden&&scrolledRoute!==location.hash){scrolledRoute=location.hash;mounted.get(id)?.el.scrollIntoView({block:'start',behavior:'instant'});}
+    if(!root.hidden&&scrolledRoute!==location.hash){
+      scrolledRoute=location.hash;
+      if(!targetMember)mounted.get(id)?.el.scrollIntoView({block:'start',behavior:'instant'});
+    }
   }
   const unsubscribe=sections.subscribe(update),authCleanup=store.onAuthChange?.(()=>{stopAll();frame.hidden=true;denied.hidden=false;});
   return {update,dispose(){stopAll();unsubscribe();authCleanup?.();},currentSection:()=>selectedSection};

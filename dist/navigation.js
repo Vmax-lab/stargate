@@ -5,6 +5,8 @@ const pages=new Set([...roomOrder,'transfers','me','admin']);
 // `#jobs/<id>` opens that task's details on the tasks page.
 export const jobForRoute=route=>/^#?jobs\/([A-Za-z0-9][A-Za-z0-9-]{0,63})$/.exec(String(route??''))?.[1]||null;
 export const postForRoute=route=>/^#?community\/([1-9][0-9]{0,14})$/.exec(String(route??''))?.[1]||null;
+// `#admin/members/<id>` locates that exact member on the admin members table.
+export const memberForRoute=route=>/^#?admin\/members\/([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(String(route??''))?.[1]||null;
 // Where to come back to after signing in: an in-app hash or a known guide chapter on this site.
 export function returnRoute(value){
   if(typeof value!=='string'||value.length>128)return null;
@@ -23,6 +25,7 @@ export function pageForRoute(route){
   if(value==='workshop'&&!WORKSHOP_ENABLED)return 'resources';
   if(value==='storage')return 'datasets';
   if(value==='storage/transfers')return 'transfers';
+  if(memberForRoute(value))return 'admin';
   if(/^admin(?:\/[a-z][a-z0-9-]{0,63})?$/.test(value))return 'admin';
   return value==='datasets/transfers'?'transfers':pages.has(value)?value:null;
 }
