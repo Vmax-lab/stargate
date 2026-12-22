@@ -9,7 +9,7 @@ import {SERVER_CARD_LIMIT} from './dist/server-cap.js';
 import {withServerPreview} from './machine-selection.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
-import {borrowedServer,otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
+import {borrowedServer,foreignAccount,otherTeamJob,teamOwnerName} from './teams.mjs';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
 import {installWorkshop,workshopCall} from './workshop.mjs';
@@ -448,6 +448,11 @@ export class PortalService extends DemoService{
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
     if(operation==='state')return this.readState(token,args,options.cli);
+    // A loan grants no access to another site's projects, workspaces or terminals.
+    if(this.team&&args.ownerId&&/^(projects\.|files\.|data\.upload\.|terminal\.|jobs\.submit$)/.test(operation)){
+      this.principal(token);
+      if(foreignAccount(this,args.ownerId))throw Object.assign(Error('项目不存在。'),{status:404});
+    }
     if(operation==='settings.anonymous-busy.set')return this.enqueue(()=>{
       const principal=this.principal(token);
       if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -557,7 +562,7 @@ export class PortalService extends DemoService{
     // Keep one actual file read in flight, even after the response deadline.
     // A stalled filesystem cannot accumulate unbounded background reads.
     if(!this.gpuqReadWork){
-      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines).then(snapshot=>this.team?withoutBorrowed(snapshot):snapshot);this.gpuqReadWork=work;
+      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines);this.gpuqReadWork=work;
       const release=()=>{if(this.gpuqReadWork===work)this.gpuqReadWork=null;};
       work.then(release,release);
     }
@@ -597,7 +602,7 @@ export class PortalService extends DemoService{
     const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
     const jobsTotal=visible.length+this.jobRows.historyCount(machines);
     const anonymousBusyDisplay=this.anonymousBusySetting.get()?.value!==0;
-    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
+    const gpuq=visibleGPUQStatus(snapshot,user,{team:this.team?this:null,jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
     const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});

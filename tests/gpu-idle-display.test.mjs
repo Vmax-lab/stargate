@@ -5,7 +5,7 @@ import {schedulerResult} from '../execution.mjs';
 import {liveJob} from '../portal-jobs.mjs';
 import {jobCompletion} from '../job-observation.mjs';
 import {taskCatalog} from '../task-catalog.mjs';
-import {withoutBorrowed} from '../teams.mjs';
+import {teamHost} from '../teams.mjs';
 import {resourceTotals,resourceServerView,cardState} from '../dist/resources-ui.js';
 import {missionGPUs,jobFacts} from '../dist/workbench-ui.js';
 
@@ -83,10 +83,16 @@ test('zero processes require fresh admission and no lease, respecting shared and
   assert.equal(state(),'used');
   assert.equal(resourceTotals([view()]).busy,1);
   host.gpuq.jobs.push({...lease,id:'loan',owner:'guest:team'});
-  assert.equal(state(withoutBorrowed(snapshot)),'used');
+  const team=()=>({...snapshot,hosts:[teamHost(host,{})]});
+  assert.equal(state(team()),'used');
+  assert.equal(team().hosts[0].gpus[0].reclaimable,undefined,'a non-guest lease still blocks admission');
   host.gpuq.jobs.shift();
-  assert.equal(state(withoutBorrowed(snapshot)),'free');
-  assert.equal(withoutBorrowed(snapshot).hosts[0].gpus[0].lent,true);
+  assert.equal(state(team()),'used','a loan is visible even before the first GPU process');
+  assert.equal(team().hosts[0].gpus[0].lent,true,'the blue marker follows the occupied card');
+  assert.equal(resourceTotals([view(team())]).reclaimable,1);
+  assert.deepEqual(teamHost(host).gpuq.schedulableIndices,[0]);
+  Object.assign(host.gpuq.jobs[0],{gpu_release:marker,assigned_gpu_indices:[]});
+  assert.deepEqual(team().hosts[0].tasks,[]);
   host.gpuq.jobs=[];
   assert.equal(state(),'unknown');
   host.gpuq.schedulableIndices=[0];

@@ -1,5 +1,5 @@
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
-import {borrowedServer} from './teams.mjs';
+import {borrowedServer,teamHost} from './teams.mjs';
 import {machineChoice,compareChoices,preview} from './dist/server-cap.js';
 
 const fail=(message,status=409)=>{throw Object.assign(Error(message),{status});};
@@ -29,7 +29,7 @@ export async function selectMachine(service,user,request){
     if(borrowedServer(service,m.id)!==(request.borrow===true)||allowed&&!allowed.includes(m.id)||service.maintenanceFor?.(m.id))continue;
     const host=service.gpuq.hosts.find(h=>h.id===m.id);
     if(!host?.reachable||host.samplingStale)continue;
-    const choice=machineChoice(m,host,user,service.store.jobs,request,!service.team);
+    const choice=machineChoice(m,service.team?teamHost(host):host,user,service.store.jobs,request,!service.team);
     if(choice)choices.push(choice);
   }
   if(!choices.length)fail('没有已授权、健康且满足卡数、显存和调度能力的候选服务器。');

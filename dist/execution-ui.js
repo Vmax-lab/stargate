@@ -788,6 +788,7 @@ export function nativeOwnerLabel(job){
   return typeof owner==='string'&&owner?`原生用户 ${owner}`:null;
 }
 export function taskIdentityHTML(job){
+  if(job.source==='borrowed')return `<strong>${escape(job.name)}</strong> <small>借用 · ${escape(job.submitter.name)}</small>`;
   const nativeOwner=nativeOwnerLabel(job),name=nativeOwner||job.submitter?.name||job.submitterName||job.username||'未知提交者',username=nativeOwner?null:job.submitter?.username||job.username;
   return `<strong>${escape(job.name)}</strong><small>${escape(name)}${username&&username!==name?'（'+escape(username)+'）':''} · ${escape(job.id)}</small>
     <p class="task-description">${escape(job.description||'未填写描述')}</p>${job.source==='native'?'<small>未关联平台提交记录</small>':''}`;

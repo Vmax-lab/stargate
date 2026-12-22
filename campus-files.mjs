@@ -12,6 +12,7 @@ function assertOutputVisible(service,principal,args){
   assertMachineAccess(service.store.get(principal.userId),args.machine,service.machines);
   if(args.area!=='output'&&!args.runId)return;
   const job=service.jobReference(args.runId);
+  if(service.team&&args.area==='output'&&!job)denied('任务不存在。',404);
   if(job)service.assertMachineStatusVisible(principal,job.machine);
 }
 function rememberTicket(service,ticket,entry){
