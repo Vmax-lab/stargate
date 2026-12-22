@@ -46,7 +46,7 @@ def transfer_root(config,stored):
     if path.parent.name=='outputs' and path.parent==root(config,'root')/'outputs':
         storage=module('output-store')
         if not storage.s.JOB_ID.fullmatch(path.name):raise ValueError('任务编号无效。')
-        with storage.activity(config):
+        with storage.io_lock(config):
             yield require_data_path(config,storage.resolve(config,path))
     else:
         yield require_data_path(config,path)

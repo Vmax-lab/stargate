@@ -482,6 +482,7 @@ print(json.dumps(result))
             request['terminalSocket']=str(self.root/'terminals'/(spec['id']+'.sock'))
         path=self.folder/'tmp'/('live-'+uuid.uuid4().hex+'.json')
         self.s.atomic_json(path,request)
+        if callable(getattr(self,'on_ready',None)):self.on_ready()
         try:
             return self.call(self.command('unshare','/usr/bin/python3','-I','-B',str(HERE/'workspace-rootfs.py'),str(path)),
                              env=registry_env,pass_fds=())
@@ -489,9 +490,10 @@ print(json.dumps(result))
 
 
 def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
-                dataset_fds, datafd=None, runtimefd=None, resourcefd=None, cgroupfd=None, *, stderr_sink=None):
+                dataset_fds, datafd=None, runtimefd=None, resourcefd=None, cgroupfd=None, *, stderr_sink=None, on_ready=None):
     """Both existing scheduler profiles enter here after allocation/limits."""
     owner = PersonalOCI(config, spec.get('ownerId') or spec['userId'])
+    if on_ready is not None:owner.on_ready=on_ready
     resources = module('job-resources')
     if spec.get('projectCopy'):owner.state_folder=module('project-copy').runtime_folder(config,spec['projectCopy'])
     owner.stderr_sink = stderr_sink
