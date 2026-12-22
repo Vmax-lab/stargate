@@ -255,6 +255,8 @@
  .sb .resource-summary dl{--hero:128px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
  .sb .resource-summary dl>div:first-child{grid-column:1/-1}
  .sb .resource-summary dl>div:not(:first-child){min-width:0;margin:0}
+ /* The outermost beam leans past the edge of a phone; cut it there instead of widening the page. */
+ .sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}
  .sb .resource-horizon{--k:.92;height:auto;margin-top:0;padding-top:calc(76px + 100cqw * .14)}
  .sb .resource-limb{top:-140px;height:380px;background-position:0 0}
  .sb .resource-arc{top:60px}
