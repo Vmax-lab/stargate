@@ -135,7 +135,8 @@ class LinuxDualFsOutputMove(unittest.TestCase):
             target,
         )
         rows = self.archive.collect(self.config, env=self.env())
-        self.assertEqual([r['state'] for r in rows if r['jobId'] == jid], ['SKIPPED'])
+        self.assertFalse(out.is_symlink())
+        self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_wr.terminate(); p_wr.wait(timeout=5)
 
         # 2. Writable MAP_SHARED after closing FD (Timing #1) -> real F_SETLEASE returns EAGAIN -> SKIPPED.
@@ -150,7 +151,8 @@ class LinuxDualFsOutputMove(unittest.TestCase):
             target,
         )
         rows = self.archive.collect(self.config, env=self.env())
-        self.assertEqual([r['state'] for r in rows if r['jobId'] == jid], ['SKIPPED'])
+        self.assertFalse(out.is_symlink())
+        self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_mmap.terminate(); p_mmap.wait(timeout=5)
 
         # 3. PR_SET_DUMPABLE=0 child holding write FD (Timing #3 unreadable /proc) -> real F_SETLEASE catches it!
@@ -163,7 +165,8 @@ class LinuxDualFsOutputMove(unittest.TestCase):
             target,
         )
         rows = self.archive.collect(self.config, env=self.env())
-        self.assertEqual([r['state'] for r in rows if r['jobId'] == jid], ['SKIPPED'])
+        self.assertFalse(out.is_symlink())
+        self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_nd.terminate(); p_nd.wait(timeout=5)
 
         # 4. Real /proc cwd held by child -> real scan_processes sees cwd and skips!
@@ -172,7 +175,8 @@ class LinuxDualFsOutputMove(unittest.TestCase):
             out / 'sub',
         )
         rows = self.archive.collect(self.config, env=self.env())
-        self.assertEqual([r['state'] for r in rows if r['jobId'] == jid], ['SKIPPED'])
+        self.assertFalse(out.is_symlink())
+        self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_cwd.terminate(); p_cwd.wait(timeout=5)
 
         # 5. Once all holders exit: moves across real dual FS (ext4 -> /dev/shm), holds 1h, releases under real lease!
@@ -253,6 +257,17 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         r2 = self.archive.collect(self.config, env=self.env())
         self.assertEqual([r['state'] for r in r2 if r['jobId'] == jid], ['RELEASED'])
         self.assertFalse((self.root / '.output-switch' / 'v3' / jid).exists())
+
+    def test_real_linux_review2_edit_on_cold_extends_hold_and_releases_after_7d(self):
+        jid, _ = self.make_job(content=b'linux-edit')
+        self.assertEqual([r['state'] for r in self.archive.collect(self.config, env=self.env()) if r.get('jobId') == jid], ['ARCHIVED'])
+        cold = self.archive_base / 'projects' / 'alice' / 'demo' / jid
+        (cold / 'eval.json').write_text('{}')
+        self.now[0] += 3601
+        self.assertEqual([r['state'] for r in self.archive.collect(self.config, env=self.env()) if r.get('jobId') == jid], ['HOLD'])
+        self.now[0] += 7 * 86400
+        self.assertEqual([r['state'] for r in self.archive.collect(self.config, env=self.env()) if r.get('jobId') == jid], ['RELEASED'])
+        self.assertEqual((cold / 'eval.json').read_text(), '{}')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """Isolated installation, OCI checks, online archival v3, 4 timing repros, and PLAN §5 tests."""
 import contextlib
 import errno
+import fcntl
 import importlib.util
 import json
 import os
@@ -370,8 +371,9 @@ class OutputArchive(ArchiveFixture):
             return is_link(path)
         with patch.object(Path,'is_symlink',inaccessible):
             rows=self.collect()
-        self.assertEqual([(r['jobId'],r['state']) for r in rows],[(bad,'CHECK'),(blocked,'SKIPPED'),(other,'ARCHIVED')])
-        self.assertNotIn('bytes',rows[1])
+        self.assertEqual([(r.get('jobId'),r['state']) for r in rows if r['state']!='SKIPPED'],[(bad,'CHECK'),(other,'ARCHIVED')])
+        skipped=[r for r in rows if r['state']=='SKIPPED']
+        self.assertEqual(sum(r['count'] for r in skipped),1)
         self.assertTrue((switches/bad).is_symlink())
         self.assertEqual((self.read(blocked)/'checkpoints/model').read_bytes(),b'model')
 
@@ -563,9 +565,8 @@ class DataLossTimings(ArchiveFixture):
             yield SimpleNamespace(intact=lambda:True)
         with patch('os.listdir',side_effect=deny_9001):
             rows=self.collect(proc_root=proc,lease_fn=lease_blocks_j)
-        by_id={r['jobId']:r['state'] for r in rows}
-        self.assertEqual(by_id[jid],'SKIPPED')
-        self.assertEqual(by_id[other],'ARCHIVED')
+        self.assertEqual([r['jobId'] for r in rows if r['state']=='ARCHIVED'],[other])
+        self.assertEqual(sum(r['count'] for r in rows if r['state']=='SKIPPED'),1)
         self.assertFalse(entry.is_symlink())
 
     def test_timing4_archive_missing_or_truncated_old_fails_new_passes(self):
@@ -581,21 +582,32 @@ class DataLossTimings(ArchiveFixture):
         with self.archive.s.directory(self.v3(jid)/'swap') as o_fd:
             self.archive.verify_tree(o_fd,source_m,allowed_root_ctime_ns=tx['rootCtimeHot'])
 
-        # Part B: Corrupt archive F (truncated, then missing); v3 GC checks BOTH O/S and F/D -> permanent CHECK!
+        # Part B: Truncated/missing file in live F -> v3 refuses 1h delete, extends HOLD to 7d (REVIEW-2 #3);
+        # replacing F's root directory identity (dev, ino) -> immediate permanent CHECK!
         for case in ('truncated','missing'):
             with self.subTest(case=case):
-                tx['state']='HOLD';tx.pop('error',None)
+                tx['state']='HOLD';tx['holdUntil']=tx['switchedAt']+3600;tx.pop('error',None)
                 self.trash.s.atomic_json(self.v3(jid)/'tx.json',tx)
                 if case=='truncated':
                     cold_model.write_bytes(b'trunc')
                 else:
                     cold_model.unlink()
-                self.assertEqual(self.collect()[0]['state'],'CHECK')
+                rows=self.collect()
+                self.assertEqual(rows[0]['state'],'HOLD')
                 self.assertEqual(saved.read_bytes(),b'full-model-bytes')
-                # Repairing archive does NOT auto-clear permanent CHECK (DECISIONS §2).
                 cold_model.write_bytes(b'full-model-bytes')
-                self.assertEqual(self.collect()[0]['state'],'CHECK')
-                self.assertEqual(saved.read_bytes(),b'full-model-bytes')
+        # Replacing F directory inode (not a normal in-dir user edit) triggers permanent CHECK immediately!
+        tx['state']='HOLD';tx['holdUntil']=tx['switchedAt']+3600
+        self.trash.s.atomic_json(self.v3(jid)/'tx.json',tx)
+        old_cold=self.cold(jid)
+        moved_away=old_cold.with_name('replaced-away')
+        old_cold.rename(moved_away)
+        old_cold.mkdir(mode=0o700)
+        (old_cold/'checkpoints').mkdir()
+        (old_cold/'checkpoints/model').write_bytes(b'full-model-bytes')
+        self.assertEqual(self.collect()[0]['state'],'CHECK')
+        self.assertEqual(saved.read_bytes(),b'full-model-bytes')
+        self.assertEqual(self.collect()[0]['state'],'CHECK')
 
 
 class OnlineArchivePolicyAndFaults(ArchiveFixture):
@@ -646,15 +658,20 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertNotIn(j_too_new,order)
 
     def test_item2_old_lock_busy_new_io_lock_yield_and_no_ex_during_recopy(self):
-        # Old runner holds .output-use LOCK_SH the entire time while J keeps writing; K and L finish same round!
+        # Old already-running container holds legacy .output-use LOCK_SH while J keeps writing; K and L finish same round!
         j_run,j_path=self.job(state='RUNNING',finished_at=None)
         j_k,_=self.job(content=b'K'*50)
         j_l,_=self.job(content=b'L'*60)
-        with self.storage.activity(self.config):
+        legacy_fd=os.open(self.root/'.output-use',os.O_RDWR|os.O_CREAT,0o600)
+        try:
+            fcntl.flock(legacy_fd,fcntl.LOCK_SH)
             (j_path/'live.log').write_bytes(b'writing')
             rows=self.collect()
+        finally:
+            os.close(legacy_fd)
         self.assertEqual({r['jobId'] for r in rows if r['state']=='ARCHIVED'},{j_k,j_l})
         self.assertFalse(j_path.is_symlink())
+        self.assertFalse(hasattr(self.storage,'activity'))
 
         # New .output-io SH held -> switch yields BUSY, next round succeeds.
         j_m,m_path=self.job(content=b'M'*40)
@@ -699,12 +716,10 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
             104:{'maps':f'7f00-7f01 rw-s 00000000 {dev_hex} {map_st.st_ino} /job-outputs/{j_map}/checkpoints/model\n'},
         })
         rows=self.collect(proc_root=proc,systemd_fn=lambda cmd:f'amax-term-{dead_tid}.service loaded inactive dead term\n')
-        by_id={r['jobId']:r['state'] for r in rows}
-        self.assertEqual(by_id[j_file],'SKIPPED')
-        self.assertEqual(by_id[j_dir],'SKIPPED')
-        self.assertEqual(by_id[j_cwd],'SKIPPED')
-        self.assertEqual(by_id[j_map],'SKIPPED')
-        self.assertEqual(by_id[j_ok],'ARCHIVED')
+        self.assertEqual([r['jobId'] for r in rows if r['state']=='ARCHIVED'],[j_ok])
+        self.assertEqual(sum(r['count'] for r in rows if r['state']=='SKIPPED'),4)
+        for p in (p_file,p_dir,p_cwd,p_map):
+            self.assertFalse(p.is_symlink())
 
     def test_item4_node_b_c_missing_archive_same_name_wrong_disk_and_pid_churn(self):
         # Missing /job-archive container owned by alice with explicit argv ref to bob's j_bob_ref:
@@ -730,10 +745,10 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
             501:{'cgroup':f'0::/user.slice/amax-term-{term_id}.service\n','mountinfo':wrong_disk_mi,'ns_mnt':501},
         })
         rows=self.collect(proc_root=proc,outputs_mount_id=out_id,archive_mount_id=arch_id)
-        by_id={r['jobId']:r['state'] for r in rows}
-        self.assertEqual(by_id[j_alice],'SKIPPED')
-        self.assertEqual(by_id[j_bob_ref],'SKIPPED')
-        self.assertEqual(by_id[j_bob_free],'ARCHIVED')
+        self.assertEqual([r['jobId'] for r in rows if r['state']=='ARCHIVED'],[j_bob_free])
+        self.assertEqual(sum(r['count'] for r in rows if r['state']=='SKIPPED'),2)
+        self.assertFalse((self.root/'outputs'/j_alice).is_symlink())
+        self.assertFalse((self.root/'outputs'/j_bob_ref).is_symlink())
 
         # Unrelated PID churn mid-copy does NOT reset copy!
         j_churn,_=self.job(owner='bob',content=b'churn-data')
@@ -742,7 +757,7 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
                 (proc/'9999').mkdir(exist_ok=True)
                 (proc/'9999'/'cgroup').write_text('0::/user.slice/unrelated.service\n')
         rows=self.collect(proc_root=proc,outputs_mount_id=out_id,archive_mount_id=arch_id,hook=churn_hook)
-        self.assertEqual([r['state'] for r in rows if r['jobId']==j_churn],['ARCHIVED'])
+        self.assertEqual([r['state'] for r in rows if r.get('jobId')==j_churn],['ARCHIVED'])
 
     def test_item5_after_native_id_argv_path_match_and_queued_to_starting_race(self):
         # J1: only --after (with native_id != submit_key) -> MUST NOT block!
@@ -770,11 +785,10 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
                 with sqlite3.connect(self.config['database']) as db:
                     db.execute('INSERT INTO jobs (submit_key,state,id,finished_at) VALUES (?,?,?,?)',(dep,'STARTING','native-999',None))
         rows=self.collect(hook=start_dependent)
-        by_id={r['jobId']:r['state'] for r in rows}
-        self.assertEqual(by_id[j_after_only],'ARCHIVED')
-        self.assertEqual(by_id[j_prefix_ok],'ARCHIVED')
-        self.assertEqual(by_id[j_argv_ref],'SKIPPED')
-        self.assertEqual(by_id[j_race],'DEFERRED')
+        self.assertEqual({r['jobId'] for r in rows if r['state']=='ARCHIVED'},{j_after_only,j_prefix_ok})
+        self.assertEqual([r['jobId'] for r in rows if r['state']=='DEFERRED'],[j_race])
+        self.assertEqual(sum(r['count'] for r in rows if r['state']=='SKIPPED'),1)
+        self.assertFalse((self.root/'outputs'/j_argv_ref).is_symlink())
         self.assertFalse((self.root/'outputs'/j_race).is_symlink())
 
     def test_item8_staging_crash_recovery_reuses_only_verified_unchanged_files(self):
@@ -880,7 +894,7 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertFalse(entry_empty.is_symlink())
         self.assertEqual((entry_empty/'checkpoints/model').read_bytes(),b'preserve-me')
 
-        # Late write to F after exchange crash: recovery MUST preserve late write, never overwrite F!
+        # Late write to F after exchange crash: recovery MUST preserve late write, extend HOLD to 7d (REVIEW-2 #3), then release!
         jid_late,_=self.job(content=b'initial')
         tripped=[]
         def fail_late(st,j,d):
@@ -892,24 +906,29 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.collect();self.collect()  # double recovery
         self.now[0]+=3601
         r_gc=self.collect()
-        self.assertEqual([r['state'] for r in r_gc if r.get('jobId')==jid_late],['CHECK'])
+        self.assertEqual([r['state'] for r in r_gc if r.get('jobId')==jid_late],['HOLD'])
+        self.assertEqual((self.cold(jid_late)/'user-late.txt').read_text(),'keep-user-write')
+        self.now[0]+=7*86400
+        r_rel=self.collect()
+        self.assertEqual([r['state'] for r in r_rel if r.get('jobId')==jid_late],['RELEASED'])
         self.assertEqual((self.cold(jid_late)/'user-late.txt').read_text(),'keep-user-write')
 
     def test_item10_unsupported_entries_space_quota_and_disk_failures(self):
         # Escaping relative symlink -> SKIPPED (REVIEW-1 #1: absolute & in-tree relative symlinks allowed)
         j_sym,p_sym=self.job();(p_sym/'bad').symlink_to('../escape')
-        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+        self.assertEqual(sum(r['count'] for r in self.collect() if r['state']=='SKIPPED'),1)
+        self.assertFalse(p_sym.is_symlink())
         (p_sym/'bad').unlink()
         (p_sym/'checkpoints/escape2').symlink_to('../../escape')
-        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+        self.assertEqual(sum(r['count'] for r in self.collect() if r['state']=='SKIPPED'),1)
         (p_sym/'checkpoints/escape2').unlink()
         # Hardlink (nlink=2) -> SKIPPED
         os.link(p_sym/'checkpoints/model',p_sym/'checkpoints/hard')
-        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+        self.assertEqual(sum(r['count'] for r in self.collect() if r['state']=='SKIPPED'),1)
         (p_sym/'checkpoints/hard').unlink()
         # FIFO special file -> SKIPPED
         os.mkfifo(p_sym/'pipe')
-        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+        self.assertEqual(sum(r['count'] for r in self.collect() if r['state']=='SKIPPED'),1)
         (p_sym/'pipe').unlink()
         # Foreign owner -> SKIPPED
         real_fstat=os.fstat
@@ -925,17 +944,17 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
                 )
             return st
         with patch('os.fstat',side_effect=foreign_uid):
-            self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['SKIPPED'])
+            self.assertEqual(sum(r['count'] for r in self.collect() if r['state']=='SKIPPED'),1)
         # Low disk space (< 64 GiB floor) -> DEFERRED, original intact
         with patch.object(self.archive.s,'require_workspace_space',side_effect=ValueError('low space')):
-            self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['DEFERRED'])
+            self.assertEqual([r['state'] for r in self.collect() if r.get('jobId')==j_sym],['DEFERRED'])
         # Quota tagging failure -> DEFERRED, original intact
-        self.assertEqual([r['state'] for r in self.collect(tag_fn=lambda c,k,p:None) if r['jobId']==j_sym],['DEFERRED'])
+        self.assertEqual([r['state'] for r in self.collect(tag_fn=lambda c,k,p:None) if r.get('jobId')==j_sym],['DEFERRED'])
         self.assertEqual((p_sym/'checkpoints/model').read_bytes(),b'model')
         self.assertFalse(p_sym.is_symlink())
         # Finally succeeds cleanly when healthy.
-        self.now[0]=time.time()+10.0
-        self.assertEqual([r['state'] for r in self.collect() if r['jobId']==j_sym],['ARCHIVED'])
+        self.now[0]=max(self.now[0],time.time()+10.0)
+        self.assertEqual([r['state'] for r in self.collect() if r.get('jobId')==j_sym],['ARCHIVED'])
 
     def test_item11_gc_mid_crash_resume_and_extra_file_stops_permanently(self):
         # GC mid-crash after unlinking 1 of 2 files -> resumes cleanly on next round!
@@ -1092,16 +1111,16 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertEqual(os.readlink(cold/'abs-ws'),'/workspace/code/train.py')
         self.assertTrue(stat.S_ISSOCK(os.lstat(cold/'ipc.sock').st_mode))
 
-        # Tampered symlink text in F before GC -> permanent CHECK, keeps O!
+        # Tampered symlink text in O (old hot copy) before GC -> permanent CHECK, keeps O!
         jid2,entry2=self.job(content=b'v2')
         (entry2/'link').symlink_to('/datasets/orig')
         self.now[0]=max(self.now[0],time.time()+10.0)
         self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
-        (self.cold(jid2)/'link').unlink()
-        (self.cold(jid2)/'link').symlink_to('/datasets/tampered')
+        (self.v3(jid2)/'swap'/'link').unlink()
+        (self.v3(jid2)/'swap'/'link').symlink_to('/datasets/tampered')
         self.now[0]+=3601
         self.assertEqual(self.collect()[0]['state'],'CHECK')
-        self.assertEqual(os.readlink(self.v3(jid2)/'swap'/'link'),'/datasets/orig')
+        self.assertEqual(os.readlink(self.cold(jid2)/'link'),'/datasets/orig')
 
     def test_review1_no_node_wide_scan_in_ex_lock_and_5s_budget_reports_file_count(self):
         jid,_=self.job(content=b'ok')
@@ -1133,8 +1152,8 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
             return orig_verify(root_fd,manifest,**kw)
         with patch.object(self.archive,'verify_tree',side_effect=slow_in_ex):
             rows=self.collect()
-        hit=[r for r in rows if r.get('jobId')==jid2][0]
-        self.assertEqual(hit['state'],'SKIPPED')
+        hit=[r for r in rows if r['state']=='SKIPPED'][0]
+        self.assertEqual(hit['count'],1)
         self.assertEqual(hit['fileCount'],6)
         self.assertIn('6 个文件',hit['reason'])
 
@@ -1249,6 +1268,162 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         # Completed well under 60 seconds!
         self.assertLess(elapsed,60.0)
         self.assertEqual((self.cold(jid)/'checkpoints/d49/f0399.txt').read_bytes(),b'a')
+
+    def test_review2_lock_busy_retries_and_real_ctime_change_reuses_staging(self):
+        # REVIEW-2 #1 Part A: tag_fn changes real file ctime via os.chmod; EX lock times out on round 1 ->
+        # round 2 MUST reuse ALL staged files (0 files re-copied) despite ctime change!
+        jid,entry=self.job(content=b'seed')
+        for i in range(20):
+            (entry/'checkpoints'/f'f{i:02d}.bin').write_bytes(f'data-{i}'.encode())
+        (entry/'abs-link').symlink_to('/workspace/x')
+        self.now[0]=max(self.now[0],time.time()+10.0)
+
+        ctime_changed=[]
+        def tag_with_real_ctime(cfg,key,pending):
+            time.sleep(0.01)
+            for fpath in pending.rglob('*'):
+                if fpath.is_file() and not fpath.is_symlink():
+                    before=os.stat(fpath).st_ctime_ns
+                    os.chmod(fpath,os.stat(fpath).st_mode&0o777)
+                    after=os.stat(fpath).st_ctime_ns
+                    ctime_changed.append(after!=before)
+            return 1000
+
+        copied_r1=[0]
+        with self.storage.io_lock(self.config,exclusive=False):
+            r1=self.collect(tag_fn=tag_with_real_ctime,
+                            hook=lambda st,j,d:copied_r1.__setitem__(0,copied_r1[0]+1) if st=='after_file_copy_before_fsync' else None)
+        self.assertEqual([r['state'] for r in r1 if r.get('jobId')==jid],['BUSY'])
+        self.assertEqual(copied_r1[0],21)
+        self.assertTrue(any(ctime_changed),'expected real kernel ctime update from chmod')
+
+        # Round 2 (lock free): 0 files re-copied!
+        copied_r2=[0]
+        r2=self.collect(tag_fn=tag_with_real_ctime,
+                        hook=lambda st,j,d:copied_r2.__setitem__(0,copied_r2[0]+1) if st=='after_file_copy_before_fsync' else None)
+        self.assertEqual([r['state'] for r in r2 if r.get('jobId')==jid],['ARCHIVED'])
+        self.assertEqual(copied_r2[0],0)
+        self.assertEqual((self.cold(jid)/'checkpoints/f19.bin').read_bytes(),b'data-19')
+
+        # REVIEW-2 #1 Part B: brief lock contention (<60s) is waited out and switches in Round 1!
+        jid2,_=self.job(content=b'wait-and-win')
+        self.now[0]=max(self.now[0],time.time()+10.0)
+        ready_ev=threading.Event()
+        def brief_holder():
+            with self.storage.io_lock(self.config,exclusive=False):
+                ready_ev.set()
+                time.sleep(0.2)
+        t=threading.Thread(target=brief_holder);t.start()
+        ready_ev.wait(timeout=2)
+        r_wait=self.collect(monotonic=time.monotonic,sleep=time.sleep,lock_wait_seconds=5.0)
+        t.join(timeout=5)
+        self.assertEqual([r['state'] for r in r_wait if r.get('jobId')==jid2],['ARCHIVED'])
+
+    def test_review2_gc_continues_across_lock_contention_and_batch_yields(self):
+        # REVIEW-2 #2: 600 old files + continuous lock contention + tiny gc_ex_budget -> finishes RELEASED in 1 pass!
+        jid,entry=self.job(content=b'0')
+        for i in range(600):
+            (entry/'checkpoints'/f'g{i:03d}.bin').write_bytes(b'x')
+        self.now[0]=max(self.now[0],time.time()+10.0)
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        self.now[0]+=3601
+
+        stop_ev=threading.Event()
+        def contend():
+            while not stop_ev.is_set():
+                with self.storage.io_lock(self.config,exclusive=False):
+                    time.sleep(0.015)
+                time.sleep(0.025)
+        t=threading.Thread(target=contend);t.start()
+        try:
+            r=self.collect(monotonic=time.monotonic,sleep=time.sleep,gc_ex_budget=0.005,lock_wait_seconds=10.0)
+        finally:
+            stop_ev.set();t.join(timeout=5)
+        self.assertEqual([x['state'] for x in r if x.get('jobId')==jid],['RELEASED'])
+        self.assertFalse(self.v3(jid).exists())
+        self.assertEqual((self.cold(jid)/'checkpoints/g599.bin').read_bytes(),b'x')
+
+    def test_review2_user_edit_on_cold_extends_hold_to_7d_and_releases(self):
+        # REVIEW-2 #3: user adds/edits files in live F (real ctime change) -> extends HOLD to 7d (not CHECK), releases at 7d!
+        jid,_=self.job(content=b'orig-model')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        cold=self.cold(jid)
+        time.sleep(0.01)
+        (cold/'eval.json').write_text('{"acc":0.99}')
+        (cold/'checkpoints/model').write_bytes(b'fine-tuned')
+        # At +1h: NOT CHECK -> HOLD extended to switchedAt + 7 days!
+        self.now[0]+=3601
+        r1=self.collect()
+        self.assertEqual([r['state'] for r in r1 if r.get('jobId')==jid],['HOLD'])
+        tx=self.trash.s.read_json(self.v3(jid)/'tx.json')
+        self.assertTrue(tx.get('coldChanged'))
+        self.assertAlmostEqual(tx['holdUntil']-tx['switchedAt'],7*86400,delta=1)
+        # At +3 days: stays quietly in HOLD (no CHECK spam!).
+        self.now[0]+=3*86400
+        self.assertEqual(self.collect(),[])
+        self.assertTrue((self.v3(jid)/'swap'/'checkpoints/model').exists())
+        # At +7 days: releases cleanly while keeping user's eval.json and fine-tuned model!
+        self.now[0]+=4*86400+10
+        r2=self.collect()
+        self.assertEqual([r['state'] for r in r2 if r.get('jobId')==jid],['RELEASED'])
+        self.assertFalse(self.v3(jid).exists())
+        self.assertEqual((cold/'eval.json').read_text(),'{"acc":0.99}')
+        self.assertEqual((cold/'checkpoints/model').read_bytes(),b'fine-tuned')
+
+        # Contrast: real ctime/content change on O (old copy) MUST still produce permanent CHECK!
+        jid_o,_=self.job(content=b'orig-o')
+        self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
+        time.sleep(0.01)
+        os.chmod(self.v3(jid_o)/'swap'/'checkpoints/model',0o640)  # real ctime change on O!
+        self.now[0]+=3601
+        self.assertEqual([r['state'] for r in self.collect() if r.get('jobId')==jid_o],['CHECK'])
+
+    def test_review2_round_spec_cache_and_skipped_summary(self):
+        # REVIEW-2 #4 & #5: existing jobs/*.json read ONCE per round; new mid-round job file picked up; SKIPPED aggregated!
+        j1,_=self.job(content=b'a1')
+        j2,_=self.job(content=b'a2')
+        j3,_=self.job(content=b'a3')
+        for _ in range(4):
+            _,p=self.job();(p/'bad').symlink_to('../escape')
+        for _ in range(3):
+            _,p=self.job();os.mkfifo(p/'p')
+        self.now[0]=max(self.now[0],time.time()+10.0)
+
+        read_counts={}
+        orig_read_json=self.archive.s.read_json
+        jobs_dir=self.root/'jobs'
+        def spy_read_json(path):
+            p=Path(path)
+            if p.parent==jobs_dir and p.suffix=='.json':
+                read_counts[p.stem]=read_counts.get(p.stem,0)+1
+            return orig_read_json(path)
+
+        # Inject a brand-new job mid-round referencing j3 in argv -> cache picks up ONLY the new file!
+        injected=[]
+        def add_new_job(stage,jid,detail):
+            if stage=='after_file_copy_before_fsync' and jid==j3 and not injected:
+                dep=self.key();injected.append(dep)
+                self.trash.s.atomic_json(jobs_dir/(dep+'.json'),{'id':dep,'ownerId':'alice','project':'demo','argv':['python',f'/job-outputs/{j3}']})
+                with sqlite3.connect(self.config['database']) as db:
+                    db.execute('INSERT INTO jobs (submit_key,state,id,finished_at) VALUES (?,?,?,?)',(dep,'QUEUED',dep,None))
+
+        with patch.object(self.archive.s,'read_json',side_effect=spy_read_json):
+            rows=self.collect(hook=add_new_job)
+        # All 10 initial job specs were read ONCE each (not re-read before each switch)!
+        for existing in (j1,j2,j3):
+            self.assertEqual(read_counts[existing],1)
+        # j1 & j2 archived; j3 deferred by newly-injected job!
+        self.assertEqual({r['jobId'] for r in rows if r['state']=='ARCHIVED'},{j1,j2})
+        self.assertEqual([r['jobId'] for r in rows if r['state']=='DEFERRED'],[j3])
+        # 7 skipped jobs aggregated into 2 SKIPPED summary rows (4 + 3), NOT 7 rows!
+        skipped=[r for r in rows if r['state']=='SKIPPED']
+        self.assertEqual(len(skipped),2)
+        self.assertEqual(sorted(r['count'] for r in skipped),[3,4])
+        last=self.trash.s.read_json(self.base_archive/'last-run.json')
+        self.assertEqual(last['summary']['SKIPPED']['count'],7)
+        # Dry-run plan() still lists individual per-job items!
+        preview=self.plan()
+        self.assertGreaterEqual(len(preview['items']),7)
 
 
 if __name__=='__main__':unittest.main()

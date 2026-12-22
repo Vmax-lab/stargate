@@ -144,20 +144,6 @@ def io_lock(config,*,exclusive=False):
     finally:os.close(fd)
 
 
-@contextlib.contextmanager
-def activity(config,*,commit=False):
-    """Legacy whole-run lock kept for older runners; archiver no longer waits on it."""
-    root=d.root(config,'root')
-    fd=os.open(root/'.output-use',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
-    try:
-        if commit:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        else:
-            fcntl.flock(fd,fcntl.LOCK_SH)
-            os.utime(fd,None)
-        yield os.fstat(fd).st_mtime_ns
-    finally:os.close(fd)
-
-
 def tidy(base,path):
     """Prune only empty grouping folders. Restore recreates both by descriptor."""
     for folder in (path.parent,path.parent.parent):
