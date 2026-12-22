@@ -42,8 +42,22 @@ function tape(fraction,{label,role='img',dim=false,text=''}){
   return `<span class="jr-tape${dim?' dim':''}" ${aria}><span class="jr-tape-tr"><i data-p="${value/100}"></i></span></span>`;
 }
 const unknownTape=label=>`<span class="jr-tape unknown" role="img" aria-label="${esc(label)}：未知"><span class="jr-tape-tr"></span></span>`;
-// The plume is its own SVG over the rocket, so its flicker runs on the compositor.
-const falcon='<span class="jr-f9-pad"><svg class="jr-f9" width="46" height="170" viewBox="0 0 60 220" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M30 6c6 9 7.5 20 7.5 30v34h-15V36c0-10 1.5-21 7.5-30z"/><path d="M22.5 70h15v9h-15z"/><path d="M24 79h12v104H24z"/><path d="M24 88l-6 3v4l6-1M36 88l6 3v4l-6-1"/><path d="M24 183l-11 20M36 183l11 20M30 183v20"/><path d="M6 205h48"/></svg><svg class="jr-f9 jr-plume" width="46" height="170" viewBox="0 0 60 220" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M27 186c0 8 3 14 3 14s3-6 3-14"/></svg></span>';
+// The empty state: a free bay standing on the horizon. Its light is a separate element, so it breathes on the compositor.
+const emptyPad='<span class="jr-pad" aria-hidden="true"><i></i><svg viewBox="0 0 320 120" fill="none" stroke="currentColor"><path class="jr-pad-limb" d="M0 112Q160 52 320 112"/><path d="M142 42v-10h10M168 32h10v10M178 68v10h-10M152 78h-10v-10"/></svg></span>';
+// Arc gauge: a 270° track and the reading over it. pathLength lets the dash read as a percentage.
+const DIAL='M18.9 81.1A44 44 0 1 1 81.1 81.1';
+function dial(fraction,{label,role='meter',dim=false,text=''}){
+  const value=Math.round(Math.max(0,Math.min(1,fraction))*100);
+  return `<span class="jr-dial${dim?' dim':''}" role="${role}" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"${text?` aria-valuetext="${esc(text)}"`:''}><svg viewBox="0 0 100 100" aria-hidden="true"><path d="${DIAL}"/>${value?`<path class="on" d="${DIAL}" pathLength="100" stroke-dasharray="${value} 200"/>`:''}</svg></span>`;
+}
+const blankDial=state=>`<span class="jr-dial ${state}" aria-hidden="true"><svg viewBox="0 0 100 100"><path d="${DIAL}"/></svg></span>`;
+// The flight path: level on the ground until 启动, then climbing and flattening towards 结束. x runs 0–1 across the
+// drawer, y is in pixels from the top of the drawing (the limb falls away underneath as the path climbs).
+const STAGE_X=[.02,.17,.32,.445,.955],SKY=184,GROUND=134,TOP=26;
+const climb=u=>(1-(1-u)**2.2)*(1-Math.exp(-13*u));
+const pathY=x=>x<=STAGE_X[2]?GROUND+(x-.17)**2*60:GROUND+1-(GROUND+1-TOP)*climb((x-STAGE_X[2])/(STAGE_X[4]-STAGE_X[2]));
+const pathD=(from,to)=>{const steps=Math.max(2,Math.ceil((to-from)*48));return Array.from({length:steps+1},(_,i)=>{const x=from+(to-from)*i/steps;return (i?'L':'M')+(x*1000).toFixed(1)+' '+pathY(x).toFixed(2);}).join('');};
+const at=x=>`data-x="${x.toFixed(4)}" data-y="${pathY(x).toFixed(2)}"`;
 
 export function jobsRoom(store,{toast,machines,getPage}){
   const host=document.querySelector('#jobs-room'),actions=document.querySelector('.heading-actions');
@@ -89,10 +103,10 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const metric=([key,value])=>key+' '+(Number.isInteger(value)?value:value.toFixed(3));
     const running=live&&readout.fresh?[...readout.metrics.slice(0,1).map(metric),readout.eta].filter(Boolean).join(' · '):live&&readout.description!=='进度未上报'?readout.description:'';
     const status=job.state==='FAILED'?jobFailure(job)||'失败':QUEUED.includes(job.state)&&job.queueReason?job.queueReason:running||(endedJob(job)&&jobDuration(job)?'用时 '+jobDuration(job):'');
-    return `<button type="button" class="jr-row" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${capLabel(job)?`<span class="jr-s">${esc(capLabel(job))}</span>`:''}${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
+    return `<button type="button" class="jr-row ${['live','wait','past'][group(job)]}" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${capLabel(job)?`<span class="jr-s">${esc(capLabel(job))}</span>`:''}${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m mono">${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span>${progressCell(job)}${stateCell(job)}</button>`;
   }
   // Gauge fills go through CSSOM: the portal CSP blocks inline style attributes.
-  const fillTapes=root=>{for(const fill of root.querySelectorAll('[data-p]'))fill.style.setProperty('--p',fill.dataset.p);};
+  const fillTapes=root=>{for(const fill of root.querySelectorAll('[data-p]'))fill.style.setProperty('--p',fill.dataset.p);for(const mark of root.querySelectorAll('[data-x]')){mark.style.setProperty('--x',mark.dataset.x);mark.style.setProperty('--y',mark.dataset.y);}};
   // One number per state mark. The band counts every task in the list (store.jobs), whatever the scope or search shows below it.
   function renderCounts(){
     const count=jobCounts(store.jobs),html=JOB_COUNTS.map(([key,word])=>`<li${count[key]?'':' class="zero"'}><span class="jr-dot ${key}" aria-hidden="true"></span><b>${count[key]}</b><span>${word}</span></li>`).join('');
@@ -110,7 +124,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       const lines=loanLines({host,fresh,loans:borrowedTasks(host)},search.trim().toLocaleLowerCase());
       return lines?`<div role="listitem" class="jr-note" data-loan>${esc(host.id)} · 只读，不计入本队任务。<br>${lines}</div>`:'';
     }).join(''):'';
-    const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty">${falcon}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
+    const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty">${emptyPad}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
     if(html!==lastRows){renderWithLoans($('.jr-rows'),html);lastRows=html;fillTapes($('.jr-rows'));}
     renderCounts();
   }
@@ -140,9 +154,9 @@ export function jobsRoom(store,{toast,machines,getPage}){
     return '';
   }
   // One readout: name, value with its unit, then when it was read. Unknown is hatched, not applicable "—".
-  function ro(key,{value='',unit='',sub='',state='',tick=false}={}){
+  function ro(key,{value='',unit='',sub='',state='',tick=false,gauge=''}={}){
     const v=state==='unknown'?UNKNOWN:state==='na'?NA:`<span class="jr-num"${tick?' data-tplus':''}>${value}</span>${unit?`<span class="jr-ro-u">${unit}</span>`:''}`;
-    return `<div class="jr-ro${state?' is-'+state:''}"><span class="jr-ro-k">${key}</span><span class="jr-ro-v">${v}</span>${sub?`<span class="jr-ro-t">${sub}</span>`:''}</div>`;
+    return `<div class="jr-ro${state?' is-'+state:''}">${gauge||''}<span class="jr-ro-k">${key}</span><span class="jr-ro-v">${v}</span>${sub?`<span class="jr-ro-t">${sub}</span>`:''}</div>`;
   }
   function readoutsHTML(job){
     const queued=QUEUED.includes(job.state),live=LIVE.includes(job.state),unknown=jobUnknown(job),attempt=jobTimes(job),now=Date.now()/1000;
@@ -156,34 +170,39 @@ export function jobsRoom(store,{toast,machines,getPage}){
     else if(unknown)first=ro('已运行',{state:'unknown',sub:started});
     else if(live)first=job.state==='RUNNING'?ro('已运行',{value:esc(tplus(elapsedTraining(job))),sub:started,tick:true}):ro('已运行',{state:'na',sub:'启动中'});
     else{first=ro('用时',jobDuration(job)?{value:esc(jobDuration(job)),sub:clock(attempt.startedAt)+' → '+clock(attempt.finishedAt)}:{state:'na'});if(endedJob(job))note='已结束，不再采样；读数不适用。';}
-    if(!live)rest=ro('GPU 利用率',{state:unknown?'unknown':'na'})+ro('显存',{state:unknown?'unknown':'na'})+ro('进度',{state:unknown?'unknown':'na'});
+    const blank=state=>({state,gauge:blankDial(state)});
+    if(!live)rest=['GPU 利用率','显存','进度'].map(key=>ro(key,blank(unknown?'unknown':'na'))).join('');
     else{
       const metrics=readout.metrics.slice(0,1).map(([key,value])=>key+' '+(Number.isInteger(value)?value:value.toFixed(3)));
-      rest=ro('GPU 利用率',util===null?{state:gauge}:{value:util,unit:'%',sub:tape(util/100,{role:'meter',label:'GPU 利用率'})})
-        +ro('显存',mem===null?{state:gauge}:{value:mem.toFixed(1),unit:'/ '+memTotal.toFixed(1)+' GiB',sub:tape(memTotal?mem/memTotal:0,{role:'meter',label:'显存',text:mem.toFixed(1)+' / '+memTotal.toFixed(1)+' GiB'})})
-        +(progress.kind==='fresh'?ro('进度',{value:progress.percent,unit:'%',sub:tape(progress.percent/100,{role:'progressbar',label:'训练进度'})+esc([progress.count,...metrics,readout.eta].filter(Boolean).join(' · '))})
-          :progress.kind==='stale'?ro('进度',{value:progress.percent,unit:'%',state:'stale',sub:tape(progress.percent/100,{dim:true,label:`训练进度 ${progress.percent}%，`+(progress.checked?`上次核验 ${dayClock(progress.at)}，之后是否前进未知`:`从 ${dayClock(progress.at)} 起没有前进`)})+`<span class="jr-stale">${clockIcon}${progress.checked?'上次核验':'进度停在'} ${dayClock(progress.at)} · ${ago(progress.age)}</span>`})
-          :ro('进度',{state:'na',sub:esc(progress.kind==='none'?readout.description||progress.text:'')}));
+      rest=ro('GPU 利用率',util===null?blank(gauge):{value:util,unit:'%',gauge:dial(util/100,{label:'GPU 利用率'})})
+        +ro('显存',mem===null?blank(gauge):{value:mem.toFixed(1),unit:'/ '+memTotal.toFixed(1)+' GiB',gauge:dial(memTotal?mem/memTotal:0,{label:'显存',text:mem.toFixed(1)+' / '+memTotal.toFixed(1)+' GiB'})})
+        +(progress.kind==='fresh'?ro('进度',{value:progress.percent,unit:'%',gauge:dial(progress.percent/100,{role:'progressbar',label:'训练进度'}),sub:esc([progress.count,...metrics,readout.eta].filter(Boolean).join(' · '))})
+          :progress.kind==='stale'?ro('进度',{value:progress.percent,unit:'%',state:'stale',gauge:dial(progress.percent/100,{role:'img',dim:true,label:`训练进度 ${progress.percent}%，`+(progress.checked?`上次核验 ${dayClock(progress.at)}，之后是否前进未知`:`从 ${dayClock(progress.at)} 起没有前进`)}),sub:`<span class="jr-stale">${clockIcon}${progress.checked?'上次核验':'进度停在'} ${dayClock(progress.at)} · ${ago(progress.age)}</span>`})
+          :ro('进度',{state:'na',gauge:blankDial('na'),sub:esc(progress.kind==='none'?readout.description||progress.text:'')}));
       if(progress.kind==='stale')note=progress.checked?`节点 ${dayClock(progress.at)} 之后没有更新进度快照；进度是否仍在前进未知。`:`进度从 ${dayClock(progress.at)} 起没有前进${known?'；显卡读数仍在刷新':''}。卡住与否看日志末尾。`;
     }
     const meta=live&&Number.isFinite(sampled)?`<span class="jr-rule-meta">采样 ${clockS(sampled)} · ${ago(now-sampled)}</span>`:'';
-    return `<section class="jr-sec jr-hud" aria-labelledby="jr-s1"><div class="jr-rule"><span class="jr-rule-idx">01</span><h3 class="jr-rule-name" id="jr-s1">读数</h3>${meta}</div><div class="jr-ros">${first}${rest}</div>${note?`<p class="jr-dr-note">${note}</p>`:''}</section>`;
+    return {clock:first,html:`<section class="jr-sec" aria-labelledby="jr-s1"><div class="jr-rule"><h3 class="jr-rule-name" id="jr-s1">读数</h3>${meta}</div><div class="jr-ros${live||unknown?'':' flat'}">${rest}</div>${note?`<p class="jr-dr-note">${note}</p>`:''}</section>`};
   }
-  // 航迹: past stages solid, the current one pulses, the way ahead dashed; an unconfirmed task stops at
-  // the last stage its record proves and the next segment is hatched.
-  function trackHTML(job){
+  // 航迹: the mission clock over the flight path. What is behind is solid, the way ahead dotted; while a task runs its
+  // reported progress places it between 运行 and 结束. An unconfirmed task stops at the last stage its record proves
+  // and the next stretch is hatched. The stages stay a plain list; the drawing only places them.
+  function trackHTML(job,clockHTML){
     const s=stage(job),attempt=jobTimes(job),unknown=jobUnknown(job),queued=QUEUED.includes(job.state),live=LIVE.includes(job.state);
     const times=[job.createdAt,job.createdAt,attempt.startedAt,attempt.startedAt,endedJob(job)?attempt.finishedAt:null];
     const end=job.state==='FAILED'?'end-err':job.state==='SUCCEEDED'?'end-ok':'end-stop';
     const cls=i=>i<s?'past':i===s?(queued?'now q to-next':live?'now to-next':unknown?'past to-unk':end):unknown&&i===s+1?'unk':'';
-    return `<section class="jr-sec" aria-labelledby="jr-s2"><div class="jr-rule"><span class="jr-rule-idx">02</span><h3 class="jr-rule-name" id="jr-s2">航迹</h3></div><ol class="jr-trk" aria-label="航迹">${STAGES.map((name,i)=>`<li class="${cls(i)}"><i class="jr-mk" aria-hidden="true"></i><span class="jr-k">${name}${i===4&&job.state==='FAILED'?' · 失败':i===4&&job.state==='SUCCEEDED'?' · 完成':''}</span><span class="jr-tt">${i<=s?clock(times[i]):unknown&&i===s+1?'未知':'—'}</span></li>`).join('')}</ol></section>`;
+    const progress=job.state==='RUNNING'?jobProgress(job):{},flown=['fresh','stale'].includes(progress.kind);
+    // A task that failed or was stopped leaves the path where it broke off; only a finished one reaches the end.
+    const broke=s===4&&job.state!=='SUCCEEDED',here=broke?STAGE_X[attempt.startedAt===null?1:3]:STAGE_X[s]+(flown?(STAGE_X[4]-STAGE_X[3])*progress.percent/100:0),gap=unknown?STAGE_X[s+1]:here;
+    return `<section class="jr-sec jr-hud" aria-labelledby="jr-s2"><h3 class="sr-only" id="jr-s2">航迹</h3>${clockHTML}<div class="jr-sky${flown?' flown':''}"><i class="jr-limb" aria-hidden="true"></i><svg viewBox="0 0 1000 ${SKY}" preserveAspectRatio="none" aria-hidden="true">${unknown?`<pattern id="jr-hatch-band" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v6"/></pattern><path class="lost" d="${pathD(here,gap)}"/>`:''}${gap<STAGE_X[4]?`<path class="ahead" d="${pathD(gap,STAGE_X[4])}"/>`:''}<path class="flight" d="${pathD(STAGE_X[0],here)}"/></svg><ol class="jr-trk" aria-label="航迹">${STAGES.map((name,i)=>`<li class="${cls(i)}" ${at(STAGE_X[i])}><i class="jr-mk" aria-hidden="true"></i><span class="jr-k">${name}${i===4&&job.state==='FAILED'?' · 失败':i===4&&job.state==='SUCCEEDED'?' · 完成':''}</span><span class="jr-tt">${i<=s?clock(times[i]):unknown&&i===s+1?'未知':'—'}</span></li>`).join('')}</ol>${flown?`<i class="jr-craft${progress.kind==='stale'?' dim':''}" ${at(here)} aria-hidden="true"></i>`:''}</div></section>`;
   }
   function drawerHTML(job){
-    const queued=QUEUED.includes(job.state),r=rank(job);
+    const queued=QUEUED.includes(job.state),r=rank(job),readouts=readoutsHTML(job);
     const limit=capLabel(job);
-    return `${limit?`<p class="jr-hint" data-server-cap>${esc(limit)} · 期望 P${esc(job.serverCap.requestedPriority)}${job.cards<=job.serverCap.limit?'，有名额时自动恢复':''}</p>`:''}${job.gpuRelease?`<p class="jr-hint">${esc(gpuReleaseText(job))} · ${esc(formatTimestamp(job.gpuRelease.releasedAt))} · 原申请${job.slice?'半张卡':esc(job.cards)+' 张'}</p>`:''}${readoutsHTML(job)}${trackHTML(job)}
+    return `${limit?`<p class="jr-hint" data-server-cap>${esc(limit)} · 期望 P${esc(job.serverCap.requestedPriority)}${job.cards<=job.serverCap.limit?'，有名额时自动恢复':''}</p>`:''}${job.gpuRelease?`<p class="jr-hint">${esc(gpuReleaseText(job))} · ${esc(formatTimestamp(job.gpuRelease.releasedAt))} · 原申请${job.slice?'半张卡':esc(job.cards)+' 张'}</p>`:''}${trackHTML(job,readouts.clock)}
       ${job.after?.length?`<p class="jr-hint">依赖：${esc(job.after.map(item=>`${item.name} (${item.id})`).join('、'))}${QUEUED.includes(job.state)?' · '+esc(job.queueReason||'等待依赖'):job.error||job.reason?' · '+esc(job.error||job.reason):''}</p>`:''}
-      ${nextStepHTML(job)}
+      ${nextStepHTML(job)}${readouts.html}
       <div class="jr-tabs" role="tablist"><button role="tab" data-tab="log" aria-selected="${tab==='log'}">日志</button><button role="tab" data-tab="out" aria-selected="${tab==='out'}">输出</button><button role="tab" data-tab="diag" aria-selected="${tab==='diag'}">诊断</button><button role="tab" data-tab="note" aria-selected="${tab==='note'}">留言</button><span class="jr-ul" aria-hidden="true"></span></div>
       <div class="jr-pane" data-pane="log" ${tab==='log'?'':'hidden'}><div class="jr-log" data-log role="log"><div>读取中…</div></div></div>
       <div class="jr-pane" data-pane="out" ${tab==='out'?'':'hidden'}><div data-outputs class="jr-files">读取中…</div><p class="jr-hint">同一台服务器上的新任务，可以直接读写 /job-outputs/${esc(job.id)}/。</p></div>
@@ -256,14 +275,14 @@ export function jobsRoom(store,{toast,machines,getPage}){
     sheet.querySelector('.jr-sheet-in').innerHTML=`<form class="jr-sh" data-submit-form>
       <header class="jr-sh-head"><div><div class="jr-eyebrow">新建任务 · <span data-sheet-where>${chosen?esc(chosen.project)+' · '+esc(shortServer(chosen.machine)):''}</span></div><h2 class="jr-sheet-title">在 <span data-sheet-project>${esc(chosen?.project||'项目')}</span> 里训练</h2></div><button type="button" class="jr-x" data-sheet-x aria-label="关闭新建任务">✕</button></header>
       <div class="jr-sh-body">
-        <section class="jr-sh-col" aria-labelledby="jr-sh-1"><div class="jr-rule"><span class="jr-rule-idx">01</span><h3 class="jr-rule-name" id="jr-sh-1">任务</h3></div>
+        <section class="jr-sh-col" aria-labelledby="jr-sh-1"><div class="jr-rule"><h3 class="jr-rule-name" id="jr-sh-1">任务</h3></div>
           <div class="jr-field"><label for="jr-project">项目</label><select class="jr-input" id="jr-project" name="project">${list.map((p,i)=>`<option value="${i}" ${p===chosen?'selected':''}>${esc(p.project)} · ${esc(shortServer(p.machine))}${borrowedMachine(store,p.machine)?' · 其他团队（借用）':''}${(p.shared||p.ownerId!==me)&&projectOwnerText(p)?' · '+esc(projectOwnerText(p)):''}</option>`).join('')}</select></div>
           <div class="jr-field"><label for="jr-command">命令</label><textarea class="jr-input mono" id="jr-command" name="command" rows="3" required spellcheck="false">python train.py --data /datasets --output /outputs</textarea></div>
           <div class="jr-field"><label for="jr-output-storage">任务输出</label><select class="jr-input" id="jr-output-storage" name="outputStorage"><option value="workspace">工作盘 · 训练和频繁保存</option><option value="archive">归档盘 · 视频、批量结果（单盘沿用工作盘）</option></select></div>
           <div class="jr-pair cards"><div class="jr-field"><span class="jr-lab" id="jr-cards-l">卡数</span><div class="jr-cards-row"><div class="jr-stepper" data-pending="mission-144" role="group" aria-labelledby="jr-cards-l"><button type="button" data-step="-1" aria-label="减少">−</button><span data-cards>请选择</span><button type="button" data-step="1" aria-label="增加">+</button></div><button type="button" class="jr-toggle" data-half data-pending="mission-144" aria-pressed="false" hidden title="一个 MIG 切片：显存和算力与另一半互不影响，算 0.5 张额度；多卡、指定 GPU 请用整卡">半张卡</button><button type="button" class="jr-toggle" data-cpu data-pending="mission-144" aria-pressed="false" title="不用显卡，不占卡数额度">仅 CPU</button></div></div>
             <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动选择服务器</option></select></div></div>
         </section>
-        <section class="jr-sh-col" aria-labelledby="jr-sh-2"><div class="jr-rule"><span class="jr-rule-idx">02</span><h3 class="jr-rule-name" id="jr-sh-2">指定 GPU（可选）</h3><span class="jr-rule-meta" data-gpu-meta></span></div>
+        <section class="jr-sh-col" aria-labelledby="jr-sh-2"><div class="jr-rule"><h3 class="jr-rule-name" id="jr-sh-2">指定 GPU（可选）</h3><span class="jr-rule-meta" data-gpu-meta></span></div>
           <div class="jr-field" data-gpu-field><div class="jr-gpus" data-pending="mission-144" role="group" aria-labelledby="jr-sh-2" data-gpus></div><div class="jr-gpu-legend" data-gpu-note></div></div>
           <div class="jr-pair"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
             <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
@@ -394,7 +413,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
         ...(form.elements['notify-dingtalk']?.checked?{dingtalk:true}:{}),
         name:form.name.value.trim()||'train',priority:borrow?'idle':form.priority.value,argv:['/bin/bash','-c',form.command.value],key:crypto.randomUUID(),...(placement?{placement}:{}),...(borrow?{borrow:true}:{})};
       retry=args;busy=true;submit.disabled=true;
-      try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});close();await store.refresh().catch(()=>{});render();toast(capMessage(job,me)||'已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}
+      try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});if(!reducedMotion()){sheet.classList.add('lift');setTimeout(()=>sheet.classList.remove('lift'),450);}close();await store.refresh().catch(()=>{});render();toast(capMessage(job,me)||'已提交，正在排队',{launch:true});if(job?.id)setTimeout(()=>openJob(job.id),reducedMotion()?0:500);}
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；不改内容直接重试会沿用原编号，修改后会作为新任务提交。';error.hidden=false;}
       finally{busy=false;submit.disabled=cards===null;}
     });
@@ -452,7 +471,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   document.addEventListener('sg-open-job',event=>{const id=event.detail?.id;if(!id)return;if(!store.jobs.some(job=>job.id===id)){toast(`列表里没有任务 ${String(id).slice(0,8)}：可能已移进记录回收站，或在你没开通的服务器上。`);return;}tab='log';openJob(id);});
 
   function render(){
-    const on=getPage()==='jobs'&&!!store.principal;newButton.hidden=!on;history.sync(on);if(!on)return;
+    const on=getPage()==='jobs'&&!!store.principal;newButton.hidden=!on&&!(getPage()==='resources'&&store.principal);history.sync(on);if(!on)return;
     renderRows();requestAnimationFrame(placePill);
     if(openId){const job=store.jobs.find(item=>item.id===openId);if(job){const chip=drawer.querySelector('.jr-chip');if(chip&&chip.textContent!==stateWord(job))openJob(openId);
       else{

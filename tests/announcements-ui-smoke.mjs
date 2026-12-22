@@ -34,7 +34,9 @@ window.calls=[];window.toasts=[];window.refreshes=0;const callbacks=[],initial=a
 const store={...initial,authGeneration:1,jobs:[],onAuthChange(fn){callbacks.push(fn);},async call(op,args={}){calls.push({op,args});return get('/call',{op,args});},async refresh(){refreshes++;const value=await get('/state');this.data=value.data;this.users=value.users;renderAnnouncements();}};
 window.store=store;window.logout=()=>{store.principal=null;store.authGeneration++;for(const fn of callbacks)fn();};
 const renderAnnouncements=createAnnouncementUI(store,{toast:text=>toasts.push(text)}),renderCommunity=createCommunityUI(store,text=>toasts.push(text));
-window.renderAnnouncements=renderAnnouncements;renderCommunity(true);renderAnnouncements();window.ready=true;
+window.renderAnnouncements=renderAnnouncements;
+if(new URL(location.href).searchParams.has('opening')){document.body.insertAdjacentHTML('beforeend','<button id="startup-wordmark">开场</button>');window.finishOpening=(await import('/startup-ui.js')).installWordmark;}
+renderCommunity(true);renderAnnouncements();window.ready=true;
 </script></html>`;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),user=actors[url.searchParams.get('actor')];
@@ -58,7 +60,11 @@ try{
   for(const role of ['member','admin'])for(const width of [1440,390,320]){
     const page=await browser.newPage({viewport:{width,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
     const url='http://127.0.0.1:'+server.address().port+'/?actor='+role+'-'+width;
-    await page.goto(url);await page.waitForFunction(()=>window.ready);const dialog=page.locator('#announcement-dialog');await dialog.waitFor({state:'visible'});await page.evaluate(()=>document.fonts.ready);
+    // The opening plays first: a waiting announcement opens once the cover is gone, not over it.
+    const dialog=page.locator('#announcement-dialog');
+    await page.goto(url+'&opening');await page.waitForFunction(()=>window.ready);await page.waitForTimeout(100);assert.equal(await dialog.isVisible(),false);
+    await page.evaluate(()=>finishOpening());await dialog.waitFor({state:'visible'});assert.equal(await page.locator('#startup-wordmark').isVisible(),false);
+    await page.goto(url);await page.waitForFunction(()=>window.ready);await dialog.waitFor({state:'visible'});await page.evaluate(()=>document.fonts.ready);
     assert.match(await page.locator('#announcement-body').textContent(),/<script>/);assert.equal(await page.evaluate(()=>window.bodyExecuted),undefined);
     assert.equal(await dialog.evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(17, 34, 51)');
     for(const button of ['#announcement-later','#announcement-ack'])assert.ok(await page.locator(button).evaluate(n=>n.getBoundingClientRect().height>=44));

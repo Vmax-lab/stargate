@@ -56,8 +56,13 @@ try{
       assert.equal(await page.locator('[data-summary-note="busy"]').textContent(),'含我的 1 张');
       assert.equal(await page.locator('[data-summary-note="unknown"]').textContent(),'node-open GPU 3 · node-silent 整台');
       assert.equal(await overflow(),0,label);
-      // Header column lines stay (V9).
-      assert.match(await page.locator('.page-heading').evaluate(node=>getComputedStyle(node,'::before').backgroundImage),/repeating-linear-gradient/);
+      // The horizon: one mark per card, in the rows' order and with the bays' states; a paused, closed or unread card
+      // never carries the outline of a free one, and every mark stands inside the page column.
+      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,x:node.getBoundingClientRect().x})));
+      assert.deepEqual(marks.map(mark=>mark.state),['mine','free','free','unknown','pause','used','closed used','closed used','unknown','unknown'],label);
+      assert.deepEqual(marks.map(mark=>mark.beam!=='none'),marks.map(mark=>mark.state==='free'),'only free cards carry a light');
+      assert.ok(marks.every((mark,index)=>mark.x>=0&&mark.x<width&&(!index||mark.x>marks[index-1].x)),label+' marks run left to right');
+      assert.equal(await page.locator('.resource-arc').getAttribute('aria-hidden'),'true','the marks repeat what the rows and buttons say');
       // Card labels follow the metric and carry the unit.
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/显存 GiB/);
       assert.match(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-bay-value`).textContent(),/^8\.0GiB$/);
@@ -77,9 +82,9 @@ try{
       assert.deepEqual(await page.locator(`${row('node-closed')} .resource-tower`).evaluateAll(nodes=>nodes.map(node=>[node.classList.contains('used'),getComputedStyle(node).borderTopStyle])),[[true,'dashed'],[true,'dashed']]);
       assert.doesNotMatch(await page.locator(row('node-closed')).innerText(),/空闲/);
       assert.match(await page.locator(`${row('node-closed')} .resource-band`).textContent(),/不计入页头合计/);
-      // Phones get a strip of servers; wide screens do not.
-      const strip=page.locator('.resource-switch');assert.equal(await strip.isVisible(),width<760);
-      if(width<760){
+      // Every width jumps to a server from the horizon: under its marks on a wide screen, a strip to swipe on a phone.
+      const strip=page.locator('.resource-switch');assert.equal(await strip.isVisible(),true);assert.equal(await strip.count(),1);
+      {
         assert.deepEqual(await strip.locator('button>span:last-child').allTextContents(),['空闲 2','‖ 维护','未开通','未知']);
         await strip.locator('[data-resource-jump="node-silent"]').click();await detail.waitFor();
         assert.equal(await page.evaluate(()=>document.activeElement?.dataset.resourceSelect),'node-silent');
@@ -87,7 +92,7 @@ try{
         assert.equal(await page.evaluate(()=>document.activeElement?.dataset.resourceSelect),'node-silent','收起 returns to the server that was opened');
       }
       // Key controls are at least 44px.
-      const targets=await page.locator('.resource-chrome button,.resource-chrome summary,.resource-summary summary,#machine-grid button,#machine-grid summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:(node.getAttribute('aria-label')||node.textContent).slice(0,30),width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
+      const targets=await page.locator('.resource-chrome button,.resource-chrome summary,.resource-summary button,.resource-summary summary,#machine-grid button,#machine-grid summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:(node.getAttribute('aria-label')||node.textContent).slice(0,30),width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
       assert.ok(targets.length>14&&targets.every(r=>r.width>=44&&r.height>=44),JSON.stringify(targets.filter(r=>r.width<44||r.height<44)));
       // Keyboard: Tab from the server name lands on its first card with a visible ring.
       await page.locator('[data-resource-select="node-open"]').focus();await page.keyboard.press('Tab');

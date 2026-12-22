@@ -46,7 +46,7 @@ export function createAnnouncementUI(store){
       const fresh=pending().find(item=>item.id===current.id);
       if(!fresh||fresh.revision!==current.revision)clear();else return;
     }
-    if(document.hidden||document.querySelector('dialog[open]'))return;
+    if(document.hidden||document.querySelector('dialog[open],#startup-wordmark:not([hidden])'))return;
     const next=pending().find(item=>!deferred.has(key(item)));
     if(next)void show(next);
   }
@@ -65,7 +65,7 @@ export function createAnnouncementUI(store){
       q('#announcement-ack').disabled=false;
     }
   });
-  // Login and unrelated editors may already own the top layer. Open as soon as
+  // Login, unrelated editors and the opening may already own the screen. Open as soon as
   // they close, rather than hiding or interrupting their unfinished controls.
   document.addEventListener('close',()=>queueMicrotask(sync),true);
   document.addEventListener('visibilitychange',sync);

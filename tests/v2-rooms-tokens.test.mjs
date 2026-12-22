@@ -18,8 +18,6 @@ const ALLOWED=[
   {file:'admin-room',selector:'.sb .adm-qr img',value:'#fff'},
   // <html> sits outside .sb, where the tokens live; it paints the page before the stylesheets apply.
   {file:'shell',selector:'html',value:'#000'},
-  // A mask only reads alpha: #000 here means "fully shown", not a colour on screen.
-  {file:'resources',selector:'.sb:has(#page-resources:not([hidden])) .page-heading::before',value:'linear-gradient(#000 40%,transparent)'},
 ];
 // The guide is a standalone light document (no .sb, no app tokens): its palette is defined once, as :root custom properties.
 const PALETTE={guide:':root'};

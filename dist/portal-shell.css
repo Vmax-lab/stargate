@@ -13,8 +13,13 @@
 .sb #room-nav .nav-item:before,.sb #room-nav .nav-item:after{display:none}
 .sb #room-nav .nav-item svg{display:none}
 .sb #room-nav .nav-item:hover,.sb #room-nav .nav-item.active{color:var(--ink);background:none}
+/* Pointing at a room draws its underline; the solid bar marks where you are. */
+@media (hover:hover) and (min-width:760px){.sb #room-nav .nav-item:not([aria-current=page]):after{content:"";display:block;position:absolute;left:14px;right:14px;bottom:4px;height:1px;background:var(--ink-3);transform:scaleX(0);transform-origin:100% 50%;transition:transform var(--t-base) var(--ease-precise)}.sb #room-nav .nav-item:not([aria-current=page]):hover:after{transform:none;transform-origin:0 50%}}
 .sb #room-nav .nav-indicator{position:absolute;left:0;top:auto;bottom:0;height:2px;background:var(--ink);border:0;border-radius:2px;transform-origin:left center;pointer-events:none;box-shadow:none}
 .sb #app-topbar .topbar-right{margin-left:0;display:flex;align-items:center;gap:12px;flex:0 0 auto}
+/* A failed refresh says so in the bar itself: what is on screen is the last reading, not the present one. */
+.sb #app-topbar .sync[data-state=failed]{color:var(--err)}
+@media (min-width:1100px){.sb #app-topbar .sync[data-state=failed]{width:auto;padding:0 var(--s-2)}.sb #app-topbar .sync[data-state=failed] #sync-label{position:static;width:auto;height:auto;clip-path:none;font:var(--fs-small) var(--sans)}}
 .sb .command-trigger{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r-s);font-size:var(--fs-meta);color:var(--ink-3);transition:none}
 .sb .command-trigger:hover{color:var(--ink);border-color:var(--line-3)}
 .sb .command-trigger kbd{font:var(--fs-micro) var(--mono);border:1px solid var(--line-2);padding:1px 5px;border-radius:var(--r-2)}
@@ -32,7 +37,9 @@
 .sb #account-menu .account-popover :is(button,a):hover{background:var(--bg-3);color:var(--ink)}
 .sb #main-content{max-width:calc(var(--content) + var(--gutter)*2);width:100%;min-width:0;margin:0 auto;padding:36px var(--gutter) 32px}
 .sb .page-heading{padding:0;margin:0 0 28px;min-height:48px;gap:16px;align-items:center;flex-wrap:wrap}
-.sb #page-title{font-family:var(--display);font-size:40px;font-weight:300;line-height:1.15;letter-spacing:-.01em}
+/* One line heads every room: the title, and beside it which part of the lab it shows. */
+.sb .page-heading>div:first-child{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s-4);min-width:0}
+.sb #page-title{flex:none;order:-1;margin:0;font-family:var(--display);font-size:32px;font-weight:var(--w-med);line-height:var(--h-touch);letter-spacing:0}
 .sb .heading-actions:empty{display:none}
 .sb #operational-maintenance{top:64px}
 .sb .workspace-context-grid{display:grid;grid-template-columns:1fr 2fr;gap:16px;margin-block:20px}
@@ -79,7 +86,7 @@
  .sb #room-nav .nav-item{min-width:0;min-height:52px;height:auto;padding:4px 0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-small);line-height:1.3}
  .sb #room-nav .nav-item svg{display:block;width:20px;height:20px}
  .sb #main-content{padding:24px var(--gutter) calc(88px + env(safe-area-inset-bottom))}
- .sb #page-title{font-size:32px}.sb .page-heading{margin-bottom:24px}
+ .sb #page-title{font-size:28px}.sb .page-heading{margin-bottom:24px}
  .sb .workspace-context-grid{grid-template-columns:1fr;gap:12px}
  .sb .sky-footer{margin-top:36px;gap:16px}.sb .sky-readouts{gap:12px;width:100%}
  .sb #mission-control{inset:12vh auto auto 50%;width:calc(100% - 24px);max-height:74dvh;border-radius:var(--r-0)}
@@ -90,17 +97,16 @@
 @media(max-width:359px){.sb.root{--gutter:16px}.sb #app-topbar{padding-inline:16px}.sb #app-topbar .brand-wordmark{width:112px}.sb #app-topbar .sync{display:none}}
 @media(prefers-reduced-motion:reduce){.sb *,.sb *::before,.sb *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
-/* Room eyebrow above every page title (Claude). */
-.sb .page-eyebrow{font:11px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin-bottom:6px}
-.sb .page-heading>div:first-child{flex-wrap:wrap;row-gap:0}
-.sb .page-eyebrow{flex-basis:100%}
+.sb .page-eyebrow{margin:0;font-size:var(--fs-meta);line-height:1.5;color:var(--ink-3)}
 
-/* Toast: an ink plate with square corners (v2); submitting adds a lift-off. */
-.sb #toast.toast{width:max-content;min-width:0;max-width:min(520px,calc(100vw - 32px));background:var(--ink);color:var(--on-primary);border:0;border-radius:var(--r-xs);box-shadow:none;padding:10px 16px;font-size:var(--fs-meta);line-height:1.5;display:flex;align-items:center;gap:10px;text-align:left;z-index:var(--z-toast)}
-.sb #toast .toast-rocket{flex:none;width:12px;height:18px}
-.sb #toast.launch .toast-rocket{animation:toast-launch 1.4s var(--ease-out) both}
-@keyframes toast-launch{0%{transform:translateY(4px)}30%{transform:translateY(0)}100%{transform:translateY(-26px);opacity:0}}
-@media (prefers-reduced-motion:reduce){.sb #toast.launch .toast-rocket{animation:none}}
+/* Toast: a dark plate with a fine edge (v3 §7); submitting adds a small ascent. */
+.sb #toast.toast{width:max-content;min-width:0;max-width:min(520px,calc(100vw - 32px));background:var(--overlay);color:var(--ink);border:0;border-radius:var(--r-overlay);box-shadow:var(--elev-toast);padding:12px 18px;font-size:var(--fs-meta);line-height:1.5;display:flex;align-items:center;gap:10px;text-align:left;z-index:var(--z-toast)}
+.sb #toast .toast-ascent{flex:none;position:relative;width:34px;height:18px;overflow:hidden}
+.sb #toast .toast-ascent svg{display:block;width:34px;height:18px;stroke-width:1.5}
+.sb #toast .toast-ascent i{position:absolute;inset:0;background:var(--overlay);transform:translateX(100%)}
+.sb #toast.launch .toast-ascent i{animation:toast-ascent .9s .2s var(--ease-io) both}
+@keyframes toast-ascent{from{transform:none}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){.sb #toast.launch .toast-ascent i{animation:none}}
 
 /* Shell from the approved prototype: the ring mark, the search pill and 指南. The column follows the
    window: gutters grow with it and the content stops at 1800px, so a full-screen desktop is not two empty bands. */
@@ -114,8 +120,7 @@
 .sb .command-glass{width:14px;height:14px;flex:none}
 .sb .guide-top{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 4px;font-size:var(--fs-meta);color:var(--ink-3);text-decoration:none}
 .sb .guide-top:hover{color:var(--ink)}
-.sb #page-title{font-size:44px;font-weight:300;line-height:1.05;letter-spacing:-.01em}
-@media (max-width:759px){.sb .guide-top{display:none}.sb .command-glass{width:16px;height:16px}.sb .command-trigger kbd{display:none}.sb .command-trigger{justify-content:center}.sb #page-title{font-size:32px}}
+@media (max-width:759px){.sb .guide-top{display:none}.sb .command-glass{width:16px;height:16px}.sb .command-trigger kbd{display:none}.sb .command-trigger{justify-content:center}}
 
 /* Motion copied from the approved prototype. */
 .sb .seg-pill{position:absolute;top:7px;bottom:7px;left:0;width:0;border-radius:var(--r-xs);background:var(--seg-on);z-index:-1;pointer-events:none;transition:transform var(--t-base) var(--ease-precise)}
@@ -145,14 +150,13 @@
    sizes, small labels one step up, normal smoothing. Secondary text colours live in starbase-tokens.css. */
 .sb.root{-webkit-font-smoothing:auto;-moz-osx-font-smoothing:auto}
 .sb{font-size:15px;line-height:1.6}
-.sb #page-title,.sb .pr-room .pr-name,.sb .jr-dr-name,.sb .jr-sheet-title,.sb .pr-sheet-title{font-weight:400}
-.sb .page-eyebrow,.sb .jr-eyebrow{font-size:12px;letter-spacing:.12em;color:var(--ink-3)}
+.sb .pr-room .pr-name,.sb .pr-sheet-title{font-weight:400}
+.sb :is(.jr-dr-name,.jr-sheet-title){font-weight:var(--w-med)}
 .sb #room-nav .nav-item{font-size:15px}
 .sb .jr-t,.sb .dr-t,.sb .pr-file-name{font-size:15px}
 .sb :is(.jr-s,.dr-s,.jr-hint,.pr-files-hint,.dr-disk,.dr-status,.jr-time,.pr-file-size,.pr-file-get){font-size:13px}
 .sb #page-resources :is(.resource-spec,.resource-disk-label,.resource-disk-label span,.resource-queue-row){font-size:13px}
-.sb .dr-nm,.sb .resource-summary dd,.sb .jr-confirm-title{font-weight:400}
-.sb .resource-summary dt{font-size:13px}
+.sb .dr-nm,.sb .jr-confirm-title{font-weight:400}
 .sb #page-community .community-post-open h3{font-weight:500}
 .sb #page-community :is(.community-meta,.community-tag){font-size:13px}
 .sb #page-community .chat-message .community-body{font-size:15px}
@@ -160,7 +164,6 @@
 
 /* Polish after comparing with the prototype at 1440px. */
 @media (min-width:760px){.sb #main-content{padding-top:28px}.sb .page-heading{padding-top:0;padding-bottom:26px}}
-.sb .resource-metric-switch>button[aria-pressed=true]{background:none;border-color:transparent}
 .sb .pr-room .personal-terminal h3{font:13px var(--mono);color:var(--ink-3)}
 .sb .pr-room .personal-terminal :is(.terminal-scope,.ui-info){display:none}
 /* terminal panel head: small buttons, the reconnect a ghost and 新建开发终端 the secondary */
@@ -186,4 +189,4 @@
 .sb .id-cell{display:block;width:100%;height:100%}.sb .id-cell.on{background:var(--ink-2)}
 .sb .brand-site{padding-left:12px;border-left:1px solid var(--line-3);font-size:var(--fs-meta);color:var(--ink-2);letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:12em}
 /* Phones have no room beside the wordmark: the team name goes under it, aligned with the letters. */
-@media(max-width:759px){.sb #app-topbar .brand{display:grid;grid-template-columns:auto auto;align-items:center;align-content:center;row-gap:0}.sb .brand-site{grid-column:2;max-width:100%;padding:0;border:0;font-size:var(--fs-micro);line-height:1.3}}
+@media(max-width:759px){.sb #app-topbar .brand{display:grid;grid-template-columns:auto auto;align-items:center;align-content:center;row-gap:0}.sb #app-topbar .brand:has(.brand-site:not([hidden])) .brand-ring{grid-row:1/3}.sb #app-topbar .brand:has(.brand-site:not([hidden])) .brand-wordmark{align-self:end;margin:0}.sb .brand-site{grid-column:2;max-width:100%;padding:0;border:0;font-size:var(--fs-micro);line-height:1.3}}
