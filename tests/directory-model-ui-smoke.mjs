@@ -430,6 +430,28 @@ try{
    }
    staticDemo=false;
   }
+  // A linked browser can retry an unconfirmed sign-out, without losing the
+  // current account or being sent to the local success page.
+  identityConfigured=true;
+  const end=identityOrigin+'/application/o/compute/end-session/?client_id=web';
+  let exits=0;
+  await page.route(origin+'/api/call',route=>{
+    const {operation}=route.request().postDataJSON();
+    if(operation==='state')return route.fulfill({json:{principal,state,logoutTogether:true}});
+    if(operation!=='logout')return route.fallback();
+    return ++exits===1?route.fulfill({status:503,json:{error:'暂时无法退出，请稍后再试'}}):
+      route.fulfill({json:{result:{loggedOut:true,endSession:end}}});
+  });
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
+  const leave=page.getByRole('button',{name:'退出登录',exact:true});
+  await leave.waitFor();
+  assert.equal(await page.locator('#pass-scope').textContent(),'主站、STARGATE 和 Mission 会一起退出。其他设备、命令行和正在跑的任务不受影响。');
+  const box=await leave.boundingBox();
+  assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width+0.5);
+  await leave.click();await page.locator('#toast.visible').filter({hasText:'暂时无法退出，请稍后再试'}).waitFor();
+  assert.equal(exits,1);assert.equal(new URL(page.url()).origin,origin);
+  if(!await leave.isVisible())await page.locator('#account-menu-toggle').click();
+  await leave.click();await page.waitForURL(end);assert.equal(exits,2);
   sessionActive=false;
   await page.goto(origin);await page.waitForURL(origin+'/auth/login');assert.equal(await page.locator('#login-dialog,#register-dialog').count(),0);await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-login.png'),fullPage:true,animations:'disabled'});
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await context.close();console.log(role+' '+width+' PASS');

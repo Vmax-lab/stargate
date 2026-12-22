@@ -139,7 +139,20 @@ document.addEventListener('click',async event=>{
   const action=b.dataset.action||b.id;
   try{switch(action){
     case 'refresh-state':if(await refresh())toast('已更新');break;
-    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(was&&identityPortal?'/signed-out.html':'/auth/login'));break;}
+    case 'switch-account':{
+      const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;
+      b.disabled=true;
+      try{
+        const result=was?await store.logout():null;
+        pendingRoute=null;
+        location.assign(home||(was&&identityPortal?result?.endSession||'/signed-out.html':'/auth/login'));
+      }catch(error){
+        b.disabled=false;
+        if(!identityPortal||!store.principal||error.code==='STALE_SESSION')throw error;
+        await loadInventory();render(true);toast('暂时无法退出，请稍后再试');
+      }
+      break;
+    }
   }}catch(e){report(e);}
 });
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});

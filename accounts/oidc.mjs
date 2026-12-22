@@ -69,24 +69,25 @@ export function centralLogin(service,origin,secure){
     oidc.enableNonRepudiationChecks(discovered);
     return discovered;
   }
-  return async function handle(req,res,headers,cookie){
+  return async function handle(req,res,headers,cookie,previous){
     const current=new URL(req.url,origin);
     if(!['/auth/login','/auth/callback','/auth/register'].includes(current.pathname))return false;
     if(req.method!=='GET')return false;
     const redirect=(location,cookies=[])=>{res.writeHead(302,{...headers,Location:location,'Set-Cookie':cookies});res.end();return true;};
     if(current.pathname==='/auth/register')return redirect(new URL('/register',settings.portalOrigin).href);
     const config=await configuration();
-    if(current.pathname==='/auth/login'){
+    const begin=async(next,prompt,retried=false)=>{
       for(const [key,entry] of transactions)if(entry.expires<Date.now())transactions.delete(key);
       if(transactions.size>=512)throw Object.assign(Error('登录请求较多，请稍后重试。'),{status:429});
       const state=oidc.randomState(),nonce=oidc.randomNonce(),verifier=oidc.randomPKCECodeVerifier();
       const browser=randomBytes(32).toString('hex');
       const redirectTo=oidc.buildAuthorizationUrl(config,{redirect_uri:origin+'/auth/callback',scope:'openid profile portal',
         state,nonce,code_challenge:await oidc.calculatePKCECodeChallenge(verifier),code_challenge_method:'S256',
-        ...(current.searchParams.get('prompt')==='login'?{prompt:'login'}:{})});
-      transactions.set(state,{browser,nonce,verifier,next:returnRoute(current.searchParams.get('next')),expires:Date.now()+300000});
+        ...(prompt?{prompt:'login'}:{})});
+      transactions.set(state,{browser,nonce,verifier,next,retried,expires:Date.now()+300000});
       return redirect(redirectTo.href,[transactionCookie(browser)]);
-    }
+    };
+    if(current.pathname==='/auth/login')return begin(returnRoute(current.searchParams.get('next')),current.searchParams.get('prompt')==='login');
     const state=current.searchParams.get('state'),transaction=transactions.get(state);
     const browser=(req.headers.cookie||'').split(/;\s*/).find(part=>part.startsWith(transactionName+'='))?.slice(transactionName.length+1);
     const owned=!!transaction&&equal(browser,transaction.browser);
@@ -97,8 +98,13 @@ export function centralLogin(service,origin,secure){
     transactions.delete(state);
     try{
       const tokens=await oidc.authorizationCodeGrant(config,current,{expectedState:state,expectedNonce:transaction.nonce,pkceCodeVerifier:transaction.verifier,idTokenExpected:true});
-      const token=service.accounts.oidcSession(tokens.claims());
-      service.refreshAccounts();service.save();
+      // The next authenticated request refreshes the roster. No business
+      // database write may come between the shared commit and the cookie.
+      const token=service.accounts.oidcSession(tokens.claims(),previous);
+      if(!token){
+        if(!transaction.retried)return await begin(transaction.next,true,true);
+        throw Object.assign(Error('请重新登录。'),{status:401});
+      }
       return redirect(returnLocation(transaction.next),[cookie(token),transactionCookie('')]);
     }catch(error){
       if(transaction.next&&error&&typeof error==='object'&&!error.next)error.next=transaction.next;

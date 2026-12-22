@@ -22,6 +22,7 @@ import {LOGIN_POLICY} from './login-sessions.mjs';
 import {STARBASE_ASSETS} from './frontend-assets.mjs';
 import {directUploadConnectSources,homeUploadConnectSources} from './direct-upload-policy.mjs';
 import {centralLogin,returnLocation,authFailureView} from './accounts/oidc.mjs';
+import {linkedBrowser} from './accounts/web-logins.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
 import {loadTeams,loadSiteName,teamBootstrap,checkTeams} from './teams.mjs';
@@ -191,7 +192,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       }
       // Already signed in to our site: go there instead of signing in again.
       if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved(returnLocation(search.get('next')));
-      if(loginHandler&&await loginHandler(req,res,headers,cookie))return;
+      if(loginHandler&&await loginHandler(req,res,headers,cookie,path==='/auth/callback'?tokens(req).fromCookie:undefined))return;
       if(path==='/healthz'){
         if(service.accounts.central)service.accounts.sessions.assertIdentityFresh();
         return json(200,{ok:true,service:'gpuq-console',executionEnabled:service.executionEnabled});
@@ -252,15 +253,16 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
           try{
             // CLI submissions consume the durable receipt only. Browser writes
             // retain their dashboard; this presentation hint grants nothing.
-            const options={cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
+            const options={centralBrowser:!!(central&&!bearer&&fromCookie),cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
               streamStorage:['storage.snapshot','storage.refresh'].includes(data.operation),
               ...(bearer&&!req.headers.origin&&data.operation==='jobs.submit'?{omitResponseState:true}:{})};
             const result=await service.invoke(bearer||fromCookie,data.operation,data.args,options);
+            if(options.centralBrowser&&data.operation==='state'&&linkedBrowser(service.accounts,fromCookie))result.logoutTogether=true;
             if(!res.destroyed&&['storage.snapshot','storage.refresh'].includes(data.operation)){
               res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
               await pipeline(Readable.from(jsonChunks(result),{objectMode:false,highWaterMark:65536}),res);return;
             }
-            if(!res.destroyed)return json(200,result,data.operation==='logout'?{'Set-Cookie':expiredCookies()}:{});
+            if(!res.destroyed)return json(200,result,data.operation==='logout'&&!(central&&bearer)?{'Set-Cookie':expiredCookies()}:{});
           }finally{if(controller){req.removeListener('aborted',abort);res.removeListener('close',abort);}}
           return;
         }
@@ -351,7 +353,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       if(res.headersSent||res.destroyed){if(!res.destroyed)res.destroy();return;}
       if(req.method==='GET'&&['/auth/callback','/auth/login','/auth/register'].includes(path)){
         const view=authFailureView(e,{portalOrigin:central?service.accounts.config.portalOrigin:null,next:e?.next||search?.get('next')});
-        console.error(`[auth] ${path} failed (${view.httpStatus}): ${e?.code||e?.error||e?.status||'error'} ${e?.message||''}`.trim());
+        console.error(`[auth] ${path} failed (${view.httpStatus}): ${view.title}`);
         try{
           const template=await readFile(new URL('./dist/state.html',import.meta.url),'utf8');
           const buttons=view.actions.map(action=>`<a class="so-button${action.primary?' primary':''}" href="${escapeHTML(action.href)}">${escapeHTML(action.label)}</a>`).join('');

@@ -254,4 +254,74 @@ test('portal renders state.html for /auth/callback and /auth/login failures whil
   assert.equal(apiLogin409.status,409);
   assert.match(apiLogin409.headers['content-type'],/application\/json/);
   assert.equal(JSON.parse(apiLogin409.text).url,'/auth/login');
+
+  // Only an authenticated cookie may initiate cross-site logout. The
+  // authorization code goes through the signed, loopback provider above.
+  const {db}=service.accounts;
+  const callback=(tx,browser='')=>req('/auth/callback?code=ok&state='+encodeURIComponent(tx.state),{
+    headers:{Cookie:[tx.cookie,browser].filter(Boolean).join('; ')},
+  });
+  const call=(operation,cookie,extra={})=>req('/api/call',{method:'POST',
+    headers:{'Content-Type':'application/json',Origin:origin,Cookie:cookie,...extra},
+    body:JSON.stringify({operation,args:{next:'https://ignored.example/'},...(extra.Origin===''?{client:{name:'gpuctl',protocol:2}}:{})})});
+  const sessionCookie=response=>response.headers['set-cookie'].find(value=>value.startsWith('amax_session=')).split(';')[0];
+  const retry=response=>{
+    assert.equal(response.status,302);
+    const target=new URL(response.headers.location);
+    assert.equal(target.searchParams.get('prompt'),'login');
+    lastAuth={state:target.searchParams.get('state'),nonce:target.searchParams.get('nonce')};
+    return {state:lastAuth.state,cookie:response.headers['set-cookie'][0].split(';')[0]};
+  };
+  db.prepare("UPDATE account_metadata SET value=? WHERE key='updated_at'").run(String(Date.now()));
+  const fresh=Math.floor(Date.now()/1000);
+  tokenClaims={...tokenClaims,sid:'synthetic-browser-login',auth_time:fresh};
+  const noSchema=await callback(await startLogin());
+  assert.equal(noSchema.status,503);
+  assert.match(noSchema.text,/暂时无法确认/);
+  assert.ok(!noSchema.headers['set-cookie']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM login_sessions_v2').get().n,0);
+  db.exec(`CREATE TABLE web_logins(app_id TEXT,session_key TEXT,sid_hash TEXT,expires_at INTEGER,PRIMARY KEY(app_id,session_key));
+    CREATE TABLE ended_web_logins(sid_hash TEXT PRIMARY KEY,last_seen_at INTEGER);`);
+  const tx=await startLogin('#jobs/demo-42');
+  const login=await callback(tx),browser=sessionCookie(login);
+  assert.equal(login.headers.location,'/#jobs/demo-42');
+  assert.equal((await callback(tx)).status,401);
+  assert.ok(sessionCookie(await callback(await startLogin(),browser))===browser);
+  assert.equal(JSON.parse((await call('state',browser)).text).logoutTogether,undefined);
+  service.accounts.config.one_sign_out=true;
+  const state=await call('state',browser);
+  assert.equal(JSON.parse(state.text).logoutTogether,true);
+  const cli=service.accounts.sessions.issue({userId:'user-allowed',username:'alice',role:'member'});
+  const local=await call('logout',browser,{Authorization:'Bearer '+cli});
+  assert.equal(local.status,200);
+  assert.ok(!local.headers['set-cookie']);
+  assert.equal(JSON.parse(local.text).result.endSession,undefined);
+  assert.equal((await call('logout',browser,{Origin:'https://foreign.example'})).status,403);
+  assert.equal((await call('logout',browser,{Origin:''})).status,403);
+  db.exec("CREATE TRIGGER stop BEFORE DELETE ON web_logins BEGIN SELECT RAISE(ABORT,'stop'); END");
+  const failed=await call('logout',browser);
+  assert.equal(failed.status,503);
+  assert.equal(JSON.parse(failed.text).error,'暂时无法退出，请稍后再试');
+  assert.ok(!failed.headers['set-cookie']);
+  assert.equal((await call('state',browser)).status,200);
+  db.exec('DROP TRIGGER stop');
+  const ended=await call('logout',browser);
+  assert.equal(ended.status,200);
+  assert.equal(JSON.parse(ended.text).result.endSession,issuerOrigin+'/end-session/?client_id=stargate-state-test');
+  assert.ok(ended.headers['set-cookie'].some(value=>value.startsWith('amax_session=;')&&value.includes('Max-Age=0')));
+  assert.equal((await call('state',browser)).status,401);
+
+  const first=await startLogin('/guide/training#section-2'),again=retry(await callback(first));
+  assert.ok(first.state!==again.state&&first.cookie!==again.cookie);
+  const refused=await callback(again);
+  assert.equal(refused.status,401);
+  assert.ok(!refused.headers.location&&!refused.headers['set-cookie']);
+  assert.match(refused.text,/next=%2Fguide%2Ftraining%23section-2/);
+  const {sid_hash:digest}=db.prepare('SELECT sid_hash FROM ended_web_logins').get();
+  const visible=JSON.stringify([logged,state,ended,refused]);
+  assert.ok(!visible.includes(tokenClaims.sid)&&!visible.includes(digest));
+  tokenClaims={...tokenClaims,sid:'old-login',auth_time:fresh-30*86400};
+  const renew=retry(await callback(await startLogin('#jobs/demo-42')));
+  tokenClaims={...tokenClaims,sid:'new-login',auth_time:fresh};
+  assert.equal((await callback(renew)).headers.location,'/#jobs/demo-42');
 });
