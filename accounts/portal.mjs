@@ -57,7 +57,9 @@ export async function accountOperation(service,token,operation,args){
       const user=accounts.get(args.userId);
       if(!user)throw Error('用户不存在。');
       if(user.enabled||service.store.jobs.some(job=>job.userId===user.id&&!['SUCCEEDED','FAILED','CANCELED'].includes(job.state)))throw Error('只能删除已停用且没有待完成任务的非当前账号。历史任务和文件保留。');
-      result=accounts.change(args.userId,'delete',null,principal.userId);break;
+      result=accounts.change(args.userId,'delete',null,principal.userId);
+      service.queueMemberOciCleanup?.(user,principal);
+      break;
     }
     case 'invites.list':return {result:{invitations:accounts.invitations(),code:accounts.currentInvite()},principal};
     case 'invites.rotate':case 'invites.disable':

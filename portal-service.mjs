@@ -22,6 +22,7 @@ import {installCloudImports,cloudImportCall} from './cloud-import.mjs';
 import {installTeamAccounts,accountOperation} from './accounts/portal.mjs';
 import {installProjectCatalog} from './project-catalog.mjs';
 import {installTaskDisplay,taskDisplayCall} from './task-display.mjs';
+import {installMemberOciCleanup} from './member-oci-cleanup.mjs';
 import {openStorage,migrateStorage,readStorage,writeStorage,saveStorageTimes} from './portal-storage.mjs';
 import {JSONItems} from './json-stream.mjs';
 import {PortalJobs,liveJob,JOB_HISTORY_DAYS,JOB_TRASH_DAYS} from './portal-jobs.mjs';
@@ -60,8 +61,9 @@ function compactTerminalStateJob(job,users){
     submitter:{name:view.submitter?.name??null,username:view.submitter?.username??null},
     createdAt:view.createdAt??null,startedAt:view.startedAt??view.workerStartedAt??null,
     finishedAt:view.finishedAt??view.terminalObservedAt??null,
+    ...(view.preparation?.state==='FAILED'?{preparation:view.preparation}:{}),
     exitCode:view.exitCode??view.latestAttempt?.exitCode??null,
-    reason:view.reason??view.latestAttempt?.failureReason??view.error??null};
+    reason:view.reason??(view.preparation?.state==='FAILED'?view.preparation.message:null)??view.latestAttempt?.failureReason??view.error??null};
 }
 
 export function migratePortalState(service,now=Date.now()){
@@ -95,7 +97,7 @@ export class PortalService extends DemoService{
     service.jobRows=new PortalJobs(service.db,()=>service.store.jobs);
     openStorage(service);
     migratePortalState(service);
-    installMaintenanceState(service);installCommunity(service);installWorkshop(service);installProjectCatalog(service);installTaskDisplay(service);
+    installMaintenanceState(service);installCommunity(service);installWorkshop(service);installProjectCatalog(service);installTaskDisplay(service);installMemberOciCleanup(service);
     const keyPath=path+'.invite-key';
     try{service.inviteKey=await readFile(keyPath);}catch(e){
       if(e.code!=='ENOENT')throw e;
@@ -241,6 +243,7 @@ export class PortalService extends DemoService{
           catch{previous??=readStorage(this,machine);row[part]={...previous[part],error:'暂时读不到，请稍后刷新。'};return false;}
         };
         try{await this.syncStorageLimits(machine);}catch{row.limitsSyncError='项目上限待推送，节点恢复后自动重试。';}
+        try{await this.retryMemberOciCleanup?.(machine);}catch{}
         await read('quota','projects.quota');
         const datasets=await read('datasets','datasets.list'),projects=await read('projects','projects.list',{includeUsage:true});
         if(!this.closing){row.scannedAt=new Date(Date.now()).toISOString();if(datasets&&projects)row.checkedAt=row.scannedAt;writeStorage(this,machine,row);}
