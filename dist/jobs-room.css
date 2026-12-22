@@ -263,9 +263,9 @@
 .sb .jr-dr-note{margin:var(--s-4) 0 0;font-size:var(--fs-small);color:var(--ink-3)}
 /* 航迹: the path rises off the limb from 启动 and flattens towards 结束. Solid behind, dotted ahead, hatched where the
    record stops. Marks and names stand at (--x, --y), set from the same curve as the line. */
-.sb .jr-sky{position:relative;height:176px;margin:-60px calc(-1 * var(--s-8)) 0;padding:0 var(--s-8);overflow:hidden;container-type:inline-size}
+.sb .jr-sky{position:relative;height:184px;margin:-60px calc(-1 * var(--s-8)) 0;padding:0 var(--s-8);overflow:hidden;container-type:inline-size}
 .sb .jr-limb{--r:calc(100cqw * 2.4);position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 18% calc(134px + var(--r)),var(--bg) calc(var(--r) - 12px),var(--limb-3) calc(var(--r) - 1.4px),var(--limb-1) calc(var(--r) - .6px),var(--limb-1) calc(var(--r) + .4px),var(--limb-3) calc(var(--r) + 3px),var(--limb-4) calc(var(--r) + 16px),transparent calc(var(--r) + 64px));-webkit-mask-image:linear-gradient(to right,var(--void) 12%,transparent 66%);mask-image:linear-gradient(to right,var(--void) 12%,transparent 66%)}
-.sb .jr-sky>svg{position:absolute;left:var(--s-8);top:0;width:calc(100% - 2 * var(--s-8));height:176px;overflow:visible}
+.sb .jr-sky>svg{position:absolute;left:var(--s-8);top:0;width:calc(100% - 2 * var(--s-8));height:184px;overflow:visible}
 .sb .jr-sky path{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:butt}
 .sb .jr-sky .ahead{stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:1.5 5}
 .sb .jr-sky pattern path{stroke:var(--ink-2);stroke-width:2}

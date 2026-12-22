@@ -53,9 +53,9 @@ function dial(fraction,{label,role='meter',dim=false,text=''}){
 const blankDial=state=>`<span class="jr-dial ${state}" aria-hidden="true"><svg viewBox="0 0 100 100"><path d="${DIAL}"/></svg></span>`;
 // The flight path: level on the ground until 启动, then climbing and flattening towards 结束. x runs 0–1 across the
 // drawer, y is in pixels from the top of the drawing (the limb falls away underneath as the path climbs).
-const STAGE_X=[.03,.165,.3,.43,.955],SKY=176,GROUND=134,TOP=26;
+const STAGE_X=[.02,.17,.32,.445,.955],SKY=184,GROUND=134,TOP=26;
 const climb=u=>(1-(1-u)**2.2)*(1-Math.exp(-13*u));
-const pathY=x=>x<=STAGE_X[2]?GROUND+(x-.165)**2*60:GROUND+1-(GROUND+1-TOP)*climb((x-STAGE_X[2])/(STAGE_X[4]-STAGE_X[2]));
+const pathY=x=>x<=STAGE_X[2]?GROUND+(x-.17)**2*60:GROUND+1-(GROUND+1-TOP)*climb((x-STAGE_X[2])/(STAGE_X[4]-STAGE_X[2]));
 const pathD=(from,to)=>{const steps=Math.max(2,Math.ceil((to-from)*48));return Array.from({length:steps+1},(_,i)=>{const x=from+(to-from)*i/steps;return (i?'L':'M')+(x*1000).toFixed(1)+' '+pathY(x).toFixed(2);}).join('');};
 const at=x=>`data-x="${x.toFixed(4)}" data-y="${pathY(x).toFixed(2)}"`;
 

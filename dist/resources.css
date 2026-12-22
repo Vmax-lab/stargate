@@ -59,7 +59,8 @@
 .sb :where(.resource-summary,#page-resources) .resource-ro-t .mono{font-size:var(--fs-micro)}
 /* A total that could not be read keeps the hatch and says so in words, at reading size. */
 .sb .resource-summary .resource-num.hatch{align-self:center;padding:0 .4em;border:1px solid var(--line-3);font:var(--w-reg) var(--fs-h2)/1.8 var(--sans);letter-spacing:.04em}
-.sb .resource-summary .resource-num.hatch+small{display:none}
+.sb .resource-summary .resource-num:is(.hatch,.na)+small{display:none}
+.sb .resource-summary .resource-num.na{color:var(--ink-3)}
 .sb .resource-na{color:var(--ink-3)}
 .sb .resource-unknown{display:inline-flex;align-items:center;justify-content:center;min-width:3.2em;height:.92em;border:1px solid var(--line-3);border-radius:var(--r-2);background:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px);vertical-align:middle}
 .sb .resource-unknown>span{padding:0 6px;border-radius:var(--r-2);background:var(--bg);font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);letter-spacing:.04em;color:var(--ink)}
@@ -85,6 +86,7 @@
 .sb .resource-tools .resource-metric-switch>button[aria-pressed=true]::after{transform:none}
 .sb .resource-tools .resource-info{margin-left:calc(-1 * var(--s-4))}
 .sb .resource-legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:0 0 0 auto;padding:0;list-style:none;font-size:var(--fs-small);color:var(--ink-2)}
+.sb:has(.resource-horizon.empty) .resource-legend{display:none}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
 .sb .resource-swatch{display:inline-block;flex:none;width:8px;height:14px;border:1px solid var(--line-3)}
 .sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}

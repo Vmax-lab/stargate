@@ -189,4 +189,4 @@
 .sb .id-cell{display:block;width:100%;height:100%}.sb .id-cell.on{background:var(--ink-2)}
 .sb .brand-site{padding-left:12px;border-left:1px solid var(--line-3);font-size:var(--fs-meta);color:var(--ink-2);letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:12em}
 /* Phones have no room beside the wordmark: the team name goes under it, aligned with the letters. */
-@media(max-width:759px){.sb #app-topbar .brand{display:grid;grid-template-columns:auto auto;align-items:center;align-content:center;row-gap:0}.sb .brand-site{grid-column:2;max-width:100%;padding:0;border:0;font-size:var(--fs-micro);line-height:1.3}}
+@media(max-width:759px){.sb #app-topbar .brand{display:grid;grid-template-columns:auto auto;align-items:center;align-content:center;row-gap:0}.sb #app-topbar .brand:has(.brand-site:not([hidden])) .brand-ring{grid-row:1/3}.sb #app-topbar .brand:has(.brand-site:not([hidden])) .brand-wordmark{align-self:end;margin:0}.sb .brand-site{grid-column:2;max-width:100%;padding:0;border:0;font-size:var(--fs-micro);line-height:1.3}}

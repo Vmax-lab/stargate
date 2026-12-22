@@ -318,7 +318,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
     // D3: the header counts only servers open to this member; the rest are named beside it.
     const counted=views.filter(view=>options.usable.includes(view.machine.id)),totals=resourceTotals(views,{usable:options.usable,mine}),left=views.filter(view=>!counted.includes(view));
-    for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);}
+    for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);node.classList.toggle('na',value==='—');}
     const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:totals.mine?`含我的 ${totals.mine} 张`:'',unknown:unknownWhere(counted,mine),queued:''};
     for(const node of summary.querySelectorAll('[data-summary-note]'))node.textContent=notes[node.dataset.summaryNote];
     summary.querySelector('[data-summary-excluded]').textContent='未计入：'+([left.length?left.map(view=>view.machine.id).join('、')+' 未开通':'',totals.paused?`维护中的空闲卡 ${totals.paused} 张`:''].filter(Boolean).join(' · ')||'无');
