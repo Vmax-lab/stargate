@@ -837,6 +837,31 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertEqual(sorted(copied2),['checkpoints/model','checkpoints/second'])
         self.assertEqual((self.read(jid2)/'checkpoints/model').read_bytes(),b'CHANGED-1')
 
+    def test_batch_starts_writing_together_and_commits_only_after_every_fsync(self):
+        jid,entry=self.job(content=b'first')
+        for i in range(5):
+            (entry/f'checkpoints/part-{i}').write_bytes(b'x'*(i+1))
+        self.now[0]=time.time()+10.0
+        calls,real=[],os.fsync
+        def fsync(fd):
+            info=os.fstat(fd)
+            if stat.S_ISREG(info.st_mode):calls.append(('fsync',info.st_ino))
+            return real(fd)
+        def advise(fd,offset,length,advice):
+            self.assertEqual((offset,length,advice),(0,0,4));calls.append(('start',os.fstat(fd).st_ino))
+        batches=[]
+        def commit(stage,j,detail):
+            if stage=='after_file_copy_before_fsync' and not batches:calls.clear()
+            if stage=='after_file_fsync_before_tx_commit':batches.append((detail['count'],list(calls)));calls.clear()
+        with patch.object(self.archive.os,'fsync',fsync),patch.object(self.archive.os,'posix_fadvise',advise,create=True),\
+                patch.object(self.archive.os,'POSIX_FADV_DONTNEED',4,create=True):
+            self.assertEqual(self.collect(hook=commit)[0]['state'],'ARCHIVED')
+        count,order=batches[0]
+        self.assertGreaterEqual(count,6)
+        self.assertEqual([kind for kind,_ in order],['start']*count+['fsync']*count)
+        self.assertEqual([ino for kind,ino in order if kind=='start'],[ino for kind,ino in order if kind=='fsync'])
+        self.assertEqual(len({ino for _,ino in order}),count)
+
     def test_fault_injection_every_fsync_and_rename_with_double_recovery(self):
         class InjectedCrash(BaseException):
             pass
