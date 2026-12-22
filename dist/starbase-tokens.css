@@ -35,7 +35,7 @@
   --hatch:rgba(237,238,240,.22);
   --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
   /* the horizon: light on a planet's limb. Imagery only — these never mark a state or carry text. */
-  --limb:#F3F8FF;--limb-1:#A9CBF5;--limb-2:#4A7FC4;--limb-3:#1C3F74;--limb-4:#0A1A34;--airglow:#6E8F7E;--night:#030405;
+  --limb:#F3F8FF;--limb-1:#A9CBF5;--limb-2:#4A7FC4;--limb-3:#1C3F74;--limb-4:#0A1A34;
   --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
 
   --scrim:rgba(0,0,0,.66);
