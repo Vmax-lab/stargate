@@ -101,7 +101,7 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
   const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=sliceCardNote(gpu,view.host)||migCardNote(gpu);
-  if(gpu?.available&&cardState(gpu,view,new Set())==='free')return gpu.lent?'借用中，提交任务即让出':'空闲';
+  if(gpu?.available&&cardState(gpu,view,new Set())==='free')return '空闲';
   const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
   return note?(list.length?note+' · '+evidence:note):evidence;
 }
@@ -145,9 +145,9 @@ function towers(view,mine,{selectedGPU=null,metricMode='memory'}={}){
     const own=state==='mine'?100:metricMode==='memory'&&known(gpu?.memoryUsedMiB)&&gpu.memoryUsedMiB>0?Math.min(100,ownMemory/gpu.memoryUsedMiB*100):0;
     const tasks=[...new Map((gpu?.processes||[]).filter(p=>p.task).map(p=>[p.task.id,p.task])).values()];
     const lent=state==='free'&&gpu?.lent===true,kind=lent?state+' lent':state;
-    const label=!gpu?'占用未知':lent?'借用中，提交任务即让出':gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
+    const label=!gpu?'占用未知':gpu.available&&state==='free'?'空闲':`显存 ${gib(gpu.memoryUsedMiB)} / ${gib(gpu.memoryTotalMiB)} GiB · 利用率 ${metric(gpu.utilization,'%')} · ${state==='unknown'?'占用未知':processEvidence(gpu,view)}${tasks.map(task=>' · '+(task.name||task.id)+' · '+(mine.has(task.id)?'我':nativeOwnerLabel(task)||task.submitter?.name||'未知提交者')).join('')}`;
     const free=slices.filter(slice=>slice.card===index&&slice.state==='free').length;
-    const word=state==='split'?'半卡'+(free?` · ${free} 空`:''):state==='free'&&view.maintenance?'空闲 · 暂停':lent?'借用中':view.host?.displayMasked&&state==='used'?'使用中':WORDS[state];
+    const word=state==='split'?'半卡'+(free?` · ${free} 空`:''):state==='free'&&view.maintenance?'空闲 · 暂停':view.host?.displayMasked&&state==='used'?'使用中':WORDS[state];
     const reading=state==='unknown'?'未知':metricMode==='utilization'?(util===null?'—':`${util}<small>%</small>`):known(gpu?.memoryUsedMiB)?`${gib(gpu.memoryUsedMiB)}<small>GiB</small>`:'—';
     const fill=value===null?'':`<i class="resource-fill" data-resource-level="${value}" data-resource-sample="${esc(view.checkedAt)}" data-resource-fill-key="${esc(id)}:${index}:${metricMode}" data-resource-confirmed="${state!=='unknown'}" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect class="resource-fill-own" width="${own}" height="100"/></svg></i><i class="resource-previous" hidden aria-hidden="true"></i><i class="resource-delta" aria-hidden="true"></i><i class="resource-sample-edge" aria-hidden="true"></i>`;
     return `<button type="button" class="resource-tower ${kind}${chosen?' selected':''}" data-resource-card="${index}" data-resource-server="${esc(id)}" aria-pressed="${chosen}" aria-label="查看 GPU ${index} · ${esc(label)}"><span class="resource-bay-label" aria-hidden="true">${String(index).padStart(2,'0')}</span><span class="resource-tower-bar ${kind}" role="img" aria-label="GPU ${index} · ${esc(label)}">${fill}</span><span class="resource-bay-value" aria-hidden="true">${reading}</span><span class="resource-bay-word" aria-hidden="true">${esc(word)}</span></button>`;
@@ -245,7 +245,7 @@ function unknownWhere(views,mine){
   return where.slice(0,2).join(' · ')+(where.length>2?` 等 ${where.length} 台`:'');
 }
 const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
-const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['lent','借用中 · 可用'],['split','半卡 MIG'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
+const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
 // The compute page shows our own servers only: another team's servers (sent to admins as borrowed) are left out of
 // the cards, the jump strip, the totals and 「未计入」. They are still borrowed from the new-task sheet and the project picker.
 export const computeServers=machines=>machines.filter(machine=>machine.borrowed!==true);

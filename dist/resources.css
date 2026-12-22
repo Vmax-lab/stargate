@@ -50,8 +50,6 @@
 .sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}
 .sb .resource-swatch.used{background:var(--fill-used);border-color:var(--fill-used)}
 .sb .resource-swatch.free{border-color:var(--line-ctl)}
-.sb .resource-swatch.lent{background:color-mix(in srgb,var(--prep) 35%,transparent);border-color:var(--prep)}
-.sb #page-resources:not(:has(.resource-tower.lent)) .resource-legend li:has(.lent){display:none}
 .sb .resource-swatch.split{background:linear-gradient(to right,var(--fill-used) 0 4px,transparent 4px)}
 .sb .resource-swatch.unknown{background:repeating-linear-gradient(135deg,var(--ink-2) 0 1px,transparent 1px 3px)}
 .sb .resource-swatch.closed{background:var(--fill-anon);border-style:dashed;border-color:var(--ink-3)}
