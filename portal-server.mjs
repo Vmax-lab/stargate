@@ -315,6 +315,12 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         res.writeHead(200,{...headers,'Cache-Control':'private, max-age=2592000, immutable','Content-Type':image.type,'Content-Length':image.data.byteLength,'Content-Security-Policy':"default-src 'none'; sandbox"});
         return res.end(req.method==='HEAD'?undefined:image.data);
       }
+      if(path==='/resume'){
+        if(team)return json(404,{error:'Not found'});
+        const content=await readFile(new URL('./dist/resume.html',import.meta.url));
+        res.writeHead(200,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.html});
+        return res.end(req.method==='HEAD'?undefined:content);
+      }
       const file=files[path];if(!file)return json(404,{error:'Not found'});
       inventoryRequest=file==='machines.js';
       const {bearer,fromCookie}=inventoryRequest?tokens(req):{};
