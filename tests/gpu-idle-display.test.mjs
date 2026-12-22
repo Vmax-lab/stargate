@@ -86,6 +86,7 @@ test('zero processes require fresh admission and no lease, respecting shared and
   assert.equal(state(withoutBorrowed(snapshot)),'used');
   host.gpuq.jobs.shift();
   assert.equal(state(withoutBorrowed(snapshot)),'free');
+  assert.equal(withoutBorrowed(snapshot).hosts[0].gpus[0].lent,true);
   host.gpuq.jobs=[];
   assert.equal(state(),'unknown');
   host.gpuq.schedulableIndices=[0];
