@@ -220,10 +220,11 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
 // rows below, so the first screen already shows where a card is free. The marks repeat the bays' states and are
 // decorative; the button under each group names the server, says what it offers and jumps to its row.
 // Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM.
-const ARC_GAP=1.6,ARC_MIN=3;
+const ARC_GAP=1.6,ARC_MIN=3,ARC_FILL=24;
 function horizon(views,{mine,open,jump,selected}){
-  const spans=views.map(view=>Math.max(view.count,ARC_MIN)),total=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1);
-  let from=0;const marks=[],buttons=[];
+  const spans=views.map(view=>Math.max(view.count,ARC_MIN)),used=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1),total=Math.max(used,ARC_FILL);
+  // A small fleet gathers at the top of the arc instead of spreading thin across it.
+  let from=(total-used)/2;const marks=[],buttons=[];
   for(const [order,view] of views.entries()){
     const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2;
     for(let index=0;index<view.count;index++){

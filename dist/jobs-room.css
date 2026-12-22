@@ -234,11 +234,15 @@
 .sb .jr-hud>.jr-ro .jr-ro-v{grid-column:1/-1;grid-row:2;min-height:64px;display:flex;align-items:center;font-size:clamp(44px,11vw,64px);font-weight:var(--w-light);letter-spacing:-.01em}
 .sb .jr-hud>.jr-ro .jr-ub{height:48px;min-width:180px}
 .sb .jr-ros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4)}
-.sb .jr-ros .jr-ro{display:grid;grid-template-rows:54px 34px 1fr auto;justify-items:center;text-align:center}
-.sb .jr-ros .jr-dial{grid-area:1/1/4/2;width:min(148px,100%);aspect-ratio:1}
-.sb .jr-ros .jr-ro-k{grid-area:1/1;align-self:end;padding-bottom:6px}
-.sb .jr-ros .jr-ro-v{grid-area:2/1/4/2;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:34px}
-.sb .jr-ros .jr-ro-t{grid-area:4/1;margin-top:-10px}
+.sb .jr-ros:not(.flat){grid-template-rows:54px 34px 60px auto;row-gap:0;justify-items:center;text-align:center}
+/* The dials share one set of rows, so their arcs line up and a long note may run the full width under them. */
+.sb .jr-ros:not(.flat) .jr-ro{display:contents}
+.sb .jr-ros .jr-ro:nth-child(1)>*{--col:1}.sb .jr-ros .jr-ro:nth-child(2)>*{--col:2}.sb .jr-ros .jr-ro:nth-child(3)>*{--col:3}
+.sb .jr-ros .jr-dial{grid-area:1/var(--col)/4/auto;align-self:start;width:min(148px,100%);aspect-ratio:1}
+.sb .jr-ros .jr-ro-k{grid-area:1/var(--col);align-self:end;padding-bottom:6px}
+.sb .jr-ros .jr-ro-v{grid-area:2/var(--col)/4/auto;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:34px}
+.sb .jr-ros:not(.flat) .jr-ro-t{grid-column:1/-1;justify-self:end;justify-items:end;text-align:right}
+.sb .jr-ros:not(.flat) .jr-ro-t:empty{display:none}
 /* Queued or over: nothing to measure, so one quiet line instead of three empty dials. */
 .sb .jr-ros.flat .jr-dial{display:none}
 .sb .jr-ros.flat .jr-ro{display:flex;justify-content:flex-start;align-items:baseline;gap:var(--s-2);text-align:left}
@@ -342,10 +346,9 @@
   .sb .jr-dr-h,.sb .jr-dr-b{padding-left:20px;padding-right:20px}
   .sb .jr-sky{margin-inline:-20px;margin-top:-40px}
   .sb .jr-ros{gap:var(--s-2)}
-  .sb .jr-ros:not(.flat) .jr-ro{grid-template-rows:24px 34px 26px 1fr auto}
-  .sb .jr-ros .jr-dial{grid-area:2/1/5/2}
-  .sb .jr-ros .jr-ro-v{grid-area:3/1/5/2}
-  .sb .jr-ros .jr-ro-t{grid-area:5/1}
+  .sb .jr-ros:not(.flat){grid-template-rows:24px 34px 76px auto}
+  .sb .jr-ros .jr-dial{grid-area:2/var(--col)/4/auto;width:min(110px,100%)}
+  .sb .jr-ros:not(.flat) .jr-ro-v{grid-area:3/var(--col)}
   .sb .jr-ros .jr-ro-v{font-size:26px;gap:3px}
   .sb :is(.jr-ros .jr-ro-k,.jr-ro-u){font-size:var(--fs-micro)}
   .sb .jr-search{max-width:none}

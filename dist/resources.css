@@ -5,15 +5,18 @@
 .sb #page-resources .section-kicker{display:none}
 
 /* The opening screen: the free cards as the one large number, three quiet readings beside it, and under
-   them the limb of a planet carrying every card. --k is the limb's radius in widths of the page column. */
-.sb:has(#page-resources:not([hidden])) .page-heading{--k:1.5;position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
+   them the limb of a planet carrying every card. */
+.sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
 .sb:has(#page-resources:not([hidden])) .heading-actions{display:block;min-width:0}
 .sb:has(#page-resources:not([hidden])) #jobs-new{position:absolute;top:0;right:0}
-.sb .resource-summary dl{position:relative;z-index:1;display:flex;align-items:flex-end;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
+.sb .resource-summary dl{--hero:clamp(136px,13vw,208px);position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
 .sb .resource-summary dl>div{display:flex;flex-direction:column;gap:var(--s-1);min-width:0}
 .sb .resource-summary dl>div:first-child{margin-right:auto}
-.sb .resource-summary dl>div:not(:first-child){min-width:72px;padding-bottom:var(--s-3)}
-.sb .resource-horizon{position:relative;z-index:0;container-type:inline-size;height:calc(122px + 100cqw * .06);margin-top:calc(-1 * clamp(24px,4.4vw,76px))}
+/* The three smaller readings share the big number's foot; a long note under one of them wraps downwards. */
+.sb .resource-summary dl>div:not(:first-child){min-width:72px;max-width:200px;margin-top:calc(var(--hero) * .82 - 44px)}
+.sb .resource-summary dl>div:not(:first-child) .resource-ro-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+/* --k is the limb's radius in widths of the page column. */
+.sb .resource-horizon{--k:1.5;position:relative;z-index:0;container-type:inline-size;height:calc(122px + 100cqw * .06);margin-top:calc(-1 * clamp(24px,4.4vw,76px))}
 .sb .resource-horizon.empty :is(.resource-arc,.resource-switch){display:none}
 /* The limb: airglow, a hard bright edge and the light scattering inside it, one gradient on one circle. The
    mask is the sun: it brightens the edge where the sun stands (--sun, --day from shell-ui.js) and lets the rest fall dark. */
@@ -48,7 +51,7 @@
 .sb :where(.resource-summary,#page-resources) dl dt{font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em;white-space:nowrap}
 .sb :where(.resource-summary,#page-resources) .resource-ro-v{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--s-2);margin:0;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
 .sb .resource-summary dl>div:first-child dt{font-size:var(--fs-row);letter-spacing:.04em;color:var(--ink)}
-.sb .resource-summary dl>div:first-child .resource-ro-v{gap:0 var(--s-3);font-size:clamp(136px,13vw,208px);font-weight:var(--w-light);line-height:.82;letter-spacing:-.035em;font-variant-numeric:proportional-nums}
+.sb .resource-summary dl>div:first-child .resource-ro-v{gap:0 var(--s-3);font-size:var(--hero);font-weight:var(--w-light);line-height:.82;letter-spacing:-.035em;font-variant-numeric:proportional-nums}
 .sb .resource-summary dl>div:first-child .resource-ro-v small{font-size:var(--fs-row);color:var(--ink-2)}
 .sb :where(.resource-summary,#page-resources) .resource-ro-v small{font:var(--w-reg) var(--fs-small)/1.2 var(--sans);letter-spacing:0;color:var(--ink-3)}
 .sb :where(.resource-summary,#page-resources) .resource-ro-v:has(.resource-unknown) small{display:none}
@@ -99,7 +102,7 @@
 .sb .resource-row-id{grid-column:1/span 3;grid-row:1/span 2;display:flex;flex-direction:column;gap:var(--s-1);min-width:0}
 .sb .resource-identity{margin:0;min-width:0;font:inherit}
 .sb .resource-select{display:inline-flex;align-items:baseline;gap:10px;max-width:100%;min-height:var(--h-touch);padding:0;border:0;background:none;font:var(--w-reg) 30px/var(--h-touch) var(--display);letter-spacing:.01em;color:var(--ink);text-align:left;cursor:pointer}
-.sb .resource-select .server-id{font-family:inherit;letter-spacing:inherit}
+.sb :is(.resource-select,.resource-detail-head) .server-id{font-family:inherit;letter-spacing:inherit}
 .sb .resource-row:is(.closed,.unread) .resource-select{color:var(--ink-2)}
 .sb .resource-swap-arrow{flex:none;font:var(--fs-meta) var(--mono);color:var(--ink-3);transition:transform var(--t-quick) var(--ease-out)}
 .sb .resource-select:hover .resource-swap-arrow{transform:translateX(3px)}
@@ -117,12 +120,13 @@
 .sb .resource-row-stats>div{display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-1)}
 .sb #page-resources .resource-row-stats .resource-ro-v{justify-content:flex-end}
 .sb #page-resources .resource-row-stats .resource-ro-t{min-height:0}
+.sb .resource-row-stats .resource-unknown{height:26px;min-width:64px}
 .sb #page-resources .resource-row-stats>div+div{flex-direction:row;align-items:baseline;gap:var(--s-2)}
 .sb #page-resources .resource-row-stats>div+div .resource-ro-v{font-size:var(--fs-row)}
 
 /* Bays. A used bay is quiet: a hairline, a dim level and its figures. A free one is a docking port: four bright
    corners around an empty slot, so the eye goes to where work can start. Mine is the only solid white. */
-.sb .resource-towers{grid-column:4/span 8;grid-row:2;align-self:start;display:grid;grid-template-columns:repeat(var(--gpu-count,8),minmax(0,1fr));gap:var(--s-2);min-width:0}
+.sb .resource-towers{grid-column:4/span 8;grid-row:2;align-self:start;display:grid;grid-template-columns:repeat(var(--gpu-count,8),minmax(0,220px));gap:var(--s-2);min-width:0}
 .sb .resource-row:not(:has(.resource-band)) .resource-towers{grid-row:1/span 2}
 .sb .resource-tower{position:relative;isolation:isolate;display:grid;grid-template-rows:auto 1fr auto auto;gap:5px;min-width:0;height:148px;padding:10px;border:1px solid transparent;border-top-color:var(--line-3);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .sb .resource-tower::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--ink);opacity:0;transition:opacity var(--t-quick) var(--ease-out)}
@@ -132,7 +136,10 @@
 .sb .resource-tower.free::before{content:"";--c:var(--ink);--a:linear-gradient(var(--c),var(--c));position:absolute;inset:-1px;pointer-events:none;background:var(--a) 0 0/12px 1px,var(--a) 0 0/1px 12px,var(--a) 100% 0/12px 1px,var(--a) 100% 0/1px 12px,var(--a) 0 100%/12px 1px,var(--a) 0 100%/1px 12px,var(--a) 100% 100%/12px 1px,var(--a) 100% 100%/1px 12px;background-repeat:no-repeat;transition:transform var(--t-base) var(--ease-precise)}
 .sb .resource-tower.free:hover::before{transform:scale(.95,.965)}
 .sb .resource-tower.free.lent::before{--c:var(--prep)}
+/* Paused or not opened: empty, but nothing to aim at, so the corners fall back. */
 .sb .resource-row.maintenance .resource-tower.free::before{--c:var(--line-ctl)}
+.sb .resource-row:is(.maintenance,.closed) .resource-tower.free :is(.resource-bay-label,.resource-bay-word){color:var(--ink-3)}
+.sb .resource-row.closed .resource-tower.free::before{content:none}
 .sb .resource-tower[aria-pressed=true]{border-color:var(--ink);background:var(--bg-2)}
 .sb .resource-tower[aria-pressed=true]::before{opacity:0}
 .sb .resource-tower[aria-pressed=true] .resource-fill{background:var(--line-3)}
@@ -241,12 +248,11 @@
  .sb .resource-detail>*,.sb .resource-detail>.resource-detail-head{grid-column:1/-1;grid-row:auto}
 }
 @media (max-width:759px){
- .sb:has(#page-resources:not([hidden])) .page-heading{--k:.92;margin-bottom:var(--s-6)}
- .sb .resource-summary dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
+ .sb:has(#page-resources:not([hidden])) .page-heading{margin-bottom:var(--s-6)}
+ .sb .resource-summary dl{--hero:128px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
  .sb .resource-summary dl>div:first-child{grid-column:1/-1}
- .sb .resource-summary dl>div:first-child .resource-ro-v{font-size:128px}
- .sb .resource-summary dl>div:not(:first-child){min-width:0;padding:0}
- .sb .resource-horizon{height:auto;margin-top:0;padding-top:calc(76px + 100cqw * .14)}
+ .sb .resource-summary dl>div:not(:first-child){min-width:0;margin:0}
+ .sb .resource-horizon{--k:.92;height:auto;margin-top:0;padding-top:calc(76px + 100cqw * .14)}
  .sb .resource-limb{top:-140px;height:380px;background-position:0 0}
  .sb .resource-arc{top:60px}
  .sb .resource-arc i{height:9px}

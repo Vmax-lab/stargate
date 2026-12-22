@@ -126,7 +126,7 @@ function renderResources(){
   $('#monitor-status').title=store.data?.gpuq?.checkedAt||'';
   renderResourceView();
 }
-async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
+async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());return true;}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button,a[data-nav]');if(!b||b.disabled)return;
   if(b.dataset.nav){event.preventDefault();choosePage(b.dataset.nav);return;}
@@ -138,7 +138,7 @@ document.addEventListener('click',async event=>{
   }
   const action=b.dataset.action||b.id;
   try{switch(action){
-    case 'refresh-state':await refresh();toast('已更新');break;
+    case 'refresh-state':if(await refresh())toast('已更新');break;
     case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(was&&identityPortal?'/signed-out.html':'/auth/login'));break;}
   }}catch(e){report(e);}
 });
