@@ -16,7 +16,8 @@ s, d = store.s, store.d
 
 NORMAL_AGE, PRESSURE_AGE, PRESSURE_RATIO = 24 * 3600, 3600, 0.60
 HOLD_SECONDS, EXTENDED_HOLD_SECONDS, SETTLE_SECONDS, ROUND_BUDGET = 3600, 7 * 86400, 2.0, 50 * 60
-EX_BUDGET, GC_EX_BUDGET, LOCK_WAIT_SECONDS = 5.0, 0.5, 60.0
+# The final check reads every file's metadata under the lock: about 9 s for 280,000 files.
+EX_BUDGET, GC_EX_BUDGET, LOCK_WAIT_SECONDS = 20.0, 0.5, 60.0
 BATCH_BYTES, BATCH_SECONDS, CHUNK_BYTES, GC_BATCH_SIZE = 256 * 1024**2, 5.0, 1024**2, 256
 V3 = 'v3'
 DONE_ELIGIBLE = ('SUCCEEDED', 'FAILED', 'CANCELED')
@@ -65,7 +66,7 @@ def _env(env=None):
     defaults = {
         'clock': time.time, 'monotonic': time.monotonic, 'sleep': time.sleep,
         'lease_fn': probe.read_lease, 'proc_root': None, 'systemd_fn': None,
-        'psi_fn': probe.read_io_psi, 'latency_fn': None, 'slow_training_fn': None,
+        'psi_fn': probe.read_io_psi, 'slow_training_fn': None,
         'tag_fn': None, 'hook': None, 'start_rate': probe.MIN_RATE, 'max_rate': probe.MAX_RATE,
         'round_budget': ROUND_BUDGET, 'ex_budget': EX_BUDGET, 'gc_ex_budget': GC_EX_BUDGET,
         'lock_wait_seconds': LOCK_WAIT_SECONDS, 'hold_seconds': HOLD_SECONDS,
@@ -1515,9 +1516,8 @@ def sweep(config, root, base, snap, cache, blocked, deadline, ctx):
             sort_key = (prio, fin, jid)
         candidates.append((sort_key, jid, key))
 
-    latency_fn = ctx['latency_fn'] or (lambda: probe.measure_read_latency_ms((root, base), monotonic=ctx['monotonic']))
     rate_ctrl = ctx['rate_controller'] or probe.RateController(
-        monotonic=ctx['monotonic'], sleep=ctx['sleep'], psi_fn=ctx['psi_fn'], latency_fn=latency_fn,
+        monotonic=ctx['monotonic'], sleep=ctx['sleep'], psi_fn=ctx['psi_fn'],
         slow_training_fn=ctx['slow_training_fn'], start_rate=ctx['start_rate'], max_rate=ctx['max_rate'],
         check_interval=ctx['check_interval'], ramp_seconds=ctx['ramp_seconds'], yield_seconds=ctx['yield_seconds'],
     )

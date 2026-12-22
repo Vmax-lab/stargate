@@ -15,7 +15,6 @@ MAX_RATE = 32 * 1024**2
 RAMP_SECONDS = 300.0
 PRESSURE_INTERVAL = 10.0
 PSI_LIMIT = 10.0
-LATENCY_RATIO = 1.20
 YIELD_SECONDS = 300.0
 
 _lease_breaks = 0
@@ -324,29 +323,17 @@ def read_io_psi(path=Path('/proc/pressure/io')):
         return None
 
 
-def measure_read_latency_ms(paths, *, monotonic=time.monotonic):
-    samples = []
-    for path in paths or ():
-        try:
-            t0 = monotonic()
-            os.statvfs(path)
-            samples.append((monotonic() - t0) * 1000.0)
-        except OSError:
-            return None
-    return max(samples) if samples else None
-
-
 class RateController:
-    """Adaptive single-stream copy pacing: 8 -> 16 -> 32 MiB/s with PSI/latency backoff."""
+    """Adaptive single-stream copy pacing: 8 -> 16 -> 32 MiB/s, backing off on I/O pressure (PSI)."""
 
-    def __init__(self, *, monotonic=time.monotonic, sleep=time.sleep, psi_fn=read_io_psi, latency_fn=None,
-                 slow_training_fn=None, start_rate=MIN_RATE, max_rate=MAX_RATE,
-                 check_interval=PRESSURE_INTERVAL, ramp_seconds=RAMP_SECONDS, yield_seconds=YIELD_SECONDS):
+    def __init__(self, *, monotonic=time.monotonic, sleep=time.sleep, psi_fn=read_io_psi, slow_training_fn=None,
+                 start_rate=MIN_RATE, max_rate=MAX_RATE, check_interval=PRESSURE_INTERVAL,
+                 ramp_seconds=RAMP_SECONDS, yield_seconds=YIELD_SECONDS):
         self.monotonic, self.sleep = monotonic, sleep
-        self.psi_fn, self.latency_fn, self.slow_training_fn = psi_fn, latency_fn, slow_training_fn
+        self.psi_fn, self.slow_training_fn = psi_fn, slow_training_fn
         self.rate, self.max_rate = start_rate, max_rate
         self.check_interval, self.ramp_seconds, self.yield_seconds = check_interval, ramp_seconds, yield_seconds
-        self.last_check = self.stable_since = self.baseline_latency = None
+        self.last_check = self.stable_since = None
         self.consecutive_high = self.yield_count = 0
         self.halved_under_pressure = False
         self.yielded_seconds = 0.0
@@ -357,13 +344,9 @@ class RateController:
             return True
         self.last_check = now
         psi = self.psi_fn() if self.psi_fn is not None else None
-        lat = self.latency_fn() if self.latency_fn is not None else None
-        if lat is not None and self.baseline_latency is None and lat > 0:
-            self.baseline_latency = lat
         if self.slow_training_fn is not None and self.slow_training_fn():
             return self._yield_backoff(deadline)
-        high = (psi is not None and psi >= PSI_LIMIT) or (lat is not None and self.baseline_latency is not None and lat > self.baseline_latency * LATENCY_RATIO)
-        if high:
+        if psi is not None and psi >= PSI_LIMIT:
             self.consecutive_high += 1
             self.stable_since = None
             if self.consecutive_high >= 2:
@@ -374,7 +357,7 @@ class RateController:
                 self.halved_under_pressure = True
             return True
         self.consecutive_high, self.halved_under_pressure = 0, False
-        if (self.psi_fn is not None and psi is None) or (self.latency_fn is not None and lat is None) or (psi is None and lat is None):
+        if psi is None:
             self.stable_since = None
             return True
         if self.stable_since is None:

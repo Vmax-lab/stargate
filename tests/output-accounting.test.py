@@ -117,7 +117,7 @@ class OutputAccounting(unittest.TestCase):
         def ok_lease(fd):
             yield SimpleNamespace(intact=lambda:True)
         env={'clock':lambda:time.time()+100.0,'lease_fn':ok_lease,'psi_fn':lambda:0.0,
-             'latency_fn':lambda:1.0,'tag_fn':lambda cfg,key,path:1000,'systemd_fn':lambda cmd:''}
+             'tag_fn':lambda cfg,key,path:1000,'systemd_fn':lambda cmd:''}
         with patch.object(archive.shutil,'disk_usage',return_value=SimpleNamespace(total=100,used=50)):
             rows=archive.collect({**self.config,'archiveOutputs':True},env=env)
             archived=[r for r in rows if r.get('jobId')==jid]
