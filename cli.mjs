@@ -17,6 +17,7 @@ import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
 import {commandPost} from './client-http.mjs';
+import {detectSiteMode,loginGuidance,centralRegisterGuidance,formatAuthHint} from './client-login-copy.mjs';
 import {readCLIState,submitJobWithReceipt} from './client-state.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 import {defaultPlatformControlTransport,finishPlatformControlTransport} from './client-windows-control.mjs';
@@ -145,6 +146,7 @@ var options;
 var positionals;
 var training;
 var wantsJSON = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length).includes("--json");
+var activeCommand = "";
 function fail9(message) {
   throw Error(message);
 }
@@ -332,10 +334,16 @@ async function main() {
   let targetOwnerId;
   const call = (operation, args2 = {}, signal) => post("call", { operation, args: {...(targetOwnerId&&/^(projects\.|files\.|data\.|datasets\.|cloud\.|terminal\.|jobs\.submit$)/.test(operation)?{ownerId:targetOwnerId}:{}),...args2} }, signal);
   let command = positionals[0];
+  activeCommand = command;
   let result, storageNotices, available=[], mode = { demo: true, gpuqConnected: false };
   if (command === "register") {
     if (positionals.length !== 2) fail9("Usage: register USERNAME");
     if (options["password-stdin"]) fail9("Use --credentials-stdin with JSON {invite,password} for registration.");
+    if (!options.json && !options["credentials-stdin"] && process.stdin.isTTY) {
+      const siteMode = await detectSiteMode(base, { fetchImpl: controlTransport.fetchImpl });
+      const redirectNote = centralRegisterGuidance(base.origin, siteMode);
+      if (redirectNote) fail9(redirectNote);
+    }
     let credentials;
     if (options["credentials-stdin"]) {
       let value = "";
@@ -353,6 +361,10 @@ async function main() {
     result = await post("register", { username: positionals[1], ...credentials, ...options["display-name"] ? { name: displayName(options["display-name"]) } : {} });
     mode = { demo: false, gpuqConnected: false };
   } else if (command === "login") {
+    if (!options.json && process.stdin.isTTY && !options["password-stdin"]) {
+      const siteMode = await detectSiteMode(base, { fetchImpl: controlTransport.fetchImpl });
+      process.stderr.write(loginGuidance(base.origin, siteMode) + "\n");
+    }
     if (positionals.length === 1 && process.stdin.isTTY) {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       positionals.push(await rl.question("用户名: "));
@@ -847,7 +859,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     return;
   }
   if (command === "logout") {
-    console.log("已退出登录。");
+    console.log("已退出当前命令行会话。");
     return;
   }
   if (command === "use") {
@@ -962,7 +974,7 @@ ${n.body}
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main().catch((error2) => {
-    console.error(wantsJSON ? maintenanceJSON({ ok: false, error: error2.message, ...error2.terminal ? { terminal: error2.terminal, ...terminalErrorMetadata(error2) } : {}, ...error2.receipt ? {receipt:error2.receipt} : {}, ...error2.download ? {download:error2.download} : {} }) : `Error: ${maintenanceVisible(error2.message)}`);
+    console.error(wantsJSON ? maintenanceJSON({ ok: false, error: error2.message, ...error2.terminal ? { terminal: error2.terminal, ...terminalErrorMetadata(error2) } : {}, ...error2.receipt ? {receipt:error2.receipt} : {}, ...error2.download ? {download:error2.download} : {} }) : `Error: ${maintenanceVisible(formatAuthHint(error2, activeCommand))}`);
     process.exitCode = 1;
   });
 }
