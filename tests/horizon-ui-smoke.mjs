@@ -40,7 +40,7 @@ const measure=()=>{
     for(const [x,y] of points)for(const word of words)if(x>word.left-2&&x<word.right+2&&y>word.top&&y<word.bottom)hits.add(`${word.text} × ${mark.className}`);
   }
   const names=[...document.querySelectorAll('.resource-switch button')].map(button=>{const id=button.querySelector('.server-id'),head=button.querySelector('.server-id-head'),rects=[...button.children].flatMap(box);
-    return {id:id.title,cut:head.scrollWidth>head.clientWidth,left:Math.min(...rects.map(rect=>rect.left)),right:Math.max(...rects.map(rect=>rect.right)),top:Math.min(...rects.map(rect=>rect.top)),bottom:Math.max(...rects.map(rect=>rect.bottom))};});
+    return {id:id.title,cut:[head,button.lastElementChild].some(node=>node.scrollWidth>node.clientWidth),left:Math.min(...rects.map(rect=>rect.left)),right:Math.max(...rects.map(rect=>rect.right)),top:Math.min(...rects.map(rect=>rect.top)),bottom:Math.max(...rects.map(rect=>rect.bottom))};});
   const crossed=names.flatMap((a,index)=>names.slice(index+1).filter(b=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom).map(b=>a.id+' × '+b.id));
   const values=[...new Set([...document.querySelectorAll('.resource-bay-value')].filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent))];
   return {hits:[...hits],values,names,crossed,beams,shortest,longest,overflow:document.documentElement.scrollWidth-innerWidth};

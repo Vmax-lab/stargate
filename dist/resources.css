@@ -255,9 +255,11 @@
  .sb .resource-tower{padding:10px 6px}
  .sb .resource-detail>*,.sb .resource-detail>.resource-detail-head{grid-column:1/-1;grid-row:auto}
 }
-/* A tablet held upright: eight bays leave room for the number, not for its unit; the rule above names the unit. */
+/* A tablet held upright: eight bays leave room for the number, not for its unit; the rule above names the unit.
+   「空闲 · 暂停」 wraps, or it would read as free. */
 @media (min-width:760px) and (max-width:1000px){
  .sb .resource-bay-value small{display:none}
+ .sb .resource-bay-word{white-space:normal}
  .sb .resource-select{font-size:26px}
 }
 @media (max-width:759px){
@@ -280,7 +282,7 @@
  /* The strip to swipe; it runs to both edges of the screen. */
  .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
  .sb .resource-switch::-webkit-scrollbar{display:none}
- .sb .resource-switch .server-id{max-width:none}
+ .sb .resource-switch :is(.server-id,button>span:last-child){max-width:none}
  .sb .resource-horizon .resource-switch button{position:static;flex:none;flex-direction:row;gap:var(--s-2);width:auto;height:var(--h-touch);margin:0;padding:0 var(--s-3);transform:none;border:1px solid var(--line-3);border-radius:var(--r-s);background:var(--bg);color:var(--ink-2)}
  .sb .resource-horizon .resource-switch [aria-current=true]{border-color:var(--ink);color:var(--ink)}
  /* The ⓘ ends the 「未计入」 line, however long that line gets; the sample time goes under it. */
