@@ -102,13 +102,44 @@ def native(job):
         row=db.execute('SELECT id FROM jobs WHERE submit_key=?',(job['id'],)).fetchone()
     return row[0] if row else None
 
+PREPARE_STEPS={'wait':'等待同项目运行环境准备','load_image':'导入基础镜像','pull_image':'下载基础镜像','create_container':'创建项目运行环境'}
+
+def job_preparation(job,data):
+    state=data.get('job',data).get('state')
+    if state not in ('STARTING','RUNNING','FAILED'):return None
+    jid=job.get('id')
+    if not isinstance(jid,str) or not UUID.fullmatch(jid):return None
+    try:raw=module('project-store').read_json(ROOT/'jobs'/(jid+'.prepare.json'),limit=16384)
+    except (OSError,ValueError,TypeError):return None
+    if not isinstance(raw,dict):return None
+    attempts=data.get('attempts',[])
+    if raw.get('attemptId') and attempts and attempts[0].get('id') and raw['attemptId']!=attempts[0]['id']:
+        return None
+    prep_state=raw.get('state')
+    step=raw.get('step') if isinstance(raw.get('step'),str) else None
+    message=raw.get('message') if isinstance(raw.get('message'),str) else None
+    fields={k:raw[k] for k in ('attempt','maxAttempts','startedAt','updatedAt') if isinstance(raw.get(k),(int,float)) and not isinstance(raw.get(k),bool)}
+    if state in ('STARTING','RUNNING') and prep_state=='PREPARING':
+        return {'state':'PREPARING','step':step,'message':message,**fields}
+    if state=='FAILED' and prep_state=='FAILED':
+        return {'state':'FAILED','step':step,'message':message,**({'retryable':raw['retryable']} if isinstance(raw.get('retryable'),bool) else {}),**fields}
+    if state=='FAILED' and prep_state=='PREPARING':
+        label=PREPARE_STEPS.get(step,'准备运行环境')
+        return {'state':'FAILED','step':step,'retryable':True,'message':f'{label}中断，可直接重试。',**fields}
+    return None
+
 def job_status(job,node_id,data):
     state=data.get('job',data)
     attempts=data.get('attempts',[])
+    prep=job_preparation(job,data)
+    error=state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None
+    if error is None and state.get('state')=='FAILED' and prep and prep.get('state')=='FAILED' and prep.get('message'):
+        error=prep['message']
     return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
             'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data)
                               and not state.get('gpu_release') and state.get('state')!='PENDING' else [],
-            'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
+            'error':error,
+            **({'preparation':prep} if prep else {}),
             **scheduling_status(job,data)}
 
 def job_operation(operation,args):
@@ -401,6 +432,11 @@ def process_request(operation,args):
         root=module('local-data').dataset_root(CONFIG,args['dataset'])
         return module('project-purge').Trash(CONFIG).delete(root,args['key'],'dataset',args.get('actor',{'userId':args['userId']}),dataset=args['dataset'])
     if operation=='outputs.delete':return module('outputs-delete').process(sys.modules[__name__],args)
+    if operation=='members.oci.retire':
+        if not args.get('actor',{}).get('isAdmin'):raise ValueError('此操作需要管理员权限。')
+        return module('project-purge').Trash(CONFIG).delete_member_oci(
+            args['userId'],args['key'],args.get('actor',{'isAdmin':True}),
+            username=args.get('username'),name=args.get('name'))
     if operation.startswith('transfers.'):return transfers().process(operation,args)
     if operation.startswith('datasets.import.'):return data_imports().process(operation,args)
     if operation.startswith('datasets.cloud.'):return cloud_files().process(operation,args)

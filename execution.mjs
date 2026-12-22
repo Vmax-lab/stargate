@@ -206,6 +206,7 @@ export function installExecution(service,bridge){
     cycle=current;service.reconciling=true;pump();return current.promise;
   };
   if(bridge){service.executionTimer=setInterval(()=>{service.reconcile().catch(()=>{});service.refreshStorage?.(true).catch(()=>{});
+    service.retryMemberOciCleanup?.().catch(()=>{});
     service.enqueue(()=>service.collectJobHistory()).catch(()=>{});},15000);service.executionTimer.unref();}
 }
 // Presentation only: never persist these deductions or use them for admission.

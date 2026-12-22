@@ -14,6 +14,7 @@ class WorkspaceInitialization(unittest.TestCase):
         self.path=Path(self.temporary.name)/'oci.json'
         self.engine=oci.PersonalOCI.__new__(oci.PersonalOCI)
         self.engine.s=oci.module('project-store');self.engine.policy={'baseImage':'fixture-image'};self.engine.owner='alice'
+        self.engine.sleep=lambda _:None
         self.engine.state_path=lambda slug:self.path
 
     def test_an_existing_workspace_is_usable_while_another_operation_holds_the_short_lock(self):

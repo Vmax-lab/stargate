@@ -150,6 +150,22 @@ class Trash:
             metadata={'outputJobs':[r['jobId'] for r in rows if (r['ownerId'],r['project'])==(user,project)],'outputsComplete':complete}
         return self.delete(path,key,'project',actor,project=project,userId=user,**metadata)
 
+    def delete_member_oci(self,user,key,actor,*,username=None,name=None):
+        owner=self.d.name(user);key=self.key(key)
+        base=self.d.root(self.config,'workspacesRoot');path=base/'.oci'/owner
+        folder=self.folders(base)
+        label=f'.oci/{owner}'
+        if isinstance(name,str) and name.strip():label+=f'（{name.strip()[:40]}）'
+        elif isinstance(username,str) and username.strip():label+=f'（{username.strip()[:40]}）'
+        meta={'userId':owner,'originalPathDisplay':label}
+        if isinstance(username,str) and username.strip():meta['username']=username.strip()[:40]
+        if isinstance(name,str) and name.strip():meta['name']=name.strip()[:40]
+        if (folder/(key+'.json')).exists():
+            return self.delete(path,key,'oci',actor,**meta)
+        if not os.path.lexists(path):
+            return {'key':key,'retirementId':key,'kind':'oci','userId':owner,'state':'ABSENT'}
+        return self.delete(path,key,'oci',actor,**meta)
+
     def output_key(self,key,job):return str(uuid.uuid5(uuid.UUID(key),'output:'+job))
 
     def retry_output(self,key,job,path=''):
@@ -369,9 +385,10 @@ class Trash:
                         except FileNotFoundError:head={}
                         if head.get('container'):
                             owner=Path(row['originalPath']).parent.name
-                            engine=module('personal-oci').PersonalOCI(self.config,owner)
-                            # Remove the actual private container, not only its workspace files.
-                            engine.run('rm','--force',head['container'])
+                            if (self.d.root(self.config,'workspacesRoot')/'.oci'/owner).is_dir():
+                                engine=module('personal-oci').PersonalOCI(self.config,owner)
+                                # Remove the actual private container, not only its workspace files.
+                                engine.run('rm','--force',head['container'])
                     # Python 3.10: anchor the symlink-safe traversal at the held data-directory FD.
                     if __import__('stat').S_ISDIR(info.st_mode):
                         try:shutil.rmtree('/proc/self/fd/'+str(fd)+'/'+name)
