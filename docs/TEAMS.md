@@ -84,7 +84,7 @@ gpu.example.com, *.amax.example.com {
 
 `origin` 不是 `https://`、带路径、和主站或别的团队同名、`id` 不合规定，或者某一行带 `home`，门户直接拒绝启动并在日志里说明是哪一行；自动上线因此停在上一版，改好 `teams.json` 再上线。只缺 `bridgeSocket` 或团队门户自己启动失败时，只跳过这个团队并写日志，不影响我们的门户。
 
-团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.com`。
+团队网站的 `/guide` 是另一份精简指南（`docs/TEAM_GUIDE.md`），只讲团队成员自己的用法，不提我们的主站。团队成员从团队网址安装的 gpuctl 自带这个地址；手动指定时写 `gpuctl login NAME --url https://vision.amax.example.com`。交互登录时命令行按服务端 `/runtime.js` 配置提示使用该团队站的独立账号（不靠域名猜测）；`gpuctl logout` 只退出当前命令行会话。
 
 主站根地址只给我们自己的成员：没登录就进我们的统一登录；有团队时我们的 `/guide` 也只给登录后的成员看。统一门户上 AMAX 图标的入口地址设为主站的 `/auth/login`，已登录直接进，没登录走统一登录。
 
