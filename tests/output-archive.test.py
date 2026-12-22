@@ -174,7 +174,7 @@ class ArchiveFixture(unittest.TestCase):
     def env(self,**overrides):
         base={
             'clock':self.clock,'monotonic':self.monotonic,'sleep':self.fake_sleep,
-            'lease_fn':ok_lease,'psi_fn':lambda:0.0,'latency_fn':lambda:1.0,
+            'lease_fn':ok_lease,'psi_fn':lambda:0.0,
             'tag_fn':lambda cfg,key,path:1000,'systemd_fn':lambda cmd:'',
         }
         base.update(overrides)
@@ -1013,16 +1013,16 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
     def test_multi_hour_300gib_sim_small_queue_backoff_disable_and_dry_run(self):
         # Part A: RateController backoff (8 -> 16 -> 32 MiB/s, 2x PSI>=10% halves, still high yields 5 min, missing PSI never ramps).
         t=[0.0];sleeps=[]
-        psi=[0.0];lat=[1.0];slow=[False]
+        psi=[0.0];slow=[False]
         rc=self.probe.RateController(
             monotonic=lambda:t[0],sleep=lambda s:(sleeps.append(s),t.__setitem__(0,t[0]+s)),
-            psi_fn=lambda:psi[0],latency_fn=lambda:lat[0],slow_training_fn=lambda:slow[0],
+            psi_fn=lambda:psi[0],slow_training_fn=lambda:slow[0],
         )
         # Missing PSI must never ramp up even after 10 minutes.
         psi[0]=None
         rc.check_pressure();t[0]+=350;rc.check_pressure()
         self.assertEqual(rc.rate,self.probe.MIN_RATE)
-        # Healthy PSI/latency ramps 8 -> 16 -> 32 every 300s.
+        # Healthy PSI ramps 8 -> 16 -> 32 every 300s.
         psi[0]=1.0
         t[0]+=10;rc.check_pressure();t[0]+=300;rc.check_pressure()
         self.assertEqual(rc.rate,16*1024**2)
@@ -1036,12 +1036,8 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         self.assertEqual(rc.rate,self.probe.MIN_RATE)
         self.assertEqual(rc.yield_count,1)
         self.assertIn(300.0,sleeps)
-        # Latency > +20% (1.25 > 1.20 * 1.0) twice halves.
-        psi[0]=0.0;lat[0]=1.25
-        t[0]+=10;rc.check_pressure();t[0]+=10;rc.check_pressure()
-        self.assertEqual(rc.rate,self.probe.FLOOR_RATE)
         # Slow training immediately yields 300s.
-        lat[0]=1.0;slow[0]=True;t[0]+=10;rc.check_pressure()
+        psi[0]=0.0;slow[0]=True;t[0]+=10;rc.check_pressure()
         self.assertEqual(rc.yield_count,2)
 
         # Part B: Simulate 300 GiB spanning multiple 50-min rounds with resumable partial offset + small queued job!
@@ -1140,7 +1136,7 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         with patch.object(self.storage,'io_lock',spy_lock),patch.object(self.probe,'scan_processes',assert_not_in_ex):
             self.assertEqual(self.collect()[0]['state'],'ARCHIVED')
 
-        # Exceeding 5s EX budget returns SKIPPED with explicit file count.
+        # Exceeding the EX budget returns SKIPPED with explicit file count.
         jid2,entry2=self.job(content=b'a')
         for i in range(5):
             (entry2/'checkpoints'/f'f{i}').write_bytes(b'x')

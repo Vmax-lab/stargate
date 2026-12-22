@@ -109,7 +109,7 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         return jid, out
 
     def env(self, **extra):
-        base = {'clock': lambda: self.now[0], 'psi_fn': lambda: 0.0, 'latency_fn': lambda: 1.0, 'systemd_fn': lambda cmd: ''}
+        base = {'clock': lambda: self.now[0], 'psi_fn': lambda: 0.0, 'systemd_fn': lambda cmd: ''}
         base.update(extra)
         return base
 
