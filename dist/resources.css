@@ -4,19 +4,19 @@
 .sb #machine-grid{display:block;min-width:0}
 .sb #page-resources .section-kicker{display:none}
 
-/* The opening screen: the free cards as the one large number, three quiet readings beside it, and under
-   them the limb of a planet carrying every card. */
+/* The opening screen: the free cards as the one large number, three quiet readings level with its label, and under
+   them the limb of a planet carrying every card. The right half of the sky stays empty for the beams. */
 .sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
 .sb:has(#page-resources:not([hidden])) .heading-actions{display:block;min-width:0}
 .sb:has(#page-resources:not([hidden])) #jobs-new{position:absolute;top:0;right:0}
-.sb .resource-summary dl{--hero:clamp(136px,13vw,208px);position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
+.sb .resource-summary{--hero:clamp(136px,13vw,208px);--rise:clamp(0px,3.4vw - 26px,40px)}
+.sb .resource-summary dl{position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
 .sb .resource-summary dl>div{display:flex;flex-direction:column;gap:var(--s-1);min-width:0}
 .sb .resource-summary dl>div:first-child{margin-right:auto}
-/* The three smaller readings share the big number's foot; a long note under one of them wraps downwards. */
-.sb .resource-summary dl>div:not(:first-child){min-width:72px;max-width:200px;margin-top:calc(var(--hero) * .82 - 44px)}
+.sb .resource-summary dl>div:not(:first-child){min-width:72px;max-width:200px;padding-top:5px}
 .sb .resource-summary dl>div:not(:first-child) .resource-ro-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-/* --k is the limb's radius in widths of the page column. */
-.sb .resource-horizon{--k:1.5;position:relative;z-index:0;container-type:inline-size;height:calc(138px + 100cqw * .06);margin-top:calc(-1 * clamp(24px,4.4vw,76px))}
+/* --k is the limb's radius in widths of the page column; --rise is how far its top climbs into the readings. */
+.sb .resource-horizon{--k:1.5;position:relative;z-index:0;container-type:inline-size;height:calc(138px + 100cqw * .06);margin-top:calc(-1 * var(--rise))}
 .sb .resource-horizon.empty :is(.resource-arc,.resource-switch){display:none}
 /* The limb: airglow, a hard bright edge and the light scattering inside it, one gradient on one circle. The
    mask is the sun: it brightens the edge where the sun stands (--sun, --day from shell-ui.js) and lets the rest fall dark. */
@@ -28,7 +28,11 @@
 .sb .resource-arc i{--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;left:calc((var(--x) + .5) * 100%);bottom:0;width:clamp(3px,var(--unit) * .42,11px);height:12px;margin-left:calc(clamp(3px,var(--unit) * .42,11px) / -2);transform-origin:50% 100%;transform:translateY(calc(var(--drop) * 100cqw)) rotate(calc(var(--x) / var(--k) * 1rad));background:var(--line-ctl)}
 .sb .resource-arc i.mine{height:30px;background:var(--ink)}
 .sb .resource-arc i.free{height:30px;border:1.5px solid var(--ink);border-bottom:0;background:var(--void)}
-.sb .resource-arc i.free::before{content:"";position:absolute;left:50%;bottom:100%;width:1px;height:64px;margin-left:-.5px;background:linear-gradient(to top,var(--ink),transparent);opacity:.55;transform-origin:50% 100%}
+/* A beam is as long as the sky above it: up to the readings on the right, and under the big number it stops short of
+   the number's foot, then climbs again past its last digit. Everything is geometry, so no width needs its own rule. */
+.sb .resource-arc i.free{--fall:calc(var(--drop) * 100cqw);--past:calc((var(--x) + .5) * 100cqw - var(--hero) * .52 * var(--digits,2) - 27px);
+  --beam:max(0px,min(clamp(60px,5.4vw,84px),var(--fall) + var(--hero) * .82 - var(--rise) - 48px,max(var(--fall) - var(--hero) * .19 - var(--rise) + 35px,var(--past) * 1.6 - 20px)))}
+.sb .resource-arc i.free::before{content:"";position:absolute;left:50%;bottom:100%;width:1px;height:var(--beam);margin-left:-.5px;background:linear-gradient(to top,var(--ink),transparent);opacity:.55;transform-origin:50% 100%}
 .sb .resource-arc i.lent{border-color:var(--prep)}
 .sb .resource-arc i.lent::before{background:linear-gradient(to top,var(--prep),transparent)}
 .sb .resource-arc i.split{background:linear-gradient(to right,var(--line-ctl) 50%,transparent 50%);border:1px solid var(--line-ctl);border-bottom:0}
@@ -37,11 +41,12 @@
 .sb .resource-arc i.closed{height:7px;border:0;background:repeating-linear-gradient(to top,var(--line-ctl) 0 2px,transparent 2px 4px)}
 .sb .resource-arc i.closed::before{content:none}
 /* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
-   lowers the name where the limb slopes, clear of the group's lowest mark. */
+   lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
+   group (--c, half of it), plus whatever the servers beside it (--l and --r away, --ln and --rn letters) leave free. */
 .sb .resource-horizon .resource-switch{position:absolute;inset:0}
-.sb .resource-horizon .resource-switch button{--lean:calc(max(var(--x),-1 * var(--x)) / var(--k) * var(--w) * .34);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;top:14px;left:calc((var(--x) + .5) * 100%);width:calc(var(--w) * 100%);min-width:0;height:100px;margin-left:calc(var(--w) * -50%);padding:50px 2px 0;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translateY(calc((var(--drop) + var(--lean)) * 100cqw));font:var(--fs-small)/1.45 var(--mono);color:var(--ink-3);text-align:center;white-space:nowrap}
-.sb .resource-switch .server-id{max-width:100%}
-.sb .resource-switch button>span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);font-size:var(--fs-meta);color:var(--ink-2)}
+.sb .resource-horizon .resource-switch button{--lean:calc(max(var(--x),-1 * var(--x)) / var(--k) * max(var(--w) * 34cqw,var(--n) * .5ch));--room:calc(2 * min(max(var(--c) * 100cqw,var(--l) * 100cqw - var(--ln) * .5ch),max(var(--c) * 100cqw,var(--r) * 100cqw - var(--rn) * .5ch)) - 8px);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;top:14px;left:calc((var(--x) + .5) * 100%);width:calc(var(--w) * 100%);min-width:0;height:100px;margin-left:calc(var(--w) * -50%);padding:50px 2px 0;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translateY(calc(var(--drop) * 100cqw + var(--lean)));font:var(--fs-small)/1.45 var(--mono);color:var(--ink-3);text-align:center;white-space:nowrap}
+.sb .resource-switch .server-id{max-width:var(--room,100%)}
+.sb .resource-switch button>span:last-child{max-width:var(--room,100%);overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);font-size:var(--fs-meta);color:var(--ink-2)}
 .sb .resource-horizon .resource-switch button:is(:hover,[aria-current=true]),.sb .resource-switch button:is(:hover,[aria-current=true])>span:last-child{color:var(--ink)}
 .sb .resource-summary-note{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-4);margin:0;font-size:var(--fs-small);color:var(--ink-3)}
 .sb .resource-summary-note .mono{margin-left:auto;font-size:var(--fs-micro)}
@@ -250,25 +255,32 @@
  .sb .resource-tower{padding:10px 6px}
  .sb .resource-detail>*,.sb .resource-detail>.resource-detail-head{grid-column:1/-1;grid-row:auto}
 }
+/* A tablet held upright: eight bays leave room for the number, not for its unit; the rule above names the unit. */
+@media (min-width:760px) and (max-width:1000px){
+ .sb .resource-bay-value small{display:none}
+ .sb .resource-select{font-size:26px}
+}
 @media (max-width:759px){
  .sb:has(#page-resources:not([hidden])) .page-heading{margin-bottom:var(--s-6)}
- .sb .resource-summary dl{--hero:128px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
+ .sb .resource-summary{--hero:128px}
+ .sb .resource-summary dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
  .sb .resource-summary dl>div:first-child{grid-column:1/-1}
- .sb .resource-summary dl>div:not(:first-child){min-width:0;margin:0}
+ .sb .resource-summary dl>div:not(:first-child){min-width:0;padding:0}
  /* The outermost beam leans past the edge of a phone; cut it there instead of widening the page. */
  .sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}
- .sb .resource-horizon{--k:.92;height:auto;margin-top:0;padding-top:calc(76px + 100cqw * .14)}
+ .sb .resource-horizon{--k:.92;height:auto;margin-top:var(--s-2);padding-top:calc(76px + 100cqw * .14)}
  .sb .resource-limb{top:-140px;height:380px;background-position:0 0}
  .sb .resource-arc{top:60px}
  .sb .resource-arc i{height:9px}
  .sb .resource-arc i:is(.free,.mine){height:22px}
  .sb .resource-arc i.free{border-width:1px}
- .sb .resource-arc i.free::before{height:40px}
+ .sb .resource-arc i.free{--beam:40px}
  .sb .resource-arc i.unknown{height:14px;border-width:1px 0 0}
  .sb .resource-arc i.closed{height:6px}
  /* The strip to swipe; it runs to both edges of the screen. */
  .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
  .sb .resource-switch::-webkit-scrollbar{display:none}
+ .sb .resource-switch .server-id{max-width:none}
  .sb .resource-horizon .resource-switch button{position:static;flex:none;flex-direction:row;gap:var(--s-2);width:auto;height:var(--h-touch);margin:0;padding:0 var(--s-3);transform:none;border:1px solid var(--line-3);border-radius:var(--r-s);background:var(--bg);color:var(--ink-2)}
  .sb .resource-horizon .resource-switch [aria-current=true]{border-color:var(--ink);color:var(--ink)}
  /* The ⓘ ends the 「未计入」 line, however long that line gets; the sample time goes under it. */

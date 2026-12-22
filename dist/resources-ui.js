@@ -219,19 +219,25 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
 // The horizon: every card of every server as one mark on a planet's limb, grouped by server in the order of the
 // rows below, so the first screen already shows where a card is free. The marks repeat the bays' states and are
 // decorative; the button under each group names the server, says what it offers and jumps to its row.
-// Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM.
-const ARC_GAP=1.6,ARC_MIN=3,ARC_FILL=24;
+// Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM. Each button also carries what CSS
+// needs to give a small server the room its neighbours do not use for their names: distances to both, and their letters.
+const ARC_GAP=1.6,ARC_MIN=4,ARC_FILL=24;
 function horizon(views,{mine,open,jump,selected}){
   const spans=views.map(view=>Math.max(view.count,ARC_MIN)),used=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1),total=Math.max(used,ARC_FILL);
   // A small fleet gathers at the top of the arc instead of spreading thin across it.
   let from=(total-used)/2;const marks=[],buttons=[];
+  // Letters a button needs, in monospace widths: the name, or the line under it where a Chinese character takes two.
+  const letters=views.map(view=>Math.max([...view.machine.id].length,[...jump(view)].reduce((sum,char)=>sum+(char>'\u2e80'?2:1),0)));
+  const cell=span=>(span+ARC_GAP)/2/total,vars=values=>esc(Object.entries(values).map(([key,value])=>key+':'+(+value.toFixed(5))).join(';'));
   for(const [order,view] of views.entries()){
     const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2;
     for(let index=0;index<view.count;index++){
       const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state==='free'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
-      marks.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-arc-x="${at(lead+index+.5)}"></i>`);
+      marks.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-arc="x:${at(lead+index+.5)}"></i>`);
     }
-    buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc-x="${at(span/2)}" data-arc-w="${(span/total).toFixed(5)}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}</span></button>`);
+    buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc="${vars({x:+at(span/2),w:span/total,n:letters[order],c:cell(span),
+      // At either end the page margin is free too.
+      l:order?cell(span)+cell(spans[order-1]):(from+span/2)/total,ln:order?letters[order-1]:-8,r:order<views.length-1?cell(span)+cell(spans[order+1]):1-(from+span/2)/total,rn:order<views.length-1?letters[order+1]:-8})}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}</span></button>`);
     from+=span+ARC_GAP;
   }
   return `<div class="resource-arc" data-arc-cards="${total.toFixed(2)}" aria-hidden="true">${marks.join('')}</div><nav class="resource-switch" aria-label="跳到服务器">${buttons.join('')}</nav>`;
@@ -284,7 +290,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function applyMeasurements(){
     const nextLevels=new Map(),visible=getPage()==='resources'&&!document.hidden,still=reducedMotion();
     for(const towers of grid.querySelectorAll('[data-resource-card-count]'))towers.style.setProperty('--gpu-count',String(Number(towers.dataset.resourceCardCount)||1));
-    for(const mark of summary.querySelectorAll('[data-arc-x]')){mark.style.setProperty('--x',mark.dataset.arcX);if(mark.dataset.arcW)mark.style.setProperty('--w',mark.dataset.arcW);}
+    for(const mark of summary.querySelectorAll('[data-arc]'))for(const pair of mark.dataset.arc.split(';')){const [key,value]=pair.split(':');mark.style.setProperty('--'+key,value);}
     for(const arc of summary.querySelectorAll('[data-arc-cards]'))arc.style.setProperty('--cards',arc.dataset.arcCards);
     for(const disk of grid.querySelectorAll('[data-resource-disk-level]'))disk.style.setProperty('--p',String(Number(disk.dataset.resourceDiskLevel)/100));
     for(const tape of grid.querySelectorAll('[data-resource-tape]'))tape.style.setProperty('--p',tape.dataset.resourceTape);
@@ -318,7 +324,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
     // D3: the header counts only servers open to this member; the rest are named beside it.
     const counted=views.filter(view=>options.usable.includes(view.machine.id)),totals=resourceTotals(views,{usable:options.usable,mine}),left=views.filter(view=>!counted.includes(view));
-    for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);node.classList.toggle('na',value==='—');}
+    for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];node.textContent=value===null?'未知':String(value);node.classList.toggle('hatch',value===null);node.classList.toggle('na',value==='—');if(key==='free')summary.style.setProperty('--digits',String(node.textContent.length));}
     const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:totals.mine?`含我的 ${totals.mine} 张`:'',unknown:unknownWhere(counted,mine),queued:''};
     for(const node of summary.querySelectorAll('[data-summary-note]'))node.textContent=notes[node.dataset.summaryNote];
     summary.querySelector('[data-summary-excluded]').textContent='未计入：'+([left.length?left.map(view=>view.machine.id).join('、')+' 未开通':'',totals.paused?`维护中的空闲卡 ${totals.paused} 张`:''].filter(Boolean).join(' · ')||'无');

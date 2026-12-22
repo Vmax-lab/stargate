@@ -11,7 +11,7 @@ const LIMIT=15000,INTRO=/^(lift-|auth-lambda-ignite$)/;
 export function installWordmark(){
   const root=document.querySelector('#startup-wordmark');if(!root||root.hidden)return;
   let done=false,cap=0;
-  function finish(){if(done)return;done=true;clearTimeout(cap);root.classList.add('leaving');setTimeout(()=>{root.hidden=true;root.replaceChildren();},400);}
+  function finish(){if(done)return;done=true;clearTimeout(cap);root.classList.add('leaving');setTimeout(()=>{root.hidden=true;root.replaceChildren();root.dispatchEvent(new Event('close'));},400);}
   const cycle=Promise.all(root.getAnimations({subtree:true}).filter(animation=>INTRO.test(animation.animationName)).map(animation=>animation.finished.catch(()=>{})));
   // shellUI runs this just before app.js renders the first room in the same
   // task, so the next task sees it rendered; two frames let it paint underneath.

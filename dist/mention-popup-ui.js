@@ -48,7 +48,7 @@ export function createMentionPopup(store,{openChat,chatOpen}){
     if(!count){fetched=0;messages=[];return;}
     if(chatOpen())return;
     if(count!==fetched){void load();return;}
-    if(top()<=seen||document.hidden||document.querySelector('dialog[open]'))return;
+    if(top()<=seen||document.hidden||document.querySelector('dialog[open],#startup-wordmark:not([hidden])'))return;
     fill();q('#mention-error').textContent='';q('#mention-ack').disabled=false;dialog.showModal();q('#mention-open').focus();
   }
   q('#mention-later').addEventListener('click',close);
