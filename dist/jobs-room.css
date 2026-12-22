@@ -310,6 +310,10 @@
 .sb .jr-notes{margin-top:12px;display:grid;gap:10px}
 .sb .jr-note{background:var(--bg-2);border-radius:var(--r-2);padding:10px 14px;font-size:var(--fs-body);line-height:1.55;overflow-wrap:anywhere}
 .sb .jr-note .jr-s{margin-bottom:4px}
+/* Borrowed cards head the list as quiet rows of it: a blue square where a task has its dot, the server and the hint on one line. */
+.sb .jr-note[data-loan]{position:relative;padding:var(--s-3) var(--s-2) var(--s-3) calc(var(--s-2) + 12px + var(--col-gap));background:none;border-bottom:1px solid var(--line);border-radius:0;font-size:var(--fs-meta);color:var(--ink-2)}
+.sb .jr-note[data-loan]::before{content:"";position:absolute;left:10px;top:calc(var(--s-3) + .775em - 4px);width:8px;height:8px;background:var(--prep)}
+.sb .jr-note[data-loan]>br:first-of-type{display:none}
 .sb .jr-note-form{display:grid;gap:10px;margin-top:12px;justify-items:end}
 .sb .jr-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:var(--s-6);padding-top:var(--s-4);border-top:1px solid var(--line-2);flex-wrap:wrap}
 .sb .jr-foot .jr-hint{margin:0}
@@ -318,6 +322,7 @@
 @media (max-width:760px){
   .sb .jr-row{grid-template-columns:12px minmax(0,1fr) auto;gap:8px 14px}
   .sb .jr-row>.jr-state{grid-column:3;grid-row:1}
+  .sb .jr-note[data-loan]{padding-left:34px}
   .sb .jr-row>.jr-progress{grid-column:2/-1;grid-row:2}
   .sb .jr-row>.jr-progress.na{display:none}
   .sb .jr-head{display:none}

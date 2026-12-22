@@ -95,11 +95,11 @@
 .sb .resource-legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:0 0 0 auto;padding:0;list-style:none;font-size:var(--fs-small);color:var(--ink-2)}
 .sb:has(.resource-horizon.empty) .resource-legend{display:none}
 .sb:not(:has(#machine-grid .resource-tower.lent)) .resource-legend li:has(.lent){display:none}
-.sb .resource-swatch.lent{border:1px solid var(--prep);background:var(--prep-bg)}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
 .sb .resource-swatch{display:inline-block;flex:none;width:8px;height:14px;border:1px solid var(--line-3)}
 .sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}
 .sb .resource-swatch.used{background:var(--line-ctl);border-color:var(--line-ctl)}
+.sb .resource-swatch.lent{background:var(--prep);border-color:var(--prep)}
 .sb .resource-swatch.free{border-color:var(--ink)}
 .sb .resource-swatch.split{border-color:var(--line-ctl);background:linear-gradient(to right,var(--line-ctl) 0 50%,transparent 50%)}
 .sb .resource-swatch.unknown{border-color:var(--ink-3);background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 4px)}
@@ -132,7 +132,8 @@
 .sb #page-resources .resource-row-stats .resource-ro-v{justify-content:flex-end}
 .sb #page-resources .resource-row-stats .resource-ro-t{min-height:0}
 .sb .resource-row-stats .resource-unknown{height:26px;min-width:64px}
-.sb #page-resources .resource-row-stats>div+div{flex-direction:row;align-items:baseline;gap:var(--s-2)}
+.sb #page-resources .resource-row-stats>div+div{flex-flow:row wrap;justify-content:flex-end;align-items:baseline;gap:0 var(--s-2)}
+.sb .resource-row-stats>div+div .resource-ro-t{flex-basis:100%;white-space:nowrap}
 .sb #page-resources .resource-row-stats>div+div .resource-ro-v{font-size:var(--fs-row)}
 .sb .resource-loans>summary{display:inline-flex;align-items:center;min-height:44px;margin-block:-11px;cursor:pointer;color:var(--prep);text-decoration:underline;text-decoration-color:var(--line-ctl);text-underline-offset:4px;list-style:none}
 .sb .resource-loans>summary::-webkit-details-marker{display:none}
@@ -264,9 +265,9 @@
  .sb .resource-tower{padding:10px 6px}
  .sb .resource-detail>*,.sb .resource-detail>.resource-detail-head{grid-column:1/-1;grid-row:auto}
 }
-/* A tablet held upright: eight bays leave room for the number, not for its unit; the rule above names the unit.
+/* A tablet held upright and the narrowest phones: a bay has room for the number, not for its unit; the rule above names the unit.
    「空闲 · 暂停」 wraps, or it would read as free. */
-@media (min-width:760px) and (max-width:1000px){
+@media (min-width:760px) and (max-width:1000px),(max-width:360px){
  .sb .resource-bay-value small{display:none}
  .sb .resource-bay-word{white-space:normal}
  .sb .resource-select{font-size:26px}

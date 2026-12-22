@@ -13,7 +13,7 @@ const html=`<!doctype html><html><head><meta name="viewport" content="width=devi
   import {resourcesUI} from '/resources-ui.js';
   const checkedAt='2026-12-05T08:00:00Z',machines=[],limits={},store={principal:{userId:'me',role:'member'},users:[{id:'me',role:'member',enabled:true,limits,total:99}],jobs:[{id:'own',userId:'me',state:'RUNNING',name:'示例训练'}],production:true,data:{gpuq:{stale:false,checkedAt,hosts:[]},operationalMaintenance:{machines:{}}},usage:()=>0,onAuthChange(){}};
   const task={id:'own',source:'portal',name:'示例训练',submitter:{name:'成员甲',username:'me'}};
-  const gpu=(index,state)=>({index,model:'Example GPU',memoryUsedMiB:state==='free'?300:8192,memoryTotalMiB:24576,utilization:state==='free'?0:70,temperatureC:41,powerDrawW:80,powerLimitW:300,processesAvailable:true,processes:state==='free'?[]:[{pid:7,memoryUsedMiB:8192,task:state==='mine'?task:{...task,id:'peer',submitter:{name:'成员乙',username:'peer'}}}]});
+  const gpu=(index,state)=>({index,model:'Example GPU',memoryUsedMiB:state==='free'?300:22630,memoryTotalMiB:24576,utilization:state==='free'?0:70,temperatureC:41,powerDrawW:80,powerLimitW:300,processesAvailable:true,processes:state==='free'?[]:[{pid:7,memoryUsedMiB:8192,task:state==='mine'?task:{...task,id:'peer',submitter:{name:'成员乙',username:'peer'}}}]});
   // mixed: a bit of everything and one silent server; free: every card free; silent: two whole servers unread, the longest note.
   window.fleet=(cards,state)=>{
     machines.splice(0,machines.length,...cards.map((count,index)=>({id:'node-'+(5090-index*10)+'-'+count+'-'+index,cards:count,model:'Example GPU',memory:'24GB'})));
@@ -42,7 +42,7 @@ const measure=()=>{
   const names=[...document.querySelectorAll('.resource-switch button')].map(button=>{const id=button.querySelector('.server-id'),head=button.querySelector('.server-id-head'),rects=[...button.children].flatMap(box);
     return {id:id.title,cut:[head,button.lastElementChild].some(node=>node.scrollWidth>node.clientWidth),left:Math.min(...rects.map(rect=>rect.left)),right:Math.max(...rects.map(rect=>rect.right)),top:Math.min(...rects.map(rect=>rect.top)),bottom:Math.max(...rects.map(rect=>rect.bottom))};});
   const crossed=names.flatMap((a,index)=>names.slice(index+1).filter(b=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom).map(b=>a.id+' × '+b.id));
-  const values=[...new Set([...document.querySelectorAll('.resource-bay-value')].filter(node=>node.scrollWidth>node.clientWidth).map(node=>node.textContent))];
+  const values=[...new Set([...document.querySelectorAll('.resource-bay-value')].filter(node=>{const text=document.createRange();text.selectNodeContents(node);return text.getBoundingClientRect().width>node.getBoundingClientRect().width+.05;}).map(node=>node.textContent))];
   return {hits:[...hits],values,names,crossed,beams,shortest,longest,overflow:document.documentElement.scrollWidth-innerWidth};
 };
 const browser=await chromium.launch({headless:true,...process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}}),problems=[];
