@@ -1,10 +1,22 @@
-/* Signed-out landing: the same Carbon tokens as the app, one column, two lines of text. */
-.sb{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
-.sb *{box-sizing:border-box}
+/* Signed-out landing: the same tokens as the app, one column, two lines of text. */
+/* The ground is the opening's last frame: light along a planet's limb, at the same height as the opening leaves it
+   (its top at half the window plus 144px). The page stands above it and pushes it down when it needs more room. */
+html{background:var(--bg)}
+.sb{min-height:100vh;min-height:100svh;margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(calc(50svh + 96px),auto) minmax(140px,1fr);overflow-x:hidden}
 .sb [hidden]{display:none!important}
-.so{width:100%;max-width:420px}
-.so-mark{margin:0 0 40px;font-family:var(--display);font-size:var(--fs-small);letter-spacing:.42em;color:var(--ink-3)}
-.so h1{margin:0 0 12px;font-size:var(--fs-title);font-weight:500;line-height:1.2;color:var(--ink)}
+.horizon{--r:150vw;position:relative;overflow:hidden;margin-top:-120px;pointer-events:none;z-index:-1;animation:horizon 1.4s var(--ease-precise) both;
+  background:radial-gradient(circle at 50% calc(168px + var(--r)),var(--bg) calc(var(--r) - 34px),var(--limb-4) calc(var(--r) - 9px),var(--limb-2) calc(var(--r) - 2px),var(--limb) calc(var(--r) - .8px),var(--limb) calc(var(--r) + .6px),var(--limb-1) calc(var(--r) + 2px),var(--limb-2) calc(var(--r) + 5px),var(--limb-3) calc(var(--r) + 17px),var(--limb-4) calc(var(--r) + 42px),transparent calc(var(--r) + 118px));
+  -webkit-mask-image:radial-gradient(ellipse 52vw 300px at 50% 168px,var(--bg),color-mix(in srgb,var(--bg) 50%,transparent) 40%,color-mix(in srgb,var(--bg) 12%,transparent));mask-image:radial-gradient(ellipse 52vw 300px at 50% 168px,var(--bg),color-mix(in srgb,var(--bg) 50%,transparent) 40%,color-mix(in srgb,var(--bg) 12%,transparent))}
+@keyframes horizon{from{opacity:0;transform:translateY(36px)}}
+@media (max-width:759px){.horizon{--r:112vw}}
+@media (prefers-reduced-motion:reduce){.horizon{animation:none}}
+.wordmark{display:block;height:auto;aspect-ratio:9753/711;fill:var(--ink)}
+.sb *{box-sizing:border-box}
+.so{align-self:center;justify-self:center;width:100%;max-width:528px;padding:max(var(--s-10),env(safe-area-inset-top)) max(var(--s-6),env(safe-area-inset-right)) var(--s-10) max(var(--s-6),env(safe-area-inset-left))}
+.so-mark{display:flex;align-items:center;gap:var(--s-4);margin:0 0 var(--s-10);font-size:var(--fs-body);color:var(--ink-3)}
+.so-mark .wordmark{flex:none;width:180px;fill:var(--ink-3)}
+.so-mark span{min-width:0;overflow-wrap:anywhere}
+.so h1{margin:0 0 var(--s-3);font:var(--w-med) min(var(--fs-title),9.4vw)/1.2 var(--display);color:var(--ink);overflow-wrap:anywhere}
 .so-scope{margin:0;font-size:var(--fs-body);color:var(--ink-2);line-height:1.6}
 .so-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:32px}
 /* v3 buttons (as .button in shell.css): secondary by default, .primary in ink; hover lays an overlay over the fill. */
