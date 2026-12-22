@@ -88,24 +88,23 @@
 .sb .jr-time{font-size:var(--fs-small);color:var(--ink-3);text-align:right;white-space:nowrap}
 .sb .jr-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
 .sb .jr-dot.run{position:relative;background:var(--run)}
-/* The run pulse: a ring that grows and fades (transform and opacity only). */
-.sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);animation:jr-ping var(--t-pulse) var(--ease-out) infinite}
+/* One ring per new sample (script); no samples, no beat. */
+.sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);opacity:0;pointer-events:none}
 .sb .jr-sky.flown .jr-trk .now .jr-mk::after{content:none}
 .sb .jr-dot.queue{background:var(--queue)}
-/* Finished is a hollow ring, stopped a grey disc, unknown the hatch: three different answers, three marks. */
-.sb .jr-dot.done{box-shadow:inset 0 0 0 1.5px var(--ink-2)}
+/* How it ended, in shape before colour: landed stands on the ground, failed is a line that broke, stopped is a grey
+   disc, unknown the hatch. */
+.sb .jr-dot.done{width:12px;height:12px;margin:-2px;border-radius:0;background:linear-gradient(var(--ink-2),var(--ink-2)) 50% 0/4px 9px no-repeat,linear-gradient(var(--ink-2),var(--ink-2)) 0 100%/100% 1.5px no-repeat}
 .sb .jr-dot.cancel{background:var(--ink-4)}
 .sb .jr-dot.unknown{width:10px;height:10px;margin:-1px;background:var(--jr-hatch-mark);box-shadow:inset 0 0 0 1px var(--ink-2)}
-.sb .jr-dot.fail{background:var(--err)}
-@keyframes jr-ping{0%{transform:none;opacity:1}70%,100%{transform:scale(var(--ping,3));opacity:0}}
+.sb .jr-dot.fail{width:14px;height:12px;margin:-2px -3px;border-radius:0;background:linear-gradient(var(--err),var(--err)) 0 3px/7px 2px no-repeat,linear-gradient(var(--err),var(--err)) 9px 8px/5px 2px no-repeat}
 .sb .jr-empty{display:grid;justify-items:center;gap:var(--s-4);padding:var(--s-10) 0 var(--s-8);color:var(--ink-3);text-align:center}
 .sb .jr-empty p{color:var(--ink-2);margin:0;font-size:var(--fs-body);line-height:1.7}
 .sb .jr-pad{position:relative;display:block;width:min(420px,78vw);aspect-ratio:320/120}
 .sb .jr-pad svg{position:absolute;inset:0;width:100%;height:100%;stroke:var(--ink);stroke-width:1}
 .sb .jr-pad path{vector-effect:non-scaling-stroke;stroke-linecap:butt;stroke-linejoin:miter}
 .sb .jr-pad .jr-pad-limb{stroke:var(--limb-1)}
-.sb .jr-pad>i{position:absolute;left:50%;bottom:34%;width:1px;height:62%;background:linear-gradient(to top,var(--ink),transparent);transform-origin:50% 100%;animation:jr-beam 2.4s ease-in-out infinite alternate}
-@keyframes jr-beam{from{opacity:.25;transform:scaleY(.7)}to{opacity:.8;transform:none}}
+.sb .jr-pad>i{position:absolute;left:50%;bottom:34%;width:1px;height:62%;background:linear-gradient(to top,var(--ink),transparent);opacity:.7}
 
 .sb .jr-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-2);font-size:var(--fs-small);color:var(--ink-2);background:var(--bg-2);white-space:nowrap}
 .sb .jr-chip.run{color:var(--run);background:var(--run-bg)}
@@ -222,7 +221,7 @@
 
 /* Section head: name, and the sample time on the right. */
 .sb .jr-sec{margin-top:var(--s-6)}
-.sb .jr-sec.jr-hud{margin-top:0}
+.sb .jr-sec.jr-hud{position:relative;margin-top:0}
 .sb .jr-rule{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-1) var(--s-4);margin-bottom:var(--s-4)}
 .sb .jr-rule-name{margin:0;font-size:var(--fs-body);font-weight:var(--w-med);color:var(--ink)}
 .sb .jr-rule-meta{margin-left:auto;font:var(--fs-micro) var(--mono);color:var(--ink-3);white-space:nowrap}
@@ -233,21 +232,23 @@
 .sb .jr-hud>.jr-ro{position:relative;z-index:1;display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:var(--s-1) var(--s-3);padding-top:var(--s-6)}
 .sb .jr-hud>.jr-ro .jr-ro-v{grid-column:1/-1;grid-row:2;min-height:64px;display:flex;align-items:center;font-size:clamp(44px,11vw,64px);font-weight:var(--w-light);letter-spacing:-.01em}
 .sb .jr-hud>.jr-ro .jr-ub{height:48px;min-width:180px}
-.sb .jr-ros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4)}
-.sb .jr-ros:not(.flat){grid-template-rows:54px 34px 60px auto;row-gap:0;justify-items:center;text-align:center}
+/* What it waits for, right under the clock and at reading size. */
+.sb .jr-why{position:relative;z-index:1;margin:var(--s-1h) 0 0;font-size:var(--fs-body);line-height:1.6;color:var(--ink)}
+.sb .jr-why .jr-link{min-height:0;margin-block:-12px;padding-block:12px;white-space:nowrap}
+/* The way still to go, over the place where it will land. */
+.sb .jr-eta{position:absolute;z-index:1;top:var(--s-6);right:0;display:grid;justify-items:end;gap:2px;text-align:right}
+.sb .jr-eta b{font:var(--w-reg) 26px/34px var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb .jr-see{min-height:var(--h-touch);margin:calc((1.4em - var(--h-touch))/2) 0;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;text-decoration:underline;text-decoration-color:var(--line-ctl);text-underline-offset:4px;cursor:pointer}
+.sb .jr-see:hover{color:var(--ink)}
+.sb .jr-ros{display:grid;grid-template:54px 34px 60px auto/repeat(3,minmax(0,1fr));gap:0 var(--s-4);justify-items:center;text-align:center}
 /* The dials share one set of rows, so their arcs line up and a long note may run the full width under them. */
-.sb .jr-ros:not(.flat) .jr-ro{display:contents}
+.sb .jr-ros .jr-ro{display:contents}
 .sb .jr-ros .jr-ro:nth-child(1)>*{--col:1}.sb .jr-ros .jr-ro:nth-child(2)>*{--col:2}.sb .jr-ros .jr-ro:nth-child(3)>*{--col:3}
 .sb .jr-ros .jr-dial{grid-area:1/var(--col)/4/auto;align-self:start;width:min(148px,100%);aspect-ratio:1}
 .sb .jr-ros .jr-ro-k{grid-area:1/var(--col);align-self:end;padding-bottom:6px}
 .sb .jr-ros .jr-ro-v{grid-area:2/var(--col)/4/auto;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:34px}
-.sb .jr-ros:not(.flat) .jr-ro-t{grid-column:1/-1;justify-self:end;justify-items:end;text-align:right}
-.sb .jr-ros:not(.flat) .jr-ro-t:empty{display:none}
-/* Queued or over: nothing to measure, so one quiet line instead of three empty dials. */
-.sb .jr-ros.flat .jr-dial{display:none}
-.sb .jr-ros.flat .jr-ro{display:flex;justify-content:flex-start;align-items:baseline;gap:var(--s-2);text-align:left}
-.sb .jr-ros.flat .jr-ro-k{padding:0}
-.sb .jr-ros.flat .jr-ro-v{font-size:var(--fs-body)}
+.sb .jr-ros .jr-ro-t{grid-column:1/-1;justify-self:end;justify-items:end;text-align:right}
+.sb .jr-ros .jr-ro-t:empty{display:none}
 .sb .jr-dial svg{display:block;width:100%;height:100%}
 /* Widths are in the drawing's own units (100 across). No non-scaling-stroke here: it measures the dash in screen
    pixels and ignores pathLength, so the arc would no longer match its number. */
@@ -266,36 +267,55 @@
 .sb .jr-ub>span{font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);color:var(--ink);background:var(--bg);padding:0 6px}
 .sb .jr-ros .jr-ub{min-width:64px;height:26px}
 .sb .jr-dr-note{margin:var(--s-4) 0 0;font-size:var(--fs-small);color:var(--ink-3)}
-/* 航迹: the path rises off the limb from 启动 and flattens towards 结束. Solid behind, dotted ahead, hatched where the
-   record stops. Marks and names stand at (--x, --y), set from the same curve as the line. */
-.sb .jr-sky{position:relative;height:184px;margin:-60px calc(-1 * var(--s-8)) 0;padding:0 var(--s-8);overflow:hidden;container-type:inline-size}
-.sb .jr-limb{--r:calc(100cqw * 2.4);position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 18% calc(134px + var(--r)),var(--bg) calc(var(--r) - 12px),var(--limb-3) calc(var(--r) - 1.4px),var(--limb-1) calc(var(--r) - .6px),var(--limb-1) calc(var(--r) + .4px),var(--limb-3) calc(var(--r) + 3px),var(--limb-4) calc(var(--r) + 16px),transparent calc(var(--r) + 64px));-webkit-mask-image:linear-gradient(to right,var(--void) 12%,transparent 66%);mask-image:linear-gradient(to right,var(--void) 12%,transparent 66%)}
-.sb .jr-sky>svg{position:absolute;left:var(--s-8);top:0;width:calc(100% - 2 * var(--s-8));height:184px;overflow:visible}
+/* 航迹: off the limb at 启动, up and over, down to the landing place. Solid behind, dotted ahead, hatched where the
+   record stops. Marks and names stand at (--x, --y), set from the same curve as the line; the limb is drawn on it too. */
+.sb .jr-sky{--side:var(--s-8);position:relative;height:200px;margin:-32px calc(-1 * var(--side)) 0;overflow:hidden}
+.sb .jr-hud.waits .jr-sky{margin-top:-10px}
+.sb .jr-sky>svg{position:absolute;left:var(--side);top:0;width:calc(100% - 2 * var(--side));height:200px;overflow:visible}
 .sb .jr-sky path{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:butt}
+.sb .jr-limb{-webkit-mask-image:linear-gradient(to right,var(--void) 14%,color-mix(in srgb,var(--void) 26%,transparent) 62%,color-mix(in srgb,var(--void) 46%,transparent));mask-image:linear-gradient(to right,var(--void) 14%,color-mix(in srgb,var(--void) 26%,transparent) 62%,color-mix(in srgb,var(--void) 46%,transparent))}
+.sb .jr-limb .air{stroke:var(--limb-4);stroke-width:42;filter:blur(9px)}
+.sb .jr-limb .near{stroke:var(--limb-3);stroke-width:12;filter:blur(4px)}
+.sb .jr-limb .body{stroke:none;fill:var(--bg)}
+.sb .jr-limb .edge{stroke:var(--limb-1);stroke-width:1.5}
 .sb .jr-sky .ahead{stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:1.5 5}
 .sb .jr-sky pattern path{stroke:var(--ink-2);stroke-width:2}
 .sb .jr-sky .lost{stroke:url(#jr-hatch-band);stroke-width:9}
-.sb .jr-trk{position:absolute;left:var(--s-8);right:var(--s-8);top:0;height:100%;margin:0;padding:0;list-style:none}
+.sb .jr-sky .pad{stroke:var(--ink-3);stroke-width:3}
+.sb .jr-sky .pad.lit{stroke:var(--ink)}
+.sb .jr-sky .shards{stroke:var(--err);stroke-width:2}
+.sb .jr-trk{position:absolute;left:var(--side);right:var(--side);top:0;height:100%;margin:0;padding:0;list-style:none}
 .sb .jr-trk li{position:absolute;left:calc(var(--x) * 100%);top:0;display:flex;flex-direction:column;gap:1px;padding-top:12px;transform:translateY(calc(var(--y) * 1px));white-space:nowrap}
-.sb .jr-trk li:nth-child(4){padding-left:12px;padding-top:4px}
-.sb .jr-trk li:last-child{align-items:flex-end;transform:translate(-100%,calc(var(--y) * 1px));padding-right:0}
+/* 运行 stands outside the climb, so the sky inside the arc stays clear. */
+.sb .jr-trk li:nth-child(4){align-items:flex-end;padding:0 13px 0 0;transform:translate(-100%,calc(var(--y) * 1px - 25px))}
+.sb .jr-trk li:nth-child(4) .jr-mk{left:auto;right:-4px;top:21px}
+.sb .jr-trk li.past:nth-child(4) .jr-mk,.sb .jr-sky.flown .jr-trk li.now:nth-child(4) .jr-mk{left:auto;right:-3px;top:22px}
+.sb .jr-trk li:last-child{align-items:center;transform:translate(-50%,calc(var(--y) * 1px))}
 .sb .jr-mk{position:absolute;left:-4px;top:-4px;z-index:1;width:9px;height:9px;border-radius:50%;background:var(--bg);border:1px solid var(--line-ctl)}
-.sb .jr-trk li:last-child .jr-mk{left:auto;right:-4px}
+.sb .jr-trk li:last-child .jr-mk{left:calc(50% - 4.5px)}
 .sb .jr-trk li.past .jr-mk{width:7px;height:7px;left:-3px;top:-3px;background:var(--ink);border-color:var(--ink)}
 .sb .jr-trk li.now .jr-mk{background:var(--run);border-color:var(--run)}
 .sb .jr-sky.flown .jr-trk li.now .jr-mk{width:7px;height:7px;left:-3px;top:-3px;background:var(--ink);border-color:var(--ink)}
 .sb .jr-trk li.now.q .jr-mk{background:var(--queue);border-color:var(--queue)}
-.sb .jr-trk li.now.q .jr-mk::after{border-color:var(--queue)}
 .sb .jr-trk li.unk .jr-mk{width:13px;height:13px;left:-6px;top:-6px;background:var(--bg) var(--jr-hatch-mark);border-color:var(--ink-2)}
-.sb .jr-trk li.unk:last-child .jr-mk{left:auto;right:-6px}
+.sb .jr-trk li.unk:last-child .jr-mk{left:calc(50% - 6.5px)}
+/* Landed: it stands where it came down, the same mark a card in use has on the horizon. */
+.sb .jr-trk li.end-ok .jr-mk{left:calc(50% - 3.5px);top:-24px;width:7px;height:24px;border:0;border-radius:0;background:var(--ink);transform-origin:50% 100%}
+.sb .jr-trk li.end-ok .jr-mk::after{content:"";position:absolute;left:50%;bottom:-16px;width:80px;height:52px;margin-left:-40px;background:radial-gradient(closest-side,color-mix(in srgb,var(--limb) 60%,transparent),color-mix(in srgb,var(--limb-2) 30%,transparent) 46%,transparent);opacity:.55}
+/* Broke off or was stopped: the end stands in the air where it happened, its name beside it. */
+.sb .jr-trk li.broke{align-items:flex-end;padding:7px 12px 0 0;transform:translate(-100%,calc(var(--y) * 1px))}
+.sb .jr-trk li.broke.early{align-items:flex-start;padding:0 0 0 14px;transform:translate(0,calc(var(--y) * 1px - 100% + 6px))}
+.sb .jr-trk li.broke .jr-mk{left:auto;right:-5px;top:-4px}
+.sb .jr-trk li.broke.early .jr-mk{left:-5px;right:auto;top:auto;bottom:1px}
 .sb .jr-trk li.end-err .jr-mk{background:var(--err);border-color:var(--err);border-radius:var(--r-1)}
-.sb .jr-trk li.end-ok .jr-mk{width:11px;height:11px;top:-5px;right:-5px;border:2px solid var(--ink)}
 .sb .jr-trk li.end-stop .jr-mk{background:var(--ink-4);border-color:var(--ink-4)}
 /* The task itself, on its way: placed by the progress it reported. */
-.sb .jr-craft{position:absolute;z-index:2;left:calc(var(--s-8) + var(--x) * (100% - 2 * var(--s-8)));top:0;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--run);transform:translateY(calc(var(--y) * 1px))}
-.sb .jr-craft::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);animation:jr-ping var(--t-pulse) var(--ease-out) infinite}
+.sb .jr-craft{position:absolute;z-index:2;left:calc(var(--side) + var(--x) * (100% - 2 * var(--side)));top:0;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--run);transform:translateY(calc(var(--y) * 1px))}
+.sb .jr-craft::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);opacity:0}
 .sb .jr-craft.dim{background:var(--ink-3)}
 .sb .jr-craft.dim::after{content:none}
+/* An ended flight keeps no light of its own; this one only flies the way down. */
+.sb .jr-craft.gone{width:7px;height:7px;margin:-3px 0 0 -3px;background:var(--limb);opacity:0}
 .sb .jr-k{font-size:var(--fs-small);line-height:1.35;color:var(--ink-2);white-space:nowrap}
 .sb .jr-trk li:is(.now,.unk,.end-err) .jr-k{color:var(--ink)}
 .sb .jr-tt{font:var(--fs-micro) var(--mono);color:var(--ink-3);white-space:nowrap}
@@ -355,12 +375,15 @@
   /* Full-screen drawer on a phone. */
   .sb .jr-drawer{left:0;width:100%;border-left:0}
   .sb .jr-dr-h,.sb .jr-dr-b{padding-left:20px;padding-right:20px}
-  .sb .jr-sky{margin-inline:-20px;margin-top:-40px}
-  .sb .jr-ros{gap:var(--s-2)}
-  .sb .jr-ros:not(.flat){grid-template-rows:24px 34px 76px auto}
+  .sb .jr-sky{--side:20px;margin-top:-20px}
+  /* No room beside the clock: what is left goes on its own line under it. */
+  .sb .jr-eta{position:relative;top:auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s-2);text-align:left}
+  .sb .jr-eta b{font-size:var(--fs-row);line-height:24px}
+  .sb .jr-ros{column-gap:var(--s-2)}
+  .sb .jr-ros{grid-template-rows:24px 34px 76px auto}
   .sb .jr-ros .jr-dial{grid-area:2/var(--col)/4/auto;width:min(110px,100%)}
   .sb .jr-dial path{stroke-width:1.8}.sb .jr-dial .on{stroke-width:3.6}.sb .jr-dial.na path{stroke-width:.9;stroke-dasharray:1.8 4.5}
-  .sb .jr-ros:not(.flat) .jr-ro-v{grid-area:3/var(--col)}
+  .sb .jr-ros .jr-ro-v{grid-area:3/var(--col)}
   .sb .jr-ros .jr-ro-v{font-size:26px;gap:3px}
   .sb :is(.jr-ros .jr-ro-k,.jr-ro-u){font-size:var(--fs-micro)}
   .sb .jr-search{max-width:none}
@@ -370,7 +393,6 @@
 @media (max-width:360px){.sb .jr-card{padding:8px 6px 10px}.sb .jr-card-i{font-size:20px}.sb .jr-ck{width:16px;height:16px}}
 @media (prefers-reduced-motion:reduce){
   /* Still a halo, so running still differs from queued. */
-  .sb .jr-pad>i{animation:none;opacity:.7}
   .sb .jr-sheet.lift{transition:none}
   .sb .jr-dot.run::after,.sb .jr-craft::after,.sb .jr-trk .now .jr-mk::after{animation:none;transform:scale(2);opacity:.3}
   .sb .jr-drawer,.sb .jr-sheet,.sb .jr-pill,.sb .jr-ul,.sb .jr-tape-tr i,.sb .jr-row::before,.sb .jr-row::after,.sb .jr-scrim,.sb .jr-btn,.sb :is(.jr-card,.jr-card.s-free)::before,.sb .jr-card::after,.sb .jr-ck svg{transition:none}

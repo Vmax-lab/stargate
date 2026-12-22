@@ -12,7 +12,8 @@
 .sb #room-nav .nav-item{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-width:60px;min-height:44px;height:44px;padding:0 14px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--ink-3);font-size:14px;white-space:nowrap;transition:none}
 .sb #room-nav .nav-item:before,.sb #room-nav .nav-item:after{display:none}
 .sb #room-nav .nav-item svg{display:none}
-.sb #room-nav .nav-item:hover,.sb #room-nav .nav-item.active{color:var(--ink);background:none}
+.sb #room-nav .nav-item.active{color:var(--ink);background:none}
+@media (hover:hover){.sb #room-nav .nav-item:hover{color:var(--ink);background:none}}
 /* Pointing at a room draws its underline; the solid bar marks where you are. */
 @media (hover:hover) and (min-width:760px){.sb #room-nav .nav-item:not([aria-current=page]):after{content:"";display:block;position:absolute;left:14px;right:14px;bottom:4px;height:1px;background:var(--ink-3);transform:scaleX(0);transform-origin:100% 50%;transition:transform var(--t-base) var(--ease-precise)}.sb #room-nav .nav-item:not([aria-current=page]):hover:after{transform:none;transform-origin:0 50%}}
 .sb #room-nav .nav-indicator{position:absolute;left:0;top:auto;bottom:0;height:2px;background:var(--ink);border:0;border-radius:2px;transform-origin:left center;pointer-events:none;box-shadow:none}

@@ -297,7 +297,7 @@ try{
    users.push({id:'member-joined',username:'carol',name:'成员丙',role:'member',enabled:true,approvedAt:'2026-10-14T11:00:00.000Z',total:1,limits:{[machine]:1}});
    await rebuilt(page,'[data-admin-section=members] details.ui-info',()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))));
    assert.equal(await quotaInfo.evaluate(node=>node.open),true);await quotaInfo.locator('summary').click();
-   assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
+   assert.equal(await page.locator('.adm-lede a').getAttribute('href'),identityOrigin+'/manage');
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
    const peerRow=page.locator('[data-adm-user="'+peer+'"]');await peerRow.locator('[data-adm-edit]').click();const quotaSheet=page.locator('dialog.adm-sheet[aria-label="服务器额度"]');await quotaSheet.waitFor();
    const limit=quotaSheet.locator('[data-adm-limit]'),total=quotaSheet.locator('[data-adm-total]'),save=quotaSheet.locator('[data-adm-save]');
@@ -358,7 +358,9 @@ try{
   await page.locator('[data-shell-action=quota]').click();await page.locator('#quota-ledger').waitFor();
   const occupied=page.locator('#quota-ledger .wb-ledger-groups>details').filter({has:page.locator('summary>span',{hasText:/^占用额度$/})});
   const waiting=page.locator('#quota-ledger .wb-ledger-groups>details').filter({hasText:'等待额度（不占额度）'});
-  assert.match(await occupied.locator('summary>strong').innerText(),/^1 张$/);assert.match(await waiting.locator('summary>strong').innerText(),/^0 张$/);
+  // The cards are counted once, in the heading; each list says how many tasks it holds.
+  assert.match(await page.locator('#quota-ledger '+(role==='admin'?'.qt-dial':'.wb-ledger-head strong')).innerText(),role==='admin'?/已占用\s*1\s*张/:/^1 \/ \d+ 张$/);
+  assert.match(await occupied.locator('summary>b').innerText(),/^2 个任务$/);assert.match(await waiting.locator('summary>b').innerText(),/^1 个任务$/);
   // The lists are open to begin with: which tasks hold the quota is what this page is for.
   await occupied.getByText('已派发，等待显卡',{exact:true}).waitFor();await waiting.getByText('平台等待',{exact:true}).waitFor();
   // Every refresh rebuilds the ledger (the 15 s poll does the same); a group closed by hand stays closed, the other stays open.
@@ -417,7 +419,7 @@ try{
    for(const demo of [false,true]){
     staticDemo=demo;
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
-    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).count(),0);
+    assert.equal(await page.locator('.adm-lede a').count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
     assert.equal(await page.locator('#sites-home,#site-menu').count(),0);assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');

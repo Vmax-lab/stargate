@@ -49,7 +49,7 @@ try{
       // D3: totals count opened servers only, card by card; unread cards are their own reading, never free.
       assert.equal(await page.locator('[data-summary]').count(),4);
       assert.deepEqual(await counts(),admin?['6','6','3','2']:['6','6','2','2']);
-      assert.equal(await page.locator('[data-summary-excluded]').textContent(),admin?'未计入：无':'未计入：fixture-node-unknown 未开通');
+      assert.equal(await page.locator('[data-summary-excluded]').textContent(),admin?'':'未计入：fixture-node-unknown 未开通');
       assert.match(await page.locator('[data-summary-sample]').textContent(),/^采样 \d\d:\d\d:\d\d$/);
       await page.locator(`${EIGHT} [data-resource-card="1"]`).click();await detail.waitFor();
       assert.equal(await page.locator('#resource-detail .resource-disks .resource-disk').count(),2);

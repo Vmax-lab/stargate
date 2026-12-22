@@ -30,7 +30,7 @@ export function adminRoomUI(store,{machines,refresh}){
     let shown=null;
     function render(){
       const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage');
-      const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在<a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">统一门户管理</a>。</p>`:'';
+      const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在 <a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">J4RV1S 主站</a> 管理。</p>`:'';
       const head=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
         ${accounts}
         <div class="adm-scroll"><table class="adm-tbl adm-members"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>`;

@@ -93,7 +93,7 @@ export function trainingReadout(job){
   const p=job.progress,s=p?.snapshot,percent=progressPercent(p),fresh=p?.reported===true&&!!s&&!p.stale&&!p.error;
   let eta='';
   if(fresh&&Number.isFinite(s.etaSeconds)&&s.etaSeconds>=0){
-    if(Number.isFinite(s.updatedAt)&&s.updatedAt>0){const date=new Date((s.updatedAt+s.etaSeconds)*1000);if(Number.isFinite(date.getTime()))eta='约 '+date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})+' · 训练上报';}
+    if(Number.isFinite(s.updatedAt)&&s.updatedAt>0){const date=new Date((s.updatedAt+s.etaSeconds)*1000);if(Number.isFinite(date.getTime()))eta='约 '+date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})+' 结束 · 训练上报';}
     else eta='剩余约 '+Math.ceil(s.etaSeconds/60)+' 分钟 · 训练上报';
   }
   const rank=key=>({loss:0,val_acc:1,lr:2})[key]??3;

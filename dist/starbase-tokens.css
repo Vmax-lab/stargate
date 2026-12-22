@@ -35,7 +35,7 @@
   --hatch:rgba(237,238,240,.22);
   --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
   /* the horizon: light on a planet's limb. Imagery only — these never mark a state or carry text. */
-  --limb:#F3F8FF;--limb-1:#A9CBF5;--limb-2:#4A7FC4;--limb-3:#1C3F74;--limb-4:#0A1A34;
+  --limb:#F3F8FF;--limb-1:#A9CBF5;--limb-2:#4A7FC4;--limb-3:color-mix(in srgb,#387EE8 50%,var(--bg));--limb-4:color-mix(in srgb,#2D76EC 22%,var(--bg));
   --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
 
   --scrim:rgba(0,0,0,.66);
@@ -45,7 +45,7 @@
   --code-bg:rgba(242,242,239,.08);
   --ring:var(--ink); /* focus ring colour of the page theme (survives re-scoped inks) */
   /* overlays: menus, palette, toast, drawers and sheets. Buttons read ov-hover / ov-press / ov-ink and hi (V3-2). */
-  --overlay:#0F0F12;
+  --overlay:color-mix(in srgb,var(--bg) 94%,var(--ink)); /* follows a light theme's ground, so its words stay readable */
   --ov-hover:rgba(255,255,255,.045);--ov-press:rgba(255,255,255,.08);--ov-select:rgba(255,255,255,.06);--ov-ink:rgba(0,0,0,.10);
   --hi:inset 0 1px 0 rgba(255,255,255,.05);
   --field-ring:0 0 0 3px rgba(237,238,240,.18); /* soft halo outside a focused field's 2px ink ring */

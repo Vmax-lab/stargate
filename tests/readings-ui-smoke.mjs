@@ -67,7 +67,7 @@ try{
       }
       // Every stage mark sits on the line, the last one at its very end, whatever the state.
       const strays=await drawer.locator('.jr-sky').evaluate(sky=>{
-        const paths=[...sky.querySelectorAll('svg>path')].map(path=>({path,length:path.getTotalLength(),to:path.getScreenCTM()}));
+        const paths=[...sky.querySelectorAll('svg:not(.jr-limb)>path:not(.pad)')].map(path=>({path,length:path.getTotalLength(),to:path.getScreenCTM()}));
         return [...sky.querySelectorAll('.jr-trk li')].flatMap(stage=>{const box=stage.querySelector('.jr-mk').getBoundingClientRect(),x=box.left+box.width/2,y=box.top+box.height/2;let near=Infinity;
           for(const {path,length,to} of paths)for(let i=0;i<=400;i++){const point=path.getPointAtLength(length*i/400).matrixTransform(to);near=Math.min(near,Math.hypot(point.x-x,point.y-y));}
           const last=stage===stage.parentElement.lastElementChild,end=Math.max(...paths.map(({path,length,to})=>path.getPointAtLength(length).matrixTransform(to).x));
@@ -92,11 +92,11 @@ try{
     await page.evaluate(([values])=>{window.set(values,76);window.show('resources');},[VALUES]);
     for(const mode of ['memory','utilization']){
       const button=page.locator(`[data-resource-metric="${mode}"]`);await button.click();
-      const bays=await page.locator('.resource-tower-bar').evaluateAll(bars=>bars.map(bar=>{const fill=bar.querySelector('.resource-fill'),box=bar.getBoundingClientRect(),level=fill?.getBoundingClientRect(),line=new DOMMatrix(getComputedStyle(bar,'::after').transform);
-        return {kind:bar.className,written:fill?Number(fill.dataset.resourceLevel):null,text:bar.closest('.resource-tower')?.innerText.replace(/\s+/g,' '),drawn:level?.height?100*level.height/box.height:null,line:-100*line.f/box.height};}));
+      const bays=await page.locator('.resource-tower-bar').evaluateAll(bars=>bars.map(bar=>{const fill=bar.querySelector('.resource-fill'),box=bar.getBoundingClientRect(),level=fill?.getBoundingClientRect();
+        return {kind:bar.className,written:fill?Number(fill.dataset.resourceLevel):null,text:bar.closest('.resource-tower')?.innerText.replace(/\s+/g,' '),drawn:level?.height?100*level.height/box.height:null};}));
       if(shots){await page.locator('.resource-tower').first().scrollIntoViewIfNeeded();await page.screenshot({path:join(shots,`bays-${width}-${mode}.png`)});}
       const cards=[76,0,1,50,76,100,50,50];assert.equal(bays.length,8,`${width} ${mode}`);
-      bays.forEach((bay,index)=>{if(/\bfree\b/.test(bay.kind))return;near(`${width} ${mode} 卡 ${index} 写`,bay.written,cards[index]);near(`${width} ${mode} 卡 ${index} 面`,bay.drawn??0,cards[index]);near(`${width} ${mode} 卡 ${index} 线`,bay.line,cards[index]);});
+      bays.forEach((bay,index)=>{if(/\bfree\b/.test(bay.kind))return;near(`${width} ${mode} 卡 ${index} 写`,bay.written,cards[index]);near(`${width} ${mode} 卡 ${index} 面`,bay.drawn??0,cards[index]);});
     }
     await context.close();
   }
