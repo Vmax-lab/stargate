@@ -4,7 +4,7 @@ import {escapeUI as esc,stateWord,trainingReadout,elapsedTraining,missionGPUs,en
 import {capLabel,capMessage,draftMessage} from './server-cap.js';
 import {showCapHint} from './server-cap-ui.js';
 import {cardPrompt,cardRequest,placementFromForm} from './gpu-allocation-ui.js';
-import {offersSlices} from './gpu-allocation.js';
+import {offersSlices,borrowedTasks,borrowedText,borrowedReadings} from './gpu-allocation.js';
 import {downloadBrowserPath} from './file-transfer-ui.js';
 import {diagnosticsHTML,nativeObservationHTML,completionHTML} from './job-diagnostics-ui.js';
 import {deleteJobOutputs,deletableResultJob,ownResultJob,resultPullCommand} from './job-results-ui.js';
@@ -12,7 +12,7 @@ import {reducedMotion} from './motion-ui.js';
 import {confirmSheet} from './sheet-ui.js';
 import {installJobHistory} from './job-history-ui.js';
 import {backfillText} from './job-progress.js';
-import {resourceServerView,cardReading} from './resources-ui.js';
+import {resourceServerView,cardReading,loanLines,resourceTotals,returnable} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter,jobProgress,jobCounts,JOB_COUNTS,ago} from './job-state-ui.js';
 import {formatTimestamp} from './time-format.js';
@@ -98,9 +98,20 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const count=jobCounts(store.jobs),html=JOB_COUNTS.map(([key,word])=>`<li${count[key]?'':' class="zero"'}><span class="jr-dot ${key}" aria-hidden="true"></span><b>${count[key]}</b><span>${word}</span></li>`).join('');
     if(html!==lastCounts){$('.jr-tele').innerHTML=html;lastCounts=html;}
   }
+  function renderWithLoans(target,html){
+    const open=new Set([...target.querySelectorAll('.resource-loans[open]')].map(d=>d.dataset.resourceDetail));
+    target.innerHTML=html;
+    for(const d of target.querySelectorAll('.resource-loans'))d.open=open.has(d.dataset.resourceDetail);
+  }
   function renderRows(){
-    const rows=visible(),more=rows.length-limit,html=rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):`<div class="jr-empty">${falcon}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`;
-    if(html!==lastRows){$('.jr-rows').innerHTML=html;lastRows=html;fillTapes($('.jr-rows'));}
+    // Server observations have no job drawer, team history or actions.
+    const loans=scope==='all'?(store.data?.gpuq?.hosts||[]).map(host=>{
+      const fresh=!host.samplingStale&&!store.data.gpuq.stale;
+      const lines=loanLines({host,fresh,loans:borrowedTasks(host)},search.trim().toLocaleLowerCase());
+      return lines?`<div role="listitem" class="jr-note" data-loan>${esc(host.id)} · 只读，不计入本队任务。<br>${lines}</div>`:'';
+    }).join(''):'';
+    const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty">${falcon}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
+    if(html!==lastRows){renderWithLoans($('.jr-rows'),html);lastRows=html;fillTapes($('.jr-rows'));}
     renderCounts();
   }
 
@@ -253,7 +264,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
             <div class="jr-field"><label for="jr-where">放在哪</label><select class="jr-input" id="jr-where" name="where"><option value="current">项目所在的服务器</option><option value="auto">自动选择服务器</option></select></div></div>
         </section>
         <section class="jr-sh-col" aria-labelledby="jr-sh-2"><div class="jr-rule"><span class="jr-rule-idx">02</span><h3 class="jr-rule-name" id="jr-sh-2">指定 GPU（可选）</h3><span class="jr-rule-meta" data-gpu-meta></span></div>
-          <div class="jr-field" data-gpu-field><div class="jr-gpus" data-pending="mission-144" role="group" aria-labelledby="jr-sh-2" data-gpus></div><p class="jr-gpu-legend" data-gpu-note></p></div>
+          <div class="jr-field" data-gpu-field><div class="jr-gpus" data-pending="mission-144" role="group" aria-labelledby="jr-sh-2" data-gpus></div><div class="jr-gpu-legend" data-gpu-note></div></div>
           <div class="jr-pair"><div class="jr-field"><label for="jr-name">名字（可选，最多 64 个字）</label><input class="jr-input" id="jr-name" name="name" maxlength="64" placeholder="例如：消融 · 无 assignment"></div>
             <div class="jr-field"><label for="jr-priority">优先级</label><select class="jr-input" id="jr-priority" name="priority"><option value="normal">普通</option><option value="high">高</option><option value="idle">最低 · 可中断</option></select></div></div>
           ${store.data?.dingtalkTask?'<label class="ding-task"><input type="checkbox" name="notify-dingtalk">结束时在钉钉群通知我</label>':''}
@@ -299,20 +310,26 @@ export function jobsRoom(store,{toast,machines,getPage}){
       const user=store.users.find(row=>row.id===store.principal?.userId),view=resourceServerView(machine,{limits:user?.limits||{},snapshot:store.data?.gpuq,admin:store.principal?.role==='admin',production:store.production,maintenance:store.data?.operationalMaintenance});
       const mine=new Set(store.jobs.filter(job=>job.userId===store.principal?.userId).map(job=>job.id)),count={};
       meta.textContent=shortServer(machine.id)+' · 采样 '+clockS(view.checkedAt);
-      sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>{const card=cardReading(view,i,mine),word=card.state==='free'&&view.maintenance?'空闲 · 暂停':WORD[card.state],memory=card.memory?`${card.memory.used.toFixed(1)} / ${card.memory.total.toFixed(1)} GiB`:'读数未知';states.set(i,card.state);count[card.state]=(count[card.state]||0)+1;
-        return `<button type="button" class="jr-gpu jr-card s-${card.state}${card.lent?' s-lent':''}" data-gpu="${i}" aria-pressed="${!off&&gpus.has(i)}"${off?' disabled':''} aria-label="GPU ${i} · ${word}${card.who?' · '+esc(card.who):''} · ${memory}"><span class="jr-card-i"><span>${String(i).padStart(2,'0')}</span><span class="jr-ck">${check}</span></span><span class="jr-card-w">${word}${card.who?`<span class="jr-who"> · ${esc(card.who)}</span>`:''}</span>${card.memory?tape(card.memory.used/card.memory.total,{label:'显存占用',dim:card.state!=='free'}):unknownTape('显存')}<span class="jr-card-m">${memory}</span></button>`;}).join('');
+      sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>{const card=cardReading(view,i,mine),word=card.loans&&card.state!=='unknown'?(card.state==='split'?'半卡借用':'借用'):card.state==='free'&&view.maintenance?'空闲 · 暂停':WORD[card.state],memory=card.memory?`${card.memory.used.toFixed(1)} / ${card.memory.total.toFixed(1)} GiB`:'读数未知';states.set(i,card.reclaimable&&view.fresh?'reclaimable':card.state);count[card.state]=(count[card.state]||0)+1;
+        const label=card.loans?card.loans.map(task=>borrowedText(task,borrowedReadings(view.host,task,i))).join('。'):`GPU ${i} · ${word}${card.who?' · '+card.who:''} · ${memory}`;
+        return `<button type="button" class="jr-gpu jr-card s-${card.state}${card.lent?' s-lent':''}" data-gpu="${i}" aria-pressed="${!off&&gpus.has(i)}"${off?' disabled':''} aria-label="${esc(label)}"><span class="jr-card-i"><span>${String(i).padStart(2,'0')}</span><span class="jr-ck">${check}</span></span><span class="jr-card-w">${word}${card.who?`<span class="jr-who"> · ${esc(card.who)}</span>`:''}</span>${card.memory?tape(card.memory.used/card.memory.total,{label:'显存占用',dim:card.state!=='free'}):unknownTape('显存')}<span class="jr-card-m">${memory}</span></button>`;}).join('');
       fillTapes(sheet.querySelector('[data-gpus]'));
       const legend=Object.keys(WORD).filter(key=>count[key]).map(key=>WORD[key]+' '+count[key]).join(' · ');
-      sheet.querySelector('[data-gpu-note]').textContent=auto?'自动选择服务器时不能指定 GPU。':cpu?'仅 CPU 时不占显卡。':half?'半张卡由服务器分一个 MIG 切片，不指定 GPU。':legend+(count.used||count.mine||count.unknown||count.split?'。指定在用或未知的卡会排队等待。':'');};
+      const loans=loanLines(view),totals=loans?resourceTotals([view],{mine}):{},back=returnable(totals);
+      const wait=count.used>(totals.reclaimable||0)||count.mine||count.unknown||count.split;
+      const hint=wait?(loans?'。其他在用或未知的卡可能要排队。':'。指定在用或未知的卡会排队等待。'):'';
+      const note=auto?'自动选择服务器时不能指定 GPU。':cpu?'仅 CPU 时不占显卡。':half?'半张卡由服务器分一个 MIG 切片，不指定 GPU。':legend+(back?' · '+back:'')+hint;
+      renderWithLoans(sheet.querySelector('[data-gpu-note]'),note+(loans?'<br>'+loans:''));};
     // One line of what will happen; it informs, it is not another step.
     const PRIORITY={normal:'普通优先级',high:'高优先级',idle:'最低优先级 · 可中断'};
     // A server under maintenance takes no new task: the line says so, the button stays (the server decides, as before).
     const summarize=()=>{const cpu=cards===0,half=cards==='slice',p=current(),auto=form.where.value==='auto',picked=auto||half||cpu?[]:[...gpus].sort((a,b)=>a-b),server=shortServer(p?.machine);
       const pause=store.data?.operationalMaintenance,global=!!pause?.global,paused=!!p&&(global||!auto&&!!maintenanceFor(pause,p.machine));
-      const inUse=picked.filter(i=>!['free','unknown'].includes(states.get(i))),unread=picked.filter(i=>states.get(i)==='unknown');
+      const inUse=picked.filter(i=>!['free','unknown','reclaimable'].includes(states.get(i))),unread=picked.filter(i=>states.get(i)==='unknown');
       const what=cpu?'仅 CPU，不占卡数额度':half?'半张卡（一个 MIG 切片）':cards+' 张卡'+(picked.length?`（GPU ${picked.join('、')}）`:'');
+      const back=picked.some(i=>states.get(i)==='reclaimable')?'。借用任务会立即让出':'';
       const wait=(inUse.length?`。GPU ${inUse.join('、')} 在用，提交后排队等待`:'')+(unread.length?`。GPU ${unread.join('、')} 读数未知，可能要排队`:'');
-      sheet.querySelector('[data-summary]').textContent=cards===null?cardPrompt:!p?'':paused?(global?'平台维护中，暂不接新任务。等维护结束再提交。':`${server} 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。`):`将提交到 ${auto?'自动选择的服务器':server} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${wait}${wait?'。':''}`;
+      sheet.querySelector('[data-summary]').textContent=cards===null?cardPrompt:!p?'':paused?(global?'平台维护中，暂不接新任务。等维护结束再提交。':`${server} 维护中，暂不接新任务。换一台服务器，或等维护结束再提交。`):`将提交到 ${auto?'自动选择的服务器':server} · ${what} · ${PRIORITY[form.priority.value]||PRIORITY.normal}${back}${wait}${back||wait?'。':''}`;
       const draft=p&&cards!==null?{...cardRequest(cards),machine:auto?'auto':p.machine,borrow:!auto&&borrowedMachine(store,p.machine),
         priority:form.priority.value,...(picked.length===cards?{placement:{gpuIndices:picked}}:{})}:null;
       showCapHint(form.querySelector('[data-server-cap]'),draft?draftMessage(store,draft):'');
