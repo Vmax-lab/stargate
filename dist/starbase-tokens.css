@@ -92,7 +92,7 @@
 }
 @media (max-width:1099px){.sb{--num-xl:44px}}
 @media (max-width:759px){.sb{--fs-h2:20px;--fs-h3:17px;--num-hero:52px;--num-xl:34px;--num-l:28px;--num-m:20px;--cols:4;--col-gap:12px}}
-@media (max-width:759px),(pointer:coarse){.sb{--h-sm:var(--h-touch);--h-ctl:var(--h-touch)}}
+@media (max-width:759px),(pointer:coarse){.sb{--h-sm:var(--h-touch);--h-ctl:var(--h-touch);--touch-min:var(--h-touch)}}
 @media (max-width:359px){.sb{--num-xl:32px}}
 .sb.light{
   --bg:#F3F3F0;--bg-1:#FFFFFF;--bg-2:#ECECE8;--bg-3:#E3E3DE;--bg-4:#D8D8D2;

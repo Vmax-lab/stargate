@@ -349,7 +349,7 @@ try{
    for(const room of ['members','cloud']){await page.evaluate(room=>{location.hash='#admin/'+room;},room);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-admin-'+room+'.png'),fullPage:true});}
   }
   const ownJob={machine,userId:owner,ownerId:owner,username:'alice',project:'vision',cards:1,createdAt:'2026-10-14T11:00:00.000Z',argv:['true'],placement:{gpuIndices:[0],shared:true,vramMiB:256}};
-  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'同卡共享',state:'RUNNING',assignedIndices:[0]},
+  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'短',state:'RUNNING',assignedIndices:[0]},
    {...ownJob,id:'44444444-4444-4444-8444-444444444444',nodeJobId:'J444444444444',name:'节点排队',state:'PENDING',assignedIndices:[]},
    {...ownJob,id:'55555555-5555-4555-8555-555555555555',name:'平台等待',state:'SUBMITTING',dispatchPending:true,cards:4,placement:undefined,assignedIndices:[]});
   await refreshVisible(page);
@@ -367,6 +367,23 @@ try{
   await waiting.getByText('平台等待',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'quota ledger fits '+width);
   await page.screenshot({path:join(shots,role+'-'+width+'-quota.png'),fullPage:true,animations:'disabled'});
+  if(role==='member'){
+   // Full-page screenshots can reset touch emulation. Read the media query with the sizes.
+   const device=await context.newCDPSession(page),viewport=page.viewportSize(),w=Math.min(width,1024);
+   try{
+    if(w!==width)await page.setViewportSize({...viewport,width:w});
+    await device.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+    const quota=await page.locator('#page-me :is(button,summary,a[href]):visible').evaluateAll(nodes=>({
+     width:innerWidth,coarse:matchMedia('(pointer:coarse)').matches,
+     jobs:nodes.filter(n=>n.hasAttribute('data-job-detail')).length>=3,
+     small:nodes.flatMap(n=>{const {width,height}=n.getBoundingClientRect();
+      return width<44||height<44?[[n.tagName,n.textContent.trim(),width,height]]:[];})
+    }));
+    assert.deepEqual(quota,{width:w,coarse:true,jobs:true,small:[]},'expanded member quota '+w);
+   }finally{
+    await device.detach();if(w!==width)await page.setViewportSize(viewport);
+   }
+  }
   assert.deepEqual(await page.locator('#room-nav [data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav)),['resources','work','jobs','datasets','community']);assert.equal(await page.locator('[data-shell-action=control]').count(),1);assert.equal(await page.locator('#control-strip,#mobile-control,#shell-context').count(),0);
   const touch=await page.locator('#room-nav a,#account-menu-toggle,.command-trigger').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}));assert.ok(touch.every(Boolean));
   await page.locator('.command-trigger').click();await page.locator('#control-command').fill('火星');await page.locator('.egg-mars').waitFor();

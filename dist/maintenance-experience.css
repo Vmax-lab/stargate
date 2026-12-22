@@ -20,7 +20,7 @@
 
 /* Maintenance controls share the shell's gutter and control-height scale. */
 #maintenance-experience{container:maintenance/inline-size}
-.sb .maintenance-info>[data-maintenance-info]{width:32px;height:32px;min-height:32px;line-height:32px;flex:none}
+.sb .maintenance-info>[data-maintenance-info]{width:var(--h-sm);height:var(--h-sm);min-height:var(--h-sm);line-height:var(--h-sm);flex:none}
 .maintenance-info{margin-left:0;flex:none}
 .maintenance-info-body{position:fixed;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;bottom:auto;right:auto}
 .sb #maintenance-settings-dialog{container:maintenance-settings/inline-size;width:min(720px,calc(100vw - 2*var(--gutter)));max-height:calc(100dvh - 32px);margin:auto;padding:24px;overflow:auto}
