@@ -100,7 +100,7 @@
 .sb .wb-ledger-groups>details>summary{display:flex;align-items:center;gap:var(--s-2);cursor:pointer;min-height:var(--h-touch);font-size:var(--fs-meta);color:var(--ink-3);list-style:none}
 .sb .wb-ledger-groups>details>summary::-webkit-details-marker{display:none}
 .sb .wb-ledger-groups>details>summary::after{content:"+";order:1;font-size:var(--fs-row)}.sb .wb-ledger-groups>details[open]>summary::after{content:"−"}
-.sb .wb-ledger-groups>details>summary strong{order:2;margin-left:auto;font:var(--w-reg) 17px/1.3 var(--display);font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.sb .wb-ledger-groups>details>summary b{order:2;margin-left:auto;font-weight:var(--w-reg);font-variant-numeric:tabular-nums}
 .sb .wb-ledger-groups ul{list-style:none;margin:0 0 var(--s-4);padding:0;border-top:1px solid var(--line)}
 .sb .wb-ledger-groups li{display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);min-height:52px;padding:var(--s-1) 0;border-bottom:1px solid var(--line)}
 @media (hover:hover){.sb .wb-ledger-groups li:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}}

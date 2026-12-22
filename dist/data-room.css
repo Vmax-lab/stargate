@@ -8,6 +8,8 @@
 /* Two measured disks make a server twice as wide: a dial is always the same size. */
 .sb .dr-gauge:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)){grid-column:span 2}
 .sb .dr-gauge>[data-volume]{min-width:0;width:100%}
+/* One shared disk needs no caption under every dial: 空间构成 says which disk it is for the server chosen. */
+.sb .dr-gauge>[data-volume]:has(+[hidden]) .dr-role{display:none}
 .sb .dr-gauge>[data-volume]:has(+[hidden]),.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait)))>[data-volume]{grid-column:1/-1}
 /* Nothing read from this server at all: one unknown dial says it. */
 .sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait)))>[data-volume=datasets],.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait))) .dr-role{display:none}
