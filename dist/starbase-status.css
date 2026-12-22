@@ -1,13 +1,13 @@
 /* ── 09 GPU slots and tiles — height = VRAM; hatch = unknown; empty outline = no process ── */
 .slots{display:flex;gap:4px;align-items:flex-end;margin-top:16px}
-.slot{width:20px;height:34px;border-radius:var(--r-xs);border:1px solid var(--ink-4);position:relative;overflow:hidden;flex:none}
+.slot{width:20px;height:34px;border-radius:var(--r-2);border:1px solid var(--ink-4);position:relative;overflow:hidden;flex:none}
 .slot i{position:absolute;left:0;right:0;bottom:0;background:var(--ink-3)}
 .slot.mine{border-color:var(--ink)}
 .slot.mine i{background:var(--ink)}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:var(--fs-small);color:var(--ink-2)}
 .legend span{display:inline-flex;gap:8px;align-items:center}
 .legend .slot{width:10px;height:14px}
-.gpu{position:relative;overflow:hidden;isolation:isolate;border:1px solid var(--line-2);border-radius:var(--r-s);padding:12px;min-height:168px;display:flex;flex-direction:column;background:var(--bg-1)}
+.gpu{position:relative;overflow:hidden;isolation:isolate;border:1px solid var(--line-2);border-radius:var(--r-xs);padding:12px;min-height:168px;display:flex;flex-direction:column;background:var(--bg-1)}
 .gpu > *{position:relative}
 /* the level is a tone plus two 6px gauge ticks in the 12px gutters — no stroke ever
    crosses the header, the numbers or the owner text */
@@ -25,7 +25,7 @@
 .st-queue{color:var(--queue)}.st-queue .g{border:1.5px solid var(--queue)}
 .st-prep{color:var(--prep)}.st-prep .g{border:1.5px solid var(--prep);background:linear-gradient(90deg,var(--prep) 50%,transparent 50%)}
 .st-err{color:var(--err)}.st-err .g{width:7px;height:7px;border-radius:var(--r-1);transform:rotate(45deg);background:var(--err)}
-.st-unk{color:var(--ink-2)}.st-unk .g{width:9px;height:9px;border-radius:var(--r-xs);border:1px solid var(--ink-3);background-image:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}
+.st-unk{color:var(--ink-2)}.st-unk .g{width:9px;height:9px;border-radius:var(--r-2);border:1px solid var(--ink-3);background-image:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}
 .st-done{color:var(--ink-2)}.st-done .g{background:var(--ink-2)}
 .st-stop{color:var(--ink-3)}.st-stop .g{width:8px;height:8px;border-radius:var(--r-1);border:1.5px solid var(--ink-3)}            /* 提交中 · 正在连接 · 正在生成 */
 .st-cancel,.st-stop.pending{color:var(--ink-2)}

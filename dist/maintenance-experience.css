@@ -1,11 +1,11 @@
 /* Maintenance is a neutral admission pause. Monitoring and task states retain
    their own meanings; there is no error color, countdown or moving lock. */
-.sb .maintenance-banner,.sb .maintenance-settings{background:var(--bg-1);border:1px solid var(--line-2);color:var(--ink-2);box-shadow:none;border-radius:var(--r-xs)}
+.sb .maintenance-banner,.sb .maintenance-settings{background:var(--bg-1);border:1px solid var(--line-2);color:var(--ink-2);box-shadow:none;border-radius:var(--r-2)}
 .sb .maintenance-banner p,.sb .maintenance-settings p{color:var(--ink-3);overflow-wrap:anywhere}
 .maintenance-pause{display:inline-block;width:10px;height:12px;border-left:3px solid currentColor;border-right:3px solid currentColor;flex-shrink:0;vertical-align:-1px}
 #maintenance-experience{margin-bottom:32px;min-width:0}
 .maintenance-info{display:inline-block;position:relative;vertical-align:middle;margin-left:6px;font-weight:400;letter-spacing:0;line-height:1.5}
-.sb .maintenance-info>[data-maintenance-info]{appearance:none;border:0;background:transparent;color:var(--ink-3);width:24px;height:24px;min-height:24px;padding:0;font:15px/24px var(--sans);cursor:pointer;border-radius:var(--r-xs)}
+.sb .maintenance-info>[data-maintenance-info]{appearance:none;border:0;background:transparent;color:var(--ink-3);width:24px;height:24px;min-height:24px;padding:0;font:15px/24px var(--sans);cursor:pointer;border-radius:var(--r-2)}
 .sb .maintenance-info>[data-maintenance-info]{font-size:0}
 .maintenance-info>[data-maintenance-info]:before{content:'i';display:inline-block;width:15px;height:15px;border:1px solid currentColor;border-radius:50%;font:11px/15px var(--sans);text-align:center;vertical-align:middle}
 .maintenance-info-body{display:none;position:absolute;top:calc(100% + 6px);left:0;z-index:90;width:280px;max-width:calc(100vw - 48px);padding:14px;background:var(--bg-1);border:1px solid var(--line-2);color:var(--ink-2);font:12px/1.8 var(--sans);white-space:normal;overflow-wrap:anywhere;text-align:left}
@@ -20,7 +20,7 @@
 
 /* Maintenance controls share the shell's gutter and control-height scale. */
 #maintenance-experience{container:maintenance/inline-size}
-.sb .maintenance-info>[data-maintenance-info]{width:32px;height:32px;min-height:32px;line-height:32px;flex:none}
+.sb .maintenance-info>[data-maintenance-info]{width:var(--h-sm);height:var(--h-sm);min-height:var(--h-sm);line-height:var(--h-sm);flex:none}
 .maintenance-info{margin-left:0;flex:none}
 .maintenance-info-body{position:fixed;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;bottom:auto;right:auto}
 .sb #maintenance-settings-dialog{container:maintenance-settings/inline-size;width:min(720px,calc(100vw - 2*var(--gutter)));max-height:calc(100dvh - 32px);margin:auto;padding:24px;overflow:auto}
@@ -28,7 +28,7 @@
 .sb #maintenance-settings-dialog .modal-head h2{font-size:24px;line-height:1.3;margin:0;word-break:keep-all}
 .sb #maintenance-settings-dialog .modal-head>.button{flex:none}
 .sb .maintenance-settings form{grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
-.sb .maintenance-settings form :is(input,select){height:40px;min-height:40px}
+.sb .maintenance-settings form :is(input,select){height:var(--h-ctl);min-height:var(--h-ctl)}
 .sb .maintenance-settings form>div{grid-column:1/-1;gap:8px;flex-wrap:wrap}
 .sb #operational-maintenance .maintenance-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:10px 14px;margin-bottom:18px;font-size:12px;line-height:1.5}
 .sb #operational-maintenance .maintenance-banner>strong{font-size:12px;white-space:nowrap}

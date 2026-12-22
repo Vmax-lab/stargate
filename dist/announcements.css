@@ -9,7 +9,7 @@
 .sb #announcement-error{color:var(--err);font-size:14px;overflow-wrap:anywhere}
 .sb #announcement-error:empty{display:none}
 .sb .announcement-dialog footer{flex:none;display:flex;justify-content:flex-end;gap:12px;padding:0;border:0;margin:0}
-.sb .announcement-dialog button{min-height:48px;min-width:100px;font-size:16px}
+.sb .announcement-dialog button{min-height:var(--h-lg);min-width:100px}
 .sb #community-audience-members{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:220px;overflow:auto;border:1px solid var(--line-2);padding:12px;min-width:0}
 .sb #community-audience-members label{display:flex;align-items:center;gap:8px;min-height:44px;min-width:0;overflow-wrap:anywhere}
 .sb #community-audience-members input{flex:none}
@@ -21,7 +21,7 @@
 .sb .announcement-dialog[data-layout=centered] header,.sb .announcement-dialog[data-layout=centered] #announcement-body,.sb .announcement-preview[data-layout=centered]{text-align:center}
 .sb .announcement-dialog[data-layout=compact]{width:min(640px,calc(100vw - 32px));height:auto}
 .sb .announcement-dialog[data-layout=compact] #announcement-body{flex:0 1 auto;max-height:45dvh}
-.sb .announcement-preview{padding:20px;border-radius:var(--r-s);margin-top:16px;max-height:280px;overflow:auto;overflow-wrap:anywhere}
+.sb .announcement-preview{padding:20px;border-radius:var(--r-xs);margin-top:16px;max-height:280px;overflow:auto;overflow-wrap:anywhere}
 .sb .announcement-preview p{white-space:pre-wrap}
 .sb .announcement-preview[data-layout=compact]{max-width:400px;margin-inline:auto;padding:12px}
 .sb .announcement-colors{display:flex;flex-wrap:wrap;gap:12px}

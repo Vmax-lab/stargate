@@ -11,13 +11,13 @@
 .wordmark > *{display:none}
 .wordmark.sm{font-size:calc(8px / .687)}
 .nav{display:flex;gap:2px;align-items:center;position:relative}
-.nav a{height:36px;padding:0 16px;border-radius:var(--r-s);font-size:var(--fs-body);font-weight:500;color:var(--ink-2);display:flex;align-items:center;gap:8px;white-space:nowrap;position:relative;z-index:1}
+.nav a{height:36px;padding:0 16px;border-radius:var(--r-xs);font-size:var(--fs-body);font-weight:500;color:var(--ink-2);display:flex;align-items:center;gap:8px;white-space:nowrap;position:relative;z-index:1}
 .nav a.on{color:var(--ink);background:var(--bg-3)}
-.badge{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-s);background:var(--ink);color:var(--bg);font-size:var(--fs-micro);font-weight:600;display:inline-grid;place-items:center;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:0}
+.badge{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-xs);background:var(--ink);color:var(--bg);font-size:var(--fs-micro);font-weight:600;display:inline-grid;place-items:center;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:0}
 /* account trigger (opens .menu.acct) */
 .avatar{width:28px;height:28px;border-radius:50%;background:var(--bg-3);border:1px solid var(--line-2);display:grid;place-items:center;font-size:var(--fs-small);font-weight:600;color:var(--ink);flex:none;line-height:1}
 /* sync status: client-side page refresh (15 s poll). Never green — green means running. */
-.sync{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-s);font-size:var(--fs-small);color:var(--ink-3);white-space:nowrap}
+.sync{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:var(--r-xs);font-size:var(--fs-small);color:var(--ink-3);white-space:nowrap}
 .sync svg{width:14px;height:14px}
 .sync .t{font-family:var(--mono);font-size:var(--fs-micro);color:var(--ink-2);letter-spacing:0}
 .sync .st{gap:0}

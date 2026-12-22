@@ -125,6 +125,9 @@ try{
     assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
   };
   await openTraining();await noChoice();
+  const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
+  assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
+  if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=44));
   await train.locator('[name=name]').press('Enter');
   assert.equal(await cards.evaluate(n=>n===document.activeElement),true);
   await cards.fill('0');assert.equal(await cpu.isChecked(),true);assert.equal(await launch.isEnabled(),true);
@@ -203,6 +206,14 @@ try{
   await page.locator('[data-nav=datasets]').click();await page.locator('[data-dataset-open=images]').waitFor();assert.match(await page.locator('[data-dataset-list]').textContent(),/成员乙/);
   await page.locator('[data-dataset-open=images]').click();await page.locator('[data-file-path="sample.bin"]').waitFor();
   if(!await page.locator('#dataset-upload[open]').count())await page.locator('#dr-upload-open').click();
+  const drop=page.locator('[data-upload-drop]');
+  await drop.evaluate(n=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['fixture'],'dropped.txt',{type:'text/plain'}));
+    n.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+  });
+  await page.locator('[data-upload-preview]').filter({hasText:'images/dropped.txt'}).waitFor();
+  await page.locator('[data-upload-overwrite]').waitFor();
   await page.locator('[name=upload-files]').setInputFiles({name:'new.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(1024**2+3,11)});
   await page.locator('#dataset-upload-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('上传完成'));
   assert.equal([...uploads.values()][0].bytes.length,1024**2+3);assert.ok(calls.filter(row=>row.op==='data.upload.begin').every(row=>row.args.area==='dataset'&&row.args.dataset==='images'));
@@ -217,6 +228,11 @@ try{
   await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   assert.equal(await page.locator('[name=upload-dataset]').inputValue(),'samples');
   assert.match(await page.locator('[data-upload-estimate]').textContent(),/300 Mbps/);
+  await page.locator('.dr-more summary').click();
+  const keep=page.locator('.dr-keep');await keep.waitFor();
+  assert.deepEqual(await keep.evaluate(n=>[n.offsetHeight>=44,n.querySelector('input').offsetHeight]),[true,18]);
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'samples/samples/a.txt'}).waitFor();
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   const folderSubmit=page.locator('#dataset-upload-form [type=submit]');
   const checkPause=role==='member'&&width===1440;
   if(checkPause){
@@ -231,6 +247,7 @@ try{
    await folderSubmit.click();await received.promise;
    const firstKeys=[...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key);
    assert.equal(firstKeys.length,2);
+   assert.ok((await page.locator('[data-upload-pause]').boundingBox()).height>=44);
    await page.locator('[data-upload-pause]').click();held.resolve();
    await page.locator('[data-upload-status]').filter({hasText:'已暂停'}).waitFor();
    await page.unroute(match,block);
@@ -332,7 +349,7 @@ try{
    for(const room of ['members','cloud']){await page.evaluate(room=>{location.hash='#admin/'+room;},room);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-admin-'+room+'.png'),fullPage:true});}
   }
   const ownJob={machine,userId:owner,ownerId:owner,username:'alice',project:'vision',cards:1,createdAt:'2026-10-14T11:00:00.000Z',argv:['true'],placement:{gpuIndices:[0],shared:true,vramMiB:256}};
-  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'同卡共享',state:'RUNNING',assignedIndices:[0]},
+  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'短',state:'RUNNING',assignedIndices:[0]},
    {...ownJob,id:'44444444-4444-4444-8444-444444444444',nodeJobId:'J444444444444',name:'节点排队',state:'PENDING',assignedIndices:[]},
    {...ownJob,id:'55555555-5555-4555-8555-555555555555',name:'平台等待',state:'SUBMITTING',dispatchPending:true,cards:4,placement:undefined,assignedIndices:[]});
   await refreshVisible(page);
@@ -350,6 +367,23 @@ try{
   await waiting.getByText('平台等待',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'quota ledger fits '+width);
   await page.screenshot({path:join(shots,role+'-'+width+'-quota.png'),fullPage:true,animations:'disabled'});
+  if(role==='member'){
+   // Full-page screenshots can reset touch emulation. Read the media query with the sizes.
+   const device=await context.newCDPSession(page),viewport=page.viewportSize(),w=Math.min(width,1024);
+   try{
+    if(w!==width)await page.setViewportSize({...viewport,width:w});
+    await device.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+    const quota=await page.locator('#page-me :is(button,summary,a[href]):visible').evaluateAll(nodes=>({
+     width:innerWidth,coarse:matchMedia('(pointer:coarse)').matches,
+     jobs:nodes.filter(n=>n.hasAttribute('data-job-detail')).length>=3,
+     small:nodes.flatMap(n=>{const {width,height}=n.getBoundingClientRect();
+      return width<44||height<44?[[n.tagName,n.textContent.trim(),width,height]]:[];})
+    }));
+    assert.deepEqual(quota,{width:w,coarse:true,jobs:true,small:[]},'expanded member quota '+w);
+   }finally{
+    await device.detach();if(w!==width)await page.setViewportSize(viewport);
+   }
+  }
   assert.deepEqual(await page.locator('#room-nav [data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav)),['resources','work','jobs','datasets','community']);assert.equal(await page.locator('[data-shell-action=control]').count(),1);assert.equal(await page.locator('#control-strip,#mobile-control,#shell-context').count(),0);
   const touch=await page.locator('#room-nav a,#account-menu-toggle,.command-trigger').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}));assert.ok(touch.every(Boolean));
   await page.locator('.command-trigger').click();await page.locator('#control-command').fill('火星');await page.locator('.egg-mars').waitFor();

@@ -72,7 +72,12 @@ try{
    const picker=await page.locator('#community-chat').evaluate(card=>{const p=card.querySelector('.chat-emoji-panel').getBoundingClientRect(),c=card.getBoundingClientRect(),first=card.querySelector('.chat-emoji'),f=first.getBoundingClientRect();return {top:p.top,card:c.top,bottom:p.bottom,cardBottom:c.bottom,reachable:first.contains(document.elementFromPoint(f.left+f.width/2,f.top+f.height/2))};});
    assert.ok(picker.top>=picker.card&&picker.bottom<=picker.cardBottom&&picker.reachable,'emoji picker stays inside the chat card '+JSON.stringify(picker));await page.locator('#chat-room-title').click();await page.locator('.chat-emoji-panel').waitFor({state:'hidden'});
   }
-  assert.ok(Number(await send.evaluate(n=>getComputedStyle(n).opacity))<.5);
+  // The disabled palette carries the state without dimming the entire button a second time.
+  const sendStyle=()=>send.evaluate(n=>{
+    const s=getComputedStyle(n);
+    return [n.getAttribute('aria-disabled'),s.opacity,s.color,s.backgroundColor];
+  });
+  assert.deepEqual(await sendStyle(),['true','1','rgb(95, 97, 103)','rgb(24, 24, 28)']);
   assert.deepEqual(await page.locator('.chat-day').allTextContents(),['昨天','今天']);
   for(const id of [2,6]){assert.equal(await page.locator(`[data-message-id="${id}"] .chat-author`).count(),1);assert.equal(await page.locator(`[data-message-id="${id}"] .chat-avatar`).count(),1);}
   for(const id of [3,4]){assert.equal(await page.locator(`[data-message-id="${id}"] .chat-author`).count(),0);assert.equal(await page.locator(`[data-message-id="${id}"] .chat-avatar`).count(),0);assert.ok(await page.locator(`[data-message-id="${id}"]`).getAttribute('title'));}
@@ -92,7 +97,9 @@ try{
   messages.push(row(9,peer,'轮询带来的一条新消息。'));await page.locator('[data-message-id="9"]').waitFor();
   await page.waitForFunction(()=>window.chatAnimations.some(a=>a.id==='9'));
   assert.deepEqual(await page.evaluate(()=>window.chatAnimations.find(a=>a.id==='9').active),[{id:'9',name:'jr-rise'}]);
-  await page.waitForTimeout(300);await input.fill('我的新消息');await input.press('Enter');await page.locator('[data-message-id="10"]').waitFor();
+  await page.waitForTimeout(300);await input.fill('我的新消息');
+  assert.deepEqual(await sendStyle(),['false','1','rgb(0, 0, 0)','rgb(237, 238, 240)']);
+  await input.press('Enter');await page.locator('[data-message-id="10"]').waitFor();
   await page.waitForFunction(()=>window.chatAnimations.some(a=>a.id==='10'&&a.name==='chat-sent'));
   await page.locator('.chat-room[data-room-id="1"]').click();await page.waitForFunction(()=>window.chatAnimations.some(a=>a.name==='sb-swap'));
   assert.equal(await page.locator('#community-messages .is-new').count(),0);await page.getByRole('button',{name:'成员与设置',exact:true}).waitFor();assert.equal(await page.locator('#chat-room-count').textContent(),'2');await shot('private');
