@@ -61,6 +61,14 @@ try{
     await released.click();
     const note=page.locator('.jr-drawer.on .jr-hint').filter({hasText:'已释放显卡'});
     await note.waitFor();
+    await page.locator('.jr-drawer.on [data-cancel]').click();
+    const confirm=page.locator('.sg-confirm[open]');
+    await confirm.locator('[data-confirm-go]').waitFor();
+    assert.ok(await confirm.evaluate(n=>{
+      const back=n.querySelector('[data-confirm-back]'),a=back.getBoundingClientRect(),b=n.querySelector('[data-confirm-go]').getBoundingClientRect();
+      return document.activeElement===back&&(b.left-a.right>=7||b.top-a.bottom>=7);
+    }),'the safe default and its focus ring stay clear of the destructive action');
+    await confirm.locator('[data-confirm-back]').click();await confirm.waitFor({state:'hidden'});
     assert.match(await note.innerText(),/任务继续以仅 CPU 运行.*原申请1 张/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.keyboard.press('Escape');
@@ -102,6 +110,17 @@ try{
     await page.evaluate(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:text=>{window.copied.push(text);return Promise.resolve();}}});});
     await page.keyboard.press('Enter');await page.waitForFunction(()=>window.copied?.length===1);
     assert.equal(await page.evaluate(()=>window.copied[0]),origin+'/#jobs/'+failedId);
+    // The task drawer uses ordinary Tab stops, unlike the diagnostics sheet's roving tabindex.
+    await drawer.locator('[data-tab=log]').focus();
+    await page.keyboard.press('Tab');
+    const output=drawer.locator('[data-tab=out]');
+    assert.ok(await output.evaluate(n=>{
+      const s=getComputedStyle(n);
+      return n.matches(':focus-visible')&&s.outlineStyle==='solid'&&parseFloat(s.outlineWidth)>=2&&s.outlineColor==='rgb(237, 238, 240)';
+    }));
+    await page.keyboard.press('Enter');assert.equal(await output.getAttribute('aria-selected'),'true');
+    await page.keyboard.press('Shift+Tab');await page.keyboard.press('Enter');
+    assert.equal(await drawer.locator('[data-tab=log]').getAttribute('aria-selected'),'true');
     await page.keyboard.press('Escape');await page.locator('.jr-drawer.on').waitFor({state:'detached'}).catch(()=>{});
     await page.waitForFunction(()=>!document.querySelector('.jr-drawer.on'));
     assert.equal(await page.evaluate(()=>document.activeElement?.closest('.jr-row')?.textContent.includes('failed')),true,'focus returns to the row');

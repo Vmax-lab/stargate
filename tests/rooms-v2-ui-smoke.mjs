@@ -1,6 +1,6 @@
 // Visual v2 on the remaining pages (V2-F): 数据 (with 传输 and the import dialog), 项目 and its terminal,
 // 协作 (posts and chat), 管理 (every section), the announcement dialog, a job's diagnostics and the guide.
-// At 1440/390/320 with reduced motion on and off: no corner is over 4px (the radius tokens' cap), nothing blurs, only transform and
+// At 1440/390/320 and 1024 with a coarse pointer with reduced motion on and off: no corner is over 8px (the radius tokens' cap, the v3 overlay corner), nothing blurs, only transform and
 // opacity move (and nothing moves under reduced motion), nothing scrolls sideways, every control is at least
 // 44×44 on phones and the keyboard focus ring shows. Since the old light layer is
 // gone (V2-F2) it also checks that nothing falls back to browser defaults, on these rooms and on 算力 and 任务. Fixture data only.
@@ -21,7 +21,7 @@ const issues=({roots,still})=>{
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The one exception is a round dot: 50% on something no bigger than 12px.
-    if(radius>4.01&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
+    if(radius>8.01&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -32,7 +32,8 @@ const issues=({roots,still})=>{
   if(still)for(const animation of document.getAnimations())if(animation.playState==='running')out.push('animation '+(animation.animationName||animation.constructor.name));
   return out;
 };
-const small=roots=>{return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),textarea,select,a[href].jr-btn,a[href].button')]).filter(node=>{
+const small=roots=>{return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),textarea,select,a[href].jr-btn,a[href].button,a[href].jr-link,.guide-top,.data-room-tabs a')])
+  .map(n=>n.matches('input[type=checkbox],input[type=radio]')?n.labels[0]||n:n).filter(node=>{
   const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&(r.width<44||r.height<44);
 }).map(node=>(node.id||node.getAttribute('aria-label')||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));};
 // Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
@@ -58,8 +59,8 @@ const ringOn=()=>{const s=getComputedStyle(document.activeElement);return docume
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const errors=[],unexpected=new Set();
 try{
-  for(const motion of ['reduce','no-preference'])for(const width of [1440,390,320]){
-    const still=motion==='reduce',label=`${width} motion=${motion}`,phone=width<760;
+  for(const motion of ['reduce','no-preference'])for(const width of [1440,1024,390,320]){
+    const still=motion==='reduce',label=`${width} motion=${motion}`,phone=width<760,touch=phone||width===1024;
     const admin='admin-a',peer='member-b',machine='fixture-node-a',jobId='11111111-1111-4111-8111-111111111111',at='2026-10-14T11:00:00.000Z';
     const users=[{id:admin,username:'alice',name:'成员甲',role:'admin',enabled:true,approvedAt:at,total:4,limits:{[machine]:4}},{id:peer,username:'bob',name:'成员乙',role:'member',enabled:true,approvedAt:at,total:2,limits:{[machine]:2}},{id:'pending-member',username:'pending',name:'待审批成员',role:'member',enabled:true,total:0,limits:{}}];
     const datasets=[{dataset:'images',name:'images',size:3*1024**3,ownerId:peer,ownerName:'成员乙',uploadedBy:'成员乙',modifiedAt:1791900000}];
@@ -103,7 +104,7 @@ try{
       if(op==='terminal.close')return {id:args.id,state:'STOPPED'};
       unexpected.add(op);return {};
     }
-    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:motion});
+    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:motion,hasTouch:width===1024});
     await context.addInitScript(()=>{const RealDate=Date;globalThis.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[1791975600000]));}static now(){return 1791975600000;}};});
     const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(label+' '+error.stack));
     await page.route('**/*',async route=>{
@@ -121,11 +122,21 @@ try{
     });
     // Entrances finish before a surface is measured.
     const settled=()=>page.waitForFunction(()=>document.getAnimations().every(a=>a.effect?.getComputedTiming().iterations===Infinity||a.playState!=='running'));
+    const checkPressed=async selector=>{
+      if(!touch&&!still)return;
+      const control=page.locator(selector);
+      await control.hover();await page.mouse.down();
+      try{
+        assert.ok(await control.evaluate(n=>n.matches(':active')),selector+' pressed '+label);
+        await settled();
+        assert.equal(await control.evaluate(n=>getComputedStyle(n).transform),'none',selector+' press target '+label);
+      }finally{await page.mouse.move(0,0);await page.mouse.up();}
+    };
     const check=async(roots,what)=>{
       await page.evaluate(()=>document.fonts.ready);await settled();
       assert.deepEqual(await page.evaluate(issues,{roots,still}),[],`${what} ${label}`);
       assert.deepEqual(await page.evaluate(unstyled,roots),[],`${what} unstyled ${label}`);
-      if(phone)assert.deepEqual(await page.evaluate(small,roots),[],`${what} targets ${label}`);
+      if(touch)assert.deepEqual(await page.evaluate(small,roots),[],`${what} targets ${label}`);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0,`${what} overflow ${label}`);
       if(still)await page.screenshot({path:join(shots,`${what.replace(/\W+/g,'-')}-${width}.png`)});
     };
@@ -141,22 +152,31 @@ try{
     await check(['dialog.announcement-dialog'],'announcement');await ring('dialog.announcement-dialog','announcement');
     await page.locator('#announcement-later').click();await notice.waitFor({state:'hidden'});
     // 算力 with a server card open, then 任务 and its new-task sheet (the job drawer is checked below as diagnostics).
-    await page.locator('#page-resources:not([hidden])').waitFor();await check(['#page-resources'],'resources');await ring('#page-resources','resources');
+    await page.locator('#page-resources:not([hidden])').waitFor();await check(['#page-resources','#app-topbar'],'resources');await ring('#page-resources','resources');
     const card=page.locator('[data-resource-server][data-resource-card]').first();
     if(await card.isVisible()){await card.click();await page.waitForTimeout(400);await check(['#page-resources','dialog[open]'],'resource card');await page.keyboard.press('Escape');await page.waitForTimeout(200);}
     await page.locator('[data-nav=jobs]').click();await page.locator('#page-jobs:not([hidden])').waitFor();await check(['#page-jobs'],'jobs');await ring('#page-jobs','jobs');
+    assert.equal(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),width===1024);
+    if(width===1024)assert.ok(await page.locator('.jr-row').first().evaluate(n=>n.getBoundingClientRect().height>=76),'wide task row '+label);
+    for(const selector of ['#jobs-new','.jr-search'])assert.deepEqual(await page.locator(selector).evaluate(n=>
+      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',44],selector+' '+label);
     await page.locator('#jobs-new').click();await page.locator('.jr-sheet.on form').waitFor();await check(['.jr-sheet.on'],'new task');
     await page.keyboard.press('Escape');await page.locator('.jr-sheet.on').waitFor({state:'detached'}).catch(()=>{});
     // 数据, the local import dialog, 传输.
     await page.locator('[data-nav=datasets]').click();await page.locator('#page-datasets:not([hidden])').waitFor();await page.locator(`[data-storage-machine=${machine}] [data-storage-local-import]`).waitFor();
     await check(['#page-datasets'],'data');await ring('#page-datasets','data');
     await page.locator(`[data-storage-machine=${machine}] [data-storage-local-import]`).click();const importDialog=page.locator('dialog[open]').last();await importDialog.waitFor();
+    const refresh=importDialog.locator('#local-import-refresh');await refresh.waitFor();await settled();
+    assert.deepEqual(await refresh.evaluate(n=>[getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',44],label);
     await check(['dialog[open]'],'import dialog');await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
     await page.evaluate(()=>{location.hash='#datasets/transfers';});await page.locator('#page-transfers:not([hidden])').waitFor();
     await check(['#page-transfers'],'transfers');await ring('#page-transfers','transfers');
     // 项目 and its terminal.
     await page.locator('[data-nav=work]').click();await page.locator('#page-work:not([hidden])').waitFor();await page.waitForFunction(()=>document.querySelector('#page-work').textContent.includes('示例实验'));
     await check(['#page-work'],'projects');await ring('#page-work','projects');
+    await checkPressed('#pr-switch');await page.locator('#pr-switch').click();
+    await page.locator('#pr-switch-sheet[open] #projects-refresh').waitFor();await check(['#pr-switch-sheet'],'choose project');
+    await page.keyboard.press('Escape');await page.locator('#pr-switch-sheet').waitFor({state:'hidden'});
     if(await page.locator('#terminal-open').isVisible()){
       await page.locator('#terminal-open').click();await page.locator('dialog.terminal-dialog[open],#project-terminal-host:not(:empty)').first().waitFor();
       await check(['dialog.terminal-dialog[open]','#project-terminal-host'],'terminal');
@@ -165,18 +185,36 @@ try{
     // A job's diagnostics, opened the way 任务 opens it.
     await page.evaluate(id=>document.dispatchEvent(new CustomEvent('gpuq-open-job',{detail:{id,view:'overview'}})),jobId);
     const log=page.locator('dialog.job-log-dialog[open]');await log.waitFor();await check(['dialog.job-log-dialog[open]'],'job diagnostics');await ring('dialog.job-log-dialog[open]','job diagnostics');
+    const activeTab=log.locator('.job-tabs [data-job-tab][aria-selected=true]');
+    await activeTab.focus();
+    for(const [key,tab] of [['ArrowRight','logs'],['End','notes'],['Home','overview'],['ArrowLeft','notes']]){
+      await page.keyboard.press(key);
+      assert.equal(await activeTab.getAttribute('data-job-tab'),tab,key+' '+label);
+      assert.ok(await activeTab.evaluate(n=>n.tabIndex===0&&n===document.activeElement),key+' focus '+label);
+      assert.ok(await page.evaluate(ringOn),key+' tab ring '+label);
+    }
     await page.keyboard.press('Escape');await log.waitFor({state:'hidden'});
     // 协作: posts, then chat.
     // Wide screens show both side by side; narrower ones switch with the 聊天 tab.
     const said=text=>page.waitForFunction(text=>[...document.querySelectorAll('#page-community *')].some(node=>node.checkVisibility()&&node.childElementCount===0&&node.textContent.includes(text)),text);
     await page.locator('[data-nav=community]').click();await page.locator('#page-community:not([hidden])').waitFor();await said('周末示例服务器维护');
     if(width>=900)await said('我 9 点后跑两张卡');
-    await check(['#page-community'],'posts');await ring('#page-community','posts');
+    assert.deepEqual(await page.locator('#community-create').evaluate(n=>
+      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',touch?44:36],'post action '+label);
+    await check(['#page-community'],'posts');await checkPressed('#community-create');await ring('#page-community','posts');
     if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();await said('我 9 点后跑两张卡');await check(['#page-community'],'chat');}
+    await page.locator('#community-chat-body').focus();
+    assert.deepEqual(await page.locator('.chat-compose-box').evaluate(node=>{
+      const s=getComputedStyle(node);return [s.borderRadius,s.outlineWidth,s.outlineStyle,s.outlineColor];
+    }),['6px','2px','solid','rgb(237, 238, 240)'],'chat focus '+label);
     // 管理: every section.
     for(const section of ['members','maintenance','cloud','server-display']){
       await page.evaluate(section=>{location.hash='#admin/'+section;},section);await page.locator('#page-admin:not([hidden])').waitFor();await page.waitForTimeout(100);
       await check(['#page-admin'],'admin '+section);
+      if(section==='members')assert.ok(await page.locator('[data-adm-full]').first().evaluate(n=>{
+        const button=n.getBoundingClientRect(),edit=n.nextElementSibling.getBoundingClientRect();
+        return Math.abs((button.top+button.bottom-edit.top-edit.bottom)/2)<1;
+      }),'quota actions share a centre line '+label);
     }
     await ring('#page-admin','admin');
     // The guide is its own light document.

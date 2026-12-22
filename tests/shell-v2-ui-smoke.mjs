@@ -1,5 +1,5 @@
 // Shell v2: the top bar, phone tab bar, account menu, command palette, toast, sign-in-expired bar,
-// sign-in page and signed-out page use the token scale — corners from the radius tokens (none over 4px), no blur, and only transform
+// sign-in page and signed-out page use the token scale — corners from the radius tokens (none over 8px, the v3 overlay corner), no blur, and only transform
 // and opacity ever move. Checked at 1440/390/320 with reduced motion on and off: nothing scrolls
 // sideways, controls are at least 44px on phones (40px tall on desktop), the focus ring shows, and (V2-F2) nothing falls
 // back to browser defaults. Real portal, no node contacted.
@@ -13,7 +13,7 @@ import {createPortalServer} from '../portal-server.mjs';
 
 const dir=await mkdtemp(join(tmpdir(),'gpuq-shell-v2-ui-')),password='Shell-V2-Browser-2026!',errors=[];
 const shots=process.env.UI_SCREENSHOTS||join(dir,'shots');await mkdir(shots,{recursive:true});
-// What the eye can catch on a surface: corners over 4px, backdrop blur (also on ::before/::after and an open dialog's ::backdrop),
+// What the eye can catch on a surface: corners over 8px (the largest ordinary corner), backdrop blur (also on ::before/::after and an open dialog's ::backdrop),
 // and transitions on anything but transform/opacity. Under reduced motion nothing may move at all.
 const issues=({roots,still})=>{
   const moving=new Set(['transform','opacity','visibility','translate','scale','rotate']),out=[];
@@ -22,7 +22,7 @@ const issues=({roots,still})=>{
     const s=getComputedStyle(el),r=el.getBoundingClientRect();if(!r.width||!r.height||s.visibility==='hidden')continue;
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
-    if(radius>4.01)out.push(name+' radius '+radius);
+    if(radius>8.01)out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -75,10 +75,24 @@ try{
     // Entrances (palette rows rising, the toast) finish before the surface is measured.
     const settled=roots=>page.waitForFunction(roots=>document.getAnimations().every(a=>!a.effect?.target?.closest?.(roots)||a.effect.getComputedTiming().iterations===Infinity||a.playState!=='running'),roots);
     const ring=async()=>page.evaluate(()=>{const s=getComputedStyle(document.activeElement);return s.outlineStyle==='solid'&&parseFloat(s.outlineWidth)>=2&&s.outlineColor==='rgb(237, 238, 240)';});
-    // Sign-in page: the app's tokens (black page, control borders that meet 3:1), square-ish controls.
+    // Sign-in page: the app's tokens (black page, control borders that meet 3:1), square-ish controls. The name field has focus
+    // on arrival, so its outline is ink (v3 field focus); the password field shows the resting --line-ctl outline.
     await page.goto(origin+'/');await page.locator('#login').waitFor();await page.evaluate(()=>document.fonts.ready);
-    assert.deepEqual(await page.evaluate(()=>[getComputedStyle(document.body).backgroundColor,getComputedStyle(document.querySelector('[name=username]')).borderColor]),['rgb(0, 0, 0)','rgb(108, 110, 118)'],label);
+    assert.deepEqual(await page.evaluate(()=>[getComputedStyle(document.body).backgroundColor,getComputedStyle(document.querySelector('[name=password]')).borderColor]),['rgb(0, 0, 0)','rgb(108, 110, 118)'],label);
+    const user=page.locator('[name=username]'),passwordField=page.locator('[name=password]');
+    await user.focus();
+    const field=locator=>locator.evaluate(node=>{
+      const s=getComputedStyle(node);return [s.borderRadius,s.backgroundColor,s.borderColor,s.outlineStyle,s.boxShadow];
+    });
+    const rest=['6px','rgb(17, 17, 20)','rgb(108, 110, 118)','none','none'];
+    const focused=['6px',rest[1],'rgb(237, 238, 240)','solid','rgba(237, 238, 240, 0.18) 0px 0px 0px 3px'];
+    assert.deepEqual(await field(passwordField),rest,label);
+    assert.deepEqual(await field(user),focused,label);
+    assert.ok(await ring(),'username focus '+label);
     await check(['main'],'sign-in');await page.keyboard.press('Tab');assert.ok(await ring(),'sign-in focus ring '+label);
+    assert.deepEqual(await field(user),rest,label);
+    assert.deepEqual(await field(passwordField),focused,label);
+    assert.equal(await page.locator('#login button').first().evaluate(b=>getComputedStyle(b).borderRadius),'6px');
     if(motion==='reduce')await page.screenshot({path:join(shots,`login-${width}.png`)});
     await page.locator('[name=username]').fill('alice');await page.locator('[name=password]').fill(password);await page.locator('#login button:not([type=button])').click();
     await page.locator('[data-nav=resources][aria-current=page]').waitFor();await page.evaluate(()=>document.fonts.ready);

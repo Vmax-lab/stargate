@@ -125,6 +125,9 @@ try{
     assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
   };
   await openTraining();await noChoice();
+  const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
+  assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
+  if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=44));
   await train.locator('[name=name]').press('Enter');
   assert.equal(await cards.evaluate(n=>n===document.activeElement),true);
   await cards.fill('0');assert.equal(await cpu.isChecked(),true);assert.equal(await launch.isEnabled(),true);
@@ -203,6 +206,14 @@ try{
   await page.locator('[data-nav=datasets]').click();await page.locator('[data-dataset-open=images]').waitFor();assert.match(await page.locator('[data-dataset-list]').textContent(),/成员乙/);
   await page.locator('[data-dataset-open=images]').click();await page.locator('[data-file-path="sample.bin"]').waitFor();
   if(!await page.locator('#dataset-upload[open]').count())await page.locator('#dr-upload-open').click();
+  const drop=page.locator('[data-upload-drop]');
+  await drop.evaluate(n=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['fixture'],'dropped.txt',{type:'text/plain'}));
+    n.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+  });
+  await page.locator('[data-upload-preview]').filter({hasText:'images/dropped.txt'}).waitFor();
+  await page.locator('[data-upload-overwrite]').waitFor();
   await page.locator('[name=upload-files]').setInputFiles({name:'new.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(1024**2+3,11)});
   await page.locator('#dataset-upload-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('上传完成'));
   assert.equal([...uploads.values()][0].bytes.length,1024**2+3);assert.ok(calls.filter(row=>row.op==='data.upload.begin').every(row=>row.args.area==='dataset'&&row.args.dataset==='images'));
@@ -217,6 +228,11 @@ try{
   await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   assert.equal(await page.locator('[name=upload-dataset]').inputValue(),'samples');
   assert.match(await page.locator('[data-upload-estimate]').textContent(),/300 Mbps/);
+  await page.locator('.dr-more summary').click();
+  const keep=page.locator('.dr-keep');await keep.waitFor();
+  assert.deepEqual(await keep.evaluate(n=>[n.offsetHeight>=44,n.querySelector('input').offsetHeight]),[true,18]);
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'samples/samples/a.txt'}).waitFor();
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   const folderSubmit=page.locator('#dataset-upload-form [type=submit]');
   const checkPause=role==='member'&&width===1440;
   if(checkPause){
@@ -231,6 +247,7 @@ try{
    await folderSubmit.click();await received.promise;
    const firstKeys=[...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key);
    assert.equal(firstKeys.length,2);
+   assert.ok((await page.locator('[data-upload-pause]').boundingBox()).height>=44);
    await page.locator('[data-upload-pause]').click();held.resolve();
    await page.locator('[data-upload-status]').filter({hasText:'已暂停'}).waitFor();
    await page.unroute(match,block);

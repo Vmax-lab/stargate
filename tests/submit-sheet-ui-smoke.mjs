@@ -116,9 +116,11 @@ try{
   const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
   else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
-  // No corner over 4px (the radius tokens' cap; only the status dot is round) and no blur on the sheet or behind it.
+  for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
+    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
+  // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
-    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>4);}).map(node=>node.className)),[],'radii at most 4px');
+    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>8);}).map(node=>node.className)),[],'radii at most 8px');
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');
   await noSideways();
   // Picking cards sets the count; a busy card is said to queue, an unknown one may queue.
@@ -157,6 +159,10 @@ try{
     assert.equal(await summary(),'请选择仅 CPU、半张卡或卡数');
     assert.equal(await tone(),'jr-launch-dot');
     assert.equal(await count(),'请选择');assert.equal(await submit.isDisabled(),true);
+    assert.deepEqual(await submit.evaluate(node=>{
+      const s=getComputedStyle(node);
+      return [s.opacity,s.color,s.backgroundColor,s.transform,node.getBoundingClientRect().height];
+    }),['1','rgb(95, 97, 103)','rgb(24, 24, 28)','none',44]);
     assert.equal(await minus.isDisabled(),true);assert.deepEqual(await pressed(),[]);
   };
   await empty();await noSideways();

@@ -8,7 +8,11 @@ form{display:grid;gap:var(--s-4)}
 label{display:grid;gap:var(--s-1h);color:var(--ink-2);font-size:var(--fs-meta)}
 input,button{min-height:var(--h-touch);border-radius:var(--r-s)}
 input{width:100%;padding:0 var(--s-3);color:var(--ink);background:var(--bg-2);border:1px solid var(--line-ctl);font-size:16px}
-button{border:0;cursor:pointer;color:var(--on-primary);background:var(--primary);font-weight:600}
-button:disabled{opacity:.6}
+/* v3: fields as in the app (line-ctl outline; focus is an ink ring with a soft halo); the button is the primary kind. */
+.sb input:focus-visible{outline:2px solid var(--ring);outline-offset:-1px;border-color:var(--ink);box-shadow:var(--field-ring)}
+@media (hover:hover){input:not(:focus):hover{border-color:var(--ink-3)}form button:enabled:hover{background-image:linear-gradient(var(--ov-ink),var(--ov-ink))}}
+form button:enabled:active{background-image:linear-gradient(var(--ov-ink),var(--ov-ink))}
+button{border:0;cursor:pointer;color:var(--on-primary);background:var(--primary);font-weight:var(--w-med)}
+button:disabled{color:var(--ink-4);background:var(--bg-3);cursor:not-allowed}
 #switch{margin-top:var(--s-3);padding:0;color:var(--ink-2);background:none;font-weight:400}
 p{color:var(--err)}
