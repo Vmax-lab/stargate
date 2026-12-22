@@ -87,7 +87,7 @@
  .guide-prose{max-width:none}.guide-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:759px){
- :root{font-size:16px}.guide-topbar{padding:14px 20px;min-height:72px;gap:12px}.guide-brand{font-size:14px;letter-spacing:.2em}.guide-brand small{display:none}.guide-return{font-size:12px;gap:6px}
+ :root{font-size:16px}.guide-topbar{padding:14px 20px;min-height:72px;gap:12px}.guide-brand{font-size:14px;letter-spacing:.2em}.guide-brand small{padding-left:clamp(8px,2vw,16px)}.guide-return{font-size:12px;gap:6px}
  #guide-main{padding-inline:20px}.guide-hero{padding:48px 0 40px}.guide-hero h1{font-size:44px}.guide-start{font-size:14px;gap:24px}
  .guide-section-heading{display:block}.guide-section-heading>span{display:block;margin-top:12px;line-height:1.7}
  .guide-cards{grid-template-columns:1fr}.guide-card{min-height:60px}.guide-card p{font-size:16px;max-width:none}
