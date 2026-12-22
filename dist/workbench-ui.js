@@ -127,7 +127,7 @@ export function parseTrainingCommand(text,machines=[]){
 }
 export function personalQuotaReadout(user,usage,limit=user?.total){
   // Half cards count 0.5, so a usage can end in .5.
-  const number=value=>Number.isSafeInteger(value*2)&&value>=0?String(value):'—';
+  const number=value=>Number.isFinite(value)&&Number.isSafeInteger(value*2)&&value>=0?String(value):'—';
   // STARGATE 功能与接口手册（2026-10-07）：启用管理员的 shared/独占/AUTO 免个人累计额度。
   // An explicit backend flag overrides the documented role fallback; it never enables a disabled account.
   const exempt=user?.enabled===true&&(typeof user.personalCardQuotaExempt==='boolean'?user.personalCardQuotaExempt:user.role==='admin');
@@ -144,6 +144,17 @@ export function usableMachines(store,machines=store.data?.machines||[]){
 // Another team's server: only our administrators see it, and work there is borrowed.
 export const borrowedMachine=(store,id)=>(store.data?.machines||[]).some(machine=>machine.id===id&&machine.borrowed===true);
 export const BORROWED_NOTE='其他团队的服务器：固定按“空闲”运行，对方要用卡时立即让出，自动重新排队并通知你；只和我们自己的借用任务共用卡。';
+// The personal quota as an arc: one piece per card, the used ones lit (half a card lights half a piece).
+// Without both numbers nothing is drawn as free.
+const onDial=angle=>{const a=(angle+135)*Math.PI/180;return `${(50+44*Math.cos(a)).toFixed(2)} ${(50+44*Math.sin(a)).toFixed(2)}`;};
+const dialPiece=(from,length,kind='')=>`<path${kind} d="M${onDial(from)}A44 44 0 ${length>180?1:0} 1 ${onDial(from+length)}"/>`;
+function quotaDialHTML(usage,limit){
+  const known=[usage,limit].every(value=>Number.isFinite(value)&&value>=0),over=known&&usage>limit;
+  const gap=known&&limit>1?Math.min(3,67/limit):0,step=known&&limit>0?(270+gap)/limit:270,length=step-gap;
+  let pieces=known&&limit>0?'':dialPiece(0,270);
+  if(known)for(let card=0;card<limit;card++){const lit=Math.min(1,Math.max(0,usage-card));pieces+=dialPiece(card*step,length)+(lit?dialPiece(card*step,length*lit,' class="on"'):'');}
+  return `<div class="qt-dial${known?limit>0?over?' over':'':' none':' unk'}"><svg viewBox="0 0 100 100" aria-hidden="true">${pieces}</svg><p>${known?`<span>${over?'已超出':'还剩'}</span><b>${Math.abs(limit-usage)}</b><span>张</span>`:'<b class="qt-unk">未知</b>'}</p></div>`;
+}
 export function quotaLedgerHTML(store,machine=''){
   const user=store.users.find(row=>row.id===store.principal?.userId);if(!user)return '';
   const jobs=store.jobs.filter(job=>!job.gpuRelease&&!isCpuOnly(job)&&job.userId===user.id&&(!endedJob(job)||occupiesGpu(job))&&(!machine||job.machine===machine));
@@ -151,7 +162,7 @@ export function quotaLedgerHTML(store,machine=''){
   const number=value=>Number.isSafeInteger(value*2)&&value>=0?value:'—';
   const usage=store.usage(user.id,machine||undefined),limit=machine?user.limits?.[machine]:user.total,total=store.usage(user.id);
   const readout=personalQuotaReadout(user,usage,limit),totalReadout=personalQuotaReadout(user,total);
-  return `<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.exempt?'不限个人额度':'我的额度'}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span class="mono">全部服务器</span>'}<strong>${readout.exempt?'<small>已占用 </small>':''}${readout.value} <small>张</small></strong></div>${readout.exempt?'<div class="wb-ledger-total">不限个人额度 · 资源不足正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details><summary><span>${group.label}</span><strong>${number(gpuCardUsage(group.rows,user.id,machine||undefined))} <small>张</small></strong></summary><ul>${group.rows.map(job=>`<li><button class="button quiet" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="mono">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<span class="muted">没有占用额度</span>'}</div></section>`;
+  return `<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title">${readout.exempt?`<div class="qt-dial free"><p><span>已占用</span><b>${readout.value}</b><span>张</span></p></div>`:quotaDialHTML(usage,limit)}<div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><strong>${number(gpuCardUsage(group.rows,user.id,machine||undefined))} <small>张</small></strong></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
 }
 export function boundarySweep(element){
   const line=element?.querySelector('.r5-boundary-line');if(!line)return;

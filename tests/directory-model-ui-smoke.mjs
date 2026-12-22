@@ -359,12 +359,13 @@ try{
   const occupied=page.locator('#quota-ledger .wb-ledger-groups>details').filter({has:page.locator('summary>span',{hasText:/^占用额度$/})});
   const waiting=page.locator('#quota-ledger .wb-ledger-groups>details').filter({hasText:'等待额度（不占额度）'});
   assert.match(await occupied.locator('summary>strong').innerText(),/^1 张$/);assert.match(await waiting.locator('summary>strong').innerText(),/^0 张$/);
-  await occupied.locator('summary').click();await waiting.locator('summary').click();
+  // The lists are open to begin with: which tasks hold the quota is what this page is for.
   await occupied.getByText('已派发，等待显卡',{exact:true}).waitFor();await waiting.getByText('平台等待',{exact:true}).waitFor();
-  // Every refresh rebuilds the ledger (the 15 s poll does the same); the groups opened above stay open.
+  // Every refresh rebuilds the ledger (the 15 s poll does the same); a group closed by hand stays closed, the other stays open.
+  await occupied.locator('summary').click();
   await rebuilt(page,'#quota-ledger',()=>refreshVisible(page));
-  assert.deepEqual(await page.locator('#quota-ledger .wb-ledger-groups>details').evaluateAll(nodes=>nodes.map(node=>node.open)),[true,true]);
-  await waiting.getByText('平台等待',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#quota-ledger .wb-ledger-groups>details').evaluateAll(nodes=>nodes.map(node=>node.open)),[false,true]);
+  await occupied.locator('summary').click();await waiting.getByText('平台等待',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'quota ledger fits '+width);
   await page.screenshot({path:join(shots,role+'-'+width+'-quota.png'),fullPage:true,animations:'disabled'});
   if(role==='member'){
