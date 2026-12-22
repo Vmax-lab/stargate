@@ -353,7 +353,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       if(res.headersSent||res.destroyed){if(!res.destroyed)res.destroy();return;}
       if(req.method==='GET'&&['/auth/callback','/auth/login','/auth/register'].includes(path)){
         const view=authFailureView(e,{portalOrigin:central?service.accounts.config.portalOrigin:null,next:e?.next||search?.get('next')});
-        console.error(`[auth] ${path} failed (${view.httpStatus}): ${view.title}`);
+        console.error(`[auth] ${path} failed (${view.httpStatus}): ${e?.code||e?.status||'error'} ${view.title}`);
         try{
           const template=await readFile(new URL('./dist/state.html',import.meta.url),'utf8');
           const buttons=view.actions.map(action=>`<a class="so-button${action.primary?' primary':''}" href="${escapeHTML(action.href)}">${escapeHTML(action.label)}</a>`).join('');
