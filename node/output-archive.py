@@ -711,8 +711,14 @@ def _enter_hold(tx_dir, tx, source_m, target_m, entry, swap, cold, base, key, no
        (ci.st_dev, ci.st_ino) != (target_m['root']['dev'], target_m['root']['ino']):
         raise ValueError('换链后目录身份与清单不符。')
     tx.update(state='HOLD', switchedAt=now, holdUntil=now + ctx['hold_seconds'],
-              rootCtimeHot=si.st_ctime_ns, rootCtimeCold=ci.st_ctime_ns)
+              rootCtimeHot=si.st_ctime_ns, rootMtimeHot=si.st_mtime_ns, rootCtimeCold=ci.st_ctime_ns)
     _save_tx(tx_dir, tx)
+
+
+def _held_source(source_m, tx):
+    # XFS also updates a directory's mtime when an exchange moves it to another parent; ext4 only updates ctime.
+    root = source_m['root']
+    return {**source_m, 'root': {**root, 'mtime_ns': tx.get('rootMtimeHot', root['mtime_ns'])}}
 
 
 def _revert_prepared(tx_dir, tx, swap, pending, *, clear_if_missing=False):
@@ -782,7 +788,7 @@ def _run_gc(config, root, base, tx_dir, tx, snap, deadline, ctx, *, resuming=Fal
         if verify_dir is not None:
             s.private_dir(verify_dir, same_disk_as=base)
         with s.directory(swap) as o_fd:
-            o_live = verify_tree(o_fd, source_m, allowed_root_ctime_ns=tx.get('rootCtimeHot'), partial_ok=resuming, lease_fn=ctx['lease_fn'])
+            o_live = verify_tree(o_fd, _held_source(source_m, tx), allowed_root_ctime_ns=tx.get('rootCtimeHot'), partial_ok=resuming, lease_fn=ctx['lease_fn'])
             if o_live is None:
                 return _mark_check(tx_dir, tx, '旧副本存在活跃写者，保留两份。')
             o_inodes = tree_inodes(o_live)
@@ -1387,7 +1393,7 @@ def migrate(config, root, base, entry, key, snap, cache, rate_ctrl, deadline, ct
             return {**row_base, 'state': 'SKIPPED', 'allocBytes': source_m['allocBytes'], 'reason': '切换前输出持续变动，延后处理。'}
         try:
             with s.directory(swap) as o_fd:
-                if verify_tree(o_fd, source_m, allowed_root_ctime_ns=tx.get('rootCtimeHot'), lease_fn=ctx['lease_fn']) is None:
+                if verify_tree(o_fd, _held_source(source_m, tx), allowed_root_ctime_ns=tx.get('rootCtimeHot'), lease_fn=ctx['lease_fn']) is None:
                     return _mark_check(tx_dir, tx, '换链后检测到旧副本仍有写者，保留两份。')
         except (OSError, ValueError, probe.LeaseUnavailableError) as err:
             return _mark_check(tx_dir, tx, err)

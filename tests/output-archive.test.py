@@ -580,7 +580,7 @@ class DataLossTimings(ArchiveFixture):
         tx=self.trash.s.read_json(self.v3(jid)/'tx.json')
         source_m=self.trash.s.read_json(self.v3(jid)/'source.json')
         with self.archive.s.directory(self.v3(jid)/'swap') as o_fd:
-            self.archive.verify_tree(o_fd,source_m,allowed_root_ctime_ns=tx['rootCtimeHot'])
+            self.archive.verify_tree(o_fd,self.archive._held_source(source_m,tx),allowed_root_ctime_ns=tx['rootCtimeHot'])
 
         # Part B: Truncated/missing file in live F extends HOLD to 7d instead of deleting at 1h;
         # replacing F's root directory identity (dev, ino) -> immediate permanent CHECK!
@@ -980,6 +980,25 @@ class OnlineArchivePolicyAndFaults(ArchiveFixture):
         # Finally succeeds cleanly when healthy.
         self.now[0]=max(self.now[0],time.time()+10.0)
         self.assertEqual([r['state'] for r in self.collect() if r.get('jobId')==j_sym],['ARCHIVED'])
+
+    def test_exchange_that_updates_directory_mtime_still_releases(self):
+        # XFS updates the moved directory's mtime during the exchange; ext4 does not, so set it here.
+        jid,entry=self.job(content=b'weights')
+        self.now[0]=time.time()+10.0
+        def exchange(stage,j,detail):
+            if stage=='after_exchange_before_parent_fsync':os.utime(self.v3(j)/'swap')
+        self.assertEqual(self.collect(hook=exchange)[0]['state'],'ARCHIVED')
+        self.now[0]+=3601
+        self.assertEqual(self.collect()[0]['state'],'RELEASED')
+        self.assertEqual((self.read(jid)/'checkpoints/model').read_bytes(),b'weights')
+
+        # A later change to the held copy is still noticed.
+        jid2,_=self.job(content=b'keep-both')
+        self.assertEqual(self.collect(hook=exchange)[0]['state'],'ARCHIVED')
+        os.utime(self.v3(jid2)/'swap',(1,1))
+        self.now[0]+=3601
+        self.assertEqual(self.collect()[0]['state'],'CHECK')
+        self.assertTrue((self.v3(jid2)/'swap'/'checkpoints/model').is_file())
 
     def test_gc_mid_crash_resume_and_extra_file_stops_permanently(self):
         # GC mid-crash after unlinking 1 of 2 files -> resumes cleanly on next round!
