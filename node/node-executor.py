@@ -51,15 +51,20 @@ def low_priority_scan():
 
 def storage_collect():
     low_priority_scan();collected=[]
-    # Each cleanup is independent; a failure never skips the usage sample.
+    # Maintenance and usage sample always run before long-running output archival.
     for kind,step in (('trash',lambda:module('project-purge').Trash(CONFIG).collect()),('transfers',lambda:transfers().collect()),
                       ('terminals',lambda:module('terminal-lifecycle').Terminals(sys.modules[__name__]).collect())):
         try:collected+=step()
         except Exception as error:collected.append({'kind':kind,'state':'UNKNOWN','error':str(error)[:400]})
-    if CONFIG.get('archiveOutputs') is True:
-        try:collected+=module('output-archive').collect(CONFIG)
-        except Exception as error:collected.append({'kind':'outputArchive','state':'UNKNOWN','error':str(error)[:400]})
     module('storage-usage').refresh(projects())
+    if CONFIG.get('archiveOutputs') is True:
+        try:
+            moved=module('output-archive').collect(CONFIG)
+            collected+=moved
+            if any(row.get('state') in ('ARCHIVED','HOLD','RELEASED') for row in moved):
+                try:module('storage-usage').refresh(projects())
+                except Exception:pass
+        except Exception as error:collected.append({'kind':'outputArchive','state':'UNKNOWN','error':str(error)[:400]})
     return collected
 
 def data_imports():return module('data-import').DataImports(sys.modules[__name__])
@@ -366,7 +371,7 @@ def process(operation,args):
     try:
         if (operation in ('projects.retire','projects.retire.restore','projects.delete','outputs.delete')
                 or operation.startswith('files.') and (args.get('runId') or args.get('jobId'))):
-            with module('output-store').activity(CONFIG):return process_request(operation,args)
+            with module('output-store').io_lock(CONFIG):return process_request(operation,args)
         return process_request(operation,args)
     except OSError as error:
         if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise

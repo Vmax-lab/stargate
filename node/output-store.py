@@ -4,6 +4,7 @@ import fcntl
 import importlib.util
 import os
 from pathlib import Path
+import threading
 
 
 def module(name):
@@ -114,11 +115,40 @@ def direct(config,entry,owner,project):
     return path
 
 
+_IO_HELD=threading.local()
+
+
+@contextlib.contextmanager
+def io_lock(config,*,exclusive=False):
+    """Short lock for output setup, file chunks, trash ops and switch/GC."""
+    root=d.root(config,'root')
+    key=str(root)
+    held=getattr(_IO_HELD,'locks',None)
+    if held is None:held=_IO_HELD.locks={}
+    current=held.get(key)
+    if current is not None:
+        mode,depth=current
+        if exclusive and mode!='ex':raise BlockingIOError('当前线程已持有共享输出锁。')
+        held[key]=(mode,depth+1)
+        try:yield
+        finally:
+            if held[key][1]==1:del held[key]
+            else:held[key]=(mode,held[key][1]-1)
+        return
+    fd=os.open(root/'.output-io',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB if exclusive else fcntl.LOCK_SH)
+        held[key]=('ex' if exclusive else 'sh',1)
+        try:yield
+        finally:held.pop(key,None)
+    finally:os.close(fd)
+
+
 @contextlib.contextmanager
 def activity(config,*,commit=False):
-    """Containers share all outputs. Never wait for a long copy to start a job."""
+    """Legacy whole-run lock kept for older runners; archiver no longer waits on it."""
     root=d.root(config,'root')
-    fd=os.open(root/'.output-use',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    fd=os.open(root/'.output-use',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     try:
         if commit:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         else:

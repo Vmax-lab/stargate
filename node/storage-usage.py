@@ -47,6 +47,48 @@ class Sample:
         for mount,_ in self.disks:
             row=next((fs for fs in filesystems or [] if isinstance(fs,dict) and mount in (fs.get('mountPoints') or [])),None)
             if row is not None and row.get('quota') is True and isinstance(row.get('ids'),dict):self.filesystems[mount]=row
+        self.hot_mount=self.mount(root)
+        self.hot_deductions,self.incomplete_outputs=self._archive_adjustments(root)
+
+    def _archive_adjustments(self,root):
+        """Subtract held old copies on the hot disk and flag samples crossing a switch."""
+        deductions={};incomplete=set()
+        v3=root/'.output-switch'/'v3'
+        try:entries=list(v3.iterdir())
+        except OSError:return deductions,incomplete
+        sample_ts=None
+        if isinstance(self.checked,str) and self.checked:
+            try:sample_ts=datetime.fromisoformat(self.checked.replace('Z','+00:00')).timestamp()
+            except ValueError:sample_ts=None
+        q=module('quota-ids')
+        for folder in entries:
+            tx=saved(folder/'tx.json')
+            if not isinstance(tx,dict) or tx.get('version')!=3:continue
+            owner,project=tx.get('ownerId'),tx.get('project')
+            if not owner or not project:continue
+            key=q.outputs_key(owner,project)
+            state=tx.get('state')
+            if state=='COPYING':
+                if tx.get('tagStartedAt') is not None:incomplete.add(key)
+                continue
+            tag_started=tx.get('tagStartedAt')
+            switched_at=tx.get('switchedAt')
+            gc_started=tx.get('gcStartedAt')
+            swap_exists=(folder/'swap').is_dir() and not (folder/'swap').is_symlink()
+            if state in ('PREPARED','GC'):
+                incomplete.add(key);continue
+            if state in ('HOLD','CHECK'):
+                if not swap_exists:continue
+                if sample_ts is None or switched_at is None:
+                    incomplete.add(key);continue
+                if tag_started is not None and sample_ts<tag_started:
+                    continue
+                if sample_ts<=switched_at or (gc_started is not None and sample_ts>=gc_started):
+                    incomplete.add(key);continue
+                hot_bytes=tx.get('hotBytes')
+                if type(hot_bytes) is int and hot_bytes>0:
+                    deductions[key]=deductions.get(key,0)+hot_bytes
+        return deductions,incomplete
 
     @property
     def checked(self):return self.quota.get('checkedAt') if isinstance(self.quota,dict) else None
@@ -62,6 +104,9 @@ class Sample:
             if not str(raw).isdigit() or not isinstance(row,dict):continue
             key=self.names.get(int(raw)) if int(raw) else None
             totals[key]=totals.get(key,0)+int(row.get('bytes') or 0)
+        if mount==self.hot_mount and self.hot_deductions:
+            for key,deduct in self.hot_deductions.items():
+                if key in totals:totals[key]=max(0,totals[key]-deduct)
         return totals
 
     def size(self,key,path,*,may_vanish=False):
@@ -75,10 +120,11 @@ class Sample:
         mount=self.mount(path)
         if mount not in self.filesystems:return None
         totals=self.bytes(mount)
-        if key in totals:return {'size':totals[key],'complete':True}
+        complete=key not in self.incomplete_outputs
+        if key in totals:return {'size':totals[key],'complete':complete}
         value=next((value for value,name in self.names.items() if name==key),None)
         if value is None or (may_vanish and type((self.quota or {}).get('next')) is int and value<self.quota['next']):
-            return {'size':0,'complete':True}
+            return {'size':0,'complete':complete}
         return None
 
     def limit(self,key,path):
@@ -159,7 +205,7 @@ def cached(ops,result):
         outputs=sample.size(q.outputs_key(owner,project),ops.store.root,may_vanish=True) if sample.migrated and available else None
         if history and outputs:
             cold=sample.size(q.outputs_key(owner,project),history,may_vanish=True)
-            outputs=({'size':outputs['size']+cold['size'],'complete':True,'archiveBytes':cold['size']} if cold else None)
+            outputs=({'size':outputs['size']+cold['size'],'complete':outputs['complete'] and cold['complete'],'archiveBytes':cold['size']} if cold else None)
         environment=sample.size(q.env_key(owner,project),ops.store.path,may_vanish=True) if sample.migrated else None
         row.update(files or {'size':None,'complete':False})
         row.update(sample.limit(q.files_key(owner,project),ops.store.path))
