@@ -18,18 +18,24 @@ test('authFailureView maps expired, denied, rate-limited, and upstream fault err
   const expired=authFailureView(Object.assign(Error('登录验证已失效'),{status:401}),{...opts,next:'/guide/training'});
   assert.equal(expired.httpStatus,401);
   assert.equal(expired.title,'需要重新登录');
-  assert.match(expired.message,/当前登录已失效/);
+  assert.equal(expired.message,'当前登录已失效，重新登录后回到刚才的页面。');
   assert.deepEqual(expired.actions,[
     {label:'重新登录',href:'/auth/login?next=%2Fguide%2Ftraining',primary:true},
     {label:'回主站',href:'https://portal.example/'},
   ]);
 
+  const expiredNoNext=authFailureView(Object.assign(Error('登录验证已失效'),{status:401}),opts);
+  assert.equal(expiredNoNext.message,'当前登录已失效，请重新登录。');
+  assert.equal(expiredNoNext.actions[0].href,'/auth/login');
+
   const forgedNext=authFailureView(Object.assign(Error('登录验证已失效'),{status:401}),{...opts,next:'https://evil.example/'});
+  assert.equal(forgedNext.message,'当前登录已失效，请重新登录。','forged next does not promise returning to previous page');
   assert.equal(forgedNext.actions[0].href,'/auth/login','forged next is discarded');
 
   const invalidGrant=authFailureView(Object.assign(Error('invalid_grant'),{error:'invalid_grant',next:'#jobs/run-1'}),opts);
   assert.equal(invalidGrant.httpStatus,401);
   assert.equal(invalidGrant.title,'需要重新登录');
+  assert.equal(invalidGrant.message,'当前登录已失效，重新登录后回到刚才的页面。');
   assert.equal(invalidGrant.actions[0].href,'/auth/login?next=%23jobs%2Frun-1');
 
   const denied=authFailureView(Object.assign(Error('无权进入'),{status:403}),opts);
@@ -166,6 +172,7 @@ test('portal renders state.html for /auth/callback and /auth/login failures whil
   assert.match(expired.headers['content-type'],/text\/html/);
   assert.match(expired.headers['cache-control'],/no-store/);
   assert.match(expired.text,/<h1 id="so-title">需要重新登录<\/h1>/);
+  assert.match(expired.text,/当前登录已失效，请重新登录。/);
   assert.match(expired.text,/href="\/auth\/login"[^>]*>重新登录<\/a>/);
   assert.match(expired.text,/href="https:\/\/portal\.example\/"[^>]*>回主站<\/a>/);
   assert.doesNotMatch(expired.text,/\{\{/);
@@ -187,6 +194,7 @@ test('portal renders state.html for /auth/callback and /auth/login failures whil
     Date.now=()=>realNow()+360000;
     const ownedExpired=await req(`/auth/callback?code=ok&state=${encodeURIComponent(txExpired.state)}`,{headers:{Cookie:txExpired.cookie}});
     assert.equal(ownedExpired.status,401);
+    assert.match(ownedExpired.text,/当前登录已失效，重新登录后回到刚才的页面。/);
     assert.match(ownedExpired.text,/href="\/auth\/login\?next=%2Fguide%2Ftraining"[^>]*>重新登录<\/a>/,'same browser keeps next after expiry');
   }finally{Date.now=realNow;}
 

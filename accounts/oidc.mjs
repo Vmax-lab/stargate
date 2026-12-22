@@ -27,7 +27,7 @@ export function authFailureView(error,{portalOrigin=null,next=null}={}){
     return {
       httpStatus:401,
       title:'需要重新登录',
-      message:'当前登录已失效，重新登录后回到刚才的页面。',
+      message:safeNext?'当前登录已失效，重新登录后回到刚才的页面。':'当前登录已失效，请重新登录。',
       actions:[
         {label:'重新登录',href:loginHref,primary:true},
         ...(home?[{label:'回主站',href:home}]:[]),

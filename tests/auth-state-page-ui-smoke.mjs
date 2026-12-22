@@ -68,7 +68,7 @@ try{
     const resp=await page.goto(origin+'/auth/callback?code=stale&state=expired');
     assert.equal(resp.status(),401);
     assert.equal(await page.locator('#so-title').innerText(),'需要重新登录');
-    assert.match(await page.locator('.so-scope').innerText(),/当前登录已失效/);
+    assert.equal(await page.locator('.so-scope').innerText(),'当前登录已失效，请重新登录。');
     const buttons=await page.locator('.so-actions a.so-button').evaluateAll(nodes=>nodes.map(n=>({
       text:n.textContent.trim(),href:n.getAttribute('href'),height:Math.round(n.getBoundingClientRect().height),
     })));
