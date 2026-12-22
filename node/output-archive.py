@@ -1066,10 +1066,7 @@ def _copy_files(config, entry, pending, tx_dir, tx, source_m, completed, rate_ct
     batch_records, batch_files_to_sync, batch_dirs = [], [], set()
     batch_bytes, batch_start = 0, ctx['monotonic']()
 
-    def flush_batch(p_fd):
-        nonlocal batch_bytes, batch_start
-        if not batch_records:
-            return
+    def each_batch_file(p_fd, action):
         cur_p, cur_fd = None, None
         try:
             for rel in batch_files_to_sync:
@@ -1085,12 +1082,21 @@ def _copy_files(config, entry, pending, tx_dir, tx, source_m, completed, rate_ct
                             cur_fd = os.dup(dp)
                 fd = _open_readonly(name, cur_fd)
                 try:
-                    os.fsync(fd)
+                    action(fd)
                 finally:
                     os.close(fd)
         finally:
             if cur_fd is not None:
                 os.close(cur_fd)
+
+    def flush_batch(p_fd):
+        nonlocal batch_bytes, batch_start
+        if not batch_records:
+            return
+        # Start writing the whole batch first: fsync alone, file by file, costs one journal commit each on a hard disk.
+        if hasattr(os, 'posix_fadvise'):
+            each_batch_file(p_fd, lambda fd: os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED))
+        each_batch_file(p_fd, os.fsync)
         for drel in sorted(batch_dirs):
             if drel == '':
                 os.fsync(p_fd)
