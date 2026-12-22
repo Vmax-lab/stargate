@@ -1,7 +1,8 @@
-// The account ("pass") menu: who is signed in, on which site, the way back to
-// the portal and what signing out of this site leaves signed in. The portal
-// and mission use the same order, so one person finds the same menu everywhere.
+// The top bar's site unit (the way home, and across to the other sites) and the account ("pass") menu.
+// The portal and Mission draw both from the same rules: one order of sites, one order of rows, the same
+// little openings; each site keeps its own look. A team's site has its own accounts, so it shows neither.
 import {escapeUI as esc,usableMachines} from './workbench-ui.js';
+import {identityPortalLink,preparePortalReturn} from './team-accounts-ui.js';
 
 // The portal draws the same 7×7 mark from the username (FNV-1a), so a person
 // looks alike on every site and two people with the same surname do not.
@@ -15,42 +16,79 @@ function paintIdent(node,seed){
   node.replaceChildren(...(seed?identCells(seed):[]).map(on=>Object.assign(document.createElement('span'),{className:on?'id-cell on':'id-cell'})));
 }
 
-// What this account is here: a team site names the team; ours says how many servers are open.
-export function siteRole(store,{site=null,team=false}={}){
-  const admin=store.principal?.role==='admin',label=site||'STARGATE';
-  if(team&&site)return `${site} · ${admin?'管理员':'成员'}`;
-  if(admin)return label+' · 管理员';
+// What this account is on this site; ours also says how many servers are open.
+export function siteRole(store,{team=false}={}){
+  if(store.principal?.role==='admin')return '管理员';
+  if(team)return '成员';
   const opened=usableMachines(store).length;
-  return label+' · 成员 · '+(opened?`已开通 ${opened} 台`:'未开通服务器');
+  return '成员 · '+(opened?`已开通 ${opened} 台`:'未开通服务器');
 }
 
 // Signing out here ends this site's session only; the line under the button says so.
-export function signOutScope({portal=null,team=false,site=null,operator=false}={}){
-  if(operator)return '退出后回到主站。';
-  if(team)return site?`只退出${site}。`:'只退出这个团队站。';
-  return portal?'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。':'只退出这个网站。';
+export function signOutText({team=false,portal=null,operator=false}={}){
+  if(operator)return {label:'结束代管并返回',scope:'只结束代管，STARGATE 仍然登录着。'};
+  if(team)return {label:'退出团队站',scope:'只退出当前团队站。'};
+  return {label:'退出 STARGATE',scope:portal?'只退出 STARGATE，其他网站已有的登录不受影响。':'只退出这个网站。'};
+}
+
+// The five sites in one order everywhere. STARGATE does not know what a member may open elsewhere, so the
+// other rows lead to that service's line on the portal, which says.
+const SITES=[['portal','J4RV1S 主站','账号与入口','/'],['amax','STARGATE','算力与任务',null],['mission','Mission','团队协作','/account#mission'],['media','Emby','影音','/account#media'],['network','Tail','设备接入','/account#network']];
+// Links to the main site. All but its front page say where they come from and, when followed, keep this tab's place,
+// so the page there can offer 「返回 STARGATE」.
+function leave(node,path){const front=path==='/';node.href=identityPortalLink(path,{from:!front});node.onclick=front?null:()=>{preparePortalReturn(path);};}
+const chevron='<svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="m1 1 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+// Whose accounts these are, or whose site our administrator is looking after. On a phone the two parts take a line each.
+function teamLabel(node,site,operator){
+  const text=operator?['正在代管','',site||'团队站']:[(site||'')+'团队站',' · ','独立账号'];
+  if(node.dataset.text===text.join(''))return;node.dataset.text=node.title=text.join('');
+  node.innerHTML=`<b>${esc(text[0])}</b><span class="brand-dot">${text[1]}</span><i${operator?' class="who"':''}>${esc(text[2])}</i>`;
+}
+export function installSites({portal=null,team=false,site=null}={}){
+  const nav=document.querySelector('#sites'),brand=nav.querySelector('.brand'),name=nav.querySelector('.brand-name'),label=nav.querySelector('#brand-site');
+  if(site||team){if(team)teamLabel(label,site,false);else label.textContent=site;label.hidden=false;if(site)brand.setAttribute('aria-label',`STARGATE · ${site} 算力`);}
+  if(!portal&&!team)return;
+  const back=Object.assign(document.createElement('a'),{className:'sites-home',id:'sites-home',href:'/',textContent:team?'回团队首页':'回主站'});
+  nav.prepend(back);nav.classList.add('joined');if(team)return;
+  leave(back,'/');
+  const menu=document.createElement('details');menu.className='site-menu';menu.id='site-menu';
+  menu.innerHTML=`<summary aria-label="站点切换，当前为 STARGATE${site?' · '+esc(site):''}">${chevron}</summary><div class="site-panel">${SITES.map(([id,title,use,path])=>
+    `<a href="#resources" data-site="${id}"${path?'':' aria-current="page"'}><span class="ap ap-${id}" aria-hidden="true"></span><span>${title}<small>${use}</small></span><em>${path?path==='/'?'':'在主站查看':'当前'}</em></a>`).join('')}</div>`;
+  menu.querySelector('summary').prepend(name);nav.append(menu);
+  for(const [id,,,path] of SITES){
+    const row=menu.querySelector(`[data-site=${id}]`);
+    if(path)leave(row,path);
+    else row.addEventListener('click',event=>{event.preventDefault();menu.open=false;menu.querySelector('summary').focus();});
+  }
 }
 
 export function renderPass(store,{portal=null,team=false,site=null}={}){
   const q=selector=>document.querySelector(selector),logged=!!store.principal;
   const user=store.users.find(row=>row.id===store.principal?.userId),name=logged?user?.name||store.principal.username:'未登录';
-  const role=logged?siteRole(store,{site,team}):'',operator=logged&&typeof store.data?.platformHome==='string',home=logged&&!!portal&&!team;
+  const platform=logged&&typeof store.data?.platformHome==='string'?store.data.platformHome:null,home=logged&&!!portal&&!team;
+  const role=logged?siteRole(store,{team}):'';
   paintIdent(q('#account-avatar'),logged?store.principal.username:'');paintIdent(q('#pass-avatar'),logged?store.principal.username:'');
-  q('#current-account').innerHTML=logged?`<span class="current-account-name">${esc(name)}</span><span class="current-account-user">@${esc(store.principal.username)}</span><span class="current-account-role">${esc(role)}</span>`:'尚未登录';
-  q('#profile-name').textContent=name;q('#profile-name').title=name;q('#profile-role').textContent=role;
+  q('#current-account').innerHTML=logged?`<span class="current-account-name"><b>${esc(name)}</b><i>${esc(site||'STARGATE')}</i></span><span class="current-account-role">${esc(role)}</span><span class="current-account-user">@${esc(store.principal.username)}</span>`:'尚未登录';
+  q('#profile-name').textContent=q('#acct-name').textContent=name;q('#profile-name').title=name;q('#profile-role').textContent=role;
   q('#account-menu-toggle').setAttribute('aria-label',logged?'账号菜单：'+name:'账号菜单');
-  const back=q('#pass-portal'),account=q('#edit-profile'),all=q('#pass-logout-all'),scope=q('#pass-scope');
-  back.hidden=account.hidden=all.hidden=!home;
-  if(home){back.href=new URL('/',portal).href;all.href=new URL('/account',portal).href;}
-  q('#switch-account').textContent=logged?team?'退出':'退出 STARGATE':'登录';
-  scope.textContent=logged?signOutScope({portal,team,site,operator}):'';scope.hidden=!logged;
+  const account=q('#edit-profile'),devices=q('#pass-devices'),scope=q('#pass-scope'),leaving=signOutText({team,portal,operator:!!platform});
+  account.hidden=devices.hidden=q('#pass-local').hidden=!home;
+  if(home){leave(account,'/account');leave(devices,'/account#network');}
+  // Our administrator inside a team's site: the way back and who is being looked after take the team's own place.
+  if(team){
+    const back=q('#sites-home'),label=q('#brand-site');
+    back.textContent=platform?'返回 STARGATE':'回团队首页';back.href=platform||'/';
+    teamLabel(label,site,!!platform);
+  }
+  q('#switch-label').textContent=logged?leaving.label:'登录';
+  scope.textContent=logged?leaving.scope:'';scope.hidden=!logged;
 }
 
 export function installDingTalkSettings(store){
   const open=document.createElement('button');
   open.type='button';open.id='ding-settings';open.className='button quiet pass-row';
   open.textContent='钉钉群通知设置';open.hidden=true;
-  document.querySelector('#edit-profile').before(open);
+  document.querySelector('#pass-guide').after(open);
   const dialog=document.createElement('dialog');
   dialog.className='modal ding-contact';dialog.setAttribute('aria-labelledby','ding-contact-title');
   dialog.innerHTML=`<form autocomplete="off">

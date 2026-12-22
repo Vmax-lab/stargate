@@ -1,4 +1,5 @@
 /* 退出进行中和没退完时，按站列出。接在 signed-out.css 之后。 */
+#so-title{text-wrap:balance}
 .wordmark{display:block;height:auto;aspect-ratio:9753/711;fill:var(--ink)}
 .so-mark{display:flex;align-items:center;gap:var(--s-4)}
 .so-mark .wordmark{flex:none;width:180px;fill:var(--ink-3)}

@@ -43,7 +43,7 @@ test('the resource page names split cards, never counts them free and shows no s
   const snapshot={stale:false,hosts:[host(gpus,{connected:true,health:'ok',observeOnly:false,jobs:[],schedulableIndices:[2,3]})]};
   for(const metricMode of ['memory','utilization']){
     const html=resourceCards({machines:[machine],production:true,snapshot,metricMode,selectedGPU:0,usable:[machine.id]});
-    assert.ok(html.includes('<span class="resource-status"><i class="resource-live" aria-hidden="true"></i>监控在线</span>'),'server status');
+    assert.match(html,/<i class="resource-live"[^>]*><\/i>/);assert.match(html,/<p class="sr-only"><span class="resource-status">监控在线<\/span>/,'nothing out of the ordinary: the dot shows it, the words stay for a screen reader');
     assert.ok(!html.includes('调度异常'),'no scheduler fault');
     assert.match(html,new RegExp(`aria-label="GPU 0 · [^"]*${EMPTY}`));
     assert.match(html,/aria-label="GPU 1 · [^"]*这张卡已切分成 2 个实例（MIG），暂不参与整卡调度/);

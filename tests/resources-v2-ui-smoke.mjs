@@ -85,7 +85,7 @@ try{
       // Every width jumps to a server from the horizon: under its marks on a wide screen, a strip to swipe on a phone.
       const strip=page.locator('.resource-switch');assert.equal(await strip.isVisible(),true);assert.equal(await strip.count(),1);
       {
-        assert.deepEqual(await strip.locator('button>span:last-child').allTextContents(),['空闲 2','‖ 维护','未开通','未知']);
+        assert.deepEqual(await strip.locator('button>span:last-child').allTextContents(),['空闲 2 · 24 GiB','‖ 维护 · 24 GiB','未开通','未知 · 24 GiB']);
         await strip.locator('[data-resource-jump="node-silent"]').click();await detail.waitFor();
         assert.equal(await page.evaluate(()=>document.activeElement?.dataset.resourceSelect),'node-silent');
         await page.locator('[data-resource-collapse]').click();await detail.waitFor({state:'detached'});

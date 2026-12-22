@@ -1,11 +1,5 @@
-.sb #page-admin{container:admin-console / inline-size;min-width:0}
-.sb .admin-frame{display:grid;grid-template-columns:minmax(176px,220px) minmax(0,1fr);gap:clamp(24px,4cqi,48px);align-items:start;padding-block:12px 32px}
-.sb .admin-content-column,.sb #admin-content,.sb .admin-section-host{min-width:0}
-.sb .admin-denied{padding:clamp(24px,5cqi,56px);min-height:240px;display:grid;align-content:center;gap:16px;border:1px solid var(--line-2);border-radius:var(--r-xs);background:var(--bg-1)}
-.sb .admin-denied h2{font:300 clamp(28px,4cqi,56px)/1.15 var(--display);margin:0;letter-spacing:-.035em;overflow-wrap:anywhere}
-.sb .admin-denied p{color:var(--ink-3);font:14px/1.7 var(--sans);margin:0}
-.sb .admin-return{justify-self:start;white-space:nowrap}
-@container admin-console (max-width:700px){
-  .sb .admin-frame{grid-template-columns:minmax(0,1fr);gap:24px}
-  .sb .admin-denied{min-height:200px}
-}
+.sb #page-admin,.sb .admin-content-column,.sb #admin-content,.sb .adm-sec{min-width:0}
+/* Not an administrator: say so, and the way back. */
+.sb .admin-denied:not([hidden]){display:grid;justify-items:start;gap:var(--s-3);padding:var(--s-2) 0;border:0;background:none}
+.sb .admin-denied h2{margin:0;font:var(--w-reg) var(--num-l)/1.25 var(--display);color:var(--ink);overflow-wrap:anywhere}
+.sb .admin-return{margin-left:calc(-1 * var(--s-4));white-space:nowrap}

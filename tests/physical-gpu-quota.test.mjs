@@ -48,7 +48,7 @@ test('the quota ledger groups node queues with occupied cards and portal waits w
  const jobs=[running('a',[0]),running('b',[0]),running('node-queued',[],{state:'PENDING',cards:1,nodeJobId:'Jqueued',placement:share(0)}),running('portal-wait',[],{state:'SUBMITTING',dispatchPending:true,cards:2})],client=new DemoClient();
  client.data={jobs,users:[{id:userId,name:'Fixture',enabled:true,role:'member',total:2,limits:{[machine]:2}}]};client.principal={userId,role:'member'};
  const html=quotaLedgerHTML(client);
- assert.match(html,/1 \/ 2/);assert.match(html,/占用额度<\/span><strong>1/);assert.match(html,/等待额度（不占额度）<\/span><strong>0/);
+ assert.match(html,/1 \/ 2/);assert.match(html,/占用额度<\/span><b>3 个任务/);assert.match(html,/等待额度（不占额度）<\/span><b>1 个任务/);
  assert.match(html,/已派发，等待显卡/);assert.match(html,/申请 2 张/);
 });
 
