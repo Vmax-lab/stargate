@@ -186,7 +186,9 @@ test('a team sees cards that our tasks borrow as free, like its other idle cards
   await writeFile(path,JSON.stringify(data));for(const portal of f.service.portals)await portal.refreshGPUQ();
   const view=service=>service.state(service.principal(service===f.service?f.home.admin:f.team.admin)).gpuq.hosts.find(row=>row.id===shared);
   const team=view(f.teamService),cards=team.gpus.map(({index,uuid,...gpu})=>gpu);
-  for(const card of cards)assert.deepEqual(card,cards[0]);
+  // The only trace of a borrowed card is the flag that colours it: no reading, task or name.
+  assert.deepEqual(team.gpus.filter(gpu=>gpu.lent).map(gpu=>gpu.index),job.assigned_gpu_indices);
+  for(const {lent,...card} of cards)assert.deepEqual(card,(({lent:_,...first})=>first)(cards[0]));
   assert.equal(cards[0].available,true);assert.equal(cards[0].utilization,null);
   assert.deepEqual([team.gpuq.jobs,team.tasks],[[],[]]);
   assert.ok(f.teamService.gpuq.hosts.find(row=>row.id===shared).gpuq.schedulableIndices.includes(busy.index));

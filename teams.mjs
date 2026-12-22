@@ -75,7 +75,7 @@ export function withoutBorrowed(snapshot){
       // A card in MIG mode is never a free whole card, borrowed or not.
       const available=gpu.mig?.enabled!==true&&gpu.processesAvailable===true&&!processes.length&&!held.has(gpu.index)
         &&(borrowed.has(gpu.index)||host.gpuq?.schedulableIndices?.includes(gpu.index));
-      return {...gpu,processes,...(available?{available,memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
+      return {...gpu,processes,...(available?{available,...(borrowed.has(gpu.index)?{lent:true}:{}),memoryUsedMiB:null,utilization:null,temperatureC:null,powerDrawW:null}:{})};
     });
     const free=gpus.filter(gpu=>gpu.available&&borrowed.has(gpu.index)).map(gpu=>gpu.index);
     // A half card a borrowed job holds is free to the team, like a borrowed whole card.

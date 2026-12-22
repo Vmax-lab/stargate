@@ -160,6 +160,8 @@
 .sb .jr-card-w{min-width:0;font-size:var(--fs-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .jr-who{color:var(--ink-3)}
 .sb .jr-card:is(.s-used,.s-split) .jr-card-w{color:var(--ink-2)}
+.sb .jr-card.s-lent{border-color:var(--prep);background-color:var(--prep-bg)}
+.sb .jr-card.s-lent .jr-card-w{color:var(--prep)}
 .sb .jr-card.s-unknown{background-image:var(--jr-hatch)}
 .sb .jr-card .jr-tape{min-width:0;height:10px}
 .sb .jr-card-m{align-self:end;font:var(--fs-micro)/1.4 var(--mono);color:var(--ink-3)}

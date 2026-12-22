@@ -95,6 +95,10 @@
 .sb .resource-fill-own{fill:var(--fill-mine);stroke:none}
 .sb .resource-row.closed .resource-fill{background:var(--fill-anon)}
 .sb .resource-tower-bar.free .resource-fill{display:none}
+.sb .resource-tower.lent{border-color:var(--prep);background:var(--prep-bg)}
+.sb .resource-tower.lent[aria-pressed=true]{border-color:var(--ink)}
+.sb .resource-tower.free.lent .resource-bay-word{color:var(--prep)}
+.sb .resource-tower-bar.lent{background:color-mix(in srgb,var(--prep) 35%,transparent);border-bottom-color:var(--prep)}
 .sb .resource-tower-bar.split::after{content:"";position:absolute;top:0;bottom:0;left:50%;border-left:1px dashed var(--line-ctl)}
 .sb .resource-tower-bar.unknown{background:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px)}
 /* A free card on a server under maintenance is paused, not free: it carries the pause mark. */
