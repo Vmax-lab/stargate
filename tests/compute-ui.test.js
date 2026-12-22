@@ -139,3 +139,19 @@ test('fleet summary totals free, busy and queued independently and preserves unk
   assert.deepEqual(resourceTotals([resourceServerView(machine)]),{free:null,busy:null,unknown:machine.cards,queued:null});
   assert.deepEqual(resourceTotals([]),{free:null,busy:null,queued:null});
 });
+
+test('allocated cards show the matched task even before a GPU context appears',()=>{
+  const job={id:'native-a',state:'RUNNING',assigned_gpu_indices:[0]};
+  const task={id:'portal-a',nodeJobId:job.id,source:'portal',state:'RUNNING',name:'渲染测试',submitter:{name:'测试成员'}};
+  const host={gpuq:{connected:true,health:'ok',jobs:[job],schedulableIndices:[1]},tasks:[task]};
+  const owner=()=>render({host}).match(/class="resource-gpu-owner">([\s\S]*?)<\/div>/)?.[1]||'';
+  assert.match(owner(),/渲染测试.*测试成员/);
+  const html=render({host,gpus:[gpu(0,{processes:[{pid:21,type:'graphics',memoryUsedMiB:417}]}),gpu(1)]});
+  assert.match(html,/21 · 图形/);
+  assert.match(html,/外部进程／未确认归属/);
+  job.gpu_release={reason:'idle'};
+  assert.doesNotMatch(owner(),/渲染测试/);
+  delete job.gpu_release;
+  task.nodeJobId='unrelated';
+  assert.doesNotMatch(owner(),/渲染测试/);
+});

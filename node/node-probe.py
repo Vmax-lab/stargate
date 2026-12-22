@@ -12,6 +12,7 @@ import re
 import stat
 import subprocess
 import unicodedata
+from xml.etree import ElementTree
 from pathlib import Path
 
 import importlib.util
@@ -121,6 +122,34 @@ def parse_processes(raw):
     return processes, malformed, truncated
 
 
+def add_graphics(processes, parents, xml):
+    """Supplement CUDA rows by physical UUID and PID, without counting the display server."""
+    seen = {(parents.get(p['uuid'], p['uuid']), p['pid']) for p in processes}
+    for gpu in ElementTree.fromstring(xml).findall('gpu'):
+        uuid = (gpu.findtext('uuid') or '').strip()
+        if not uuid.startswith('GPU-'):
+            continue
+        for row in gpu.findall('processes/process_info'):
+            if 'G' not in (row.findtext('type') or '').strip().split('+'):
+                continue
+            executable = (row.findtext('process_name') or '').strip()
+            if executable in ('/usr/lib/xorg/Xorg', '/usr/bin/Xorg', '/usr/libexec/Xorg'):
+                continue
+            pid = (row.findtext('pid') or '').strip()
+            if not pid.isascii() or not pid.isdecimal() or not 0 < int(pid) <= 2_147_483_647:
+                continue
+            key = (uuid, int(pid))
+            if key in seen:
+                continue
+            if len(processes) >= MAX_PROCESSES:
+                return True
+            seen.add(key)
+            memory = (row.findtext('used_memory') or '').strip().removesuffix(' MiB')
+            processes.append({'uuid': uuid, 'pid': int(pid), 'name': label(executable.rsplit('/', 1)[-1]) or None,
+                              'owner': None, 'memoryUsedMiB': number(memory), 'type': 'graphics'})
+    return False
+
+
 def process_metadata(pids):
     if not pids:
         return {}
@@ -180,6 +209,12 @@ def probe_gpus():
                        '--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory',
                        '--format=csv,noheader,nounits'], 3)
         processes, malformed, truncated = parse_processes(raw)
+        try:
+            xml = command(['/usr/bin/nvidia-smi', '-q', '-x'], 3)
+            truncated |= add_graphics(processes, parents, xml)
+        except (ValueError, OSError, subprocess.SubprocessError, ElementTree.ParseError):
+            # Preserve compute data on drivers without a usable XML report.
+            pass
         metadata_error = False
         try:
             metadata = process_metadata({p['pid'] for p in processes})

@@ -31,7 +31,7 @@ class Probe(unittest.TestCase):
         for index, (job, attempt) in enumerate(running):
             pid = 10000 + index
             memberships[pid] = {attempt['unit_name'] + '.service'}
-            gpus.append({'index': index, 'processes': [{'pid': pid, 'owner': 'nobody'}]})
+            gpus.append({'index': index, 'processes': [{'pid': pid, 'owner': 'nobody', 'type': 'graphics' if index == 0 else 'compute'}]})
 
         def command(argv, timeout):
             self.assertEqual(argv[:-1], [str(self.root / 'gpu'), '--json', 'q', '--limit'])
@@ -81,6 +81,8 @@ console.log(JSON.stringify(value.hosts.find(h=>h.id===host.id)));
 '''
         visible = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', script, str(path)], cwd=ROOT, text=True))
         self.assertEqual(len(visible['gpuq']['jobs']), 108)
+        self.assertEqual(visible['gpus'][0]['processes'][0]['type'], 'graphics')
+        self.assertEqual(visible['gpus'][1]['processes'][0]['type'], 'compute')
         for gpu, (job, _) in zip(visible['gpus'], running):
             self.assertEqual(gpu['processes'][0]['task']['id'], 'portal-' + job['id'])
             self.assertEqual(gpu['processes'][0]['task']['submitter']['username'], 'team-member')
@@ -97,6 +99,27 @@ console.log(JSON.stringify(value.hosts.find(h=>h.id===host.id)));
         self.assertEqual([row['id'] for row in result['tasks'][:100]], [row['id'] for row in pending[:100]])
         self.assertEqual([gpu['processes'][0]['task']['id'] for gpu in result['gpus']],
                          [job['id'] for job, _ in running])
+
+
+class GraphicsProbe(unittest.TestCase):
+    def test_graphics_only_and_mixed_contexts(self):
+        def sample(argv, timeout):
+            if argv[1].startswith('--query-gpu=index'):
+                return '0, GPU-a, Example, 24564, 450, 0, Disabled'
+            if argv[1].startswith('--query-compute-apps'):
+                return 'GPU-a, 19, python, 20'
+            if argv[1:] == ['-q', '-x']:
+                return """<nvidia_smi_log><gpu><uuid>GPU-a</uuid><processes>
+                <process_info><pid>12</pid><type>G</type><process_name>/usr/lib/xorg/Xorg</process_name></process_info>
+                <process_info><pid>19</pid><type>C+G</type></process_info>
+                <process_info><pid>21</pid><type>G</type><process_name>/private/python</process_name>
+                <used_memory>417 MiB</used_memory></process_info></processes></gpu></nvidia_smi_log>"""
+            return ''
+        with patch.object(probe, 'command', side_effect=sample):
+            card = probe.probe_gpus()['gpus'][0]
+        self.assertTrue(card['processesAvailable'])
+        self.assertEqual([(p['pid'], p['type'], p['name'], p['memoryUsedMiB']) for p in card['processes']],
+                         [(19, 'compute', 'python', 20), (21, 'graphics', 'python', 417)])
 
 
 class MigProbe(unittest.TestCase):
