@@ -2,6 +2,7 @@
 // plain tables on one page. Quotas save through policy.save, maintenance through
 // maintenance.set, the Aliyun account through cloud.auth.*; limits and reasons open in sheets.
 import {registerAdminSection} from './admin-ui.js';
+import {memberForRoute} from './navigation.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {infoHTML} from './workbench-ui.js';
 import {keepOpen} from './keep-open.js';
@@ -27,8 +28,48 @@ export function adminRoomUI(store,{machines,refresh}){
     function rows(){return [...store.users].filter(u=>filter!=='pending'||pending(u)).sort((a,b)=>Number(pending(b))-Number(pending(a))||a.username.localeCompare(b.username,'zh-CN'));}
     // A refresh rewrites only the rows that changed and leaves the rest of the section in place: rewriting the
     // whole section every 15 s made Safari throw the page back toward the top.
-    let shown=null;
+    let shown=null,locatedKey=null,autoSwitchedFor=null;
+    function syncLocatedMember(targetId){
+      const existingNotice=el.querySelector('[data-adm-locate-notice]');
+      for(const tr of el.querySelectorAll('tr[data-adm-located]')){
+        if(tr.dataset.admUser!==targetId){tr.removeAttribute('data-adm-located');tr.removeAttribute('aria-current');}
+      }
+      if(!targetId){existingNotice?.remove();locatedKey=null;return;}
+      const user=store.users.find(u=>u.id===targetId)||null;
+      const row=user?el.querySelector(`.adm-tbl>tbody>tr[data-adm-user="${CSS.escape(targetId)}"]`):null;
+      if(row){row.dataset.admLocated='true';row.setAttribute('aria-current','true');}
+      let notice=existingNotice;
+      if(!notice){
+        notice=document.createElement('p');
+        notice.className='jr-hint adm-lede';
+        notice.dataset.admLocateNotice='1';
+        notice.setAttribute('role','status');
+        const headEl=el.querySelector('.adm-head');
+        if(headEl)headEl.after(notice);else el.prepend(notice);
+      }
+      if(row){
+        notice.textContent=`已定位成员：${user.name||user.username}（${user.username}）。如需调整额度，请点击该行的“编辑”或“批准全部额度”。`;
+        notice.dataset.admLocateState='found';
+      }else if(user){
+        notice.textContent=`成员 ${user.name||user.username}（${user.username}）不在当前筛选列表里，请切换到“全部”查看。`;
+        notice.dataset.admLocateState='filtered';
+      }else{
+        notice.textContent=`当前站点成员列表里找不到这位成员（ID：${targetId}），可能尚未同步到本站、尚未开通本站权限，或地址有误。`;
+        notice.dataset.admLocateState='missing';
+      }
+      const key=`${targetId}:${notice.dataset.admLocateState}`;
+      if(locatedKey!==key){
+        locatedKey=key;
+        (row||notice).scrollIntoView({block:row?'center':'start',behavior:'instant'});
+      }
+    }
     function render(){
+      const targetId=memberForRoute(location.hash);
+      if(!targetId)autoSwitchedFor=null;
+      else if(targetId!==autoSwitchedFor){
+        autoSwitchedFor=targetId;
+        if(filter==='pending'&&store.users.some(u=>u.id===targetId))filter='all';
+      }
       const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage');
       const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在 <a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">J4RV1S 主站</a> 管理。</p>`:'';
       const head=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
@@ -49,9 +90,11 @@ export function adminRoomUI(store,{machines,refresh}){
         for(const [index,row] of body.entries())if(row!==before.body[index]&&current[index]){
           const next=document.createElement('template');next.innerHTML=`<table><tbody>${row}</tbody></table>`;current[index].replaceWith(next.content.querySelector('tr'));
         }
+        syncLocatedMember(targetId);
         return;
       }
       keepOpen(el,()=>{el.innerHTML=head+body.join('')+tail;});
+      syncLocatedMember(targetId);
     }
     function editLimits(user){
       const draft=store.get(user.id);

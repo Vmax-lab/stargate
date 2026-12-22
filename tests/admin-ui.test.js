@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAdminRegistry,createAdminUI} from '../dist/admin-ui.js';
+import {createAdminRegistry,createAdminUI,adminSectionForRoute,adminHashForRoute} from '../dist/admin-ui.js';
+import {memberForRoute,pageForRoute} from '../dist/navigation.js';
 
 function fixture(t){
   const original={document:globalThis.document,location:globalThis.location,history:globalThis.history};
@@ -58,4 +59,23 @@ test('a failed mount can retry without aborting sibling sections',async t=>{
   const failure=f.nodes['admin-content'].children[2];assert.equal(failure.children[0].textContent,'暂时无法显示这个区块。');
   failure.children[1].events.click();await Promise.resolve();
   assert.equal(attempts,2);assert.equal(stopped,1);assert.equal(sibling.signal.aborted,false);
+});
+
+test('#admin/members/<id> routes to the members section without clobbering the hash or section scroll',t=>{
+  assert.equal(memberForRoute('#admin/members/7c4ada62-ebcc-4bc3-87c6-e6495e632870'),'7c4ada62-ebcc-4bc3-87c6-e6495e632870');
+  assert.equal(memberForRoute('admin/members/user_01'),'user_01');
+  assert.equal(pageForRoute('#admin/members/user_01'),'admin');
+  assert.equal(adminSectionForRoute('#admin/members/user_01'),'members');
+  assert.equal(adminHashForRoute('#admin/members/user_01'),'#admin/members/user_01');
+  for(const bad of ['#admin/members','#admin/members/','#admin/members/-bad','#admin/members/a/b','#admin/members/<b>','#admin/members/'+'a'.repeat(65),'#admin/other/user_01']){
+    assert.equal(memberForRoute(bad),null,bad);
+  }
+  const f=fixture(t);
+  f.registry.register(f.section('members',5));
+  location.hash='#admin/members/user_01';
+  f.control.update();
+  assert.equal(f.control.currentSection(),'members');
+  assert.equal(location.hash,'#admin/members/user_01');
+  const membersHost=f.nodes['admin-content'].children[0];
+  assert.equal(membersHost.scrolls,0,'section scroll yields to row-level member locate');
 });

@@ -1,10 +1,23 @@
 // Member accounts of a portal that keeps its own instead of using the unified one.
 import {confirmSheet} from './sheet-ui.js';
+import {rememberResumeTarget} from './navigation.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const ownAccounts=()=>globalThis.GPUQ_OWN_ACCOUNTS===true;
-export function identityPortalLink(path){
+export function identityPortalLink(path,{from=false}={}){
   const portal=globalThis.GPUQ_CENTRAL_IDENTITY?.portal;
-  return !ownAccounts()&&portal?new URL(path,portal).href:null;
+  if(ownAccounts()||!portal)return null;
+  const url=new URL(path,portal);
+  if(from)url.searchParams.set('from','amax');
+  return url.href;
+}
+// Record this tab's current location before leaving for the main portal, and tag from=amax
+// so the portal's "返回 STARGATE" link brings this tab back through /resume.
+export function preparePortalReturn(path,{current,storage}={}){
+  const href=identityPortalLink(path,{from:true});
+  if(!href)return null;
+  const here=current??(globalThis.location?globalThis.location.pathname+globalThis.location.hash:'/#resources');
+  rememberResumeTarget(here,{storage,team:ownAccounts()});
+  return href;
 }
 export const accountButtons=user=>ownAccounts()?`<button type="button" class="jr-link" data-account="role">${user.role==='admin'?'取消管理员':'设为管理员'}</button>
   <button type="button" class="jr-link" data-account="reset">重置密码</button> <button type="button" class="jr-link" data-account="enabled">${user.enabled?'停用':'启用'}</button>${user.enabled?'':' <button type="button" class="jr-link danger" data-account="delete">删除</button>'}`:'';

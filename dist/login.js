@@ -1,4 +1,5 @@
 // Sign-in page of a portal that keeps its own accounts.
+import {returnLocation} from './navigation.js';
 // A site with a display name (a team's, or ours from site.json) says so before anyone signs in.
 const site=typeof globalThis.GPUQ_SITE?.name==='string'?globalThis.GPUQ_SITE.name:null;
 if(site){const label=document.querySelector('#site');label.textContent=site;label.hidden=false;document.title=`登录 · ${site} · STARGATE`;}
@@ -21,8 +22,9 @@ form.addEventListener('submit',async event=>{
   try{
     if(registering){await post('register',{username,password,name,invite});toggle.click();}
     await post('login',{username,password,client:'browser'});
-    // Back to the page that sent us here; only an in-app hash is kept, so it never leaves this site.
+    // Back to the page that sent us here; only an in-app hash or a known guide chapter is kept.
     const next=new URLSearchParams(location.search).get('next');
-    location.replace('/'+(/^#[a-z][a-z0-9/_-]{0,127}$/i.test(next||'')?next:''));
+    const anchor=typeof next==='string'&&next.startsWith('/guide')&&!next.includes('#')&&/^#[a-z][a-z0-9-]{0,63}$/.test(location.hash)?location.hash:'';
+    location.replace(returnLocation((next||'')+anchor));
   }catch(error){problem.textContent=error.message;problem.hidden=false;submit.disabled=false;}
 });
