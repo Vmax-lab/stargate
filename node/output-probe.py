@@ -178,7 +178,7 @@ class ProcessSnapshot:
         return bool(self.write_maps & inodes)
 
     def missing_archive_reason(self, owner, jid, key):
-        """DECISIONS §4: missing-archive container blocks same owner, explicit argv ref, or unknown owner."""
+        """A container missing the archive mount blocks same-owner outputs, explicit argv refs, or all outputs if owner is unknown."""
         for item in self.missing_archive:
             if item.get('unknown'):
                 return '存在无法识别归属且缺少归档挂载的容器'
@@ -192,7 +192,7 @@ class ProcessSnapshot:
 def scan_processes(outputs_dir, archive_projects, *, proc_root=None, self_pid=None,
                    unit_to_job=None, job_specs=None, terminal_specs=None,
                    outputs_mount_id=None, archive_mount_id=None):
-    """Single-pass read-only scan of readable /proc entries (DECISIONS §3 & §4)."""
+    """Single-pass read-only scan of readable /proc entries for open references, writable maps, and missing archive mounts."""
     proc = Path('/proc') if proc_root is None else Path(proc_root)
     if not proc.exists():
         if proc_root is None and sys.platform != 'linux':

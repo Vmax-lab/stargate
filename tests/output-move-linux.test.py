@@ -139,7 +139,7 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_wr.terminate(); p_wr.wait(timeout=5)
 
-        # 2. Writable MAP_SHARED after closing FD (Timing #1) -> real F_SETLEASE returns EAGAIN -> SKIPPED.
+        # 2. Writable MAP_SHARED after closing FD -> real F_SETLEASE returns EAGAIN -> SKIPPED.
         p_mmap = self.spawn(
             'import mmap, os, sys, time\n'
             'fd = os.open(sys.argv[1], os.O_RDWR)\n'
@@ -155,7 +155,7 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         self.assertEqual(sum(r['count'] for r in rows if r['state'] == 'SKIPPED'), 1)
         p_mmap.terminate(); p_mmap.wait(timeout=5)
 
-        # 3. PR_SET_DUMPABLE=0 child holding write FD (Timing #3 unreadable /proc) -> real F_SETLEASE catches it!
+        # 3. PR_SET_DUMPABLE=0 child holding write FD (unreadable /proc) -> real F_SETLEASE catches it.
         p_nd = self.spawn(
             'import ctypes, sys, time\n'
             'ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n'  # PR_SET_DUMPABLE = 4
@@ -258,7 +258,7 @@ class LinuxDualFsOutputMove(unittest.TestCase):
         self.assertEqual([r['state'] for r in r2 if r['jobId'] == jid], ['RELEASED'])
         self.assertFalse((self.root / '.output-switch' / 'v3' / jid).exists())
 
-    def test_real_linux_review2_edit_on_cold_extends_hold_and_releases_after_7d(self):
+    def test_real_linux_edit_on_cold_extends_hold_and_releases_after_7d(self):
         jid, _ = self.make_job(content=b'linux-edit')
         self.assertEqual([r['state'] for r in self.archive.collect(self.config, env=self.env()) if r.get('jobId') == jid], ['ARCHIVED'])
         cold = self.archive_base / 'projects' / 'alice' / 'demo' / jid

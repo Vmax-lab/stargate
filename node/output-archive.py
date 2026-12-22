@@ -113,7 +113,7 @@ def _safe_projid(fd):
 
 
 def _safe_symlink_target(prefix, target):
-    """REVIEW-1 #1: allow absolute targets and relative targets that never escape the output root."""
+    """Allow absolute targets and relative targets that stay within the output root."""
     if not target:
         return False
     if target.startswith('/'):
@@ -460,7 +460,7 @@ def _load_db(config):
 
 
 def _fast_ex_check(config, root, jid, key, now, pressure):
-    """REVIEW-1 #4: O(1) DB + active-job argv check inside EX lock (no /proc or full-node scan)."""
+    """Fast DB and active-job argv check inside EX lock, avoiding /proc and full-node scans."""
     with contextlib.closing(sqlite3.connect(Path(config['database']).as_uri() + '?mode=ro', uri=True)) as db:
         cols = {row[1] for row in db.execute('PRAGMA table_info(jobs)')}
         fin_col = 'finished_at' if 'finished_at' in cols else 'NULL'
@@ -497,7 +497,7 @@ def _scan_proc(root, archive_projects, unit_to_job, job_specs, terminal_specs, c
 
 @contextlib.contextmanager
 def _acquire_ex_lock(config, ctx, *, deadline=None):
-    """REVIEW-2 #1/#2: retry outside the lock up to lock_wait_seconds (60s) when io_lock is busy."""
+    """Retry outside the lock up to lock_wait_seconds when io_lock is contended."""
     wait_end = ctx['monotonic']() + ctx['lock_wait_seconds']
     if deadline is not None:
         wait_end = min(wait_end, deadline)
@@ -517,7 +517,7 @@ def _acquire_ex_lock(config, ctx, *, deadline=None):
 
 
 def _inspect_node(config, root, archive_projects, ctx, *, cache=None):
-    """Refresh DB, /proc, trash and systemd; cache immutable job/terminal specs across the round (REVIEW-2 #4)."""
+    """Refresh DB, /proc, trash and systemd, reusing immutable job/terminal specs cached for the round."""
     jobs_db, unit_to_job, job_to_units = _load_db(config)
     trashed_jobs, trash_errors = set(), []
     for record in records(root / '.trash'):
@@ -686,7 +686,7 @@ def _mark_check(tx_dir, tx, message):
 
 
 def _archive_trash_status(base, jid, cold):
-    """REVIEW-1 #5: recognize user-deleted/purged/restored archive output during HOLD."""
+    """Recognize archive output that the user trashed, purged, or restored during HOLD."""
     best, cold_str = None, str(cold)
     for rec in records(base / '.trash'):
         with contextlib.suppress(OSError, ValueError):
@@ -747,7 +747,7 @@ def _probe_entry(entry, root, snap, now, ctx, *, expected_pid=None, check_leases
 
 
 def _run_gc(config, root, base, tx_dir, tx, snap, deadline, ctx, *, resuming=False):
-    """DECISIONS §2 + REVIEW-1 #1/#5 + REVIEW-2 #2/#3: lease-guarded verification & continuous batched unlink."""
+    """Lease-guarded verification and continuous batched unlink of the held source copy."""
     jid, owner, project = tx['jobId'], tx['ownerId'], tx['project']
     key = store.relative(owner, project, jid)
     entry, swap, cold = root / 'outputs' / jid, tx_dir / 'swap', base / 'projects' / key
@@ -801,7 +801,7 @@ def _run_gc(config, root, base, tx_dir, tx, snap, deadline, ctx, *, resuming=Fal
                 except SourceChangedError:
                     if trash_state == 'TRASHED':
                         return _mark_check(tx_dir, tx, '回收站归档副本与清单不符，保留旧副本。')
-                    # REVIEW-2 #3: live archive F modified by user while O is intact & link/identity match -> extend HOLD to 7 days.
+                    # User modified the live archive while the old copy stayed intact; extend HOLD to 7 days instead of marking CHECK.
                     extended_until = (tx.get('switchedAt') or now) + ctx['extended_hold_seconds']
                     if now < extended_until:
                         tx['holdUntil'] = extended_until
@@ -885,7 +885,7 @@ def _run_gc(config, root, base, tx_dir, tx, snap, deadline, ctx, *, resuming=Fal
         except BlockingIOError:
             return {**row_base, 'state': 'GC', 'reason': '输出锁持续忙，延后继续清理。'}
         if idx < len(work):
-            # REVIEW-2 #2: release EX lock briefly so waiting requests proceed, then continue within this round.
+            # Release EX lock briefly so waiting requests proceed, then continue remaining batches in this round.
             ctx['sleep'](0.05 if yielded else 0.01)
 
     try:
@@ -1013,7 +1013,7 @@ def _reconcile_staging(tx_dir, pending, cold_dev, source_m, tx, now):
     sec_map = {'f': ('files', _same_file), 'l': ('links', _same_link), 's': ('sockets', _same_sock)}
     with s.directory(pending) as p_fd:
         def staged_ok(kind, rel, expected_dst):
-            # REVIEW-2 #1: private staging is archiver-only; tagging updates ctime, so match without ctime.
+            # Private staging is archiver-only and project quota tagging updates ctime, so match without ctime.
             with contextlib.suppress(OSError, ValueError):
                 with _open_rel_parent(p_fd, rel) as (parent_fd, name):
                     info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
@@ -1060,7 +1060,7 @@ def _reconcile_staging(tx_dir, pending, cold_dev, source_m, tx, now):
 
 
 def _copy_files(config, entry, pending, tx_dir, tx, source_m, completed, rate_ctrl, deadline, ctx):
-    """REVIEW-1 #2 & #3: copy files/links/sockets with batched fsync and append-only progress.jsonl."""
+    """Copy files, symlinks, and sockets with batched fsync and append-only progress.jsonl."""
     jid, partial = tx['jobId'], tx.get('partial')
     batch_records, batch_files_to_sync, batch_dirs = [], [], set()
     batch_bytes, batch_start = 0, ctx['monotonic']()
@@ -1283,7 +1283,7 @@ def migrate(config, root, base, entry, key, snap, cache, rate_ctrl, deadline, ct
             return {**row_base, 'state': 'PAUSED', 'bytes': source_m['logicalBytes'],
                     'allocBytes': source_m['allocBytes'], 'reason': '达到本轮复制时间预算，保留进度。'}
 
-        # REVIEW-1 #4 + REVIEW-2 #4: node-wide refresh outside EX lock reusing round spec cache.
+        # Refresh node state outside EX lock while reusing immutable job/terminal specs cached for this round.
         now = ctx['clock']()
         _, _, pressure = _disk_pressure(root)
         fresh_snap = _inspect_node(config, root, history, ctx, cache=cache)
@@ -1543,7 +1543,7 @@ def sweep(config, root, base, snap, cache, blocked, deadline, ctx):
 
 
 def _summarize_skipped(rows):
-    """REVIEW-2 #5: aggregate SKIPPED by reason so hourly logs stay compact."""
+    """Aggregate SKIPPED rows by reason so hourly run logs stay compact."""
     out, skipped = [], {}
     for row in rows:
         if row.get('state') != 'SKIPPED':
