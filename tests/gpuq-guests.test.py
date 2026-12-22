@@ -243,7 +243,8 @@ class Guests(unittest.TestCase):
         self.tick()
         action = next(row for row in self.store.list_actions(attempt_id=attempt['id'])
                       if row['action_type'] == ActionType.TERM_UNIT.value)
-        self.coordinator._verified_status = lambda value: F.Mock(is_cleanup_ready=False)
+        self.coordinator._verified_status = lambda value: F.Mock(
+            is_cleanup_ready=False, invocation_id=attempt['invocation_id'])
         self.coordinator._execute_signal(action, kill=False)
         self.systemd.kill.assert_called_once()
         self.systemd.terminate.assert_not_called()

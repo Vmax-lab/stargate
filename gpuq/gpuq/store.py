@@ -4012,6 +4012,23 @@ class Store:
 
     enqueue_outbox = enqueue_action
 
+    def retry_skipped_kill(self, dedupe_key: str) -> None:
+        """Reopen only an explicit no-op, retaining the original request and key."""
+        with self._transaction() as connection:
+            now = self._now()
+            connection.execute(
+                """
+                UPDATE actions
+                SET state='PENDING', result_json=NULL, claimed_by=NULL, claim_token=NULL,
+                    claim_until=NULL, available_at=?, updated_at=?, finished_at=NULL
+                WHERE dedupe_key=? AND action_type='KILL_UNIT' AND state='DONE'
+                  AND result_json IN (?, ?, ?)
+                """,
+                (now, now, dedupe_key, _json_dump({"already_exited": True}),
+                 _json_dump({"already_exited": True, "unit_missing": True}),
+                 _json_dump({"stale": True, "attempt_state": AttemptState.DRAINING.value})),
+            )
+
     def get_action(self, action_id: str) -> dict[str, Any]:
         with self._read_connection() as connection:
             row = connection.execute(

@@ -573,24 +573,28 @@ class UserSystemdBackend:
         self,
         *,
         unit_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         """Send TERM to the current managed unit control group."""
 
         return self._signal(
             unit_name=unit_name,
             signal_name="TERM",
+            expected_invocation_id=expected_invocation_id,
         )
 
     def kill(
         self,
         *,
         unit_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         """Send KILL to the current managed unit control group."""
 
         return self._signal(
             unit_name=unit_name,
             signal_name="KILL",
+            expected_invocation_id=expected_invocation_id,
         )
 
     def cleanup(
@@ -660,11 +664,14 @@ class UserSystemdBackend:
         *,
         unit_name: str,
         signal_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         unit = self._canonical_unit_name(unit_name)
         status = self.status(
             unit_name=unit,
         )
+        if expected_invocation_id is not None and status.invocation_id != expected_invocation_id:
+            raise UnitIdentityError(f"systemd service changed before {signal_name}")
         _run_checked(
             self._runner,
             [
