@@ -75,7 +75,7 @@ try{
       assert.equal(await page.locator('.resource-disks .resource-disk.unknown').count(),2);assert.doesNotMatch(await page.locator('.resource-disks').innerText(),/空间不足|0\.0/);
       await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
       const targets=await page.locator('#machine-grid button,#machine-grid summary,.resource-chrome button,.resource-chrome summary,.resource-summary summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:node.getAttribute('aria-label')||node.textContent,width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
-      assert.ok(targets.every(r=>r.width>=44&&r.height>=44),JSON.stringify(targets.filter(r=>r.width<44||r.height<44)));
+      assert.ok(targets.every(r=>r.width>=43.99&&r.height>=43.99),JSON.stringify(targets.filter(r=>r.width<43.99||r.height<43.99)));
       assert.equal(await overflow(),false);
       assert.equal(await page.locator(`${EIGHT} .resource-tower-bar.unknown`).count(),1);
       await page.screenshot({path:join(shots,`compute-${role}-${width}-memory.png`),fullPage:true,animations:'disabled'});

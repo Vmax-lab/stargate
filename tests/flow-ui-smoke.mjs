@@ -64,6 +64,38 @@ try{
     return [out,place,top_('r30')];
   }),[[[0,0],[0,0],[0,0]],840,0]);
   assert.deepEqual(down.problems,[]);
+  // Someone scrolls after a change has been noted and before it is played: that is not a movement, everything stands where
+  // it was scrolled to. Where the page scrolls by itself, or a list that got shorter comes down, the rows slide there.
+  const hand=await open();
+  assert.deepEqual(await hand.evaluate(async()=>{
+    const {patch}=await import('/patch-ui.js'),{onPurpose=(_,run)=>run()}=await import('/flow-ui.js'),rows=Array.from({length:60},(_,index)=>'r'+index),out={};
+    const style=document.createElement('style');style.textContent='#bar{position:sticky;top:0;height:30px}#box{height:200px;overflow:auto}#box>p{margin:0;height:40px}#tabs{display:flex;width:300px;overflow:auto}#tabs>b{flex:0 0 100px}';document.head.append(style);
+    const bar=document.createElement('div'),box=document.createElement('div'),tabs=document.createElement('div');bar.id='bar';box.id='box';tabs.id='tabs';list.before(bar,box,tabs);
+    const says=ids=>patch(box,ids.map(id=>`<p data-key="${id}">${id}</p>`).join('')),lines=Array.from({length:30},(_,index)=>'m'+index),row=id=>document.querySelector(`[data-key="${id}"]`);
+    const settle=async()=>{await hold(0);finish();await hold(0);};
+    patch(tabs,Array.from({length:12},(_,index)=>`<b data-key="t${index}">${index}</b>`).join(''));says(lines);draw(rows);await settle();
+    // How far off its place each of these starts out.
+    const off=async(...parts)=>{const at=()=>parts.map(part=>{const box=part.getBoundingClientRect();return [box.left,box.top];});await hold(0);const start=at();finish();await hold(0);const end=at();return start.map(([x,y],index)=>Math.round(Math.abs(x-end[index][0])+Math.abs(y-end[index][1])));};
+    const page=top=>scrollTo({top,behavior:'instant'});
+    draw(rows);page(600);out.pageDown=await off(row('r12'),row('r20'),bar);
+    draw(rows);page(1400);out.pageFurther=await off(row('r30'),row('r36'),bar);
+    draw(['new',...rows]);page(300);out.pageUpWhileItGrows=await off(row('r8'),bar);
+    draw(rows);await settle();page(0);await settle();
+    says(lines);box.scrollTop=700;out.listDown=await off(row('m18'),row('m20'));
+    says(lines);box.scrollTop=0;out.listUp=await off(row('m0'),row('m3'));
+    says(lines);box.scrollTop=300;page(120);out.both=await off(row('m9'),row('r2'),bar);page(0);await settle();
+    says(lines);tabs.scrollLeft=500;out.sideways=await off(row('t6'));
+    // While something is still on its way.
+    draw(['wait',...rows]);await hold(100);says(lines);box.scrollTop=900;out.underWay=await off(row('m24'));draw(rows);await settle();
+    // The page goes to the newest line by itself: the lines slide up. Unless someone scrolls away at that moment.
+    box.scrollTop=box.scrollHeight;await settle();
+    says([...lines,'m30']);onPurpose(box,()=>{box.scrollTop=box.scrollHeight;});out.newest=await off(row('m29'),row('m27'));
+    says([...lines,'m30','m31']);onPurpose(box,()=>{box.scrollTop=box.scrollHeight;});box.scrollTop=0;out.away=await off(row('m1'),row('m2'));
+    box.scrollTop=box.scrollHeight;await settle();
+    says([...lines,'m30']);out.shorter=await off(row('m29'));
+    return out;
+  }),{pageDown:[0,0,0],pageFurther:[0,0,0],pageUpWhileItGrows:[0,0],listDown:[0,0],listUp:[0,0],both:[0,0,0],sideways:[0],underWay:[0],newest:[40,40],away:[0,0],shorter:[40]});
+  assert.deepEqual(hand.problems,[]);
   // With less motion asked for, the change is simply there.
   const still=await open({reducedMotion:'reduce'});
   assert.deepEqual(await still.evaluate(async()=>{draw(['c','a','x']);await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);return [document.getAnimations({subtree:true}).length,document.querySelectorAll('.ghosts').length,['c','a','x'].map(top_)];}),[0,0,[0,40,80]]);

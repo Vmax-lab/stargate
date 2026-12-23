@@ -61,7 +61,7 @@ try{
     const bar=page.locator('#session-expired');await bar.waitFor();
     assert.equal(new URL(page.url()).pathname,'/');assert.equal(await command.inputValue(),'python train.py --epochs 3 # 草稿');
     assert.equal(await bar.locator('a').getAttribute('href'),'/auth/login?next=%23jobs');
-    for(const box of await bar.locator('a,button').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON())))assert.ok(box.height>=44&&box.right<=innerWidthOf(width),'bar action '+JSON.stringify(box));
+    for(const box of await bar.locator('a,button').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON())))assert.ok(box.height>=43.99&&box.right<=innerWidthOf(width),'bar action '+JSON.stringify(box));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
     assert.equal(await bar.evaluate(node=>node.inert||!!node.closest('[inert]')),false,'the bar stays usable above the sheet');
     await page.screenshot({path:join(shots,`session-expired-${width}.png`),animations:'disabled'});

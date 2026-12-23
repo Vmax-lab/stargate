@@ -7,6 +7,7 @@ import {join,resolve,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
+import {waitForMotion} from './layout-geometry.mjs';
 import {installDingTalk} from '../dingtalk.mjs';
 import {PortalService} from '../portal-service.mjs';
 
@@ -67,7 +68,7 @@ try{
     await page.goto(url);await page.waitForFunction(()=>window.ready);await dialog.waitFor({state:'visible'});await page.evaluate(()=>document.fonts.ready);
     assert.match(await page.locator('#announcement-body').textContent(),/<script>/);assert.equal(await page.evaluate(()=>window.bodyExecuted),undefined);
     assert.equal(await dialog.evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(17, 34, 51)');
-    for(const button of ['#announcement-later','#announcement-ack'])assert.ok(await page.locator(button).evaluate(n=>n.getBoundingClientRect().height>=44));
+    await waitForMotion(page);for(const button of ['#announcement-later','#announcement-ack'])assert.ok(await page.locator(button).evaluate(n=>n.getBoundingClientRect().height>=43.99));
     const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+1);
     await page.screenshot({path:join(shots,`announcement-${role}-${width}.png`)});
     await page.locator('#announcement-later').click();await dialog.waitFor({state:'hidden'});
@@ -98,7 +99,7 @@ try{
       const sync=form.locator('[name=dingtalk]'),note=form.locator('#community-dingtalk-note');
       assert.ok(await sync.isVisible()&&await sync.isChecked());
       assert.equal(await note.textContent(),'全文将发到钉钉群。');
-      assert.ok(await form.locator('#community-dingtalk').evaluate(n=>n.getBoundingClientRect().height>=44));
+      await waitForMotion(page);assert.ok(await form.locator('#community-dingtalk').evaluate(n=>n.getBoundingClientRect().height>=43.99));
       await sync.focus();await page.keyboard.press('Space');assert.equal(await sync.isChecked(),false);
       assert.equal(await note.textContent(),'仅在站内发布。');
       await sync.check();

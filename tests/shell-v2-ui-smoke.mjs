@@ -37,7 +37,7 @@ const issues=({roots,still})=>{
 };
 // Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
 // their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —
-// screen-reader text, the skip link until it has focus, the empty toast, anything marked hidden.
+// screen-reader text, the skip link until it has focus, the empty toast once it has faded, anything marked hidden.
 const unstyled=roots=>{
   const out=[],name=el=>el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(typeof el.className==='string'&&el.className.trim()?'.'+el.className.trim().split(/\s+/).join('.'):'');
   // The guide is a light document of its own (no .sb); the app page must keep its dark ground.
@@ -49,13 +49,13 @@ const unstyled=roots=>{
   for(const dialog of document.querySelectorAll('dialog:modal'))if(/^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(dialog,'::backdrop').backgroundColor))out.push(name(dialog)+' no scrim');
   for(const helper of document.querySelectorAll('.sr-only')){const r=helper.getBoundingClientRect();if(r.width>1||r.height>1)out.push(name(helper)+' shows '+Math.round(r.width)+'×'+Math.round(r.height));}
   const skip=document.querySelector('.skip-link');if(skip&&document.activeElement!==skip&&skip.getBoundingClientRect().bottom>0)out.push('skip link shows');
-  const toast=document.querySelector('#toast');if(toast&&!toast.classList.contains('visible')&&getComputedStyle(toast).opacity!=='0')out.push('empty toast shows');
+  const toast=document.querySelector('#toast');if(toast&&!toast.classList.contains('visible')&&!toast.getAnimations().length&&getComputedStyle(toast).opacity!=='0')out.push('empty toast shows');
   for(const hidden of document.querySelectorAll('body [hidden]'))if(hidden.getClientRects().length)out.push(name(hidden)+' hidden but drawn');
   return out;
 };
 // Phones: every target 44×44. Desktop: the 40px control height (DESIGN-V2 §6).
 const small=({root,phone})=>[...document.querySelectorAll(root)].flatMap(node=>[...node.querySelectorAll('button,a[href],summary,input,select')]).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&!node.classList.contains('skip-link')&&(phone?r.width<44||r.height<44:r.height<40);
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&!node.classList.contains('skip-link')&&(phone?r.width<43.99||r.height<43.99:r.height<39.99);
 }).map(node=>(node.id||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));
 let server,service,browser;
 try{

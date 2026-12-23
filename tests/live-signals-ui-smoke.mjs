@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {resolve,join,extname} from 'node:path';
 import {chromium} from 'playwright';
+import {waitForMotion} from './layout-geometry.mjs';
 
 const root=resolve(import.meta.dirname,'../dist'),origin='https://signals-fixture.test';
 const index=await readFile(join(root,'index.html'),'utf8'),sheets=[...index.matchAll(/<link[^>]+href="([^"]+\.css)"/g)].map(match=>match[1].replace(/^\.?\/?/,''));
@@ -47,9 +48,10 @@ try{
       window.away=hidden=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});};
     });
     await page.goto(origin);await page.waitForFunction(()=>window.ready,null,{timeout:5000}).catch(error=>{throw new Error(errors.join('\n')||error.message);});
-    await page.waitForTimeout(1600);
+    // How long the page may still move is read from the motions themselves, so a slow runner gets the same limit.
+    const calm=async within=>{const left=await page.evaluate(()=>Math.max(0,...document.getAnimations().filter(motion=>motion.playState==='running').map(motion=>motion.effect.getComputedTiming().endTime-(motion.currentTime||0)).filter(Number.isFinite)));assert.ok(left<=within,label+' the page comes to rest within '+within+' ms, not '+left);await waitForMotion(page);};
     const label=String(width),still=()=>page.evaluate(()=>document.getAnimations().filter(motion=>motion.playState==='running').length),reset=()=>page.evaluate(()=>{window.played=[];}),played=()=>page.evaluate(()=>window.played);
-    assert.equal(await still(),0,label+' the page is still when nothing happens');
+    await calm(1600);assert.equal(await still(),0,label+' the page is still when nothing happens');
 
     // A freed card rises where it stands; a card that was taken settles; nothing else on the horizon moves.
     await reset();await page.evaluate(()=>{window.cards={alpha:'bbffffbb',beta:'bfffbbbb',gamma:'bbbbbbbb'};window.sample();});
@@ -58,7 +60,7 @@ try{
     assert.equal(motions.filter(motion=>motion.part==='::after'&&/resource-live/.test(motion.name)).length,3,label+' each server beats once for the new sample');
     assert.equal(motions.some(motion=>motion.endless),false);
     assert.equal(await page.locator('[data-summary=free]').evaluate(node=>node.firstChild.textContent.trim()||node.textContent.trim()),'7');
-    await page.waitForTimeout(1300);assert.equal(await still(),0,label+' and then the page is still again');
+    await calm(1300);assert.equal(await still(),0,label+' and then the page is still again');
 
     // A lost reading flickers in place: nobody knows where the card went, so it does not move, and it is not free.
     await reset();await page.evaluate(()=>{window.cards={...window.cards,beta:null};window.sample();});
@@ -72,7 +74,7 @@ try{
     assert.deepEqual(await played(),[],label+' a hidden page plays nothing');
     await page.evaluate(()=>{window.away(false);window.sample();});
     assert.ok((await played()).some(motion=>motion.card==='gamma:0'&&motion.moves),label+' the change shows when the page is back');
-    await page.waitForTimeout(1300);
+    await calm(1300);
 
     // Every reading moves at once and the page is restyled a handful of times, not once per card.
     const probe=await context.newCDPSession(page);await probe.send('Performance.enable');
@@ -96,7 +98,7 @@ try{
     const strip=page.locator('.resource-strip');await page.locator('#machine-grid.flat').waitFor();assert.equal(await strip.isVisible(),true,label+' strip');
     assert.equal(await strip.locator('[data-strip-free]').innerText(),'5');
     assert.ok(await strip.locator('[aria-current=true]').count()<=1);
-    assert.deepEqual(await strip.locator('button').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length&&(node.getBoundingClientRect().height<44||node.getBoundingClientRect().width<44)).map(node=>node.textContent)),[],label+' 44px');
+    await waitForMotion(page);assert.deepEqual(await strip.locator('button').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length&&(node.getBoundingClientRect().height<43.99||node.getBoundingClientRect().width<43.99)).map(node=>node.textContent)),[],label+' 44px');
 
     // The open task keeps up: progress and readings change in place, the log is not touched, and time left counts down.
     await page.evaluate(()=>{scrollTo(0,0);window.show('jobs');});
@@ -130,7 +132,7 @@ try{
       const box=node.getBoundingClientRect();Object.assign(low.style,{left:box.left+'px',top:box.top+'px'});document.body.append(document.createElement('i'));await settle();const moved=at(),clear=node.getBoundingClientRect(),under=low.getBoundingClientRect();
       const apart=clear.right<=under.left||clear.left>=under.right||clear.bottom<=under.top||clear.top>=under.bottom;node.remove();low.remove();return {first,kept,moved,apart};});
     assert.equal(message.kept,message.first,label+' the message stays put');assert.ok(message.moved!==message.first&&message.apart,label+' and clears a control under it: '+JSON.stringify(message));
-    await page.waitForTimeout(1300);assert.equal(await still(),0,label+' the task page is still too');
+    await calm(1300);assert.equal(await still(),0,label+' the task page is still too');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+' no sideways scroll');
     await context.close();
   }

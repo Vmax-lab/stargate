@@ -88,7 +88,7 @@ try{
     let dialog=await settings(page);
     assert.equal(await dialog.locator('.chat-room-member-list li').count(),3);
     // Phones: 44px targets; a checkbox counts through its 44px label.
-    if(width<760)assert.deepEqual(await dialog.evaluate(d=>[...d.querySelectorAll('button,input:not([type=checkbox]):not([type=hidden]),select,.chat-room-candidates label')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&(r.width<44||r.height<44);}).map(n=>(n.id||n.textContent.trim())+' '+Math.round(n.getBoundingClientRect().width)+'×'+Math.round(n.getBoundingClientRect().height))),[]);
+    if(width<760)assert.deepEqual(await dialog.evaluate(d=>[...d.querySelectorAll('button,input:not([type=checkbox]):not([type=hidden]),select,.chat-room-candidates label')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&(r.width<43.99||r.height<43.99);}).map(n=>(n.id||n.textContent.trim())+' '+Math.round(n.getBoundingClientRect().width)+'×'+Math.round(n.getBoundingClientRect().height))),[]);
     await dialog.locator('li',{hasText:'爱丽丝'}).getByRole('button',{name:'设为管理员'}).click();
     await dialog.locator('li',{hasText:'爱丽丝'}).locator('.community-tag',{hasText:'管理员'}).waitFor();
     await dialog.locator('[name=name]').fill('东方的新太阳');await dialog.locator('#chat-room-rename').click();

@@ -19,7 +19,8 @@ const left=flight=>1-(flight.motion.effect?.getComputedTiming().progress??1);
 
 // Where everything visible stands: laid out (x, y: without our own movement) and as seen (vx, vy).
 function measure(roots,asleep){
-  const boxes=new Map(),high=innerHeight,page=document.scrollingElement;boxes.asleep=asleep||new Set();boxes.scrolls=new Map(page.scrollTop?[[page,page.scrollTop]]:[]);
+  const boxes=new Map(),high=innerHeight,page=document.scrollingElement;boxes.asleep=asleep||new Set();boxes.scrolls=new Map();
+  const note=area=>{const x=area.scrollLeft,y=area.scrollTop;if(x||y)boxes.scrolls.set(area,{x,y});};note(page);
   const walk=(parent,above,flyX,flyY)=>{
     for(const el of parent.children){
       // What a closed section holds has a size too, but nobody sees it.
@@ -29,14 +30,14 @@ function measure(roots,asleep){
       const flight=flights.get(el),rest=flight?left(flight):0,x=flyX+(flight?flight.x*rest:0),y=flyY+(flight?flight.y*rest:0);
       const far=r.bottom<-high/5||r.top>high*1.2;
       boxes.set(el,{x:r.left-x,y:r.top-y,w:r.width,h:r.height,vx:r.left,vy:r.top,far,above,n:boxes.size});
-      if(el.scrollTop)boxes.scrolls.set(el,el.scrollTop);
+      note(el);
       if(asleep?asleep.has(el):onWay(el)){boxes.asleep.add(el);continue;}
       if(!far)walk(el,el,x,y);
     }
   };
   // A sheet that is itself on its way in or out carries everything along; nothing inside it is measured meanwhile.
   boxes.roots=roots.filter(root=>root.id==='main-content'||!root.getAnimations().some(motion=>motion.playState==='running'));
-  for(const root of boxes.roots)walk(root,root,0,0);
+  for(const root of boxes.roots){note(root);walk(root,root,0,0);}
   return boxes;
 }
 function fly(el,x,y,options,from){
@@ -55,26 +56,63 @@ export function arm({user=false,dir=0}={}){
   if(still())return;
   if(armed){armed.user||=user;armed.dir||=dir;return;}
   const roots=[...document.querySelectorAll(ROOTS)];
-  const boxes=measure(roots),areas=(flights.size?[...boxes.scrolls]:[]).filter(([area])=>area.style.overflowAnchor||getComputedStyle(area).overflowAnchor!=='none');
+  const boxes=measure(roots),areas=(flights.size?[...boxes.scrolls]:[]).filter(([area,at])=>at.y&&!roots.includes(area)&&(area.style.overflowAnchor||getComputedStyle(area).overflowAnchor!=='none'));
   for(const [area] of areas)area.style.overflowAnchor='none';
-  armed={roots,moving:flights.size>0,boxes,areas,ghosts:[],renewed:new Set(),user,dir};
+  armed={roots,moving:flights.size>0,boxes,areas,ghosts:[],renewed:new Set(),own:new Map(),user,dir};
   requestAnimationFrame(play);
+}
+const scroller=el=>{for(let at=el.parentElement;at&&at!==document.body;at=at.parentElement)if(at.scrollHeight>at.clientHeight&&/auto|scroll/.test(getComputedStyle(at).overflowY))return at;return document.scrollingElement;};
+const pinned=el=>['fixed','sticky'].includes(getComputedStyle(el).position);
+// How far up the first thing that stood in view in this area has gone inside it.
+function risen(area,was,now){
+  const old=was.get(area),{top,bottom}=area===document.scrollingElement?{top:document.querySelector('#app-topbar')?.offsetHeight||0,bottom:innerHeight}:old?{top:old.vy,bottom:old.vy+old.h}:area.getBoundingClientRect(),homes=new Map();
+  for(const [el,a] of was){
+    const b=now.get(el);if(!b||a.far||a.vy<top||a.vy>=bottom||!area.contains(el)||el===area||pinned(el))continue;
+    if(!homes.has(a.above))homes.set(a.above,scroller(el));if(homes.get(a.above)===area)return a.y-b.y-(old&&now.has(area)?old.y-now.get(area).y:0);
+  }
+}
+// Where the page itself takes the reader counts as movement: what `run` scrolls, around `el` or in it, is slid over.
+export function onPurpose(el,run){
+  if(!armed)return run();
+  const before=[];for(let at=el;at;at=at.parentElement)before.push([at,at.scrollLeft,at.scrollTop]);
+  try{return run();}finally{for(const [at,left,top] of before){const x=at.scrollLeft-left,y=at.scrollTop-top,so=armed?.own.get(at)||NONE;if(x||y)armed?.own.set(at,{x:so.x+x,y:so.y+y});}}
+}
+// Where someone scrolled between the two looks is no movement: everything counts as having stood where it was taken to.
+function scrolled(was,now){
+  const by=new Map(),page=document.scrollingElement;
+  for(const area of new Set([...was.boxes.scrolls.keys(),...now.scrolls.keys()])){
+    if(!area.isConnected||area!==page&&!was.boxes.has(area)&&!was.boxes.roots.includes(area))continue;
+    const a=was.boxes.scrolls.get(area)||NONE,b=now.scrolls.get(area)||NONE,own=was.own.get(area)||NONE;
+    // Not when the page went there itself, or the end of the list came up because there is less in it now.
+    let x=b.x-a.x,y=b.y-a.y;
+    if(Math.abs(b.x-Math.min(a.x+own.x,area.scrollWidth-area.clientWidth))<=1)x=0;
+    if(Math.abs(b.y-Math.min(a.y+own.y,area.scrollHeight-area.clientHeight))<=1)y=0;
+    // The browser may have kept someone's place as well, so how far they went is seen on what they had before them.
+    else{y=risen(area,was.boxes,now)??y;if(Math.abs(y-own.y)<=1)y=0;}
+    if(x||y)by.set(area,{x,y});
+  }
+  if(!by.size)return;
+  // What is pinned goes along only as far as it really went.
+  const went=new Map(),within=el=>{const own=by.get(el)||NONE,out=carry(el);return {x:own.x+out.x,y:own.y+out.y};};
+  const part=(whole,real,stuck)=>!stuck&&Math.abs(real)>=.5?whole:whole>0?Math.max(0,Math.min(real,whole)):Math.min(0,Math.max(real,whole));
+  const carry=el=>{
+    if(went.has(el))return went.get(el);
+    const a=was.boxes.get(el),b=now.get(el);let out=a?within(a.above):el.id==='main-content'?by.get(page)||NONE:NONE;
+    if(a&&b&&(out.x||out.y)){const stuck=pinned(el);out={x:part(out.x,a.x-b.x,stuck),y:part(out.y,a.y-b.y,stuck)};}
+    went.set(el,out);return out;
+  };
+  for(const el of was.boxes.keys())carry(el);
+  for(const [el,{x,y}] of went){const a=was.boxes.get(el);if(a&&(x||y))was.boxes.set(el,{...a,x:a.x-x,y:a.y-y,vx:a.vx-x,vy:a.vy-y});}
+  for(const ghost of was.ghosts)ghost.box=was.boxes.get(ghost.el)||ghost.box;
 }
 // Someone reading further down keeps their place when something above grows or goes: the first thing in view stays where it
 // is. The browser does this by itself, but gives up while anything is on its way; then it is done here.
-const scroller=el=>{for(let at=el.parentElement;at&&at!==document.body;at=at.parentElement)if(at.scrollHeight>at.clientHeight&&/auto|scroll/.test(getComputedStyle(at).overflowY))return at;return document.scrollingElement;};
 function hold(was,now){
   let held=false;
-  for(const [area,top] of was.areas){
+  for(const [area,at] of was.areas){
     // Someone may have been taken elsewhere on purpose meanwhile.
-    if(!area.isConnected||area.scrollTop!==top)continue;
-    const page=area===document.scrollingElement,view=page?{top:document.querySelector('#app-topbar')?.offsetHeight||0,bottom:innerHeight}:area.getBoundingClientRect(),homes=new Map();
-    for(const [el,a] of was.boxes){
-      const b=now.get(el);if(!b||a.far||a.vy<view.top||a.vy>=view.bottom||!area.contains(el)||['fixed','sticky'].includes(getComputedStyle(el).position))continue;
-      if(!homes.has(a.above))homes.set(a.above,scroller(el));if(homes.get(a.above)!==area)continue;
-      const by=b.y-a.y;if(Math.abs(by)>.5){area.scrollBy({top:by,behavior:'instant'});held=true;}
-      break;
-    }
+    if(!area.isConnected||area.scrollTop!==at.y)continue;
+    const up=risen(area,was.boxes,now)||0;if(Math.abs(up)>.5){area.scrollBy({top:-up,behavior:'instant'});held=true;}
   }
   return held;
 }
@@ -85,7 +123,7 @@ export function settled(el,run){
   for(const [style,name] of own)style.setProperty(name,'none','important');
   try{return run(el);}finally{for(const [style,name,value] of own){style.removeProperty(name);if(value)style.setProperty(name,value);}}
 }
-export const bring=(el,options)=>{if(el)settled(el,()=>el.scrollIntoView(options));};
+export const bring=(el,options)=>{if(el)settled(el,()=>onPurpose(el,()=>el.scrollIntoView(options)));};
 // For a moment nothing slides: the whole page is about to be exchanged, and that has its own movement.
 const release=was=>{for(const [area] of was.areas)if(!armed?.areas.some(([other])=>other===area))area.style.removeProperty('overflow-anchor');};
 export function quiet(){const was=armed;armed=null;if(was)release(was);quietUntil=performance.now()+40;for(const {motion} of [...flights.values()])motion.cancel();}
@@ -166,6 +204,7 @@ function play(){
   requestAnimationFrame(()=>release(was));
   if(still())return;
   const roots=was.roots.filter(root=>root.isConnected);let now=measure(roots,was.boxes.asleep);
+  scrolled(was,now);
   if(was.areas.length&&!overtaking(now,was).size&&hold(was,now))now=measure(roots,was.boxes.asleep);
   const known=new Set(now.roots.filter(root=>was.boxes.roots.includes(root))),fresh=[],shift=new Map();
   // Sections that were only hidden can still have their picture taken.

@@ -112,12 +112,12 @@ export function adminRoomUI(store,{machines,refresh}){
     },{signal:ctx.signal});
     const loadInvite=async()=>{invite=(await store.call('invites.list')).code;if(!ctx.signal.aborted)render();};
     if(ownAccounts())loadInvite().catch(error=>ctx.toast(error.message));
-    // What waits for an administrator, on the horizon: people without a quota at the left, then every server, lit while it
+    // What waits for an administrator, on the horizon: people without a quota at the left, then every server of ours, lit while it
     // takes new tasks, two bars while it is under maintenance, dotted while it does not answer.
     sky=document.createElement('div');sky.className='sky-view stands adm-sky';sky.innerHTML=SKY_PLACES;document.querySelector('#admin-frame').prepend(sky);
     const showSky=()=>{
       const waiting=store.users.filter(pending).length,view=machine=>resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production});
-      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting}]:[]),...machines.map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知'};})],patch);
+      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting}]:[]),...own().map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知'};})],patch);
     };
     ctx.subscribe(()=>{render();showSky();});
   },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;sky?.remove();sky=null;}});

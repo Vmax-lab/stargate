@@ -5,9 +5,9 @@ import {transferBytes} from './data-route.js';
 import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
 import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
-import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
+import {serverIdHTML,personalQuotaReadout,usableMachines,ownServers,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
-import {bring} from './flow-ui.js';
+import {bring,onPurpose} from './flow-ui.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -335,9 +335,6 @@ function stripHTML(views,{mine,open,jump}){
     const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine);
     return `<i class="${!open(view)?'closed':state==='free'&&view.maintenance?'pause':state}${state!=='unknown'&&gpu?.lent?' lent':''}" data-card="${esc(view.machine.id)}:${index}"></i>`;}).join('')}</span>${serverIdHTML(view.machine.id)}<b${/^空闲 /.test(jump(view))?'':' class="word"'}>${jump(view).replace(/^空闲 /,'')}</b></button>`).join('');
 }
-// The compute page shows our own servers only: another team's servers (sent to admins as borrowed) are left out of
-// the cards, the jump strip, the totals and 「未计入」. They are still borrowed from the new-task sheet and the project picker.
-export const computeServers=machines=>machines.filter(machine=>machine.borrowed!==true);
 export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
@@ -449,7 +446,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function render(){
     if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();}
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]'))expanded.set(detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo,detail.open);
-    const shown=computeServers(machines),user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,shown).map(row=>row.id)};
+    const shown=ownServers(machines),user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,shown).map(row=>row.id)};
     const views=shown.map(machine=>resourceServerView(machine,options)),mine=new Set(store.jobs.filter(job=>store.principal&&job.userId===store.principal.userId).map(job=>job.id));
     if(!views.some(view=>view.machine.id===selected))selected=null;
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
@@ -483,7 +480,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();
     const box=row(id)?.getBoundingClientRect();if(!box||at===undefined)return;
     const low=box.top-at,below=box.bottom-low-innerHeight+16,room=at-bar()-64;
-    scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'});
+    onPurpose(row(id),()=>scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'}));
   }
   function show(id){selected=id;render();bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
@@ -493,7 +490,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(!button||button.disabled||![grid,chrome,summary].some(part=>part.contains(button)))return;
     if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
     if(button.dataset.resourceSelect){if(selected===button.dataset.resourceSelect)fold();else choose(button.dataset.resourceSelect);return;}
-    if(button.hasAttribute('data-strip-top')){scrollTo({top:0});document.querySelector('#main-content')?.focus({preventScroll:true});return;}
+    if(button.hasAttribute('data-strip-top')){onPurpose(document.documentElement,()=>scrollTo({top:0}));document.querySelector('#main-content')?.focus({preventScroll:true});return;}
     if(button.dataset.stripJump){bring(row(button.dataset.stripJump),{block:'start'});return;}
     if(button.dataset.resourceJump){show(button.dataset.resourceJump);return;}
     // Pressing the open card again folds it.

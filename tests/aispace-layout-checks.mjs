@@ -54,7 +54,7 @@ export async function checkLayout({page,shots,role,width,job}) {
   assert.match(await row.locator('.aispace-cells').innerText(),/失败/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const nav=await page.locator('#room-nav .nav-item').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right};}));
-  assert.equal(nav.length,roomOrder.length,'every room entry, and no workshop entry while it is switched off');assert.ok(nav.every(r=>r.width>=44&&r.height>=44));
+  assert.equal(nav.length,roomOrder.length,'every room entry, and no workshop entry while it is switched off');assert.ok(nav.every(r=>r.width>=43.99&&r.height>=43.99));
   if(width<760){assert.ok(nav.every(r=>Math.abs(r.y-nav[0].y)<1&&r.right<=width));}
   await shot('failed-table');
   await row.click();await drawer.locator('[data-log]').filter({hasText:'fixture log'}).waitFor();

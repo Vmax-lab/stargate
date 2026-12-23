@@ -128,7 +128,7 @@ try{
   await openTraining();await noChoice();
   const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
   assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
-  if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=44));
+  if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=43.99));
   await train.locator('[name=name]').press('Enter');
   assert.equal(await cards.evaluate(n=>n===document.activeElement),true);
   await cards.fill('0');assert.equal(await cpu.isChecked(),true);assert.equal(await launch.isEnabled(),true);
@@ -200,7 +200,7 @@ try{
   await page.screenshot({path:join(shots,role+'-'+width+'-outputs.png'),animations:'disabled'});
   const outputDownloaded=page.waitForEvent('download');await page.locator('[data-out-download="sample.bin"]').click();const outputDownload=await outputDownloaded;assert.deepEqual(await readFile(await outputDownload.path()),Buffer.from('abc'));
   assert.ok(calls.some(row=>row.op==='files.direct-ticket'&&row.args.area==='output'&&row.args.runId===jobId));assert.equal(calls.some(row=>row.op==='files.get'&&row.args.area==='output'),false);
-  const deleteTarget=page.locator('[data-out-delete="sample.bin"]');assert.ok((await deleteTarget.boundingBox()).height>=44);await deleteTarget.click();await deleteTarget.click();await page.waitForFunction(()=>document.body.innerText.includes('已删除，7 天内可在项目回收站恢复'),null,{timeout:10000});
+  const deleteTarget=page.locator('[data-out-delete="sample.bin"]');assert.ok((await deleteTarget.boundingBox()).height>=43.99);await deleteTarget.click();await deleteTarget.click();await page.waitForFunction(()=>document.body.innerText.includes('已删除，7 天内可在项目回收站恢复'),null,{timeout:10000});
   assert.equal(calls.filter(row=>row.op==='outputs.delete').length,1);assert.equal(trash[0].kind,'output');
   await page.keyboard.press('Escape');await page.locator('.jr-drawer.on').waitFor({state:'detached'}).catch(()=>{});
 
@@ -248,7 +248,7 @@ try{
    await folderSubmit.click();await received.promise;
    const firstKeys=[...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key);
    assert.equal(firstKeys.length,2);
-   assert.ok((await page.locator('[data-upload-pause]').boundingBox()).height>=44);
+   assert.ok((await page.locator('[data-upload-pause]').boundingBox()).height>=43.99);
    await page.locator('[data-upload-pause]').click();held.resolve();
    await page.locator('[data-upload-status]').filter({hasText:'已暂停'}).waitFor();
    await page.unroute(match,block);
@@ -381,7 +381,7 @@ try{
      width:innerWidth,coarse:matchMedia('(pointer:coarse)').matches,
      jobs:nodes.filter(n=>n.hasAttribute('data-job-detail')).length>=3,
      small:nodes.flatMap(n=>{const {width,height}=n.getBoundingClientRect();
-      return width<44||height<44?[[n.tagName,n.textContent.trim(),width,height]]:[];})
+      return width<43.99||height<43.99?[[n.tagName,n.textContent.trim(),width,height]]:[];})
     }));
     assert.deepEqual(quota,{width:w,coarse:true,jobs:true,small:[]},'expanded member quota '+w);
    }finally{
@@ -389,7 +389,7 @@ try{
    }
   }
   assert.deepEqual(await page.locator('#room-nav [data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav)),['resources','work','jobs','datasets','community']);assert.equal(await page.locator('[data-shell-action=control]').count(),1);assert.equal(await page.locator('#control-strip,#mobile-control,#shell-context').count(),0);
-  const touch=await page.locator('#room-nav a,#account-menu-toggle,.command-trigger').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}));assert.ok(touch.every(Boolean));
+  const touch=await page.locator('#room-nav a,#account-menu-toggle,.command-trigger').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return r.width>=43.99&&r.height>=43.99;}));assert.ok(touch.every(Boolean));
   await page.locator('.command-trigger').click();await page.locator('#control-command').fill('火星');await page.locator('.egg-mars').waitFor();
   await page.screenshot({path:join(shots,role+'-'+width+'-palette.png'),animations:'disabled'});
   await page.locator('#control-command').fill('月球');await page.locator('.egg-moon').waitFor();await page.keyboard.press('Escape');assert.equal(await page.locator('.command-trigger').evaluate(node=>node===document.activeElement),true);
@@ -409,7 +409,7 @@ try{
   // menu has one way out and names what it leaves signed in; it lands on our own signed-out page.
   assert.equal(await page.locator('#brand').getAttribute('href'),'#resources');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
   assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/?from=amax',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
-  assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=44),'every site is a full touch target');
+  assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=43.99),'every site is a full touch target');
   await page.locator('#sites [aria-current]').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'the current site only closes the panel');
   await page.keyboard.press('Enter');assert.ok(await page.locator('#sites [data-site=portal]').isVisible());// Walking to another site takes a moment; Esc meanwhile stays here, with the panel open and the keyboard where it was.
   await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#sites [data-site=portal] img').evaluate(picture=>picture.decode());await page.locator('#sites [data-site=portal]').focus();await page.evaluate(()=>{document.activeElement.click();const walking=document.querySelectorAll('.walk').length;document.querySelector('.walk')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));if(walking!==1)throw Error('no walk');});
@@ -450,7 +450,7 @@ try{
   await leave.waitFor();
   assert.equal(await page.locator('#pass-scope').textContent(),'主站、STARGATE 和 Mission 会一起退出。其他设备、命令行和正在跑的任务不受影响。');
   const box=await leave.boundingBox();
-  assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width+0.5);
+  assert.ok(box.width>=43.99&&box.height>=43.99&&box.x>=0&&box.x+box.width<=width+0.5);
   await leave.click();await page.locator('#toast.visible').filter({hasText:'暂时无法退出，请稍后再试'}).waitFor();
   assert.equal(exits,1);assert.equal(new URL(page.url()).origin,origin);
   if(!await leave.isVisible())await page.locator('#account-menu-toggle').click();

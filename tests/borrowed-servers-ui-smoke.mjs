@@ -1,6 +1,6 @@
 // Our administrators borrow another team's server just by picking it: it is grouped
 // apart, work there is sent as borrowed at the lowest priority, and it is labelled.
-// The compute page leaves that server out entirely (owner, 12-17).
+// The compute page leaves that server out entirely (owner, 12-17), and it stands on no page's horizon (owner, 12-23).
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
@@ -9,7 +9,7 @@ import {chromium} from 'playwright';
 const origin='https://borrowed-servers.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'borrowed-servers-ui-'));
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
 const own={id:'node-5090',cards:8,model:'Fixture 5090',memory:'32 GB'},team={id:'team-6000d',cards:4,model:'Fixture 6000D',memory:'96 GB'};
-const checkedAt='2026-12-05T10:00:00.000Z',userId='admin-a';
+const checkedAt='2026-12-05T10:00:00.000Z',userId='admin-a',TiB=1024**4;
 const host=machine=>({id:machine.id,reachable:true,checkedAt,samplingStale:false,gpuq:{connected:true,health:'ok',jobs:[],schedulableIndices:machine===own?Array.from({length:machine.cards},(_,i)=>i):[0]},tasks:[],disks:[],
   gpus:Array.from({length:machine.cards},(_,index)=>({index,model:machine.model,memoryUsedMiB:0,memoryTotalMiB:32768,utilization:0,processesAvailable:true,processes:[]}))});
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -36,10 +36,13 @@ try{
    if(op==='projects.catalog')return {groups:[]};
    if(op==='projects.retire.list')return {items:[]};
    if(op==='datasets.list')return {datasets:[]};
-   if(op==='storage.snapshot')return {machines:[]};
+   if(op==='storage.snapshot')return {machines:[{machine:args.machine,refreshing:false,quota:{volumes:['workspace','datasets'].map(kind=>({kind,usedBytes:2*TiB,availableBytes:6*TiB,totalBytes:8*TiB,media:'hdd'}))},projects:{projects:[],complete:true},datasets:{datasets:[{dataset:'shared',size:5000,ownerName:'管理员'}],complete:true}}]};
+   if(op==='files.list')return {entries:[{name:'sample.bin',type:'file',size:3}],hasMore:false};
+   if(op==='datasets.delete')return {state:'TRASHED'};
+   if(op==='invites.list')return {invites:[],code:'fixture'};
    if(op==='cloud.info')return {aliyunConnected:false,backend:'aliyun',managedExternally:false,disabled:false,status:'disconnected'};
    if(op==='cloud.import.list')return {imports:[]};
-   if(op==='transfers.list')return {transfers:[],nextCursor:null};
+   if(op==='transfers.list')return {transfers:[{id:'copy-1',kind:'copy',state:'RUNNING',from:own.id,machine:team.id,name:'shared',result:{bytes:2,totalBytes:8}}],nextCursor:null};
    if(op==='jobs.submit'){
     const job={...args,id:'33333333-3333-4333-8333-333333333333',userId,username:'admin',state:'PENDING',createdAt:checkedAt,schedulerPriority:0};
     state.jobs=[job,kept];return job;
@@ -105,7 +108,40 @@ try{
    assert.match(await page.locator(`.jr-row[data-job="${state.jobs[0].id}"]`).innerText(),/借用/);
    assert.match(await page.locator(`.jr-row[data-job="${kept.id}"]`).innerText(),/卡已收回/);
   }
-  await noScroll(page);await shot('jobs');
+  await noScroll(page);await shot('jobs');await page.keyboard.press('Escape');
+  // 数据: the horizon and its names are ours. The team's server is one line below, and everything works there as on ours.
+  const there=(view,name)=>page.locator(view).evaluate((node,name)=>node.innerHTML.includes(name),name);
+  await page.locator('[data-nav=datasets]').click();await page.locator(`.dr-gauges [data-gauge="${own.id}"] .num`).first().waitFor();
+  assert.deepEqual(await page.locator('.dr-gauges [data-gauge]').evaluateAll(rows=>rows.map(row=>row.dataset.gauge)),[own.id]);
+  assert.equal(await there('.dr-sky',team.id),false,'nothing on the horizon belongs to the team');
+  assert.equal(await page.locator('[name=dataset-machine]').inputValue(),own.id,'our own server is the one that is open');
+  const lent=page.locator('.dr-lent'),loan=lent.locator(`[data-gauge="${team.id}"]`);await loan.locator('.num').first().waitFor();
+  assert.match(await lent.innerText(),/^其他团队（借用）/);assert.equal(await lent.locator('[data-gauge]').count(),1);assert.ok((await loan.boundingBox()).height>=43.99);
+  await noScroll(page);await shot('data');
+  await loan.click();assert.equal(await loan.getAttribute('aria-pressed'),'true');assert.equal(await page.locator(`.dr-gauges [data-gauge="${own.id}"]`).getAttribute('aria-pressed'),'false');
+  await page.locator('#dr-upload-open').click();await page.locator('#dataset-upload[open]').waitFor();
+  assert.deepEqual([await page.locator('[data-upload-to]').innerText(),await page.locator('[name=dataset-machine]').inputValue()],[team.id,team.id]);
+  await page.keyboard.press('Escape');await page.locator('#dataset-upload').waitFor({state:'hidden'});
+  const held=page.locator(`[data-storage-machine="${team.id}"]`);await held.locator('[data-dataset-open=shared]').click();await page.locator('[data-file-path="sample.bin"]').waitFor();
+  assert.equal(calls.findLast(row=>row.op==='files.list').args.machine,team.id);await noScroll(page);await shot('data-borrowed');
+  await held.locator('[data-dataset-delete=shared]').click();await page.locator('dialog[open]').getByRole('button',{name:'删除',exact:true}).click();
+  await until(()=>calls.some(row=>row.op==='datasets.delete'),'deleted');assert.deepEqual([calls.find(row=>row.op==='datasets.delete').args.machine,calls.find(row=>row.op==='datasets.delete').args.dataset],[team.id,'shared']);
+  // 传输: a copy to the team's server stays in the list; the form still offers that server, in its own group.
+  await page.locator('#page-datasets .data-room-tabs a[href="#datasets/transfers"]').click();await page.locator('[data-transfer-id=copy-1]').waitFor();
+  assert.match(await page.locator('[data-transfer-id=copy-1]').innerText(),new RegExp(own.id+' → '+team.id));
+  assert.deepEqual(await page.locator('.tr-sky .sky-names li').evaluateAll(rows=>rows.map(row=>row.dataset.key)),[own.id]);
+  assert.deepEqual(await page.locator('[name=transfer-machine] optgroup[label="其他团队（借用）"] option').evaluateAll(rows=>rows.map(row=>row.value)),[team.id]);
+  await noScroll(page);await shot('transfers');
+  // 管理: our own servers stand there; 维护模式 still lists both.
+  await page.evaluate(()=>{location.hash='#admin/maintenance';});await page.locator('.adm-sky .sky-names li').first().waitFor();
+  assert.deepEqual(await page.locator('.adm-sky .sky-names li').evaluateAll(rows=>rows.map(row=>row.dataset.key)),[own.id]);
+  assert.equal(await page.locator(`[data-adm-scope="${team.id}"]`).count(),1);await noScroll(page);await shot('admin');
+  // 项目: the server a project runs on stands on the horizon when it is ours, and only then.
+  await page.locator('[data-nav=work]').click();await page.locator('#page-work .sky-limb').waitFor({state:'attached'});
+  for(const [machine,marks] of [[own.id,1],[team.id,0]]){
+   await page.evaluate(({machine,userId})=>document.dispatchEvent(new CustomEvent('gpuq-open-project',{detail:{userId,authGeneration:0,machine,project:'vision',ownerId:userId}})),{machine,userId});
+   await page.locator('#pr-srv').filter({hasText:machine}).waitFor({state:'attached'});assert.equal(await page.locator('.pr-sky .sky-arc i').count(),marks,machine);
+  }
   assert.deepEqual(errors,[]);
   await context.close();console.log('borrowed '+width+' PASS');
  }

@@ -10,7 +10,7 @@ import {defaultAppearance,applyAnnouncementAppearance} from './announcement-appe
 import {chatSegments} from './chat-content.js';
 import {createChatComposer} from './chat-compose-ui.js';
 import {createRoomDialog} from './chat-rooms-ui.js';
-import {bring,settled} from './flow-ui.js';
+import {bring,onPurpose,settled} from './flow-ui.js';
 import {SKY_PLACES,showPlaces,linkSky} from './sky-ui.js';
 export {createSubmissionKeys} from './submission-keys.js';
 const kinds={announcement:'公告',feedback:'问题反馈',discussion:'讨论'};
@@ -291,7 +291,7 @@ export function createCommunityUI(store,toast){
   }
   function switchRoom(next){
     if(next===room)return;stop();room=next;messages=[];chatCursor=null;chatBefore=null;history=false;unread=0;mentionRead='';chatLoaded=false;
-    q('#chat-error').textContent='';renderRooms();q('.chat-room[aria-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});renderMessages(true);loadChat('refresh');
+    q('#chat-error').textContent='';renderRooms();const tab=q('.chat-room[aria-selected=true]');onPurpose(tab,()=>tab?.scrollIntoView({block:'nearest',inline:'nearest'}));renderMessages(true);loadChat('refresh');
   }
   function chatBody(item){
     const body=el('p','community-body');
@@ -336,7 +336,7 @@ export function createCommunityUI(store,toast){
     for(const url of chatImages.keys())if(!shown.has(url))chatImages.delete(url);
     if(!messages.length){const empty=el('div','community-empty chat-empty'),icon=el('span','chat-empty-icon');icon.setAttribute('aria-hidden','true');icon.innerHTML='<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 1-8 8H5l-3 3V11a9 9 0 0 1 18 0Z"/><path d="M7 10h8M7 14h5"/></svg>';empty.append(icon,el('strong','',room?'这是「'+(currentRoom()?.name||'聊天室')+'」的开始':'还没有消息'),el('span','',room?'只有聊天室成员能看到这里的消息':'输入 @ 可以提醒成员'));rows.push(empty);}
     swap(list,rows);for(const id of mentions)mentionObserver?.observe(list.querySelector(`[data-message-id="${CSS.escape(id)}"]`));
-    if(toEnd){list.scrollTop=list.scrollHeight;unread=0;}else list.scrollTop=oldTop;
+    if(toEnd){onPurpose(list,()=>{list.scrollTop=list.scrollHeight;});unread=0;}else list.scrollTop=oldTop;
     q('#chat-new').hidden=!unread;q('#chat-new span:last-child').textContent=unread+' 条新消息';readMentions();
   }
   // Seeing the newest messages clears this account's unread @mentions.
