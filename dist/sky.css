@@ -37,9 +37,9 @@
 /* First sight of the page: the beams rise from the limb and the trails climb, left to right. The same happens to one card
    when it falls free or takes a job. */
 @media (prefers-reduced-motion:no-preference){
- .sb .rise i.free::before{animation:resource-beam 700ms var(--ease-precise) calc((var(--x) + .5) * 420ms + 120ms) backwards}
- .sb .rise i:is(.mine,.used):not(.closed){animation:resource-climb 1100ms var(--ease-out) calc((var(--x) + .5) * 420ms) backwards}
- .sb .rise .sky-span{animation:sky-light 900ms var(--ease-precise) calc((var(--from) + .5) * 420ms + 120ms) backwards}
+ .sb .rise i.free::before{animation:resource-beam 700ms var(--ease-precise) calc((var(--x) + var(--late,0) + .5) * 420ms + 120ms) backwards}
+ .sb .rise i:is(.mine,.used):not(.closed){animation:resource-climb 1100ms var(--ease-out) calc((var(--x) + var(--late,0) + .5) * 420ms) backwards}
+ .sb .rise .sky-span{animation:sky-light 900ms var(--ease-precise) calc((var(--from) + var(--late,0) + .5) * 420ms + 120ms) backwards}
  @keyframes sky-light{from{opacity:0}}
  @keyframes resource-beam{from{transform:scaleY(0);opacity:0}}
  @keyframes resource-climb{from{transform:translateY(calc(var(--drop) * 100cqw + 34px)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:0}}
@@ -117,6 +117,37 @@
  .sb .stands.many .sky-names li:has(small) span{color:var(--queue)}
  .sb .stands.many .sky-names small{display:none}
 }
+/* More on it than fits: the planet is turned (turn-ui.js). Marks, lines and ground go round its centre, --r below the top of the limb;
+   the air, the stars and the light stay where they are: the still picture lies under the turning ground. --inset is the room the arrows keep at both sides, --under how far a name stands from the limb. */
+.sb .turns{--inset:90px;--under:20px;--r:calc(100cqw * var(--k));touch-action:pan-y;cursor:grab;-webkit-user-select:none;user-select:none}
+.sb .turns.held{cursor:grabbing}
+.sb .turns.held :is(button,.sky-names){pointer-events:none}
+.sb .turns :is(.resource-arc,.sky-arc,.sky-links){transform-origin:50% var(--r);will-change:transform}
+.sb .turns .sky-place{position:absolute;left:0;right:0;top:0;height:0;transform-origin:50% var(--r)}
+.sb .turns .resource-arc{--unit:calc(var(--full) / var(--cards,40))}
+.sb .turns :is(.resource-limb,.sky-limb){--ground:url(sky/ground-wide.webp);--slices:12;--slice:1094}
+.sb .turns .sky-ground,.sb .turns .sky-ground>b{position:absolute;top:200px;left:0;width:100%;height:0;transform-origin:50% var(--r)}
+.sb .turns .sky-ground{will-change:transform}
+.sb .turns .sky-ground>b{top:0;left:calc(50% - var(--u) * var(--slice) / 2);width:calc(var(--u) * var(--slice));height:calc(var(--u) * 420);background:var(--ground) 0 0 / 100% 100% no-repeat}
+/* The names are moved by the turn alone: the ease every button has (starbase-motion.css) would let them lag behind the hand. */
+.sb .turns :is(.sky-names>*,.resource-switch button){will-change:transform;transition:none!important}
+.sb .sky-view.turns{--under:14px}
+.sb .sky-view.turns .sky-names>*{top:0;left:50%;width:var(--g);max-width:none;margin-left:calc(var(--g) / -2);transform:none}
+/* The arrows, below the limb at both ends: how many more there are, and what is not well among them. */
+.sb .sky-turns{position:absolute;z-index:2;inset:0;pointer-events:none}
+.sb .sky-turn{position:absolute;bottom:0;left:0;display:grid;grid-template-columns:24px auto;align-items:center;justify-content:start;gap:0 6px;min-width:var(--h-touch);min-height:var(--h-touch);padding:0;border:0;background:none;color:var(--ink-2);font:var(--fs-small)/1.4 var(--sans);text-align:left;white-space:nowrap;cursor:pointer;pointer-events:auto;-webkit-tap-highlight-color:transparent}
+.sb .sky-turn[data-turn="1"]{left:auto;right:0;grid-template-columns:auto 24px;justify-content:end;text-align:right}
+.sb .sky-turn[data-turn="1"] svg{order:1}
+.sb .sky-turn svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:transform var(--t-base) var(--ease-precise)}
+.sb .sky-turn>span{display:grid}
+.sb .sky-turn b{font-size:var(--fs-row);font-weight:inherit;color:var(--ink)}
+.sb .sky-turn small{display:grid;font-size:var(--fs-meta);color:var(--queue)}
+.sb .sky-turn small:empty{display:none}
+.sb .sky-turn.here b{text-decoration:underline;text-decoration-color:var(--dawn-2);text-decoration-thickness:2px;text-underline-offset:5px}
+@media (hover:hover){.sb .sky-turn:not([aria-disabled=true]):hover{color:var(--ink)}.sb .sky-turn:not([aria-disabled=true]):hover svg{transform:translateX(calc(var(--way,-1) * 4px))}.sb .sky-turn[data-turn="1"]{--way:1}}
+.sb .sky-turn[aria-disabled=true]{color:var(--ink-3);cursor:default}
+.sb .sky-turn[aria-disabled=true] svg{opacity:.4}
+.sb .sky-turn[aria-disabled=true] b{opacity:0;color:var(--ink-3)}
 /* Before signing in and after signing out one stands on the ground itself, where the opening leaves the limb: the sun is
    about to come up over the sign-in page, and it is night once one has left. */
 .sb .horizon{--k:1.5;--top:168px;--sun:.66;--day:.75;height:auto;margin:-120px 0 0;overflow:hidden;pointer-events:none}
@@ -132,6 +163,12 @@
  .sb .sky-arc i.done{bottom:26px;transform-origin:50% calc(100% + 26px)}
  .sb :is(.resource-limb,.sky-limb){--u:calc(100cqw / 350 * var(--k) / .92);height:calc(200px + var(--u) * 300);--earth:url(sky/earth-tall.webp);--wide:430}
  .sb :is(.resource-horizon,.sky-view)::after{scale:.55}
+ .sb .turns{--inset:2px;--under:24px}
+ .sb .sky-view.turns{--under:16px;padding-bottom:var(--h-touch);box-sizing:content-box}
+ .sb .turns :is(.resource-limb,.sky-limb){--ground:url(sky/ground-tall.webp);--slices:6;--slice:366}
+ .sb .turns .sky-ground>b{height:calc(var(--u) * 300)}
+ .sb .sky-turn small{display:inline}.sb .sky-turn small>span::before{content:" · ";color:var(--ink-3)}
+ .sb .sky-turn>span{display:block}
  .sb :is(.resource-arc,.sky-arc) i{height:9px}
  .sb :is(.resource-arc,.sky-arc) i.free{width:2px;height:22px;margin-left:-1px}
  .sb :is(.resource-arc,.sky-arc) i.free::before{width:2px}

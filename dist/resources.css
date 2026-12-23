@@ -32,6 +32,13 @@
 /* How far a beam may reach: clear of the free count and of the readings above it. The planet and the marks are in sky.css. */
 .sb .resource-arc i:is(.free,.mine){--fall:calc(var(--drop) * 100cqw);--past:calc((var(--x) + .5) * 100cqw - var(--hero) * .52 * var(--digits,2) - 27px);
   --beam:max(0px,min(clamp(60px,5.4vw,84px),var(--fall) + var(--hero) * .82 - var(--rise) - 48px,max(var(--fall) - var(--hero) * .19 - var(--rise) + 35px,var(--past) * 1.6 - 20px)))}
+/* Turned, the beams are all of one length, and what comes round behind the free count fades before it reaches the digits.
+   The window lies still over the turning arc: 200px of sky, both page margins, and room below for the light on the ground. */
+.sb .turns .sky-window{position:absolute;top:-150px;left:calc(50% - 50vw - 100px);width:calc(100vw + 200px);height:calc(420px + 100cqw * .09);pointer-events:none;--clear:calc(50vw + 100px - 50cqw + var(--hero) * .52 * var(--digits,2));--low:calc(150px + var(--rise) + var(--hero) * .19);-webkit-mask-image:linear-gradient(to right,transparent calc(var(--clear) + 12px),var(--void) calc(var(--clear) + 110px)),linear-gradient(transparent var(--low),var(--void) calc(var(--low) + 34px));mask-image:linear-gradient(to right,transparent calc(var(--clear) + 12px),var(--void) calc(var(--clear) + 110px)),linear-gradient(transparent var(--low),var(--void) calc(var(--low) + 34px))}
+.sb .turns .sky-window .resource-arc{top:200px;left:calc(50% - 50cqw);right:auto;width:100cqw}
+.sb .turns .resource-arc i:is(.free,.mine){--beam:clamp(60px,5.4vw,84px)}
+.sb .resource-horizon.turns{height:calc(158px + 100cqw * .06)}
+.sb .resource-horizon.turns .resource-switch button{--room:calc(var(--g) - 8px);top:0;left:50%;width:var(--g);margin-left:calc(var(--g) / -2);transform:none}
 /* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
    lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
    group (--c, half of it), plus whatever the servers beside it (--l and --r away, --ln and --rn letters) leave free. */
@@ -327,6 +334,13 @@
  .sb .resource-switch :is(.server-id,button>span:last-child){max-width:none}
  .sb .resource-horizon .resource-switch button{position:static;flex:none;flex-direction:row;gap:var(--s-2);width:auto;height:var(--h-touch);margin:0;padding:0 var(--s-3);transform:none;border:1px solid var(--line-3);border-radius:var(--r-s);background:var(--bg);color:var(--ink-2)}
  .sb .resource-horizon .resource-switch [aria-current=true]{border-color:var(--ink);color:var(--ink)}
+ /* Turned, the names stand under their servers instead, and the arrows under the names. */
+ .sb .resource-horizon.turns{height:calc(228px + 100cqw * .05);padding:0}
+ .sb .turns .sky-window{top:-140px;-webkit-mask-image:none;mask-image:none}
+ .sb .turns .resource-arc i.free{--beam:42px}.sb .turns .resource-arc i.mine{--beam:32px}
+ .sb .resource-horizon.turns .resource-switch{position:absolute;display:block;margin:0;padding:0;overflow:visible}
+ .sb .resource-horizon.turns .resource-switch button{position:absolute;top:10px;flex-direction:column;gap:2px;width:var(--g);height:98px;margin-left:calc(var(--g) / -2);padding:50px 2px 0;border:0;background:none;color:var(--ink-3)}
+ .sb .turns .resource-switch :is(.server-id,button>span:last-child){max-width:var(--room)}
  /* The ⓘ ends the 「未计入」 line, however long that line gets; the sample time goes under it. */
  .sb .resource-summary-note>[data-summary-excluded]{flex:1 1 0;min-width:0}.sb .resource-summary-note .resource-info{order:1}.sb .resource-summary-note>.mono{order:2;flex-basis:100%;margin-left:0}
  /* With nothing left out, the sample time and the ⓘ share the line. */
