@@ -1,44 +1,37 @@
-/* Data room: a dial for every data disk picks the server; under it, what fills that disk, then the datasets,
-   projects and people on it. The dial is the task page's instrument: the arc is the used share, the number the free space. */
-.sb .dr-gauges{display:grid;grid-template-columns:repeat(auto-fit,minmax(156px,1fr));margin-top:calc(-1 * var(--s-3))}
-.sb .dr-gauges:empty{display:none}
-.sb :is(#page-datasets,#page-transfers) .data-room-tabs{margin-top:calc(-1 * var(--s-5))}
-.sb .dr-gauges:not(:has(>:nth-child(4))){grid-template-columns:repeat(auto-fill,minmax(180px,220px))}
-.sb .dr-gauge{position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;justify-items:center;gap:var(--s-3) var(--s-2);min-width:0;padding:var(--s-3) var(--s-2) var(--s-4);border:0;border-bottom:1px solid var(--line-2);border-radius:0;background:none;color:var(--ink);font:inherit;text-align:center;cursor:pointer}
-/* Two measured disks make a server twice as wide: a dial is always the same size. */
-.sb .dr-gauge:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)){grid-column:span 2}
+/* Data room: every server has its stretch of the horizon (sky.css), lit as far as its disks are full, and picks the server;
+   under it, what fills those disks, then the datasets, projects and people on them. */
+.sb :is(#page-datasets,#page-transfers) .data-room-tabs{position:relative;z-index:1;margin:calc(-1 * var(--s-5)) 0 0;border-bottom-color:transparent}
+.sb .sky-view.dr-sky{--top:38px;height:calc(var(--top) + 84px + 100cqw * .034);margin:0}
+.sb #page-datasets .dr-gauge{transform:translate(-50%,calc(var(--drop) * 100cqw))}
+.sb .dr-gauge{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-content:start;justify-items:center;gap:2px var(--s-2);width:calc(var(--w) * 100% - 12px);min-width:0;min-height:var(--h-touch);padding:0 0 var(--s-2);border:0;border-radius:0;background:none;color:var(--ink);font:inherit;cursor:pointer}
 .sb .dr-gauge>[data-volume]{min-width:0;width:100%}
-/* One shared disk needs no caption under every dial: 空间构成 says which disk it is for the server chosen. */
+.sb .dr-gauge:has(.dr-disk:not(.unk,.wait)):has(>[data-volume=datasets]:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+/* One shared disk needs no caption: 空间构成 says which disk it is for the server chosen. */
 .sb .dr-gauge>[data-volume]:has(+[hidden]) .dr-role{display:none}
-.sb .dr-gauge>[data-volume]:has(+[hidden]),.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait)))>[data-volume]{grid-column:1/-1}
-/* Nothing read from this server at all: one unknown dial says it. */
+/* Nothing read from this server at all: one unknown says it. */
 .sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait)))>[data-volume=datasets],.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait))) .dr-role{display:none}
-.sb .dr-gauge::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--ink);transform:scaleX(0);transition:transform var(--t-base) var(--ease-precise)}
+.sb .dr-gauge::after{content:"";position:absolute;left:50%;bottom:0;width:min(120px,80%);height:2px;margin-left:calc(min(120px,80%) / -2);background:var(--ink);transform:scaleX(0);transition:transform var(--t-base) var(--ease-precise)}
 .sb .dr-gauge[aria-pressed="true"]::after{transform:none}
 @media (hover:hover){.sb .dr-gauge:not([aria-pressed="true"]):hover::after{transform:scaleX(.3)}.sb .dr-gauge:hover .dr-nm{color:var(--ink)}}
-.sb .dr-nm{grid-column:1/-1;max-width:100%;font:var(--w-reg) 19px/1.3 var(--display);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .dr-nm{grid-column:1/-1;grid-row:1;max-width:100%;font:var(--w-reg) 17px/1.4 var(--display);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .dr-gauge>[data-volume]{grid-row:2}
 .sb .dr-gauge[aria-pressed="true"] .dr-nm{color:var(--ink)}
 /* Long names take two smaller lines: servers often differ only in the last characters. */
-.sb .dr-nm.long{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:var(--fs-body);line-height:19px;white-space:normal;overflow-wrap:anywhere}
-.sb .dr-gauges:has(.dr-nm.long) .dr-nm{align-self:end}
-.sb .dr-gauges:has(.dr-nm.long) .dr-gauge{grid-template-rows:38px}
-.sb .dr-disk{display:grid;justify-items:center;gap:var(--s-1);min-width:0;font-size:var(--fs-small);color:var(--ink-3)}
+.sb .dr-nm.long{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:var(--fs-body);line-height:18px;white-space:normal;overflow-wrap:anywhere}
+.sb .dr-disk{display:grid;justify-items:center;gap:2px;min-width:0;font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
 .sb .dr-role{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sb .dr-dial{position:relative;display:block;width:min(128px,100%);aspect-ratio:1/.9}
-.sb .dr-dial svg{position:absolute;inset:0 0 auto;width:100%;height:auto;aspect-ratio:1}
-.sb .dr-dial path{fill:none;stroke:var(--line-2);stroke-width:1.6;stroke-linecap:butt}
-.sb .dr-dial .on{stroke:var(--ink-3);stroke-width:3.2}
-.sb .dr-gauge[aria-pressed="true"] .dr-dial .on{stroke:var(--ink)}
-.sb .dr-disk.warn .dr-dial .on{stroke:var(--queue)}
-.sb .dr-dial.is-unknown path{stroke:var(--line-3);stroke-width:.8;stroke-dasharray:1.4 3.4}
-.sb .dr-dial-in{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:2px;padding-top:4%}
 .sb .dr-k{font-size:var(--fs-small);line-height:1.2;color:var(--ink-3)}
-.sb .dr-dial-in .num{display:grid;justify-items:center;gap:3px}
-.sb .dr-dial-in b{font:var(--w-reg) 32px/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
-.sb .dr-dial-in small{font:var(--fs-small)/1.2 var(--sans);color:var(--ink-3)}
-.sb .dr-dial-in .dr-skbar{width:44px;margin:0}
+.sb .dr-disk .dr-k{color:var(--ink-2)}
+.sb .dr-disk .num{white-space:nowrap}
+.sb .dr-disk b{font:var(--w-reg) 24px/1.15 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb .dr-disk .dr-skbar{width:56px;margin:8px 0}
 .sb .storage-warning{color:var(--queue)}
 .sb .dr-unk{display:inline-block;padding:1px 10px;border:1px solid var(--line-3);border-radius:var(--r-2);font-size:var(--fs-meta);line-height:1.6;color:var(--ink);background:var(--jr-hatch)}
+/* Too many servers for their names to stand side by side: the limb keeps every stretch, the names stand in rows under it
+   in the same order. */
+.sb .sky-view.dr-sky.list{height:auto;padding-top:calc(var(--top) + 18px + 100cqw / (8 * var(--k)))}
+.sb .dr-sky.list .dr-gauges{position:static;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s-3) var(--s-2)}
+.sb #page-datasets .dr-sky.list .dr-gauge{position:relative;top:0;left:0;width:auto;transform:none}
 /* No granted server: nothing to measure or upload yet. */
 .sb .dr-none{padding:var(--s-6) 0}
 .sb .dr-none h2{margin:0;font:var(--w-reg) var(--num-l)/1.25 var(--display);color:var(--ink)}
@@ -249,19 +242,14 @@
   .sb .dr-mix:only-child .dr-mix-free b{font-size:var(--num-xl)}
 }
 @media (max-width:760px){
-  /* Three dials a row; servers with two disks sit two a row, their dials side by side. */
-  .sb .dr-gauges,.sb .dr-gauges:not(:has(>:nth-child(4))){grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:0}
-  .sb .dr-gauges:is(:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)),:has(.dr-nm.long)){grid-template-columns:repeat(2,minmax(0,1fr))}
-  .sb .dr-gauge:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)){grid-column:auto}
-  .sb .dr-gauge{gap:var(--s-1);padding:var(--s-3) var(--s-1) var(--s-2)}
+  .sb .sky-view.dr-sky.list{--top:26px}
+  .sb .dr-sky.list .dr-gauges{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-2) var(--s-1)}
+  .sb .dr-sky.list .dr-gauges:is(:has(>:nth-child(5)),:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait))){grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sb .dr-sky.list .dr-gauges:is(:has(.dr-nm.long),:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait))){grid-template-columns:repeat(2,minmax(0,1fr))}
   .sb .dr-nm{font-size:var(--fs-row)}
-  .sb .dr-dial{width:min(88px,100%)}
-  .sb .dr-gauges:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)) .dr-dial{width:min(76px,100%)}
-  .sb .dr-dial path{stroke-width:2}.sb .dr-dial .on{stroke-width:4}
-  .sb .dr-dial-in .dr-k{display:none}
-  .sb .dr-role{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
-  .sb .dr-dial-in b{font-size:24px}
-  .sb .dr-dial-in small{font-size:var(--fs-micro)}
+  .sb .dr-disk .dr-k{display:none}
+  .sb .dr-role{white-space:normal;word-break:keep-all}
+  .sb .dr-disk b{font-size:20px}
   .sb .dr-mixes{margin-top:var(--s-8);gap:var(--s-8)}
   .sb .dr-mix-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3) var(--s-5)}
   .sb .dr-mix-head{position:relative;padding-right:44px}
@@ -303,3 +291,7 @@
 }
 @media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge::after,.sb .dr-row::before,.sb .dr-row::after,.sb .dr-mix-bar::after{transition:none}}
 .sb :is([data-upload-to],[data-local-import-machine]){overflow-wrap:anywhere}
+/* Transfers: the servers stand on the horizon and every transfer that is not over is a line between two of them. */
+.sb .sky-view.tr-sky{--top:52px;height:calc(var(--top) + 44px + 100cqw * .034);margin:0 0 var(--s-5)}
+.sb .tr-sky .sky-names li{width:max-content;max-width:calc(var(--w) * 100% - 8px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
+@media (max-width:759px){.sb .sky-view.tr-sky{--top:56px;height:calc(var(--top) + 44px + 100cqw * .078)}.sb .tr-sky .many{display:none}}
