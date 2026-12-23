@@ -539,7 +539,7 @@ export class PortalService extends DemoService{
       'policy.full':['userId'],'policy.save':['userId','total','limits'],'invites.list':[],'invites.rotate':['role'],'invites.disable':['role']};
     if(!Object.hasOwn(accountFields,operation))return Promise.reject(Object.assign(Error('未知操作。'),{status:400}));
     args=selectFields(args,accountFields[operation]);
-    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args));
+    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args,options));
     return this.enqueue(async()=>{
     const principal=this.principal(token),actor=principal.username;
     const before=structuredClone(this.export()),sessions=new Map(this.sessions);

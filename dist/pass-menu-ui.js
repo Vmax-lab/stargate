@@ -24,10 +24,11 @@ export function siteRole(store,{team=false}={}){
   return '成员 · '+(opened?`已开通 ${opened} 台`:'未开通服务器');
 }
 
-// Signing out here ends this site's session only; the line under the button says so.
-export function signOutText({team=false,portal=null,operator=false}={}){
+// Only an associated browser login can sign out on all three sites.
+export function signOutText({team=false,portal=null,operator=false,together=false}={}){
   if(operator)return {label:'结束代管并返回',scope:'只结束代管，STARGATE 仍然登录着。'};
   if(team)return {label:'退出团队站',scope:'只退出当前团队站。'};
+  if(portal&&together===true)return {label:'退出登录',scope:'主站、STARGATE 和 Mission 会一起退出。其他设备、命令行和正在跑的任务不受影响。'};
   return {label:'退出 STARGATE',scope:portal?'只退出 STARGATE，其他网站已有的登录不受影响。':'只退出这个网站。'};
 }
 
@@ -71,7 +72,7 @@ export function renderPass(store,{portal=null,team=false,site=null}={}){
   q('#current-account').innerHTML=logged?`<span class="current-account-name"><b>${esc(name)}</b><i>${esc(site||'STARGATE')}</i></span><span class="current-account-role">${esc(role)}</span><span class="current-account-user">@${esc(store.principal.username)}</span>`:'尚未登录';
   q('#profile-name').textContent=q('#acct-name').textContent=name;q('#profile-name').title=name;q('#profile-role').textContent=role;
   q('#account-menu-toggle').setAttribute('aria-label',logged?'账号菜单：'+name:'账号菜单');
-  const account=q('#edit-profile'),devices=q('#pass-devices'),scope=q('#pass-scope'),leaving=signOutText({team,portal,operator:!!platform});
+  const account=q('#edit-profile'),devices=q('#pass-devices'),scope=q('#pass-scope'),leaving=signOutText({team,portal,operator:!!platform,together:store.logoutTogether});
   account.hidden=devices.hidden=q('#pass-local').hidden=!home;
   if(home){leave(account,'/account');leave(devices,'/account#network');}
   // Our administrator inside a team's site: the way back and who is being looked after take the team's own place.
