@@ -16,11 +16,14 @@ import {installJobHistory} from './job-history-ui.js';
 import {backfillText,preparationText,progressPercent,remainingTime} from './job-progress.js';
 import {resourceServerView,cardReading,loanLines,resourceTotals,returnable} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
+import {SKY_BAND,skyGroup,placeSky} from './sky-ui.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter,jobProgress,jobCounts,JOB_COUNTS,ago} from './job-state-ui.js';
 import {formatTimestamp} from './time-format.js';
 import {isCpuOnly,gpuReleaseText} from './gpu-allocation.js';
 
 const cardLabel=job=>job.gpuRelease?'已释放显卡':job.cpuOnly?'仅 CPU':job.slice?'半张卡':Number.isSafeInteger(job.cards)?job.cards+' 张':'—';
+// How a task that is not running stands on the limb (sky.css).
+const MARK={queue:'wait',unknown:'unknown',fail:'fail',done:'done',cancel:'gone'};
 const inQueue=job=>QUEUED.includes(job.state)&&!jobUnknown(job);
 const rank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriority:null;
 const seconds=value=>typeof value==='number'?value:Date.parse(value)/1000;
@@ -71,8 +74,8 @@ const at=x=>`data-x="${x.toFixed(4)}" data-y="${pathY(x).toFixed(2)}"`;
 
 export function jobsRoom(store,{toast,machines,getPage}){
   const host=document.querySelector('#jobs-room'),actions=document.querySelector('.heading-actions');
-  let scope='mine',search='',openId=null,tab='log',logTimer=0,clockTimer=0,noteKey=crypto.randomUUID(),lastRows='',lastCounts='';
-  host.innerHTML=`<ul class="jr-tele" aria-label="按状态计数"></ul><div class="jr-toolbar"><div class="jr-seg" role="group" aria-label="任务范围"><span class="jr-pill" aria-hidden="true"></span><button type="button" data-scope="mine" aria-pressed="true">我的</button><button type="button" data-scope="project" aria-pressed="false">本项目</button><button type="button" data-scope="all" aria-pressed="false">全部</button></div><input class="jr-search" type="search" placeholder="搜索任务" aria-label="搜索任务"></div><div class="jr-head" aria-hidden="true"><span></span><span>任务</span><span>提交人 · 项目</span><span>位置</span><span>进度</span><span>状态</span></div><div class="jr-rows" role="list" aria-label="任务列表"></div>`;
+  let scope='mine',search='',openId=null,tab='log',logTimer=0,clockTimer=0,noteKey=crypto.randomUUID(),lastRows='',lastCounts='',lastMarks='';
+  host.innerHTML=`<div class="sky-view">${SKY_BAND}<ul class="jr-tele sky-names" aria-label="按状态计数"></ul></div><div class="jr-toolbar"><div class="jr-seg" role="group" aria-label="任务范围"><span class="jr-pill" aria-hidden="true"></span><button type="button" data-scope="mine" aria-pressed="true">我的</button><button type="button" data-scope="project" aria-pressed="false">本项目</button><button type="button" data-scope="all" aria-pressed="false">全部</button></div><input class="jr-search" type="search" placeholder="搜索任务" aria-label="搜索任务"></div><div class="jr-head" aria-hidden="true"><span></span><span>任务</span><span>提交人 · 项目</span><span>位置</span><span>进度</span><span>状态</span></div><div class="jr-rows" role="list" aria-label="任务列表"></div>`;
   const newButton=document.createElement('button');newButton.type='button';newButton.className='jr-btn primary';newButton.id='jobs-new';newButton.hidden=true;
   newButton.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建任务';actions.prepend(newButton);
   const history=installJobHistory(store,host,toast);
@@ -117,10 +120,15 @@ export function jobsRoom(store,{toast,machines,getPage}){
   }
   // Gauge fills go through CSSOM: the portal CSP blocks inline style attributes.
   const fillTapes=root=>{for(const fill of root.querySelectorAll('[data-p]'))fill.style.setProperty('--p',fill.dataset.p);for(const mark of root.querySelectorAll('[data-x]')){mark.style.setProperty('--x',mark.dataset.x);mark.style.setProperty('--y',mark.dataset.y);}};
-  // One number per state mark. The band counts every task in the list (store.jobs), whatever the scope or search shows below it.
+  // One number per state mark, each under its tasks on the limb: a trail is a task that has taken off, an amber light one
+  // that waits on its pad, a point above the limb one that got there. The band counts every task in the list (store.jobs),
+  // whatever the scope or search shows below it; past forty of a kind only the number grows.
   function renderCounts(){
-    const count=jobCounts(store.jobs),html=JOB_COUNTS.map(([key,word])=>`<li${count[key]?'':' class="zero"'}><span class="jr-dot ${key}" aria-hidden="true"></span><b>${count[key]}</b><span>${word}</span></li>`).join('');
-    if(html!==lastCounts){patch($('.jr-tele'),html);lastCounts=html;}
+    const count=jobCounts(store.jobs),room=1/JOB_COUNTS.length,x=index=>(index+.5)*room-.5;
+    const html=JOB_COUNTS.map(([key,word],index)=>`<li data-x="${x(index).toFixed(4)}"${count[key]?'':' class="zero"'}><span class="jr-dot ${key}" aria-hidden="true"></span><b>${count[key]}</b><span>${word}</span></li>`).join('');
+    const marks=JOB_COUNTS.map(([key],index)=>skyGroup(store.jobs.filter(job=>dotClass(job)===key).slice(-40).map(job=>[key==='run'?job.userId===store.principal?.userId?'mine':'used':MARK[key],job.id]),x(index),room*.72)).join('');
+    if(html===lastCounts&&marks===lastMarks)return;
+    lastCounts=html;lastMarks=marks;patch($('.jr-tele'),html);patch($('.sky-arc'),marks);placeSky($('.sky-view'));
   }
   let seen=new Map(),sampleSeen=null;
   const beat=root=>{if(!reducedMotion())for(const dot of root.querySelectorAll('.jr-dot.run,.jr-craft:not(.gone,.dim),.jr-sky:not(.flown) .now .jr-mk'))dot.animate([{transform:'none',opacity:1},{transform:'scale(3)',opacity:0}],{...GLOW,pseudoElement:'::after'});};
