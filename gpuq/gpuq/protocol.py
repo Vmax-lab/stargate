@@ -19,7 +19,9 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class ProtocolError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, rejection: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.rejection = rejection
 
 
 def encode_request(
@@ -136,5 +138,9 @@ class Client:
                 raise ProtocolError("daemon returned an unspecified error")
             code = error.get("code", "ERROR")
             message = error.get("message", "request failed")
-            raise ProtocolError(f"{code}: {message}")
+            rejection = None
+            if (operation == "submit" and code == "BAD_SUBMISSION"
+                    and response.get("ok") is False and response.get("result") is None):
+                rejection = error.get("rejection")
+            raise ProtocolError(f"{code}: {message}", rejection=rejection)
         return response.get("result")

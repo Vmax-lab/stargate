@@ -86,16 +86,22 @@ test('source CLI jobs --key queries the original key instead of the recent dashb
   let text='';for await(const part of req)text+=part;const call=JSON.parse(text);
   res.setHeader('content-type','application/json');
   if(call.operation==='community.announcements.pending'){res.end(JSON.stringify({result:{posts:[]}}));return;}
-  queries.push(call);res.end(JSON.stringify({state:{machines:[],users:[],jobs:call.args.jobKey===key?[{...job,state:'SUCCEEDED'}]:[]},principal}));
+  queries.push(call);res.end(JSON.stringify({state:{machines:[],users:[],jobs:call.args.jobKey===key?[{...job,state:'FAILED',
+    notSubmitted:true,error:'申请 24481 MiB，超过上限 24448 MiB。',failureCode:'SHARED_VRAM_LIMIT'}]:[]},principal}));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
  const sessionFile=join(dir,'session.json');await writeFile(sessionFile,JSON.stringify({url:'http://127.0.0.1:'+server.address().port,token:'fixture',principal}));
- const result=await new Promise((resolve,reject)=>{
-  const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'--session-file',sessionFile,'jobs','--key',key,'--json'],{stdio:['ignore','pipe','pipe']});
+ const lookup=(...options)=>new Promise((resolve,reject)=>{
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'--session-file',sessionFile,'jobs','--key',key,...options],{stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';child.stdout.on('data',part=>stdout+=part);child.stderr.on('data',part=>stderr+=part);
   child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));
  });
+ const result=await lookup('--json');
  assert.equal(result.code,0,result.stderr);assert.equal(JSON.parse(result.stdout).data[0].id,id);
+ assert.equal(JSON.parse(result.stdout).data[0].failureCode,'SHARED_VRAM_LIMIT');
  assert.deepEqual(queries.map(({operation,args})=>({operation,args})),[{operation:'state',args:{jobKey:key}}]);
+ const text=await lookup();
+ assert.equal(text.code,0,text.stderr);assert.match(text.stdout,/未派发.*24481 MiB.*24448 MiB/);
+ assert.doesNotMatch(text.stdout,/排队原因|等待调度器|节点运行结束|进度未上报|GPU 采样/);
 });

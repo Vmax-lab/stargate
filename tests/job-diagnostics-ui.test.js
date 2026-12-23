@@ -1,12 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {diagnosticsHTML,createJobDiagnostics,allocationHistoryHTML} from '../dist/job-diagnostics-ui.js';
+import {diagnosticsHTML,createJobDiagnostics,allocationHistoryHTML,nativeObservationHTML,completionHTML} from '../dist/job-diagnostics-ui.js';
+import {jobOverviewHTML,workbenchCards,missionHTML} from '../dist/workbench-ui.js';
 const JOB='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const fixture=()=>({jobId:JOB,state:'PARTIAL',schedulerState:'RUNNING',workerErrorEvidence:true,attempts:[{id:'A1',state:'FAILED',gpu_indices:[2],gpu_uuids:['GPU-test'],started_at:1,finished_at:2,failure_reason:'worker exited'}],captures:[{updatedAt:3,runnerExit:{exitCode:137},resources:{peaks:{'memory.peak':1024**3,'pids.peak':100},counters:{'memory.events':{oom:1,oom_kill:1},'pids.events':{max:2}}},logs:[{source:'ray/session/logs/worker.err',text:'RuntimeError: test',truncated:true}]}]});
 
 test('diagnostics shows dependency names and waiting reason as plain text',()=>{
  const html=diagnosticsHTML({...fixture(),after:[{id:JOB,name:'<mother>'}],queueReason:'等待依赖：<mother>'});
  assert.match(html,/依赖：&lt;mother&gt;/);assert.match(html,/等待依赖：&lt;mother&gt;/);assert.doesNotMatch(html,/<mother>/);
+});
+
+test('an undispatched job has a reason and no fictitious worker or native run',()=>{
+ const value={state:'FAILED',notSubmitted:true,error:'<limit> 24448 MiB'};
+ for(const render of [diagnosticsHTML,completionHTML]){
+  const html=render(value);assert.match(html,/未派发/);assert.match(html,/&lt;limit&gt; 24448 MiB/);
+  assert.doesNotMatch(html,/<limit>|Worker|节点状态未知|最近一次运行/);
+ }
+ assert.match(nativeObservationHTML(value),/未运行训练/);
+ const summary={id:JOB,machine:'node-a',cards:1,state:value.state,notSubmitted:true,reason:value.error};
+ for(const html of [jobOverviewHTML(summary),workbenchCards([summary]),missionHTML(summary)]){
+  assert.match(html,/未派发/);assert.match(html,/&lt;limit&gt; 24448 MiB/);
+  assert.doesNotMatch(html,/<limit>|节点运行结束|训练失败|进度未上报|进度未更新|运行时长|暂无调度说明/);
+ }
+ const checking={id:JOB,state:'SUBMITTING',submissionState:'CHECKING',machine:'node-a',error:'正在核对节点'};
+ for(const html of [jobOverviewHTML(checking),workbenchCards([checking]),missionHTML(checking)]){
+  assert.match(html,/待核对/);assert.match(html,/正在核对节点/);assert.doesNotMatch(html,/排队中|等待显卡/);
+ }
 });
 
 test('exact lease history keeps actual acquisition/release separate from attempt times and marks truncated/migrated rows',()=>{

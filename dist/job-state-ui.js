@@ -7,11 +7,12 @@ export const QUEUED=['PENDING','QUEUED','SUBMITTING'],LIVE=['RUNNING','STARTING'
 const STOPPED=['CANCELED','PREEMPTED','PREEMPTING'];
 const KNOWN=new Set([...QUEUED,...LIVE,'SUCCEEDED','FAILED',...STOPPED]);
 
-export const jobUnknown=job=>!KNOWN.has(job?.state);
+export const jobUnknown=job=>!KNOWN.has(job?.state)||job.state==='SUBMITTING'&&job.dispatchPending!==true&&!job.nodeJobId;
 
 // Dot and chip class. Unknown keeps its own hatch; finished is a hollow ring.
 export function jobDot(job){
   if(job.cancelRequested&&!endedJob(job))return 'cancel';
+  if(jobUnknown(job))return 'unknown';
   if(LIVE.includes(job.state))return 'run';
   if(QUEUED.includes(job.state))return 'queue';
   if(job.state==='FAILED')return 'fail';
@@ -38,6 +39,7 @@ export function jobDuration(job){
 
 // Index into 提交 · 排队 · 启动 · 运行 · 结束. Unknown stops at the last stage the record proves.
 export function jobStage(job){
+  if(job.notSubmitted||job.state==='SUBMITTING')return 0;
   if(QUEUED.includes(job.state))return 1;
   if(job.state==='STARTING'||(job.state==='RUNNING'&&!job.cancelRequested&&job.preparation?.state==='PREPARING'))return 2;
   if(job.state==='RUNNING')return 3;
