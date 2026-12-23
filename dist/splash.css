@@ -8,7 +8,7 @@ html,body{background:#000}
 #startup-wordmark{--r:150vw;position:fixed;inset:0;z-index:100;display:grid;place-items:center;width:100%;height:100%;margin:0;padding:24px;overflow:hidden;background:#000;border:0;border-radius:0;color:#F2F2EF;cursor:pointer;-webkit-tap-highlight-color:transparent;animation:startup-fallback .3s 15s forwards}
 #startup-wordmark[hidden]{display:none}
 #startup-wordmark:focus{outline:none}
-#startup-wordmark .lift-limb{position:absolute;left:0;right:0;top:calc(50% + 24px);height:calc(50% - 24px);animation:lift-rise 1.4s cubic-bezier(.16,1,.3,1) both}
+#startup-wordmark .lift-limb{position:absolute;left:-25vw;right:-25vw;top:calc(50% + 24px);height:calc(50% - 24px);transform-origin:50% 120px;animation:lift-rise 1.4s cubic-bezier(.16,1,.3,1) both}
 #startup-wordmark .lift-limb i{position:absolute;inset:0;background:radial-gradient(circle at 50% calc(120px + var(--r)),#000 calc(var(--r) - 34px),#0A1A34 calc(var(--r) - 9px),#4A7FC4 calc(var(--r) - 2px),#F3F8FF calc(var(--r) - .8px),#F3F8FF calc(var(--r) + .6px),#A9CBF5 calc(var(--r) + 2px),rgba(74,127,196,0) calc(var(--r) + 5px));-webkit-mask-image:radial-gradient(ellipse 52vw 300px at 50% 120px,#000,rgb(0 0 0/.5) 40%,rgb(0 0 0/.12));mask-image:radial-gradient(ellipse 52vw 300px at 50% 120px,#000,rgb(0 0 0/.5) 40%,rgb(0 0 0/.12))}
 #startup-wordmark .lift-limb .lift-air{background:radial-gradient(circle at 50% calc(120px + var(--r)),transparent var(--r),#4A7FC4 calc(var(--r) + 1px),#1C3F74 calc(var(--r) + 17px),#0A1A34 calc(var(--r) + 42px),transparent calc(var(--r) + 118px));animation:lift-air 1.1s .25s cubic-bezier(.2,.8,.2,1) both}
 /* The light starts at the middle and runs out both ways: two halves of night slide off the edge. */
@@ -30,10 +30,18 @@ html,body{background:#000}
 #startup-wordmark .startup-hold{position:absolute;left:50%;top:calc(50% - 16px);width:min(240px,50vw);height:1px;margin-left:calc(min(240px,50vw)/-2);background:#2D2F35;overflow:hidden;opacity:0;animation:startup-wait .4s 1.6s forwards}
 #startup-wordmark .startup-hold i{position:absolute;top:0;left:0;width:36px;height:1px;background:linear-gradient(90deg,transparent,#F2F2EF,transparent);animation:startup-scan 1.3s 1.6s ease-in-out infinite}
 #startup-wordmark .startup-status{position:absolute;left:0;right:0;top:50%;text-align:center;font:12px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#9C9EA5;opacity:0;animation:startup-wait .4s 1.6s forwards}
-#startup-wordmark.leaving{pointer-events:none;animation:startup-open .4s cubic-bezier(.4,0,1,1) forwards}
-#startup-wordmark.leaving .lift-word,#startup-wordmark.leaving .auth-lambda{animation:none;opacity:1;transform:none}
+/* Leaving: the horizon goes to where the page's own horizon stands and the wordmark to its place in the top bar
+   (startup-ui.js measures both). Only the night thins out: never two horizons or two names at once. */
+#startup-wordmark::before{content:"";position:absolute;inset:0;background:#000}
+#startup-wordmark.leaving{pointer-events:none;animation:none;background:none}
+#startup-wordmark.leaving::before{animation:startup-open .46s linear forwards}
+#startup-wordmark.leaving .auth-lambda{animation:none;opacity:1;transform:none}
+#startup-wordmark.leaving .lift-word{opacity:1;transform:none;transform-origin:0 0;animation:startup-open .46s linear forwards}
+#startup-wordmark.leaving.landing .lift-word{animation:startup-land .42s cubic-bezier(.5,0,.1,1) forwards}
+body:has(#startup-wordmark.landing:not([hidden])) .brand-wordmark{opacity:0}
 #startup-wordmark.leaving :is(.lift-word>i,.lift-dusk,.lift-beam){display:none}
-#startup-wordmark.leaving .lift-limb{animation:startup-open-limb .4s cubic-bezier(.4,0,1,1) forwards}
+#startup-wordmark.leaving .lift-limb{animation:startup-open-limb .42s cubic-bezier(.5,0,.1,1) forwards,startup-open .46s linear forwards}
+#startup-wordmark.leaving :is(.startup-hold,.startup-status){display:none}
 @keyframes lift-rise{from{transform:translateY(36px)}to{transform:none}}
 @keyframes lift-air{from{opacity:0}to{opacity:1}}
 @keyframes lift-dusk-l{to{transform:translateX(-120%)}}
@@ -46,15 +54,23 @@ html,body{background:#000}
 @keyframes auth-lambda-ignite{from{opacity:.12}to{opacity:1}}
 @keyframes startup-wait{to{opacity:1}}
 @keyframes startup-scan{from{transform:translateX(-40px)}to{transform:translateX(min(240px,50vw))}}
-@keyframes startup-open{to{opacity:0}}
-@keyframes startup-open-limb{to{transform:translateY(-14vh)}}
+@keyframes startup-open{40%{opacity:1}to{opacity:0}}
+@keyframes startup-open-limb{to{transform:var(--limb-to,translateY(-14vh))}}
+@keyframes startup-land{to{transform:var(--word-to)}}
 /* If the platform script never runs, the cover still steps aside. */
 @keyframes startup-fallback{to{opacity:0;visibility:hidden}}
 @media (max-width:759px){#startup-wordmark{--r:112vw}}
+/* Come from the main site (#from-home): its camera stops on this very horizon, so the first frame here is its last one.
+   The limb already stands in full light; the beam goes up at once and the wordmark follows. :where keeps .leaving in charge. */
+:where(#from-home:target)~#startup-wordmark .lift-limb,:where(#from-home:target)~#startup-wordmark .lift-limb .lift-air{animation:none}
+:where(#from-home:target)~#startup-wordmark .lift-limb .lift-dusk{display:none}
+:where(#from-home:target)~#startup-wordmark .lift-beam{animation-duration:.5s;animation-delay:0s}
+:where(#from-home:target)~#startup-wordmark :is(.lift-word,.lift-shut){animation-duration:.4s;animation-delay:.08s}
+:where(#from-home:target)~#startup-wordmark :is(.auth-lambda,.lift-veil){animation-duration:.34s;animation-delay:.16s}
 /* Reduced motion: the finished wordmark over its horizon holds still until the platform is ready. */
 @media (prefers-reduced-motion:reduce){
   #startup-wordmark :is(.lift-beam,.lift-dusk,.lift-word>i){display:none}
   #startup-wordmark .lift-word{animation:none;opacity:1;transform:none}
   #startup-wordmark :is(.lift-limb,.lift-air,.auth-lambda,.startup-hold i){animation:none}
-  #startup-wordmark.leaving{animation:none;opacity:0;visibility:hidden}
+  #startup-wordmark.leaving{opacity:0;visibility:hidden}
 }
