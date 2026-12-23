@@ -5,6 +5,7 @@ import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join,resolve,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
+import {waitForMotion} from './layout-geometry.mjs';
 import {PortalService} from '../portal-service.mjs';
 
 const temporary=await mkdtemp(join(tmpdir(),'chat-compose-ui-')),root=resolve(import.meta.dirname,'../dist');
@@ -79,11 +80,11 @@ try{
     await input.press('ArrowUp');assert.ok(await everyone.last().evaluate(n=>{const list=n.parentElement.getBoundingClientRect(),row=n.getBoundingClientRect();return row.top>=list.top-1&&row.bottom<=list.bottom+1;}),'the chosen member is scrolled into view');
     await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').evaluate(node=>node.hidden),true,'an e-mail address is not a mention');await input.fill('');
     // @ suggests members; Enter picks one instead of sending.
-    await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});
+    await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});await waitForMotion(page);
     assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
     await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.evaluate(node=>node.hidden),true);
     await input.pressSequentially('看下');
-    await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
+    await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});await waitForMotion(page);
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
     if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
     // The emoji button toggles the panel wherever it is hit, the icon inside it included.
