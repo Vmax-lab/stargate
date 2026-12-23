@@ -507,7 +507,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(button.hasAttribute('data-resource-contact'))navigate('community');
   });
   // Esc folds the open readings when focus is inside that server's row.
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&selected!==null&&getPage()==='resources'&&row(selected)?.contains(document.activeElement)&&!document.activeElement.closest('details[open]'))fold();});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&selected!==null&&getPage()==='resources'&&row(selected)?.contains(document.activeElement)&&!document.activeElement.closest('details[open]'))fold();});
   // The beams rise again on each visit, never on a refresh.
   document.addEventListener('gpuq-route-entered',event=>{const arc=event.detail?.next==='resources'&&summary.querySelector('.resource-arc');if(arc){arc.classList.remove('rise');arc.getBoundingClientRect();arc.classList.add('rise');}});
   document.addEventListener('gpuq-open-resource',event=>{if(event.detail?.userId!==store.principal?.userId||getPage()!=='resources')return;if(Number.isSafeInteger(event.detail.gpu))selectedGPUs.set(event.detail.machine,event.detail.gpu);show(event.detail.machine);});

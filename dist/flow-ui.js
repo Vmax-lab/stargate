@@ -162,9 +162,8 @@ function play(){
   }
   // A movement under way is taken over at once; otherwise what goes has the first moment to itself.
   const way=was.moving&&!elsewhere?GLIDE:MOVE,wait=elsewhere||!was.moving&&ghosts.some(({el})=>!el.matches('.fold'))?EXIT-30:0,pace={duration:Math.round(Math.min(640,420+Math.min(reach,innerHeight)*.3)),delay:wait,easing:way.css};
-  const high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v)),movers=[],coming=[];
+  const high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v)),movers=[],coming=[],sums=new Map();
   if(reach){
-    const sums=new Map();
     for(const [el,b] of now){
       const a=was.boxes.get(el),up=sums.get(b.above)===undefined?NONE:sums.get(b.above);
       if(jumps.has(el)||!up){flights.get(el)?.motion.cancel();sums.set(el,null);continue;}
@@ -183,14 +182,14 @@ function play(){
   for(const ghost of ghosts)gone(ghost,now,was,pace);
   // What is still fading, from this change or the one before it.
   const fading=Math.max(0,...[...exits].map(motion=>EXIT-10-(motion.currentTime||0)));
-  // How long until nothing that moves still stands on this place. Rows have some air above and below their words.
+  // How long until nothing that moves still stands on this place, which may itself be carried along. Rows have some air above and below their words.
   const off=(from,size,by,start,length)=>by>0?(start+length-from)/by:by<0?(from+size-start)/-by:Infinity,apart=(a,size,start,length)=>a>=start+length?1:a+size<=start?-1:0;
   const clear=(el,box)=>{
-    let part=0;const air=h=>Math.min(14,h*.2),y=box.y+air(box.h),h=box.h-2*air(box.h);
+    let part=0;const carry=sums.get(now.get(el)?.above)||NONE,air=h=>Math.min(14,h*.2),y=box.y+air(box.h),h=box.h-2*air(box.h);
     for(const row of movers){
-      const ry=row.y+air(row.h),rh=row.h-2*air(row.h),sideways=apart(row.x,row.w,box.x,box.w),upright=apart(ry,rh,y,h);
-      if(sideways&&sideways===apart(row.x+row.dx,row.w,box.x,box.w)||upright&&upright===apart(ry+row.dy,rh,y,h)||row.el.contains(el))continue;
-      const done=Math.min(...[off(row.x+row.dx,row.w,-row.dx,box.x,box.w),off(ry+row.dy,rh,-row.dy,y,h)].filter(value=>value>0&&value<=1),2);
+      const ry=row.y+air(row.h),rh=row.h-2*air(row.h),dx=row.dx-carry.x,dy=row.dy-carry.y,sideways=apart(row.x,row.w,box.x,box.w),upright=apart(ry,rh,y,h);
+      if(sideways&&sideways===apart(row.x+dx,row.w,box.x,box.w)||upright&&upright===apart(ry+dy,rh,y,h)||row.el.contains(el))continue;
+      const done=Math.min(...[off(row.x+dx,row.w,-dx,box.x,box.w),off(ry+dy,rh,-dy,y,h)].filter(value=>value>0&&value<=1),2);
       if(done>part&&done<=1)part=done;
     }
     return Math.max(fading,part?wait+pace.duration*way.when(part):0);
@@ -220,11 +219,13 @@ function sideOf(target){
   const on=choice.parentElement.querySelector(CHOSEN);if(!on||on===choice)return 0;
   return on.compareDocumentPosition(choice)&Node.DOCUMENT_POSITION_FOLLOWING?1:-1;
 }
+// Said just before a section is folded away: its content gets a way out.
+export function shutting(details){for(const part of details.children)if(part.tagName!=='SUMMARY'&&!['absolute','fixed'].includes(getComputedStyle(part).position))leaving(part,()=>details.open);}
 export function installFlow(){
   document.addEventListener('click',event=>{
     arm({user:true,dir:sideOf(event.target)});
     const details=event.target.closest?.('summary')?.parentElement;
-    if(details?.open)for(const part of details.children)if(part.tagName!=='SUMMARY'&&!['absolute','fixed'].includes(getComputedStyle(part).position))leaving(part,()=>details.open);
+    if(details?.open)shutting(details);
   },true);
   for(const type of ['change','input'])document.addEventListener(type,event=>{if(type==='change'||event.target.type==='search')arm({user:true});},true);
   document.addEventListener('keydown',event=>{if(['Escape','ArrowLeft','ArrowRight'].includes(event.key))arm({user:true});},true);

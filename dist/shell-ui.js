@@ -4,7 +4,7 @@ import {roomForPage,roomOrder} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
 import {skyReading} from './sky-ui.js';
 import {installWordmark} from './startup-ui.js';
-import {installFlow,quiet,picture,arm,carried} from './flow-ui.js';
+import {installFlow,quiet,picture,arm,carried,shutting} from './flow-ui.js';
 import {patch} from './patch-ui.js';
 
 export function shellUI(store,{navigate,getPage,toast}){
@@ -49,7 +49,9 @@ export function shellUI(store,{navigate,getPage,toast}){
     const target=q(`[data-page="${CSS.escape(next)}"]`);
     if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,7);
       const foot=q('.sky-footer');entrance=foot?[foot.animate([{opacity:0},{opacity:1}],{duration:260,delay:230,easing:'ease-out',fill:'backwards'})]:[];
-      entrance.push(...blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'})));for(const [index,motion] of entrance.slice(-blocks.length||Infinity).entries())carried(blocks[index],motion);}
+      entrance.push(...blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'})));for(const [index,motion] of entrance.slice(-blocks.length||Infinity).entries())carried(blocks[index],motion);
+      // The strip pinned under the top bar comes out from behind it once the page stands: until then rows would show through.
+      const strip=target.querySelector('.resource-strip');if(strip)entrance.push(strip.animate([{opacity:0,transform:'translateY(-100%)'},{opacity:1,transform:'translateY(-100%)',offset:.05},{opacity:1,transform:'none'}],{duration:340,delay:460,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'}));}
     const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:520,easing:'cubic-bezier(.4,.05,.12,1)'});
   }
   document.addEventListener('click',event=>{
@@ -59,7 +61,13 @@ export function shellUI(store,{navigate,getPage,toast}){
     if(action==='admin'){navigate('admin');account.open=false;}
     if(event.target.closest('#edit-profile,#pass-devices,#pass-guide,#switch-account'))account.open=false;
   });
-  document.addEventListener('keydown',event=>{const menu=event.key==='Escape'&&menus().find(node=>node.open);if(menu){menu.open=false;menu.querySelector('summary').focus();}});
+  // Esc closes what was opened last: a panel, then a note or the section the keyboard is in. Dialogs and drawers see to themselves.
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.defaultPrevented)return;
+    const at=document.activeElement,menu=menus().find(node=>node.open),opened=menu||!document.querySelector('dialog[open],.jr-drawer.on,.jr-sheet.on')&&!at?.matches?.('input,textarea,select')&&(at?.closest?.('details[open]')||document.querySelector('[data-page]:not([hidden]) :is(.resource-info,.ui-info)[open]'));
+    if(!opened)return;
+    event.preventDefault();if(!menu)shutting(opened);opened.open=false;opened.querySelector('summary').focus({preventScroll:true});
+  });
   // Tabbing out of a panel closes it.
   document.addEventListener('focusin',event=>{for(const menu of menus())if(!menu.contains(event.target))menu.open=false;});
   function sky(){const reading=skyReading();q('#sky-utc').textContent=reading.utc;q('#sky-utc').dateTime=new Date().toISOString();q('#sky-moon-label').textContent=reading.moon;q('#sky-moon-path').setAttribute('d',reading.path);q('#sky-mars').textContent=reading.mars;}
