@@ -140,3 +140,7 @@
 .sb #page-community .community-post:not(.is-focal) .community-sync{grid-column:1/-1;grid-row:3}
 .sb .community-dialog #community-dingtalk{min-height:44px;cursor:pointer}
 .sb .community-dialog #community-dingtalk-note:empty{display:none}
+/* Collaboration: whose words are on this page, and who answered whom. */
+@media (max-width:759px){.sb .sky-view.cm-sky{--top:34px;height:calc(var(--top) + 38px + 100cqw * .078);margin-bottom:0}}
+/* With the chat alone on the screen the messages get the room: the limb draws back behind the tabs. */
+@container community (max-width:55.999rem){.sb #page-community .cm-sky:has(~.community-layout>#community-chat:not([hidden])){--top:-8px;height:0;margin:0}.sb .cm-sky:has(~.community-layout>#community-chat:not([hidden])) :is(.sky-names,.sky-links,.sky-arc){display:none}}

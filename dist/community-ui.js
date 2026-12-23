@@ -4,13 +4,14 @@ import {createSubmissionKeys} from './submission-keys.js';
 import {createTaskNotesUI,taskNotesMarkup} from './task-notes-ui.js';
 import {dismissSheet,reducedMotion} from './motion-ui.js';
 import {copyHelp} from './copy-help-ui.js';
-import {swap} from './patch-ui.js';
+import {swap,patch} from './patch-ui.js';
 import {afterExit} from './sheet-ui.js';
 import {defaultAppearance,applyAnnouncementAppearance} from './announcement-appearance.js';
 import {chatSegments} from './chat-content.js';
 import {createChatComposer} from './chat-compose-ui.js';
 import {createRoomDialog} from './chat-rooms-ui.js';
 import {bring,settled} from './flow-ui.js';
+import {SKY_PLACES,showPlaces,linkSky} from './sky-ui.js';
 export {createSubmissionKeys} from './submission-keys.js';
 const kinds={announcement:'公告',feedback:'问题反馈',discussion:'讨论'};
 const statuses={open:'待处理',investigating:'处理中',resolved:'已解决',closed:'已关闭'};
@@ -68,6 +69,7 @@ export function createCommunityUI(store,toast){
   store.onAuthChange?.(()=>{identity='';reset();});
   function install(){
     root.innerHTML=`<div class="community-tabs" id="community-tabs" role="tablist" aria-label="协作内容"><button type="button" role="tab" data-community-tab="posts">帖子</button><button type="button" role="tab" data-community-tab="chat">聊天</button></div>
+      <div class="sky-view stands cm-sky">${SKY_PLACES}</div>
       <p id="community-status" role="status" aria-live="polite"></p>
       <div class="community-layout"><section id="community-forum" role="tabpanel"><div class="community-toolbar"><label><span class="sr-only">类型</span><select id="community-kind"><option value="">全部帖子</option><option value="announcement">公告</option><option value="feedback">问题反馈</option><option value="discussion">讨论</option></select></label><label id="community-filter-label" hidden><span class="sr-only">处理状态</span><select id="community-filter"><option value="">全部</option><option value="open">待处理</option><option value="investigating">处理中</option><option value="resolved">已解决</option><option value="closed">已关闭</option></select></label><span class="field-caption">${copyHelp('协作区','帖子用于公告与问题反馈，聊天用于即时交流。留言不会改变额度、排队或取消任务。','/guide/queue')}</span><div class="community-toolbar-actions"><button class="button" id="community-refresh" type="button">刷新</button></div><button class="button primary" id="community-create" type="button">发帖</button></div><div class="community-feed-focus"><div id="community-posts" class="community-posts" tabindex="0" aria-label="公告与最新帖子"></div></div><button class="button community-more" id="community-more" type="button" hidden>加载更多</button><details id="community-task-notes" class="community-task-notes" hidden><summary><span class="copy-caption"><span>任务留言</span>${copyHelp('任务留言','任务留言随任务确认结束删除，非任务留言需手动删除。所有登录成员可见，任务状态未知或停止尚未确认时继续保留。','/guide/results')}</span></summary>${taskNotesMarkup}</details></section>
       <section id="community-chat" role="tabpanel" hidden><div class="chat-topline"><div><div class="copy-caption"><h3 id="chat-room-title">实验室聊天</h3><span id="chat-room-private" class="community-tag" hidden>私密</span>${copyHelp('聊天说明','实验室聊天所有登录成员可见；私密聊天室只有成员可见。消息和图片保留 30 天。输入 @ 选择成员提醒对方；图片可粘贴、拖入或点图片按钮选择。请勿发送密码或令牌。','/guide/queue')}</div></div><div class="chat-topline-actions"><button class="chat-tool" id="chat-room-settings" type="button" aria-label="成员与设置" title="成员与设置" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v2"/></svg><span id="chat-room-count" aria-hidden="true"></span></button><button class="chat-tool" id="chat-refresh" type="button" aria-label="刷新" title="刷新"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button></div></div><div id="chat-rooms" class="chat-rooms" role="tablist" aria-label="聊天室" hidden></div><p id="chat-status" role="status" aria-live="polite" hidden></p><div class="chat-timeline"><div class="chat-history" data-hangs><button class="community-text-button" id="chat-older" type="button" hidden>查看更早消息</button><button class="community-text-button" id="chat-latest" type="button" hidden>返回最新消息</button></div><div id="community-messages" class="community-messages" tabindex="0" aria-label="公共聊天消息"></div><button class="button chat-new" id="chat-new" type="button" hidden><span aria-hidden="true">↓</span><span></span></button></div><form id="community-chat-form"><label for="community-chat-body">发送消息</label><div class="chat-compose-box"><textarea id="community-chat-body" rows="1" maxlength="2000" required placeholder="输入消息，@ 提醒" title="回车发送，Shift+回车换行"></textarea><button class="chat-send" type="submit" aria-label="发送消息" title="发送消息（回车）"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m6 12 6-6 6 6M12 6v13"/></svg></span></button></div><p id="chat-error" class="form-error" role="status"></p></form></section></div>`;
@@ -116,7 +118,18 @@ export function createCommunityUI(store,toast){
     catch(error){if(valid(stamp)&&request===postRequest&&postsShown())postMessage('读取失败：'+error.message,true);}
     finally{if(valid(stamp)&&request===postRequest){loading=false;q('#community-refresh').disabled=false;q('#community-posts').setAttribute('aria-busy','false');fitChat();}}
   }
+  // The people whose words are on this page stand on the horizon as lamps, and a line goes from each who spoke to the one
+  // who spoke next; the newest exchange is the brightest. Nothing is counted here that the lists do not show.
+  function renderSky(){
+    const view=q('.cm-sky');if(!view)return;
+    const spoken=[...messages,...posts].filter(item=>item.author?.id).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt)),people=new Map(spoken.map(item=>[item.author.id,item.author])),mine=store.principal?.userId;
+    const rows=[...people.values()].slice(0,8).sort((a,b)=>String(a.id).localeCompare(String(b.id))).map(author=>({key:author.id,name:author.name||author.username||'成员',state:author.id===mine?'person here':'person'}));
+    const at=showPlaces(view,rows,patch),lines=new Map();
+    for(const [index,item] of messages.entries()){const before=messages[index-1]?.author?.id,now=item.author?.id;if(before&&now&&before!==now&&at.has(before)&&at.has(now)){const key=[before,now].sort().join();lines.delete(key);lines.set(key,{from:at.get(before),to:at.get(now),share:1,state:'past'});}}
+    const list=[...lines.values()].slice(-6);if(list.length)list.at(-1).state='going';linkSky(view,list);
+  }
   function renderPosts(){
+    renderSky();
     const cards=[...posts.filter(post=>post.pinned),...posts.filter(post=>!post.pinned)].map((post,index)=>{const card=el('article','community-post'+(post.pinned?' is-pinned':'')+(index===0?' is-focal':'')),open=button('',()=>openPost(post.id),'community-post-open');open.dataset.postId=post.id;card.dataset.key='post-'+post.id;open.title=post.title;
       const top=el('div','community-post-top');if(post.pinned)top.append(el('span','community-tag pinned','置顶'));top.append(el('span','community-tag '+post.kind,kinds[post.kind]||'帖子'));if(post.kind==='feedback')top.append(el('span','community-tag '+post.status,statuses[post.status]||post.status));else if(post.kind==='announcement'&&post.announcementType!=='notice')top.append(el('span','community-tag '+post.announcementType,types[post.announcementType]||'通知'));
       open.append(top,el('h3','',post.title));if(index===0)open.append(el('p','community-excerpt',post.body));
@@ -305,6 +318,7 @@ export function createCommunityUI(store,toast){
   }
   function sameGroup(a,b){return a&&b&&a.author?.id===b.author?.id&&new Date(a.createdAt).toDateString()===new Date(b.createdAt).toDateString()&&Math.abs(new Date(b.createdAt)-new Date(a.createdAt))<=300000;}
   function renderMessages(toEnd){
+    renderSky();
     const list=q('#community-messages'),oldTop=list.scrollTop,shown=new Set(),rows=[],mentions=[];
     mentionObserver?.disconnect();
     for(const [index,item] of messages.entries()){

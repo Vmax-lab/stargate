@@ -7,6 +7,16 @@ export function skyGroup(marks,x,room,gap=.012){
   const step=marks.length>1?Math.min(gap,room/(marks.length-1)):0;
   return marks.map(([state,key],index)=>skyMark(state,x+(index-(marks.length-1)/2)*step,key)).join('');
 }
+// Places side by side on the limb, each with its name under it. `at` says where each stands, for the lines between them.
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const SKY_PLACES=`${skyBand()}<svg class="sky-links" aria-hidden="true"></svg><ul class="sky-names" aria-hidden="true"></ul>`;
+export function showPlaces(view,rows,patch){
+  const at=new Map(rows.map(({key},index)=>[key,(index+.5)/rows.length-.5]));
+  view.classList.toggle('many',rows.length>6);
+  patch(view.querySelector('.sky-arc'),rows.map(({key,state,count=1})=>count>1?skyGroup(Array.from({length:Math.min(count,6)},(_,index)=>[state,key+index]),at.get(key),.6/rows.length):skyMark(state,at.get(key),key)).join(''));
+  patch(view.querySelector('.sky-names'),rows.map(({key,name,note=''})=>`<li data-key="${esc(key)}" data-x="${at.get(key).toFixed(4)}" data-w="${(1/rows.length).toFixed(4)}" title="${esc(name)}"><span>${esc(String(name).replace(/^amax-/,''))}</span>${note?`<small>${esc(note)}</small>`:''}</li>`).join(''));
+  placeSky(view);return at;
+}
 // A stretch of the limb itself, lit from one place to another.
 export const skySpan=(state,from,to,key)=>`<b class="sky-span ${state}" data-key="${key}" data-from="${from.toFixed(4)}" data-to="${to.toFixed(4)}"></b>`;
 // Places go through CSSOM: the portal CSP blocks inline style attributes.
@@ -23,7 +33,6 @@ function drawLinks(view){
     return `<g class="${state}">${share===null?part('ahead',0,1):(share<1?part('ahead',share,1):'')+(share>0?part('come',0,share):'')+(share<1?`<path class="head" d="M${at(share,share)}h0"/>`:'')}</g>`;
   }).join('');
 }
-export const SKY_LINKS='<svg class="sky-links" aria-hidden="true"></svg>';
 export function linkSky(view,links){if(!drawn.has(view))widths?.observe(view);drawn.set(view,links);drawLinks(view);}
 // The beams rise again on each visit, never on a refresh.
 globalThis.document?.addEventListener('gpuq-route-entered',event=>{for(const arc of document.querySelectorAll(`[data-page="${CSS.escape(event.detail?.next||'')}"] .sky-arc`)){arc.classList.remove('rise');arc.getBoundingClientRect();arc.classList.add('rise');}});

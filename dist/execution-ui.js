@@ -20,6 +20,8 @@ import {patch} from './patch-ui.js';
 import {arm,bring} from './flow-ui.js';
 import {createTaskNotesUI} from './task-notes-ui.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
+import {resourceServerView} from './resources-ui.js';
+import {skyBand,skyMark} from './sky-ui.js';
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function trainingUnavailable(snapshot,hosts=[]){
   return snapshot?.stale===false&&hosts.length>0&&hosts.every(host=>host.reachable===false||host.gpuq?.connected===false||host.gpuq?.observeOnly===true||host.gpuq?.health==='degraded');
@@ -239,7 +241,8 @@ export function executionUI(store,refresh,toast){
       +'<div class="pr-pane" data-pp="term"><div id="project-terminal-host"></div></div><div class="pr-pane" data-pp="files" hidden></div><div class="pr-pane" data-pp="settings" hidden></div>'
       +'<dialog class="pr-sheet" id="pr-switch-sheet" aria-labelledby="pr-switch-title"><div class="pr-sheet-in"><div class="pr-sheet-head"><div><div class="page-eyebrow">切换项目</div><div class="pr-sheet-title" id="pr-switch-title">选择服务器和项目</div></div><button type="button" class="jr-x" id="pr-switch-close" aria-label="关闭">✕</button></div><p class="pr-usable" id="pr-usable" hidden></p></div></dialog>';
     const pane=key=>room.querySelector(`[data-pp=${key}]`),sheet=room.querySelector('#pr-switch-sheet'),files=query('#workspace-files');
-    pane('term').prepend(query('.personal-terminal'));
+    // Before a terminal is open this project's server stands on the horizon; the terminal then takes the whole pane.
+    pane('term').prepend(query('.personal-terminal'));pane('term').insertAdjacentHTML('afterbegin',`<div class="sky-view pr-sky">${skyBand()}</div>`);
     // Terminal header as in the approved design: where it runs, then plain links.
     pane('term').querySelector('#terminal-open').textContent='连接终端';pane('term').querySelector('#terminal-reconnect').textContent='重新连接';
     files.open=true;files.querySelector('summary').hidden=true;pane('files').append(files);
@@ -456,6 +459,7 @@ export function executionUI(store,refresh,toast){
     const usable=projectMachines(),limits=store.users.find(user=>user.id===actor)?.limits||{},list=query('#pr-usable');
     if(list){query('.pr-room').classList.toggle('pr-none',!usable.length);query('#pr-no-server').hidden=!!usable.length;list.hidden=!usable.length||store.principal.role==='admin';patch(list,'<span>可用服务器</span>'+usable.map(item=>`<span data-key="${escape(item.id)}"><span class="mono">${escape(item.id)}</span> ${escape(limits[item.id])} 张</span>`).join(''));}
     const title=query('#pr-name');if(title){title.textContent=selected?(selected.info.displayName||selected.info.project):usable.length?'选择项目':'还没有开通服务器';query('#pr-srv').textContent=selected?selected.machine.replace(/^amax-/,''):'';const where=query('#personal-terminal-title');if(where)where.textContent=selected?selected.machine.replace(/^amax-/,'')+' · '+selected.info.project:'开发终端';}
+    const arc=query('.pr-sky .sky-arc');if(arc){const known=selected&&resourceServerView({id:selected.machine},{snapshot:store.data?.gpuq,production:store.production}).fresh;patch(arc,selected?skyMark(maintenanceFor(store.data?.operationalMaintenance,selected.machine)?'closed':known?'station':'unknown',0,'project'):'');}
     query('[name=workspace-project]').innerHTML=projectSelectHTML(entries.map(entry=>({...entry.info,machine:entry.machine,selectionValue:projectDirectoryValue(entry,entries,machine)})),value,projectManagement?.includeArchived(),projectEnvironmentLabel);
     query('[name=workspace-project]').value=value;
     const info=currentProject(),environment=query('#project-environment');environment.hidden=!info;environment.textContent=info?'OCI 容器':'';

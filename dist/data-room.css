@@ -5,7 +5,7 @@
 .sb #page-datasets .dr-gauge{transform:translate(-50%,calc(var(--drop) * 100cqw))}
 .sb .dr-gauge{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-content:start;justify-items:center;gap:2px var(--s-2);width:calc(var(--w) * 100% - 12px);min-width:0;min-height:var(--h-touch);padding:0 0 var(--s-2);border:0;border-radius:0;background:none;color:var(--ink);font:inherit;cursor:pointer}
 .sb .dr-gauge>[data-volume]{min-width:0;width:100%}
-.sb .dr-gauge:has(.dr-disk:not(.unk,.wait)):has(>[data-volume=datasets]:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+.sb .dr-gauge.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* One shared disk needs no caption: 空间构成 says which disk it is for the server chosen. */
 .sb .dr-gauge>[data-volume]:has(+[hidden]) .dr-role{display:none}
 /* Nothing read from this server at all: one unknown says it. */
@@ -27,9 +27,27 @@
 .sb .dr-disk .dr-skbar{width:56px;margin:8px 0}
 .sb .storage-warning{color:var(--queue)}
 .sb .dr-unk{display:inline-block;padding:1px 10px;border:1px solid var(--line-3);border-radius:var(--r-2);font-size:var(--fs-meta);line-height:1.6;color:var(--ink);background:var(--jr-hatch)}
-/* Too many servers for their names to stand side by side: the limb keeps every stretch, the names stand in rows under it
-   in the same order. */
-.sb .sky-view.dr-sky.list{height:auto;padding-top:calc(var(--top) + 18px + 100cqw / (8 * var(--k)))}
+/* Many servers with two disks each: the two numbers stand one above the other, each name still under its own stretch. */
+.sb .sky-view.dr-sky.stack{height:calc(var(--top) + 98px + 100cqw * .034)}
+.sb .sky-view.dr-sky.stack:has(.storage-warning){height:calc(var(--top) + 116px + 100cqw * .034)}
+.sb .dr-sky.stack .two{grid-auto-flow:row;grid-template-columns:auto auto;justify-content:center;align-items:baseline;gap:2px 6px}
+.sb .dr-sky.stack .two :is([data-volume],.dr-disk){display:contents}
+.sb .dr-sky.stack .two :is(.dr-role,.num,.dr-unk){justify-self:start}
+.sb .dr-sky.stack .two .dr-role{grid-area:2/1;font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
+.sb .dr-sky.stack .two :is(.num,.dr-unk){grid-area:2/2}
+.sb .dr-sky.stack .two .storage-warning{grid-area:3/1/auto/-1;font-size:var(--fs-small);line-height:1.4}
+.sb .dr-sky.stack .two [data-volume=datasets] .dr-role{grid-row:4}
+.sb .dr-sky.stack .two [data-volume=datasets] :is(.num,.dr-unk){grid-row:4}
+.sb .dr-sky.stack .two [data-volume=datasets] .storage-warning{grid-row:5}
+.sb .dr-sky.stack .dr-disk b{font-size:19px}
+.sb .dr-sky.stack .dr-md{display:none}
+.sb .dr-key,.sb .dr-keys{display:none}
+/* Too many servers for that: the limb keeps every stretch, the names stand in rows under it in the same order, and the
+   same number stands under the stretch and before the name. */
+.sb .dr-sky.list .dr-keys:has(li+li){display:block}
+.sb .dr-keys li{top:9px;font:var(--fs-small)/1.3 var(--display);font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.sb .dr-sky.list .dr-gauges:has(.dr-gauge+.dr-gauge) .dr-key{display:inline;margin-right:7px;font-style:normal;font-size:var(--fs-small);color:var(--ink-2)}
+.sb .sky-view.dr-sky.list{height:auto;padding-top:calc(var(--top) + 30px + 100cqw / (8 * var(--k)))}
 .sb .dr-sky.list .dr-gauges{position:static;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s-3) var(--s-2)}
 .sb #page-datasets .dr-sky.list .dr-gauge{position:relative;top:0;left:0;width:auto;transform:none}
 /* No granted server: nothing to measure or upload yet. */
@@ -248,7 +266,6 @@
   .sb .dr-sky.list .dr-gauges:is(:has(.dr-nm.long),:has([data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait))){grid-template-columns:repeat(2,minmax(0,1fr))}
   .sb .dr-nm{font-size:var(--fs-row)}
   .sb .dr-disk .dr-k{display:none}
-  .sb .dr-role{white-space:normal;word-break:keep-all}
   .sb .dr-disk b{font-size:20px}
   .sb .dr-mixes{margin-top:var(--s-8);gap:var(--s-8)}
   .sb .dr-mix-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3) var(--s-5)}
@@ -283,6 +300,7 @@
 }
 /* Servers that differ only in the last characters must stay apart: two dials a row leave room for the name. */
 @media (max-width:359px){
+  .sb .dr-md{display:none}
   .sb .dr-gauges,.sb .dr-gauges:not(:has(>:nth-child(4))){grid-template-columns:repeat(2,minmax(0,1fr))}
   .sb:has(#page-datasets:not([hidden])) .page-heading .page-eyebrow{display:none}
   .sb .dr-ds .dr-main .dr-s{grid-area:3/1/4/3}
@@ -291,7 +309,6 @@
 }
 @media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge::after,.sb .dr-row::before,.sb .dr-row::after,.sb .dr-mix-bar::after{transition:none}}
 .sb :is([data-upload-to],[data-local-import-machine]){overflow-wrap:anywhere}
-/* Transfers: the servers stand on the horizon and every transfer that is not over is a line between two of them. */
-.sb .sky-view.tr-sky{--top:52px;height:calc(var(--top) + 44px + 100cqw * .034);margin:0 0 var(--s-5)}
-.sb .tr-sky .sky-names li{width:max-content;max-width:calc(var(--w) * 100% - 8px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
-@media (max-width:759px){.sb .sky-view.tr-sky{--top:56px;height:calc(var(--top) + 44px + 100cqw * .078)}.sb .tr-sky .many{display:none}}
+/* Transfers: under the tabs, the servers and the lines between them. */
+.sb .sky-view.tr-sky{margin:0 0 var(--s-5)}
+@media (max-width:759px){.sb .sky-view.tr-sky{--top:56px}}
