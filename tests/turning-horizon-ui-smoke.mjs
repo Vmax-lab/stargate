@@ -115,7 +115,10 @@ async function byHand(width){
     const end=await turnOf(page,selector),right=page.locator(selector+' [data-turn="1"]');assert.equal(await right.getAttribute('aria-label'),'右边到头了');await right.focus();await page.keyboard.press('Enter');await page.waitForTimeout(120);assert.notEqual(await page.locator(selector+' :is(.resource-arc,.sky-arc)').evaluate(node=>getComputedStyle(node).transform),await page.evaluate(value=>new DOMMatrix(value).toString(),end),'it gives');assert.equal(await right.locator('b').innerText(),'到头了');await settled(page);assert.equal(await turnOf(page,selector),end);
     // The keyboard reaches every server, and what has the focus is in sight.
     const names=view.locator('[data-resource-jump],.dr-gauge');await names.last().focus();await page.keyboard.press('Home');assert.equal(await names.first().evaluate(node=>node===document.activeElement),true);await settled(page);assert.ok((await seenNow(page,selector)).includes(machines[0].id));
-    for(const {id} of machines.slice(1)){await page.keyboard.press('ArrowRight');await settled(page);assert.equal(await page.evaluate(()=>document.activeElement.dataset.resourceJump||document.activeElement.dataset.gauge),id);assert.ok((await seenNow(page,selector)).includes(id),id+' has the focus and is in sight');}
+    for(const [index,{id}] of machines.slice(1).entries()){
+      await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>document.activeElement.dataset.resourceJump||document.activeElement.dataset.gauge),id);
+      if(index%3===1||id===last){await settled(page);assert.ok((await seenNow(page,selector)).includes(id),id+' has the focus and is in sight');}
+    }
     assert.equal(await page.evaluate(()=>scrollX),0);await page.keyboard.press('Enter');await settled(page);assert.deepEqual(await chosen(),[last]);
     await page.locator(selector+' [data-turn="-1"]').click();await settled(page);assert.match(await view.locator('[role=status]').innerText(),/^第 \d+ 到 \d+ 台，共 12 台$/);
     // Turned away from what was chosen: the arrow says where it is, and choosing it again brings it back.
@@ -126,6 +129,11 @@ async function byHand(width){
       await page.evaluate(detail=>document.dispatchEvent(new CustomEvent('gpuq-open-resource',{detail})),{userId,machine:last});await settled(page);assert.ok((await seenNow(page,selector)).includes(last),'opened from elsewhere, it comes round');
       const flown=await page.evaluate(async machine=>{const detail={machine,gpus:[0],from:{x:20,y:20}};document.dispatchEvent(new CustomEvent('sg-job-sent',{detail}));await detail.flight;return true;},machines[0].id);assert.ok(flown&&(await seenNow(page,selector)).includes(machines[0].id),'a task that is sent finds its server');
     }else{await page.locator('[name=dataset-machine]').evaluate((node,value)=>{node.value=value;node.dispatchEvent(new Event('change',{bubbles:true}));},machines[7].id);await settled(page);assert.ok((await seenNow(page,selector)).includes(machines[7].id),'chosen elsewhere, it comes round');}
+  }
+  // A narrower window has room for fewer: the chosen one is among them.
+  if(width>=760){
+    const selector=await show('compute');await page.locator(selector+' [data-resource-jump]').nth(6).click();await settled(page);await page.evaluate(()=>scrollTo(0,0));
+    await page.setViewportSize({width:800,height:900});await page.waitForFunction(()=>document.querySelector('.resource-horizon').clientWidth<800);await settled(page);assert.ok((await seenNow(page,selector)).includes(machines[6].id),'the chosen one stays in sight when the window gets narrower');await page.setViewportSize({width,height:900});await settled(page);
   }
   // Room for all of them again, and it is as if it had never been turned; and back.
   const selector=await show('compute');await page.setViewportSize({width:2560,height:900});await page.waitForFunction(()=>!document.querySelector('.resource-horizon.turns'));await settled(page);

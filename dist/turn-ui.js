@@ -122,10 +122,13 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
         let last=index;const left=places[index].at-places[index].wide/2;while(last+1<places.length&&places[last+1].at+places[last+1].wide/2-left<=2*half+1)last++;
         stops.push({first:index,last,at:(left+places[last].at+places[last].wide/2)/2});if(last===places.length-1)break;
       }
-      // What was in sight stays in sight when the window or the number of servers changes.
-      const chosen=places.findIndex(place=>place.label.matches('[aria-current=true],[aria-pressed=true]')),kept=first?chosen:places.findIndex(place=>place.key===before[was?.first]?.key),index=Math.max(0,kept);
-      if(hand){hand.start+=places[index].at-(before[was?.first]?.at??places[index].at);}
-      else{stop();at=first?stops.find(row=>row.last>=index).at:(stops.find(row=>row.first===index)||stops.at(-1)).at;}
+      // What was in sight stays in sight when the window or the number of servers changes, the chosen one before all others.
+      const chosen=places.findIndex(place=>place.label.matches('[aria-current=true],[aria-pressed=true]')),find=key=>places.findIndex(place=>place.key===key),old=before[was?.first];
+      if(hand&&old){const same=find(old.key),by=same<0?0:places[same].at-old.at;hand.start+=by;hand.t+=by;}
+      else{
+        stop();const seen=was&&before.slice(was.first,was.last+1).map(place=>place.key),from=first?-1:find(seen.find(key=>find(key)>=0)),holds=row=>chosen<0||!first&&!seen.includes(places[chosen].key)||chosen>=row.first&&chosen<=row.last;
+        at=(stops.find(row=>row.first>=from&&holds(row))||stops.find(holds)||stops.at(-1)).at;
+      }
       ground();
     }
     for(const place of places)place.marks.style.setProperty('--late',clamp((place.at-at)/wide,-.5,.5).toFixed(3));
@@ -136,7 +139,7 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
   const past=t=>{const low=stops[0].at,high=stops.at(-1).at,over=t<low?t-low:t>high?t-high:0,most=Math.min(110,half*.5);return over?t-over+Math.sign(over)*most*(1-1/(Math.abs(over)*.55/most+1)):t;};
   view.addEventListener('pointerdown',event=>{
     if(!turning()||!event.isPrimary||event.button!==0||event.target.closest('.sky-turns'))return;
-    const moving=!!motion,t=stop();if(moving)paint(t);
+    const moving=!!motion,t=at=stop();if(moving)paint(t);
     hand={id:event.pointerId,x:event.clientX,start:t,t,moving,moved:false,seen:[{x:event.clientX,time:event.timeStamp}]};
   });
   view.addEventListener('pointermove',event=>{
