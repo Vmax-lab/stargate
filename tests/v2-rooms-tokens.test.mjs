@@ -9,7 +9,7 @@ import {resolve} from 'node:path';
 const dist=resolve(import.meta.dirname,'../dist');
 const FILES=['projects-room','datasets','data-room','collab-room','community','admin-room','members','terminal',
   'job-diagnostics','workbench','guide','announcements','maintenance','copy-help','starbase-surfaces','starbase-overlays',
-  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources',
+  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources','sky',
   // V2-F2: the sheets that took the retired light layer's rules or lost its literal corners, and the base sheets.
   'admin','starbase-shell','starbase-motion','starbase-controls','starbase-responsive','maintenance-experience','login','signed-out'];
 // Literal colours that stay, by file and selector.

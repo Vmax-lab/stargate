@@ -1,3 +1,17 @@
+// The sky the pages share (sky.css): the planet's limb with what this page counts standing on it. A mark says how things
+// are, the words beside it say how many. x runs from -.5 at the left end of the limb to .5 at the right.
+export const SKY_BAND='<div class="sky-limb" aria-hidden="true"></div><div class="sky-arc rise" aria-hidden="true"></div>';
+export const skyMark=(state,x,key)=>`<i class="${state}" data-key="${key}" data-x="${x.toFixed(4)}"></i>`;
+// Marks around x, closer together the more there are, never wider than `room`.
+export function skyGroup(marks,x,room,gap=.012){
+  const step=marks.length>1?Math.min(gap,room/(marks.length-1)):0;
+  return marks.map(([state,key],index)=>skyMark(state,x+(index-(marks.length-1)/2)*step,key)).join('');
+}
+// Places go through CSSOM: the portal CSP blocks inline style attributes.
+export function placeSky(view){for(const node of view.querySelectorAll('[data-x]'))node.style.setProperty('--x',node.dataset.x);}
+// The beams rise again on each visit, never on a refresh.
+document.addEventListener('gpuq-route-entered',event=>{for(const arc of document.querySelectorAll(`[data-page="${CSS.escape(event.detail?.next||'')}"] .sky-arc`)){arc.classList.remove('rise');arc.getBoundingClientRect();arc.classList.add('rise');}});
+
 // Decorative, approximate readings; no external service or network request.
 export function skyReading(date=new Date()){
   const days=864e5,phase=((date.getTime()-Date.UTC(2000,0,6,18,14))/(29.530588853*days)%1+1)%1;
