@@ -133,7 +133,7 @@ try{
     assert.ok(await page.evaluate(()=>document.querySelector('.jr-drawer').contains(document.activeElement)),'focus moves into the drawer');
     assert.equal(await page.evaluate(()=>document.querySelector('.shell').inert),true);
     // Drawer: readouts and a track instead of arcs (no SVG circles), a plain scrim, 44px controls, only transform and opacity move.
-    const drawer=page.locator('.jr-drawer.on');await page.waitForTimeout(300);
+    const drawer=page.locator('.jr-drawer.on');await drawer.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).filter(motion=>motion.effect.getTiming().iterations!==Infinity).map(motion=>motion.finished)));
     assert.equal(await drawer.locator('circle').count(),0);assert.equal(await drawer.locator('.jr-ro').count(),1,'a finished task has its duration and no empty readings');
     assert.match(await drawer.locator('.jr-trk li.end-err').innerText(),/结束 · 失败/);
     assert.equal(await page.locator('.jr-scrim').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
