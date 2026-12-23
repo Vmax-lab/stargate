@@ -40,17 +40,26 @@ const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['am
 // followed, so the page there can offer 「返回 STARGATE」.
 function leave(node,path){node.href=identityPortalLink(path,{from:true});node.onclick=path==='/'?null:()=>{preparePortalReturn(path);};}
 const place=([id,name,use,path,view])=>`<a class="place" data-site="${id}" data-view="${view}" href="#resources"${path?'':' aria-current="page"'}><img src="./places/${view}.webp" alt="" decoding="async" fetchpriority="low" draggable="false"><span class="place-words"><b>${name}</b><small>${use}</small></span>${path?'<svg class="place-go" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>':'<em>当前</em>'}</a>`;
-// Leaving walks into the picture: it grows until it is all there is, and the next page takes over from it.
+// Leaving walks into the picture: its window grows until it is all there is, and the next page takes over from it. The frame
+// and the picture in it each keep their own shape on the way, so it starts out as exactly the window that was pressed.
+function growth(from,picture){
+  const wide=innerWidth,high=innerHeight,ratio=picture.naturalWidth/picture.naturalHeight,hang=(parseFloat(getComputedStyle(picture).objectPosition.split(' ')[1])||50)/100;
+  const width=Math.max(wide,high*ratio),first=Math.max(from.width,from.height*ratio)*(picture.getBoundingClientRect().width/from.width)/width,frame=[],view=[];
+  for(let step=0;step<=24;step++){
+    const early=(step/24)**.7,done=early*early*(3-2*early),w=from.width+(wide-from.width)*done,h=from.height+(high-from.height)*done,size=first+(1-first)*done;
+    frame.push({transform:`translate(${from.left*(1-done)}px,${from.top*(1-done)}px) scale(${w/wide},${h/high})`});view.push({transform:`scale(${size*wide/w},${size*high/h})`});
+  }
+  return {frame,view,style:{width:width+'px',height:width/ratio+'px',left:(wide-width)/2+'px',top:(high-width/ratio)*hang+'px',transformOrigin:`50% ${hang*100}%`}};
+}
 function walkInto(event){
   const link=event.currentTarget,picture=link.querySelector('img');
   if(event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||reducedMotion()||!picture.naturalWidth)return;
   event.preventDefault();
-  const from=picture.getBoundingClientRect(),walk=document.createElement('div'),wide=innerWidth,high=innerHeight;walk.className='walk';walk.innerHTML=`<p role="status">正在打开 ${esc(link.querySelector('b').textContent)}…<small>点一下就留在这里</small></p>`;walk.prepend(picture.cloneNode());document.body.append(walk);
-  const scale=Math.max(from.width/wide,from.height/high),start=`translate(${from.left+from.width/2-wide/2}px,${from.top+from.height/2-high/2}px) scale(${scale})`;
-  walk.animate([{opacity:0,transform:start},{opacity:1,offset:.12},{opacity:1,transform:'none'}],{duration:560,easing:'cubic-bezier(.45,0,.1,1)',fill:'forwards'});
-  // A slow answer says so after a moment, and a press (or Esc) stays here after all.
-  const go=setTimeout(()=>{location.href=link.href;},380),stay=event=>{if(event.type==='keydown'&&event.key!=='Escape')return;clearTimeout(go);window.stop();walk.remove();removeEventListener('keydown',stay);};
-  walk.addEventListener('click',stay);addEventListener('keydown',stay);
+  const {frame,view,style}=growth(link.getBoundingClientRect(),picture),copy=picture.cloneNode(),walk=document.createElement('div'),time={duration:560,fill:'forwards'};walk.className='walk';walk.innerHTML=`<p role="status">正在打开 ${esc(link.querySelector('b').textContent)}…<small>点一下就留在这里</small></p>`;Object.assign(copy.style,style);walk.prepend(copy);document.body.append(walk);
+  walk.animate(frame,time);copy.animate(view,time);walk.animate({opacity:[0,1]},{duration:70});
+  // A slow answer says so after a moment, and a press (or Esc) stays here after all, with the panel as it was.
+  const go=setTimeout(()=>{location.href=link.href;},380),stay=event=>{if(event.type==='keydown'&&event.key!=='Escape')return;event.preventDefault();event.stopPropagation();clearTimeout(go);window.stop();walk.remove();removeEventListener('keydown',stay,true);link.focus();};
+  walk.addEventListener('click',stay);addEventListener('keydown',stay,true);
 }
 globalThis.addEventListener?.('pageshow',()=>{for(const walk of document.querySelectorAll('.walk'))walk.remove();});
 // Whose accounts these are, or whose site our administrator is looking after. On a phone the two parts take a line each.
