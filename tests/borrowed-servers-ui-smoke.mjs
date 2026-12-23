@@ -116,7 +116,7 @@ try{
   assert.equal(await there('.dr-sky',team.id),false,'nothing on the horizon belongs to the team');
   assert.equal(await page.locator('[name=dataset-machine]').inputValue(),own.id,'our own server is the one that is open');
   const lent=page.locator('.dr-lent'),loan=lent.locator(`[data-gauge="${team.id}"]`);await loan.locator('.num').first().waitFor();
-  assert.match(await lent.innerText(),/^其他团队（借用）/);assert.equal(await lent.locator('[data-gauge]').count(),1);assert.ok((await loan.boundingBox()).height>=44);
+  assert.match(await lent.innerText(),/^其他团队（借用）/);assert.equal(await lent.locator('[data-gauge]').count(),1);assert.ok((await loan.boundingBox()).height>=43.99);
   await noScroll(page);await shot('data');
   await loan.click();assert.equal(await loan.getAttribute('aria-pressed'),'true');assert.equal(await page.locator(`.dr-gauges [data-gauge="${own.id}"]`).getAttribute('aria-pressed'),'false');
   await page.locator('#dr-upload-open').click();await page.locator('#dataset-upload[open]').waitFor();

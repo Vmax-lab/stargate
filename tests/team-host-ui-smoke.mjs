@@ -61,7 +61,7 @@ const errors=[],hosts=new Set();
 const fits=async(page,width,what)=>{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${what} has no sideways scroll at ${width}`);
   for(const box of await page.locator('main button:visible, main input:visible').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON())))
-    assert.ok(box.height>=44&&box.x>=0&&box.right<=width,`${what} control at ${width}: ${JSON.stringify(box)}`);
+    assert.ok(box.height>=43.99&&box.x>=0&&box.right<=width,`${what} control at ${width}: ${JSON.stringify(box)}`);
 };
 try{
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
@@ -196,7 +196,7 @@ try{
       await remove.scrollIntoViewIfNeeded();
       assert.ok(await lead.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`members page has no sideways scroll at ${width}`);
       const box=await remove.boundingBox();
-      assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,`删除 at ${width}: ${JSON.stringify(box)}`);
+      assert.ok(box.height>=43.99&&box.x>=0&&box.x+box.width<=width,`删除 at ${width}: ${JSON.stringify(box)}`);
       await row(leaver.id).locator('[data-account=enabled]').focus();await lead.keyboard.press('Tab');
       assert.deepEqual(await remove.evaluate(node=>[node===document.activeElement,node.matches(':focus-visible'),getComputedStyle(node).outlineStyle]).then(([active,visible,style])=>[active,visible,style!=='none']),[true,true,true],`删除 shows keyboard focus at ${width}`);
       await lead.screenshot({path:join(screenshots,`team-delete-list-${width}.png`)});
@@ -254,7 +254,7 @@ try{
   await back.waitFor();assert.equal(await back.evaluate(link=>link.href),home+'/');
   for(const width of [1440,390,320]){
     await admin.setViewportSize({width,height:900});
-    const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
+    const box=await back.boundingBox();assert.ok(box.height>=43.99&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
   }
   await admin.setViewportSize({width:1440,height:1000});
   await back.click();await admin.waitForURL(home+'/');

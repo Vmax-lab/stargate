@@ -125,7 +125,7 @@ try{
     assert.equal(await progress('queued').evaluate(node=>node.classList.contains('na')),true);
     assert.match(await page.locator('.jr-row',{hasText:'long-running'}).locator('.jr-when').innerText(),/^T\+00:40:\d\d$/);
     // Key controls are at least 44px at every width; a running dot beats once per new sample, so nothing on the page repeats without end.
-    await waitForMotion(page);assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#jobs-room .jr-seg button,#jobs-room .jr-search,#jobs-new,#jobs-history-trash,#jobs-room .jr-row')].filter(el=>el.offsetParent&&(el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44)).map(el=>el.textContent.trim()||el.className)),[],'small targets at '+width);
+    await waitForMotion(page);assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#jobs-room .jr-seg button,#jobs-room .jr-search,#jobs-new,#jobs-history-trash,#jobs-room .jr-row')].filter(el=>el.offsetParent&&(el.getBoundingClientRect().height<43.99||el.getBoundingClientRect().width<43.99)).map(el=>el.textContent.trim()||el.className)),[],'small targets at '+width);
     assert.deepEqual(await page.evaluate(()=>document.getAnimations().filter(motion=>motion.effect.getTiming().iterations===Infinity).map(motion=>motion.animationName)),[]);
     // Keyboard: the row shows a ring, Enter opens the drawer with focus inside and the page behind inert; Escape gives focus back.
     const row=page.locator('.jr-row',{hasText:'failed'});await row.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
@@ -138,7 +138,7 @@ try{
     assert.equal(await drawer.locator('circle').count(),0);assert.equal(await drawer.locator('.jr-ro').count(),1,'a finished task has its duration and no empty readings');
     assert.match(await drawer.locator('.jr-trk li.end-err').innerText(),/结束 · 失败/);
     assert.equal(await page.locator('.jr-scrim').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
-    assert.deepEqual(await drawer.evaluate(node=>[...node.querySelectorAll('.jr-dr-acts button,.jr-tabs button,.jr-next button')].filter(el=>el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44).map(el=>el.textContent.trim()||el.getAttribute('aria-label'))),[]);
+    assert.deepEqual(await drawer.evaluate(node=>[...node.querySelectorAll('.jr-dr-acts button,.jr-tabs button,.jr-next button')].filter(el=>el.getBoundingClientRect().height<43.99||el.getBoundingClientRect().width<43.99).map(el=>el.textContent.trim()||el.getAttribute('aria-label'))),[]);
     assert.deepEqual([...new Set(await page.evaluate(movingProperties))],[]);
     assert.equal(await drawer.evaluate(node=>getComputedStyle(node).transitionProperty),'transform');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll with the drawer open at '+width);

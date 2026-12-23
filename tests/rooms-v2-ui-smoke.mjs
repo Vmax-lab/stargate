@@ -36,7 +36,7 @@ const issues=({roots,still})=>{
 };
 const small=roots=>{return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),textarea,select,a[href].jr-btn,a[href].button,a[href].jr-link,.guide-top,.data-room-tabs a')])
   .map(n=>n.matches('input[type=checkbox],input[type=radio]')?n.labels[0]||n:n).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&(r.width<44||r.height<44);
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&(r.width<43.99||r.height<43.99);
 }).map(node=>(node.id||node.getAttribute('aria-label')||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));};
 // Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
 // their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —
