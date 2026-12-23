@@ -87,6 +87,17 @@ class GuardTests(unittest.TestCase):
         self.assertIn('GPU-0', {d.uuid for d in r.c._free_devices()})
         self.assertTrue(r.c._shared_devices_for_job(shared))
 
+    def test_returned_card_with_a_display_server_can_be_used_again(self):
+        r = self.r
+        self.released()
+        self.immediate()
+        r.groups[121] = '/user.slice/user-1000.slice/session-2.scope'
+        r.whole(R.F.procs(121))
+        for _ in range(r.config.idle_confirmations):
+            r.tick()
+        self.assertIn('GPU-0', {d.uuid for d in r.c._free_devices()})
+        self.stop.assert_not_called()
+
     def test_stale_empty_graphics_result_cannot_clear_a_newer_compute_process(self):
         r = self.r
         self.released()
