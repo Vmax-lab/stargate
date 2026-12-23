@@ -33,9 +33,9 @@ export function signOutText({team=false,portal=null,operator=false,together=fals
   return {label:'退出 STARGATE',scope:portal?'只退出 STARGATE，其他网站已有的登录不受影响。':'只退出这个网站。'};
 }
 
-// The sites, each a window onto the same morning: the main site has the whole horizon, STARGATE the part seen from orbit,
-// Mission the ridge. STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
-const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','ridge']];
+// The sites, each a window onto the same morning: the main site has the whole of it, STARGATE the edge of the planet
+// with a launch on its way up, Mission the lit house. STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
+const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','house']];
 // Links to the main site say where they come from. All but the one to its front page also keep this tab's place when
 // followed, so the page there can offer 「返回 STARGATE」.
 function leave(node,path){node.href=identityPortalLink(path,{from:true});node.onclick=path==='/'?null:()=>{preparePortalReturn(path);};}
