@@ -30,7 +30,15 @@
 .sb .pr-room .pr-pane .personal-terminal>.ui-info{order:1}
 .sb .pr-room .pr-pane .personal-terminal .terminal-controls{display:flex;flex-wrap:nowrap;justify-content:center;gap:var(--s-2);margin:var(--s-3) 0 0;padding:0}
 .sb .pr-room .pr-pane .personal-terminal .terminal-controls .button{height:var(--h-lg);min-height:var(--h-lg);padding-inline:var(--s-5)}
-.sb #project-terminal-host:empty{min-height:320px}
+/* The planet lies low in the empty pane, the way in stands in the sky above it, and the beam rises when one reaches for it. */
+.sb .pr-pane[data-pp=term]{--room:max(320px,calc(100dvh - 186px));--ground:max(200px,calc(var(--room) * .6));position:relative;z-index:0}
+.sb .sky-view.pr-sky{--top:var(--ground);height:auto;margin:0;pointer-events:none;transition:opacity var(--t-base) var(--ease-out),visibility var(--t-base)}
+.sb .pr-sky .sky-limb{height:calc(200px + var(--room) - var(--ground))}
+.sb .pr-room .pr-pane .personal-terminal{align-self:start;margin-top:max(0px,calc(var(--ground) - 236px))}
+.sb .pr-sky .sky-arc i{--x:0;scale:1.5;transform-origin:50% 100%}
+.sb .pr-sky .sky-arc i.station::before{content:"";position:absolute;left:50%;bottom:6px;width:3px;height:42px;margin-left:-1.5px;border-radius:var(--r-2);background:linear-gradient(to top,var(--ray),color-mix(in srgb,var(--ray-1) 60%,transparent) 40%,transparent);transform-origin:50% 100%;transform:scaleY(.25);opacity:.5;transition:transform 420ms var(--ease-precise),opacity 420ms var(--ease-out)}
+.sb .pr-pane:has(#terminal-open:is(:hover,:focus-visible)) .pr-sky i.station::before{transform:none;opacity:1}
+.sb .pr-pane[data-pp=term]:has(.terminal-dialog.inline[open]) .pr-sky{opacity:0;visibility:hidden}
 .sb .pr-pane[data-pp=term]:has(.terminal-dialog.inline[open]) .personal-terminal{display:none}
 .sb #project-terminal-host .terminal-dialog.inline{position:static;inset:auto;width:100%;max-width:none;height:auto;max-height:none;margin:0;border:0;border-radius:0;background:var(--bg);box-shadow:none}
 /* The title already says what kind of terminal this is. */
@@ -50,7 +58,8 @@
 .sb #project-terminal-host .terminal-dialog.inline .terminal-recovery{padding:var(--s-1) 0;min-height:var(--h-touch)}
 .sb #project-terminal-host .terminal-dialog.inline .terminal-recovery .button:not([hidden]){--btn-line:var(--line-ctl);--btn-fg:var(--ink)}
 /* On desktop the terminal takes the rest of the window instead of a fixed strip. */
-@media (min-width:760px){.sb #project-terminal-host #terminal-screen{height:max(320px,calc(100dvh - 240px))}.sb #project-terminal-host:empty{min-height:max(320px,calc(100dvh - 186px))}}
+@media (min-width:760px){.sb #project-terminal-host #terminal-screen{height:max(320px,calc(100dvh - 240px))}.sb #project-terminal-host:empty{min-height:var(--room)}}
+@media (max-width:759px){.sb .pr-pane[data-pp=term]{--room:max(330px,calc(100dvh - 270px))}.sb #project-terminal-host:empty{min-height:var(--room)}}
 
 /* 文件: one path line with its actions, then rows like every other list, and files can be dropped anywhere on them. */
 .sb .pr-pane[data-pp=files]{position:relative}
