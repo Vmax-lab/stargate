@@ -11,7 +11,15 @@ const LIMIT=15000,INTRO=/^(lift-|auth-lambda-ignite$)/;
 export function installWordmark(){
   const root=document.querySelector('#startup-wordmark');if(!root||root.hidden)return;
   let done=false,cap=0;
-  function finish(){if(done)return;done=true;clearTimeout(cap);root.classList.add('leaving');setTimeout(()=>{root.hidden=true;root.replaceChildren();root.dispatchEvent(new Event('close'));},400);}
+  // Where the horizon and the wordmark go as the cover opens: onto the page's own, when it shows them.
+  function aim(){
+    const box=node=>node?.getClientRects().length?node.getBoundingClientRect():null,sky=document.querySelector('.resource-horizon'),limb=box(sky?.querySelector('.resource-limb')),from=root.querySelector('.lift-limb'),word=root.querySelector('.lift-word'),name=box(document.querySelector('#app-topbar .brand-wordmark'));
+    if(limb&&from){root.classList.add('meeting');const own=parseFloat(getComputedStyle(root).getPropertyValue('--r'))/100*innerWidth,scale=sky.clientWidth*parseFloat(getComputedStyle(sky).getPropertyValue('--k'))/own;
+      root.style.setProperty('--limb-to',`translate(${limb.left+limb.width/2-innerWidth/2}px,${limb.top+200-from.offsetTop-120}px) scale(${scale})`);}
+    if(name&&word){root.classList.add('landing');let left=0,top=0;for(let at=word;at&&at!==root;at=at.offsetParent){left+=at.offsetLeft;top+=at.offsetTop;}
+      root.style.setProperty('--word-to',`translate(${name.left-left}px,${name.top+name.height/2-top-word.offsetHeight*name.width/word.offsetWidth/2}px) scale(${name.width/word.offsetWidth})`);}
+  }
+  function finish(){if(done)return;done=true;clearTimeout(cap);aim();root.classList.add('leaving');setTimeout(()=>{root.hidden=true;root.replaceChildren();root.dispatchEvent(new Event('close'));},460);}
   const cycle=Promise.all(root.getAnimations({subtree:true}).filter(animation=>INTRO.test(animation.animationName)).map(animation=>animation.finished.catch(()=>{})));
   // shellUI runs this just before app.js renders the first room in the same
   // task, so the next task sees it rendered; two frames let it paint underneath.

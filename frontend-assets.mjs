@@ -11,7 +11,7 @@ export const STARBASE_ASSETS = Object.fromEntries([
   'shell-ui.js', 'control-ui.js', 'attention-state.js', 'workbench-ui.js', 'training-storage-ui.js', 'motion-ui.js', 'flow-ui.js', 'patch-ui.js', 'copy-help-ui.js', 'startup-ui.js', 'sky-ui.js', 'portal-shell.css', 'splash.css', 'navigation.js', 'toast-ui.js',
   'favicon.svg', 'favicon.ico', 'mask-icon.svg',
   'task-display-ui.js',
-  'pass-menu-ui.js', 'places/home.webp', 'places/orbit.webp', 'places/ridge.webp', 'signed-out.html', 'signed-out.css', 'signed-out.js', 'state.css', 'resume.js',
+  'pass-menu-ui.js', 'places/home.webp', 'places/orbit.webp', 'places/ridge.webp', 'sky/earth-wide.webp', 'sky/earth-tall.webp', 'sky/flights.webp', 'signed-out.html', 'signed-out.css', 'signed-out.js', 'state.css', 'resume.js',
   'job-history-ui.js',
   'job-results-ui.js', 'time-format.js', 'trash-ui.js', 'file-transfer-ui.js', 'local-import-ui.js', 'dataset-upload-ui.js',
   'maintenance-state.js', 'maintenance-experience.css',

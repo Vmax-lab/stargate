@@ -57,10 +57,11 @@ try{
       assert.equal(await page.locator('[data-summary-note="unknown"]').textContent(),'node-open GPU 3 · node-silent 整台');
       assert.equal(await overflow(),0,label);
       // The horizon: one mark per card, in the rows' order and with the bays' states; a paused, closed or unread card
-      // never carries the outline of a free one, and every mark stands inside the page column.
-      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,x:node.getBoundingClientRect().x})));
+      // never carries the light of a free one, and every mark stands inside the page column.
+      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,pad:getComputedStyle(node,'::after').content,x:node.parentNode.getBoundingClientRect().x+node.offsetLeft+node.offsetWidth/2})));
       assert.deepEqual(marks.map(mark=>mark.state),['mine','free','free','unknown','pause','used','closed used','closed used','unknown','unknown'],label);
       assert.deepEqual(marks.map(mark=>mark.beam!=='none'),marks.map(mark=>mark.state==='free'),'only free cards carry a light');
+      assert.ok(marks.every(mark=>!mark.state.startsWith('closed')||mark.pad==='none'),'nothing is lit on a server that is not open');
       assert.ok(marks.every((mark,index)=>mark.x>=0&&mark.x<width&&(!index||mark.x>marks[index-1].x)),label+' marks run left to right');
       assert.equal(await page.locator('.resource-arc').getAttribute('aria-hidden'),'true','the marks repeat what the rows and buttons say');
       // Card labels follow the metric and carry the unit.

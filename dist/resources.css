@@ -6,6 +6,9 @@
 
 /* The opening screen: the free cards as the one large number, three quiet readings level with its label, and under
    them the limb of a planet carrying every card. The right half of the sky stays empty for the beams. */
+/* The planet reaches down behind the list; an open explanation still lies over it. */
+.sb #page-resources{position:relative;z-index:1}
+.sb:has(#page-resources:not([hidden])) .page-heading:has(.resource-info[open]){z-index:2}
 .sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
 /* No box of its own: a box on its way would become what the button hangs from, and drop it by the height of the title. */
 .sb:has(#page-resources:not([hidden])) .heading-actions{display:contents}
@@ -23,38 +26,49 @@
 .sb .resource-horizon.empty :is(.resource-arc,.resource-switch){display:none}
 /* The outermost beam and the light on a mark may lean past the edge; cut them there instead of widening the page. */
 .sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}
-/* The limb: airglow, a hard bright edge and the light scattering inside it, one gradient on one circle. The
-   mask is the sun: it brightens the edge where the sun stands (--sun, --day from shell-ui.js) and lets the rest fall dark. */
-.sb .resource-limb{--r:calc(100cqw * var(--k));position:absolute;z-index:-1;left:calc(50% - 50vw);width:100vw;top:-150px;height:calc(100% + 170px);pointer-events:none;
-  background:radial-gradient(circle at 50% calc(200px + var(--r)),var(--bg) calc(var(--r) - 34px),var(--limb-4) calc(var(--r) - 9px),var(--limb-2) calc(var(--r) - 2px),var(--limb) calc(var(--r) - .8px),var(--limb) calc(var(--r) + .6px),var(--limb-1) calc(var(--r) + 2px),var(--limb-2) calc(var(--r) + 7px),var(--limb-3) calc(var(--r) + 17px),var(--limb-4) calc(var(--r) + 42px),transparent calc(var(--r) + 120px));
-  -webkit-mask-image:radial-gradient(ellipse 46vw 420px at calc(var(--sun,.62) * 100%) 200px,var(--void),color-mix(in srgb,var(--void) calc(42% + 30% * var(--day,.6)),transparent) 34%,color-mix(in srgb,var(--void) 20%,transparent) 74%,color-mix(in srgb,var(--void) 13%,transparent));mask-image:radial-gradient(ellipse 46vw 420px at calc(var(--sun,.62) * 100%) 200px,var(--void),color-mix(in srgb,var(--void) calc(42% + 30% * var(--day,.6)),transparent) 34%,color-mix(in srgb,var(--void) 20%,transparent) 74%,color-mix(in srgb,var(--void) 13%,transparent))}
+/* The planet at first light: one picture whose limb is a circle of the same --k, its top 200 units down, drawn in units of the page
+   column. The mask is the sun: it brightens the side where the sun stands (--sun, --day from shell-ui.js) and lets the rest fall dark. It runs 100px past both sides, so a page sliding in shows no edge. */
+.sb .resource-limb{--u:calc(100cqw / 1342);--earth:url(sky/earth-wide.webp);--wide:2150;--r:calc(100cqw * var(--k));position:absolute;z-index:-1;left:calc(50% - 50vw - 100px);width:calc(100vw + 200px);top:-150px;height:calc(200px + var(--u) * 420);pointer-events:none;
+  background:radial-gradient(circle at 50% calc(200px + var(--r)),transparent calc(var(--r) - 2.4px),color-mix(in srgb,var(--sky-air) 80%,transparent) calc(var(--r) - 1.2px),var(--sky-edge) calc(var(--r) - .4px),var(--sky-edge) calc(var(--r) + .5px),color-mix(in srgb,var(--sky-air) 70%,transparent) calc(var(--r) + 1.6px),transparent calc(var(--r) + 3.4px)),var(--earth) 50% calc(200px - var(--u) * 200) / calc(var(--u) * var(--wide)) auto no-repeat;
+  -webkit-mask-image:radial-gradient(ellipse 62vw 520px at calc(100px + var(--sun,.62) * 100vw) 200px,var(--void),color-mix(in srgb,var(--void) calc(66% + 20% * var(--day,.6)),transparent) 40%,color-mix(in srgb,var(--void) 50%,transparent) 80%,color-mix(in srgb,var(--void) 42%,transparent));mask-image:radial-gradient(ellipse 62vw 520px at calc(100px + var(--sun,.62) * 100vw) 200px,var(--void),color-mix(in srgb,var(--void) calc(66% + 20% * var(--day,.6)),transparent) 40%,color-mix(in srgb,var(--void) 50%,transparent) 80%,color-mix(in srgb,var(--void) 42%,transparent))}
+/* Where the sun is about to come up: the only warm light on the page. It leans with the limb, like a mark. */
+.sb .resource-horizon::after{--x:calc(var(--sun,.62) - .5);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));content:"";position:absolute;z-index:-1;left:calc((var(--x) + .5) * 100%);top:50px;width:620px;height:240px;margin:-150px 0 0 -310px;transform-origin:50% 150px;transform:translateY(calc(var(--drop) * 100cqw)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:calc(.3 + .7 * var(--day,.6));pointer-events:none;
+  background:radial-gradient(ellipse 46px 5px at 50% 150px,var(--dawn),color-mix(in srgb,var(--dawn-1) 75%,transparent) 45%,transparent),radial-gradient(ellipse 120px 26px at 50% 149px,color-mix(in srgb,var(--dawn-2) 75%,transparent),color-mix(in srgb,var(--dawn-3) 32%,transparent) 45%,transparent),radial-gradient(ellipse 300px 110px at 50% 150px,color-mix(in srgb,var(--dawn-4) 30%,transparent),color-mix(in srgb,var(--dawn-5) 10%,transparent) 52%,transparent)}
 /* A mark stands on the limb at --x: the drop of the circle there, then its lean. */
 .sb .resource-arc{--unit:calc(100cqw / var(--cards,40));position:absolute;left:0;right:0;top:50px;height:0}
 .sb .resource-arc i{--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;left:calc((var(--x) + .5) * 100%);bottom:0;width:clamp(3px,var(--unit) * .42,11px);height:12px;margin-left:calc(clamp(3px,var(--unit) * .42,11px) / -2);transform-origin:50% 100%;transform:translateY(calc(var(--drop) * 100cqw)) rotate(calc(var(--x) / var(--k) * 1rad));background:var(--line-ctl)}
-.sb .resource-arc i.mine{height:30px;background:var(--ink)}
-.sb .resource-arc i.free{height:30px;border:1.5px solid var(--ink);border-bottom:0;background:var(--bg)}
-/* A beam is as long as the sky above it: up to the readings on the right, and under the big number it stops short of
-   the number's foot, then climbs again past its last digit. Everything is geometry, so no width needs its own rule. */
-.sb .resource-arc i.free{--fall:calc(var(--drop) * 100cqw);--past:calc((var(--x) + .5) * 100cqw - var(--hero) * .52 * var(--digits,2) - 27px);
+/* A card in use has taken off: its trail stands over the pad, bright when it is mine, faint when it is someone else's.
+   A free card is a pad with its light on: one straight beam. */
+.sb .resource-arc i:is(.free,.mine){--fall:calc(var(--drop) * 100cqw);--past:calc((var(--x) + .5) * 100cqw - var(--hero) * .52 * var(--digits,2) - 27px);
   --beam:max(0px,min(clamp(60px,5.4vw,84px),var(--fall) + var(--hero) * .82 - var(--rise) - 48px,max(var(--fall) - var(--hero) * .19 - var(--rise) + 35px,var(--past) * 1.6 - 20px)))}
-.sb .resource-arc i.free::before{content:"";position:absolute;left:50%;bottom:100%;width:1px;height:var(--beam);margin-left:-.5px;background:linear-gradient(to top,var(--ink),transparent);opacity:.55;transform-origin:50% 100%}
+.sb .resource-arc i:is(.mine,.used){--tall:calc(30px + var(--beam,0px));width:calc(var(--tall) * 40 / 116);height:var(--tall);margin-left:calc(var(--tall) * -20 / 116);background:url(sky/flights.webp) 0 0 / 300% 100% no-repeat}
+.sb .resource-arc i.used{--tall:38px;opacity:.72}
+.sb .resource-arc i:is(.mine,.used):nth-of-type(3n+1){background-position-x:50%}
+.sb .resource-arc i:is(.mine,.used):nth-of-type(3n+2){background-position-x:100%}
+.sb .resource-arc i.free{width:3px;height:30px;margin-left:-1.5px;background:linear-gradient(to top,var(--ray),var(--ray-1));background-clip:padding-box}
+.sb .resource-arc i.free::before{content:"";position:absolute;left:0;bottom:100%;width:3px;height:var(--beam);background:linear-gradient(to top,var(--ray-1),color-mix(in srgb,var(--ray-2) 78%,transparent) 24%,color-mix(in srgb,var(--ray-3) 36%,transparent) 60%,transparent);transform-origin:50% 100%}
 /* Light on a mark: pointed at (here or in its bay), or just reached by a task that was sent to it. */
 .sb .resource-arc i::after{content:"";position:absolute;z-index:-1;left:50%;bottom:-9px;width:38px;height:62px;margin-left:-19px;pointer-events:none;background:radial-gradient(closest-side,color-mix(in srgb,var(--limb) 62%,transparent),color-mix(in srgb,var(--limb-2) 34%,transparent) 46%,transparent);opacity:0;transition:opacity var(--t-base) var(--ease-out)}
+.sb .resource-arc i:is(.free,.split)::after{bottom:-31px;height:92px;opacity:.8;background:radial-gradient(ellipse 16px 5px at 50% 61px,color-mix(in srgb,var(--ray-pad) 95%,transparent),transparent),radial-gradient(ellipse 15px 31px at 50% 61px,color-mix(in srgb,var(--ray-glow) 55%,transparent),color-mix(in srgb,var(--ray-glow) 20%,transparent) 38%,color-mix(in srgb,var(--ray-glow) 5%,transparent) 70%,transparent)}
 .sb .resource-arc i.lit::after{opacity:1;transition-duration:60ms}
-.sb .resource-arc i.lent{border-color:var(--prep)}
-.sb .resource-arc i.used.lent{background:var(--prep)}
-.sb .resource-arc i.lent::before{background:linear-gradient(to top,var(--prep),transparent)}
-.sb .resource-arc i.split{background:linear-gradient(to right,var(--line-ctl) 50%,transparent 50%);border:1px solid var(--line-ctl);border-bottom:0}
-.sb .resource-arc i.unknown{height:18px;border:1px solid var(--ink-3);border-bottom:0;background:var(--bg) repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 4px)}
-.sb .resource-arc i.pause{background:linear-gradient(to right,var(--ink-2) 0 30%,transparent 30% 70%,var(--ink-2) 70%)}
-.sb .resource-arc i.closed{height:7px;border:0;background:repeating-linear-gradient(to top,var(--line-ctl) 0 2px,transparent 2px 4px)}
-.sb .resource-arc i.closed::before{content:none}
+.sb .resource-arc i.lent::after{opacity:.9;background:radial-gradient(ellipse 13px 4px at 50% 53px,var(--prep),transparent),radial-gradient(ellipse 13px 26px at 50% 53px,color-mix(in srgb,var(--prep) 40%,transparent),transparent)}
+.sb .resource-arc i.free.lent::after{background-position-y:8px}
+.sb .resource-arc i.free.lent{background-image:linear-gradient(to top,var(--ray),var(--prep))}
+.sb .resource-arc i.free.lent::before{background:linear-gradient(to top,var(--prep),transparent)}
+.sb .resource-arc i.split{width:3px;height:24px;margin-left:-1.5px;background:linear-gradient(to top,var(--ray-1),color-mix(in srgb,var(--ray-3) 45%,transparent) 45%,transparent)}
+.sb .resource-arc i.split::after{opacity:.4}
+.sb .resource-arc i.unknown{width:2px;height:17px;margin-left:-1px;background:repeating-linear-gradient(to top,var(--sky-mist) 0 2px,transparent 2px 5px)}
+.sb .resource-arc i.pause{width:7px;height:13px;margin-left:-3.5px;background:linear-gradient(to right,var(--sky-mist) 0 2px,transparent 2px 5px,var(--sky-mist) 5px)}
+/* A server that is not open to me lights nothing up, whatever its cards do. */
+.sb .resource-arc i.closed{width:3px;height:9px;margin-left:-1.5px;border:0;opacity:.85;background:var(--sky-mist)}
+.sb .resource-arc i.closed::before,.sb .resource-arc i.closed:not(.lit)::after{content:none}
 /* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
    lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
    group (--c, half of it), plus whatever the servers beside it (--l and --r away, --ln and --rn letters) leave free. */
 .sb .resource-horizon .resource-switch{position:absolute;inset:0}
 .sb .resource-horizon .resource-switch button{--lean:calc(max(var(--x),-1 * var(--x)) / var(--k) * max(var(--w) * 34cqw,var(--n) * .5ch));--room:calc(2 * min(max(var(--c) * 100cqw,var(--l) * 100cqw - var(--ln) * .5ch),max(var(--c) * 100cqw,var(--r) * 100cqw - var(--rn) * .5ch)) - 8px);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;top:14px;left:calc((var(--x) + .5) * 100%);width:calc(var(--w) * 100%);min-width:0;height:100px;margin-left:calc(var(--w) * -50%);padding:50px 2px 0;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translateY(calc(var(--drop) * 100cqw + var(--lean)));font:var(--fs-small)/1.45 var(--mono);color:var(--ink-3);text-align:center;white-space:nowrap}
-.sb .resource-switch .server-id{max-width:var(--room,100%)}
+.sb .resource-switch .server-id{max-width:var(--room,100%);color:var(--ink)}
+@media (min-width:1100px){.sb .resource-horizon .resource-switch button{text-shadow:0 0 6px var(--bg),0 0 14px var(--bg)}}
 .sb .resource-switch button>span:last-child{max-width:var(--room,100%);overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);font-size:var(--fs-meta);color:var(--ink-2)}
 /* While one mark is pointed at, the line under the name says which card it is instead. */
 .sb .resource-switch button[data-point]>span:last-child{display:none}
@@ -85,6 +99,7 @@
 .sb .resource-unknown>span{padding:0 6px;border-radius:var(--r-2);background:var(--bg);font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);letter-spacing:.04em;color:var(--ink)}
 .sb .resource-band .resource-unknown{flex:none;height:22px;min-width:0;padding:0 2px}
 .sb .resource-band>.resource-swatch{margin-top:4px}
+.sb .resource-band>div>.resource-swatch{margin-right:7px}
 /* Line gauge: a hairline track and the reading drawn over it, with a tick at its end. */
 .sb .resource-tape{position:relative;display:block;height:9px;min-width:48px;margin-top:2px;overflow:hidden}
 .sb .resource-tape::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:var(--line-3)}
@@ -109,15 +124,15 @@
 /* Only the states on the page right now are explained. */
 .sb .resource-legend li[hidden]{display:none}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
-.sb .resource-swatch{display:inline-block;flex:none;width:8px;height:14px;border:1px solid var(--line-3)}
-.sb .resource-swatch.mine{background:var(--fill-mine);border-color:var(--fill-mine)}
-.sb .resource-swatch.used{background:var(--line-ctl);border-color:var(--line-ctl)}
-.sb .resource-swatch.lent{background:var(--prep);border-color:var(--prep)}
-.sb .resource-swatch.free{border-color:var(--ink)}
-.sb .resource-swatch.split{border-color:var(--line-ctl);background:linear-gradient(to right,var(--line-ctl) 0 50%,transparent 50%)}
-.sb .resource-swatch.unknown{border-color:var(--ink-3);background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 4px)}
-.sb .resource-swatch.closed{border-style:dashed;border-color:var(--ink-3)}
-.sb .resource-swatch.pause{height:10px;border:0;border-inline:2px solid var(--ink-2)}
+.sb .resource-swatch{display:inline-block;flex:none;width:8px;height:16px;background:no-repeat 50% 100%}
+.sb .resource-swatch:is(.mine,.used){background:radial-gradient(circle at 5px 3px,var(--ray) 1.4px,transparent 2.4px),linear-gradient(105deg,transparent 40%,color-mix(in srgb,var(--trail) 75%,transparent) 48% 54%,transparent 62%);-webkit-mask-image:linear-gradient(var(--void) 20%,transparent);mask-image:linear-gradient(var(--void) 20%,transparent)}
+.sb .resource-swatch.used{opacity:.5}
+.sb .resource-swatch.lent{background-image:linear-gradient(to top,var(--prep),transparent);background-size:3px 100%}
+.sb .resource-swatch.free{background-image:linear-gradient(to top,var(--ray),color-mix(in srgb,var(--ray-3) 70%,transparent) 55%,transparent);background-size:3px 100%}
+.sb .resource-swatch.split{background-image:linear-gradient(to top,var(--ray),transparent);background-size:3px 60%}
+.sb .resource-swatch.unknown{background-image:repeating-linear-gradient(to top,var(--ink-3) 0 2px,transparent 2px 5px);background-size:3px 100%}
+.sb .resource-swatch.closed{background-image:linear-gradient(var(--ink-3),var(--ink-3));background-size:3px 7px}
+.sb .resource-swatch.pause{height:10px;border-inline:2px solid var(--ink-2)}
 .sb :is(#page-resources,#machine-grid)>:is(.resource-arc,.resource-switch){display:none}
 
 /* The horizon laid flat: a line under the top bar with the free count and every card, once the sky has scrolled away.
@@ -302,12 +317,15 @@
 .sb .resource-info>summary svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
 .sb .resource-info-content{position:absolute;z-index:var(--z-popover);left:0;top:calc(100% + 4px);width:min(330px,calc(100vw - 48px));padding:14px 16px;border:1px solid var(--line-3);border-radius:var(--r-xs);background:var(--bg-2);font:var(--fs-meta)/1.7 var(--sans);color:var(--ink-2);white-space:normal}
 
-/* First sight of the page: the beams rise from the limb, left to right. */
+/* First sight of the page: the beams rise from the limb and the trails climb, left to right. The same happens to one card
+   when it falls free or takes a job. */
 @media (prefers-reduced-motion:no-preference){
  .sb .resource-arc.rise i.free::before{animation:resource-beam 700ms var(--ease-precise) calc((var(--x) + .5) * 420ms + 120ms) backwards}
+ .sb .resource-arc.rise i:is(.mine,.used):not(.closed){animation:resource-climb 1100ms var(--ease-out) calc((var(--x) + .5) * 420ms) backwards}
  @keyframes resource-beam{from{transform:scaleY(0);opacity:0}}
+ @keyframes resource-climb{from{transform:translateY(calc(var(--drop) * 100cqw + 34px)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:0}}
  /* While the opening still covers the page, they wait for it. */
- body:has(#startup-wordmark:not([hidden],.leaving)) .resource-arc.rise i.free::before{animation-play-state:paused}
+ body:has(#startup-wordmark:not([hidden],.leaving)) .resource-arc.rise i,body:has(#startup-wordmark:not([hidden],.leaving)) .resource-arc.rise i.free::before{animation-play-state:paused}
 }
 
 /* Below 1100 a row is two lines: who and how many, then the bays over the full width. */
@@ -339,14 +357,18 @@
  .sb .resource-summary dl>div:first-child{grid-column:1/-1}
  .sb .resource-summary dl>div:not(:first-child){min-width:0;padding:0}
  .sb .resource-horizon{--k:.92;height:auto;margin-top:var(--s-2);padding-top:calc(76px + 100cqw * .14)}
- .sb .resource-limb{top:-140px;height:380px;background-position:0 0}
+ .sb .resource-limb{--u:calc(100cqw / 350);top:-140px;height:calc(200px + var(--u) * 300);--earth:url(sky/earth-tall.webp);--wide:430}
+ .sb .resource-horizon::after{top:60px;scale:.55}
  .sb .resource-arc{top:60px}
  .sb .resource-arc i{height:9px}
- .sb .resource-arc i:is(.free,.mine){height:22px}
- .sb .resource-arc i.free{border-width:1px}
- .sb .resource-arc i.free{--beam:40px}
- .sb .resource-arc i.unknown{height:14px;border-width:1px 0 0}
- .sb .resource-arc i.closed{height:6px}
+ /* Shorter towards the sides, where they lean: the outermost still ends on the screen. */
+ .sb .resource-arc i:is(.free,.mine){--beam:calc(42px - var(--x) * var(--x) * 110px)}
+ .sb .resource-arc i.free{width:2px;height:22px;margin-left:-1px}
+ .sb .resource-arc i.free::before{width:2px}
+ .sb .resource-arc i.used{--tall:30px}
+ .sb .resource-arc i.unknown{height:14px}
+ .sb .resource-arc i.pause{width:5px;height:11px;margin-left:-2.5px;background:linear-gradient(to right,var(--sky-mist) 0 1.5px,transparent 1.5px 3.5px,var(--sky-mist) 3.5px)}
+ .sb .resource-arc i.closed{width:2px;height:8px;margin-left:-1px}
  /* The strip to swipe; it runs to both edges of the screen. */
  .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
  .sb .resource-switch::-webkit-scrollbar{display:none}

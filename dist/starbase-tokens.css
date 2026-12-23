@@ -36,6 +36,12 @@
   --fill-mine:var(--ink);--fill-used:var(--ink-3);--fill-anon:var(--ink-4);
   /* the horizon: light on a planet's limb. Imagery only — these never mark a state or carry text. */
   --limb:#F3F8FF;--limb-1:#A9CBF5;--limb-2:#4A7FC4;--limb-3:color-mix(in srgb,#387EE8 50%,var(--bg));--limb-4:color-mix(in srgb,#2D76EC 22%,var(--bg));
+  /* the sky every page shares, imagery only like the limb. sky: the thin edge of the planet, the air above it, and mist for
+     marks without light. dawn: the sun about to rise, core to outermost. ray: a lit pad's light, foot to tip, then the pad
+     and its glow. trail: what a launch leaves behind. */
+  --sky-edge:#93C3FF;--sky-air:#5C9CF6;--sky-mist:#9FB2CC;
+  --dawn:#FFFDF8;--dawn-1:#FFEED4;--dawn-2:#FFCE96;--dawn-3:#FFAA6C;--dawn-4:#FF9660;--dawn-5:#E8765C;
+  --ray:#FFFFFF;--ray-1:#DCEBFF;--ray-2:#C8E0FF;--ray-3:#A0C8FF;--ray-pad:#E8F3FF;--ray-glow:#96C4FF;--trail:#E2ECFA;
   --primary:var(--ink);--primary-hover:#FFFFFF;--on-primary:#000000;--on-danger:#000000;
 
   --scrim:rgba(0,0,0,.66);

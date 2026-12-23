@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 const root=resolve(import.meta.dirname,'../dist'),origin='https://startup-offline.test',temporary=await mkdtemp(join(tmpdir(),'stargate-startup-'));
 const shots=process.env.UI_SCREENSHOTS||temporary;await mkdir(shots,{recursive:true});
 // The cover exactly as the platform page ships it; window.start stands in for the app finishing its first render.
-const index=await readFile(resolve(root,'index.html'),'utf8'),cover=index.match(/<button id="startup-wordmark"[\s\S]*?<\/button>/)[0];
+const index=await readFile(resolve(root,'index.html'),'utf8'),cover=index.match(/<i id="from-home"[\s\S]*?<button id="startup-wordmark"[\s\S]*?<\/button>/)[0];
 // With every platform stylesheet behind it, as shipped, so app rules that would hide or restyle the opening show up here.
 const sheets=[...index.matchAll(/<link rel="stylesheet" href="\.\/([^"]+\.css)" \/>/g)].map(match=>match[1]).filter(name=>name!=='splash.css');
 const chinese=index.match(/<link rel="stylesheet" href="\.\/fonts-sc\.css"[^>]*>/)[0].replace('./','/');
@@ -59,5 +59,25 @@ try{
     }
     await page.reload();await page.waitForFunction(()=>typeof window.start==='function');assert.equal(await cover.isVisible(),true,'every page load opens with it');
     assert.deepEqual(errors,[]);await context.close();console.log('startup '+scenario+' PASS');
+  }
+  // Come from the main site (#from-home): the horizon already stands, exactly where the main site's camera stopped, and the
+  // cover hands its name and its arc over to the page's own only once they lie on each other.
+  for(const [width,height] of [[1440,900],[390,844]]){
+    const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();
+    const own='<header id="app-topbar" class="topbar"><a class="brand"><span class="wordmark brand-wordmark"></span></a></header><div class="resource-summary"><div class="resource-horizon"><i class="resource-limb"></i></div></div>';
+    await page.route('**/*',async route=>{const url=new URL(route.request().url());
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:page_.replace('<p>',own+'<p>')});
+      return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
+    await page.goto(origin+'/#from-home');await page.waitForFunction(()=>typeof window.start==='function');
+    const seen=await page.evaluate(()=>new Promise(done=>{
+      const cover=document.querySelector('#startup-wordmark'),arc=cover.querySelector('.lift-limb'),limb=document.querySelector('.resource-limb'),name=document.querySelector('.brand-wordmark'),out=[];
+      const first={arc:arc.getAnimations().length,night:getComputedStyle(cover.querySelector('.lift-dusk')).display,top:arc.getBoundingClientRect().top+120-innerHeight/2};
+      const shown=node=>Number(getComputedStyle(node).opacity),look=()=>{if(cover.hidden)return done({first,out,limb:shown(limb),name:shown(name)});
+        if(cover.classList.contains('leaving')){const box=arc.getBoundingClientRect(),scale=box.width/arc.offsetWidth;out.push({gap:Math.abs(box.top+120*scale-(limb.getBoundingClientRect().top+200)),arc:shown(arc),limb:shown(limb),name:shown(name)});}requestAnimationFrame(look);};
+      window.start();look();}));
+    assert.equal(seen.first.arc,0,'the horizon stands still from the first frame');assert.equal(seen.first.night,'none');assert.ok(Math.abs(seen.first.top-144)<1,'144px under the middle, as the main site leaves it');
+    assert.ok(seen.out.length>5);assert.deepEqual(seen.out.filter(at=>at.gap>1&&at.arc>.02&&at.limb>.02),[],width+' never two horizons at once');
+    assert.ok(seen.out.every(at=>at.name===0),'the name in the bar waits for the one that flies in');assert.deepEqual([seen.limb,seen.name],[1,1]);
+    await context.close();console.log('startup from home '+width+' PASS');
   }
 }finally{await browser.close();if(!process.env.UI_SCREENSHOTS)await rm(temporary,{recursive:true,force:true});}
