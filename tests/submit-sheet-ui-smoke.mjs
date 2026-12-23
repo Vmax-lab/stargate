@@ -115,7 +115,7 @@ try{
   // Motion: only transform and opacity move, and nothing moves when the system asks for less motion.
   const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
-  else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
+  else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','scale','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
   for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
     assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
   // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.

@@ -132,8 +132,8 @@ try{
       // Shared .button colour feedback comes from the design system; everything this page draws moves by transform or opacity.
       // A panel that hides after it has moved away flips visibility once, with no duration: nothing is animated.
       const moving=await page.evaluate(()=>document.getAnimations().filter(animation=>animation.effect.getTiming().duration>0&&!animation.effect.target.closest('.button')).map(animation=>animation.transitionProperty||animation.effect.getKeyframes().flatMap(frame=>Object.keys(frame).filter(key=>!['offset','computedOffset','easing','composite'].includes(key)))).flat());
-      assert.ok(moving.every(property=>['transform','opacity'].includes(property)),moving.join());
-      if(motion==='reduce')assert.equal(moving.filter(property=>property==='transform').length,0,'reduced motion does not move the fills');
+      assert.ok(moving.every(property=>['transform','translate','scale','opacity'].includes(property)),moving.join());
+      if(motion==='reduce')assert.equal(moving.filter(property=>property!=='opacity').length,0,'reduced motion does not move the fills');
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/利用率 %/);
       assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-bay-value`).textContent(),'70%');
       await page.waitForTimeout(500);

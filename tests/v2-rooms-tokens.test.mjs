@@ -31,7 +31,8 @@ function blocks(css){
 const declarations=body=>body.split(';').map(part=>part.trim()).filter(Boolean).map(part=>{const at=part.indexOf(':');return [part.slice(0,at).trim(),part.slice(at+1).trim()];});
 const colour=/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
 function topLevel(value){const parts=[];let depth=0,current='';for(const ch of value){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth){parts.push(current);current='';}else current+=ch;}parts.push(current);return parts.map(part=>part.trim());}
-const MOVING=new Set(['transform','opacity','visibility','none']);
+// translate and scale are transform by another name; display, overlay and content-visibility switch once and do not move.
+const MOVING=new Set(['transform','translate','scale','opacity','visibility','display','overlay','content-visibility','none']);
 // The app and the standalone guide have independent palettes.
 async function radii(){
   const own=async(file,selector)=>{
