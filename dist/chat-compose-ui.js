@@ -111,9 +111,9 @@ export function createChatComposer({form,input,members,onError}){
       if(event.key==='Enter'||event.key==='Tab'){event.preventDefault();pick(active);return;}
       if(event.key==='Escape'){event.preventDefault();closeMentions();return;}
     }
-    if(event.key==='Escape'&&!emojiPanel.hidden){toggleEmoji(false);return;}
     if(event.key==='Enter'&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();form.requestSubmit();}
   });
+  form.addEventListener('keydown',event=>{if(event.key!=='Escape'||emojiPanel.hidden)return;event.preventDefault();event.stopPropagation();if(emojiPanel.contains(document.activeElement))emojiButton.focus({preventScroll:true});toggleEmoji(false);});
   document.addEventListener('pointerdown',event=>{if(!emojiPanel.hidden&&!emojiPanel.contains(event.target)&&!emojiButton.contains(event.target))toggleEmoji(false);});
   return {
     payload(){return image?{body:input.value,image:{type:image.type,data:image.data,width:image.width,height:image.height}}:{body:input.value};},

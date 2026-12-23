@@ -23,6 +23,10 @@
  .sb .maintenance-info-body{opacity:0;transform:translateY(-10px) scale(.95);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms,display var(--t-quick) allow-discrete}
  .sb .maintenance-info:is(:hover,.is-open)>.maintenance-info-body{opacity:1;transform:none;transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,display var(--t-base) allow-discrete}
  @starting-style{.sb .maintenance-info:is(:hover,.is-open)>.maintenance-info-body{opacity:0;transform:translateY(-14px) scale(.92)}}
+ /* The emoji and the names to mention come up out of the line being written, and go back into it. */
+ .sb #page-community .chat-popover{transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,display var(--t-base) allow-discrete}
+ .sb #page-community .chat-popover[hidden]{opacity:0;transform:translateY(12px);pointer-events:none;transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 40ms,display var(--t-quick) allow-discrete}
+ @starting-style{.sb #page-community .chat-popover:not([hidden]){opacity:0;transform:translateY(22px)}}
  /* Waiting for an answer, a list steps back a little and comes forward again with what arrived. A message leaves the way it came. */
  .sb :is(.dr-files,#community-posts,#workspace-output-files,[data-outputs]){transition:opacity var(--t-base) ease-out}
  .sb :is(.dr-files,#community-posts,#workspace-output-files,[data-outputs])[aria-busy=true]{opacity:.5;transition-delay:.15s}

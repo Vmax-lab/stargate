@@ -77,19 +77,20 @@ try{
     await input.pressSequentially('请@');const everyone=page.locator('.chat-mention-option');await page.locator('.chat-mention-list').waitFor({state:'visible'});
     assert.equal(await everyone.count(),service.store.users.length-1);
     await input.press('ArrowUp');assert.ok(await everyone.last().evaluate(n=>{const list=n.parentElement.getBoundingClientRect(),row=n.getBoundingClientRect();return row.top>=list.top-1&&row.bottom<=list.bottom+1;}),'the chosen member is scrolled into view');
-    await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').isVisible(),false,'an e-mail address is not a mention');await input.fill('');
+    await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').evaluate(node=>node.hidden),true,'an e-mail address is not a mention');await input.fill('');
     // @ suggests members; Enter picks one instead of sending.
     await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});
     assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
-    await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.isVisible(),false);
+    await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.evaluate(node=>node.hidden),true);
     await input.pressSequentially('看下');
     await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
     if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
     // The emoji button toggles the panel wherever it is hit, the icon inside it included.
     const emojiIcon=page.locator('.chat-tool[aria-label="插入表情"] svg');await emojiIcon.click();
-    assert.equal(await page.locator('.chat-emoji-panel').isVisible(),false,'tapping the emoji icon closes the panel');assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('.chat-emoji-panel').evaluate(node=>node.hidden),true,'tapping the emoji icon closes the panel');assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').getAttribute('aria-expanded'),'false');
     await emojiIcon.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
+    await page.keyboard.press('Escape');assert.equal(await page.locator('.chat-emoji-panel').evaluate(node=>node.hidden),true,'Esc closes it from the button as well');await emojiIcon.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     await page.locator('.chat-emoji',{hasText:'👍'}).click();assert.equal(await input.inputValue(),`@bob-${width} 看下👍`);
     await input.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
     assert.equal(service.db.prepare('SELECT count(*) AS n FROM community_chat_mentions_v2 WHERE user_id=?').get(actors['bob-'+width].id).n,1);
