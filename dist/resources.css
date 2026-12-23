@@ -29,13 +29,13 @@
 /* The planet at first light: one picture whose limb is a circle of the same --k, its top 200 units down, drawn in units of the page
    column. The mask is the sun: it brightens the side where the sun stands (--sun, --day from shell-ui.js) and lets the rest fall dark. It runs 100px past both sides, so a page sliding in shows no edge. */
 .sb .resource-limb{--u:calc(100cqw / 1342);--earth:url(sky/earth-wide.webp);--wide:2150;--r:calc(100cqw * var(--k));position:absolute;z-index:-1;left:calc(50% - 50vw - 100px);width:calc(100vw + 200px);top:-150px;height:calc(200px + var(--u) * 420);pointer-events:none;
-  background:radial-gradient(circle at 50% calc(200px + var(--r)),transparent calc(var(--r) - 2.4px),rgb(92 156 246/.8) calc(var(--r) - 1.2px),#93c3ff calc(var(--r) - .4px),#93c3ff calc(var(--r) + .5px),rgb(92 156 246/.7) calc(var(--r) + 1.6px),transparent calc(var(--r) + 3.4px)),var(--earth) 50% calc(200px - var(--u) * 200) / calc(var(--u) * var(--wide)) auto no-repeat;
+  background:radial-gradient(circle at 50% calc(200px + var(--r)),transparent calc(var(--r) - 2.4px),color-mix(in srgb,var(--sky-air) 80%,transparent) calc(var(--r) - 1.2px),var(--sky-edge) calc(var(--r) - .4px),var(--sky-edge) calc(var(--r) + .5px),color-mix(in srgb,var(--sky-air) 70%,transparent) calc(var(--r) + 1.6px),transparent calc(var(--r) + 3.4px)),var(--earth) 50% calc(200px - var(--u) * 200) / calc(var(--u) * var(--wide)) auto no-repeat;
   -webkit-mask-image:radial-gradient(ellipse 62vw 520px at calc(100px + var(--sun,.62) * 100vw) 200px,var(--void),color-mix(in srgb,var(--void) calc(66% + 20% * var(--day,.6)),transparent) 40%,color-mix(in srgb,var(--void) 50%,transparent) 80%,color-mix(in srgb,var(--void) 42%,transparent));mask-image:radial-gradient(ellipse 62vw 520px at calc(100px + var(--sun,.62) * 100vw) 200px,var(--void),color-mix(in srgb,var(--void) calc(66% + 20% * var(--day,.6)),transparent) 40%,color-mix(in srgb,var(--void) 50%,transparent) 80%,color-mix(in srgb,var(--void) 42%,transparent))}
 /* Where the sun is about to come up: the only warm light on the page. It leans with the limb, like a mark. */
 .sb .resource-horizon::after{--x:calc(var(--sun,.62) - .5);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));content:"";position:absolute;z-index:-1;left:calc((var(--x) + .5) * 100%);top:50px;width:620px;height:240px;margin:-150px 0 0 -310px;transform-origin:50% 150px;transform:translateY(calc(var(--drop) * 100cqw)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:calc(.3 + .7 * var(--day,.6));pointer-events:none;
-  background:radial-gradient(ellipse 46px 5px at 50% 150px,#fffdf8,rgb(255 238 212/.75) 45%,transparent),radial-gradient(ellipse 120px 26px at 50% 149px,rgb(255 206 150/.75),rgb(255 170 108/.32) 45%,transparent),radial-gradient(ellipse 300px 110px at 50% 150px,rgb(255 150 96/.30),rgb(232 118 92/.10) 52%,transparent)}
+  background:radial-gradient(ellipse 46px 5px at 50% 150px,var(--dawn),color-mix(in srgb,var(--dawn-1) 75%,transparent) 45%,transparent),radial-gradient(ellipse 120px 26px at 50% 149px,color-mix(in srgb,var(--dawn-2) 75%,transparent),color-mix(in srgb,var(--dawn-3) 32%,transparent) 45%,transparent),radial-gradient(ellipse 300px 110px at 50% 150px,color-mix(in srgb,var(--dawn-4) 30%,transparent),color-mix(in srgb,var(--dawn-5) 10%,transparent) 52%,transparent)}
 /* A mark stands on the limb at --x: the drop of the circle there, then its lean. */
-.sb .resource-arc{--mist:#9fb2cc;--unit:calc(100cqw / var(--cards,40));position:absolute;left:0;right:0;top:50px;height:0}
+.sb .resource-arc{--unit:calc(100cqw / var(--cards,40));position:absolute;left:0;right:0;top:50px;height:0}
 .sb .resource-arc i{--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;left:calc((var(--x) + .5) * 100%);bottom:0;width:clamp(3px,var(--unit) * .42,11px);height:12px;margin-left:calc(clamp(3px,var(--unit) * .42,11px) / -2);transform-origin:50% 100%;transform:translateY(calc(var(--drop) * 100cqw)) rotate(calc(var(--x) / var(--k) * 1rad));background:var(--line-ctl)}
 /* A card in use has taken off: its trail stands over the pad, bright when it is mine, faint when it is someone else's.
    A free card is a pad with its light on: one straight beam. */
@@ -45,22 +45,22 @@
 .sb .resource-arc i.used{--tall:38px;opacity:.72}
 .sb .resource-arc i:is(.mine,.used):nth-of-type(3n+1){background-position-x:50%}
 .sb .resource-arc i:is(.mine,.used):nth-of-type(3n+2){background-position-x:100%}
-.sb .resource-arc i.free{width:3px;height:30px;margin-left:-1.5px;background:linear-gradient(to top,#fff,#dcebff);background-clip:padding-box}
-.sb .resource-arc i.free::before{content:"";position:absolute;left:0;bottom:100%;width:3px;height:var(--beam);background:linear-gradient(to top,#dcebff,rgb(200 224 255/.78) 24%,rgb(160 200 255/.36) 60%,transparent);transform-origin:50% 100%}
+.sb .resource-arc i.free{width:3px;height:30px;margin-left:-1.5px;background:linear-gradient(to top,var(--ray),var(--ray-1));background-clip:padding-box}
+.sb .resource-arc i.free::before{content:"";position:absolute;left:0;bottom:100%;width:3px;height:var(--beam);background:linear-gradient(to top,var(--ray-1),color-mix(in srgb,var(--ray-2) 78%,transparent) 24%,color-mix(in srgb,var(--ray-3) 36%,transparent) 60%,transparent);transform-origin:50% 100%}
 /* Light on a mark: pointed at (here or in its bay), or just reached by a task that was sent to it. */
 .sb .resource-arc i::after{content:"";position:absolute;z-index:-1;left:50%;bottom:-9px;width:38px;height:62px;margin-left:-19px;pointer-events:none;background:radial-gradient(closest-side,color-mix(in srgb,var(--limb) 62%,transparent),color-mix(in srgb,var(--limb-2) 34%,transparent) 46%,transparent);opacity:0;transition:opacity var(--t-base) var(--ease-out)}
-.sb .resource-arc i:is(.free,.split)::after{bottom:-31px;height:92px;opacity:.8;background:radial-gradient(ellipse 16px 5px at 50% 61px,rgb(232 243 255/.95),transparent),radial-gradient(ellipse 15px 31px at 50% 61px,rgb(150 196 255/.55),rgb(150 196 255/.2) 38%,rgb(150 196 255/.05) 70%,transparent)}
+.sb .resource-arc i:is(.free,.split)::after{bottom:-31px;height:92px;opacity:.8;background:radial-gradient(ellipse 16px 5px at 50% 61px,color-mix(in srgb,var(--ray-pad) 95%,transparent),transparent),radial-gradient(ellipse 15px 31px at 50% 61px,color-mix(in srgb,var(--ray-glow) 55%,transparent),color-mix(in srgb,var(--ray-glow) 20%,transparent) 38%,color-mix(in srgb,var(--ray-glow) 5%,transparent) 70%,transparent)}
 .sb .resource-arc i.lit::after{opacity:1;transition-duration:60ms}
 .sb .resource-arc i.lent::after{opacity:.9;background:radial-gradient(ellipse 13px 4px at 50% 53px,var(--prep),transparent),radial-gradient(ellipse 13px 26px at 50% 53px,color-mix(in srgb,var(--prep) 40%,transparent),transparent)}
 .sb .resource-arc i.free.lent::after{background-position-y:8px}
-.sb .resource-arc i.free.lent{background-image:linear-gradient(to top,#fff,var(--prep))}
+.sb .resource-arc i.free.lent{background-image:linear-gradient(to top,var(--ray),var(--prep))}
 .sb .resource-arc i.free.lent::before{background:linear-gradient(to top,var(--prep),transparent)}
-.sb .resource-arc i.split{width:3px;height:24px;margin-left:-1.5px;background:linear-gradient(to top,#dcebff,rgb(160 200 255/.45) 45%,transparent)}
+.sb .resource-arc i.split{width:3px;height:24px;margin-left:-1.5px;background:linear-gradient(to top,var(--ray-1),color-mix(in srgb,var(--ray-3) 45%,transparent) 45%,transparent)}
 .sb .resource-arc i.split::after{opacity:.4}
-.sb .resource-arc i.unknown{width:2px;height:17px;margin-left:-1px;background:repeating-linear-gradient(to top,var(--mist) 0 2px,transparent 2px 5px)}
-.sb .resource-arc i.pause{width:7px;height:13px;margin-left:-3.5px;background:linear-gradient(to right,var(--mist) 0 2px,transparent 2px 5px,var(--mist) 5px)}
+.sb .resource-arc i.unknown{width:2px;height:17px;margin-left:-1px;background:repeating-linear-gradient(to top,var(--sky-mist) 0 2px,transparent 2px 5px)}
+.sb .resource-arc i.pause{width:7px;height:13px;margin-left:-3.5px;background:linear-gradient(to right,var(--sky-mist) 0 2px,transparent 2px 5px,var(--sky-mist) 5px)}
 /* A server that is not open to me lights nothing up, whatever its cards do. */
-.sb .resource-arc i.closed{width:3px;height:9px;margin-left:-1.5px;border:0;opacity:.85;background:var(--mist)}
+.sb .resource-arc i.closed{width:3px;height:9px;margin-left:-1.5px;border:0;opacity:.85;background:var(--sky-mist)}
 .sb .resource-arc i.closed::before,.sb .resource-arc i.closed:not(.lit)::after{content:none}
 /* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
    lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
@@ -125,11 +125,11 @@
 .sb .resource-legend li[hidden]{display:none}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
 .sb .resource-swatch{display:inline-block;flex:none;width:8px;height:16px;background:no-repeat 50% 100%}
-.sb .resource-swatch:is(.mine,.used){background:radial-gradient(circle at 5px 3px,#fff 1.4px,transparent 2.4px),linear-gradient(105deg,transparent 40%,rgb(226 236 250/.75) 48% 54%,transparent 62%);-webkit-mask-image:linear-gradient(#000 20%,transparent);mask-image:linear-gradient(#000 20%,transparent)}
+.sb .resource-swatch:is(.mine,.used){background:radial-gradient(circle at 5px 3px,var(--ray) 1.4px,transparent 2.4px),linear-gradient(105deg,transparent 40%,color-mix(in srgb,var(--trail) 75%,transparent) 48% 54%,transparent 62%);-webkit-mask-image:linear-gradient(var(--void) 20%,transparent);mask-image:linear-gradient(var(--void) 20%,transparent)}
 .sb .resource-swatch.used{opacity:.5}
 .sb .resource-swatch.lent{background-image:linear-gradient(to top,var(--prep),transparent);background-size:3px 100%}
-.sb .resource-swatch.free{background-image:linear-gradient(to top,#fff,rgb(160 200 255/.7) 55%,transparent);background-size:3px 100%}
-.sb .resource-swatch.split{background-image:linear-gradient(to top,#fff,transparent);background-size:3px 60%}
+.sb .resource-swatch.free{background-image:linear-gradient(to top,var(--ray),color-mix(in srgb,var(--ray-3) 70%,transparent) 55%,transparent);background-size:3px 100%}
+.sb .resource-swatch.split{background-image:linear-gradient(to top,var(--ray),transparent);background-size:3px 60%}
 .sb .resource-swatch.unknown{background-image:repeating-linear-gradient(to top,var(--ink-3) 0 2px,transparent 2px 5px);background-size:3px 100%}
 .sb .resource-swatch.closed{background-image:linear-gradient(var(--ink-3),var(--ink-3));background-size:3px 7px}
 .sb .resource-swatch.pause{height:10px;border-inline:2px solid var(--ink-2)}
@@ -323,7 +323,7 @@
  .sb .resource-arc.rise i.free::before{animation:resource-beam 700ms var(--ease-precise) calc((var(--x) + .5) * 420ms + 120ms) backwards}
  .sb .resource-arc.rise i:is(.mine,.used):not(.closed){animation:resource-climb 1100ms var(--ease-out) calc((var(--x) + .5) * 420ms) backwards}
  @keyframes resource-beam{from{transform:scaleY(0);opacity:0}}
- @keyframes resource-climb{from{translate:0 34px;opacity:0}}
+ @keyframes resource-climb{from{transform:translateY(calc(var(--drop) * 100cqw + 34px)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:0}}
  /* While the opening still covers the page, they wait for it. */
  body:has(#startup-wordmark:not([hidden],.leaving)) .resource-arc.rise i,body:has(#startup-wordmark:not([hidden],.leaving)) .resource-arc.rise i.free::before{animation-play-state:paused}
 }
@@ -367,7 +367,7 @@
  .sb .resource-arc i.free::before{width:2px}
  .sb .resource-arc i.used{--tall:30px}
  .sb .resource-arc i.unknown{height:14px}
- .sb .resource-arc i.pause{width:5px;height:11px;margin-left:-2.5px;background:linear-gradient(to right,var(--mist) 0 1.5px,transparent 1.5px 3.5px,var(--mist) 3.5px)}
+ .sb .resource-arc i.pause{width:5px;height:11px;margin-left:-2.5px;background:linear-gradient(to right,var(--sky-mist) 0 1.5px,transparent 1.5px 3.5px,var(--sky-mist) 3.5px)}
  .sb .resource-arc i.closed{width:2px;height:8px;margin-left:-1px}
  /* The strip to swipe; it runs to both edges of the screen. */
  .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
