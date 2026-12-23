@@ -702,7 +702,8 @@ export function executionUI(store,refresh,toast){
 
       }
       if(config){query('[name=training-target]').value='current';query('[name=training-candidates]').value='';resetTrainingCards(config.cards??null);query('[name=command]').value=config.command;parsedTarget={machine,project};acceptedDraft=false;updateControls();}
-      query('#train-panel').open=true;updatePreflight();
+      // Closed a moment ago, the sheet's own close event may still be on its way.
+      const panel=query('#train-panel');if(panel.open)showSheet(submitDialog);else panel.open=true;updatePreflight();
       if(origin)requestAnimationFrame(()=>{if(valid()&&submitDialog?.open)sharedObject(origin,query('#training-data-field'));});
       if(machine)loadProjectStatus();
     }catch(error){if(valid())toast(error.message);}

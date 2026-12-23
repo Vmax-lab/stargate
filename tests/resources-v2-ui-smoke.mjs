@@ -137,7 +137,7 @@ try{
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/利用率 %/);
       assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-bay-value`).textContent(),'70%');
       await page.waitForTimeout(500);
-      assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-fill`).evaluate(node=>getComputedStyle(node).transform),'matrix(1, 0, 0, 0.7, 0, 0)');
+      assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-fill`).evaluate(async node=>{await Promise.all(node.getAnimations().map(motion=>motion.finished));return getComputedStyle(node).transform;}),'matrix(1, 0, 0, 0.7, 0, 0)');
       assert.equal(await overflow(),0,label);
       await page.screenshot({path:join(shots,`resources-v2-${width}-${motion}.png`),fullPage:true,animations:'disabled'});
       // With no servers, the page still offers the way to 协作.

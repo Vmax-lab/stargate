@@ -408,7 +408,7 @@ try{
   // Top left there is only this site's own mark; the other sites, in the same order as there, are behind the avatar. The
   // menu has one way out and names what it leaves signed in; it lands on our own signed-out page.
   assert.equal(await page.locator('#brand').getAttribute('href'),'#resources');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
-  assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
+  assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/?from=amax',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
   assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=44),'every site is a full touch target');
   await page.locator('#sites [aria-current]').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'the current site only closes the panel');
   await page.keyboard.press('Enter');assert.ok(await page.locator('#sites [data-site=portal]').isVisible());await page.keyboard.press('Escape');assert.ok(await page.locator('#account-menu-toggle').evaluate(node=>node===document.activeElement&&!node.parentElement.open));

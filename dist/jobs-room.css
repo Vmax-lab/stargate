@@ -130,7 +130,7 @@
 .sb .jr-x:hover{color:var(--ink);transform:rotate(90deg)}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
-.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 48px)) scale(.965);opacity:0;pointer-events:none;visibility:hidden;transition:transform 260ms var(--ease-exit),opacity 200ms ease-in,visibility 0s 260ms}
+.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 64px));opacity:0;pointer-events:none;visibility:hidden;transition:transform 260ms var(--ease-exit),opacity 200ms ease-in,visibility 0s 260ms}
 .sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform var(--t-panel) var(--ease-move),opacity 200ms ease-out}
 /* Submitted: the sheet lifts off the top of the screen. */
 .sb .jr-sheet.lift{visibility:visible;opacity:0;transform:translate(-50%,calc(-50% - 60vh));transition:transform 420ms cubic-bezier(.55,0,.85,.36),opacity 180ms linear 240ms,visibility 0s 420ms}

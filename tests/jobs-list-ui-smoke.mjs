@@ -38,7 +38,7 @@ try{
   service.store.jobs.push(...jobs);service.save();const failedId=jobs[3].id;
   // Only transform and opacity move (visibility only flips at the end of the drawer's slide).
   const movingProperties=()=>[...document.querySelectorAll('#jobs-room *,.jr-layer *,#jobs-new')].flatMap(el=>[getComputedStyle(el),getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]
-    .flatMap(style=>{const durations=style.transitionDuration.split(', ');return style.transitionProperty.split(', ').filter((name,i)=>parseFloat(durations[i%durations.length])>0&&!['transform','opacity','visibility'].includes(name));}).map(name=>String(el.className||el.tagName)+': '+name));
+    .flatMap(style=>{const durations=style.transitionDuration.split(', ');return style.transitionProperty.split(', ').filter((name,i)=>parseFloat(durations[i%durations.length])>0&&!['transform','translate','scale','opacity','visibility'].includes(name));}).map(name=>String(el.className||el.tagName)+': '+name));
   browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   for(const width of [1440,390,320]){
     const context=await browser.newContext({viewport:{width,height:820}}),page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
@@ -164,6 +164,7 @@ try{
     assert.equal(await page.evaluate(()=>document.querySelector('.shell').inert),false);
     // The submit button of the new-task sheet stays on screen at every width.
     await page.locator('#jobs-new').click();const submit=page.locator('.jr-sheet.on .jr-actions .jr-btn.primary');await submit.waitFor();
+    await page.locator('.jr-sheet.on').evaluate(node=>Promise.all(node.getAnimations().map(motion=>motion.finished.catch(()=>{}))));
     const box=await submit.boundingBox();assert.ok(box&&box.y+box.height<=820&&box.x+box.width<=width,'submit visible at '+width+': '+JSON.stringify(box));
     if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(process.env.UI_SCREENSHOTS,`jobs-sheet-${width}.png`)});
     await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));

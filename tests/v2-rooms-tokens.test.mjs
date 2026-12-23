@@ -93,7 +93,8 @@ test('the B radius scale caps ordinary corners at 8px and keeps switch parts sep
   assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
   for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
     const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'))continue;
+    // The panel behind the avatar frames pictures and is rounder than a control.
+    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'||name==='--r-panel'))continue;
     assert.ok(px<=(scope==='app'?8:4),`${scope} ${name}: ${value}`);
   }
 });

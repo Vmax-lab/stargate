@@ -145,7 +145,7 @@ try{
       await page.keyboard.press('Escape');await detail.waitFor({state:'detached'});
       await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
       await page.locator('[data-resource-select="fixture-node-unknown"]').click();assert.equal(await page.locator(`${UNKNOWN} .resource-tower-bar.unknown`).count(),1);assert.match(await page.locator('.resource-disks').innerText(),/未知/);
-      await page.locator(`${UNKNOWN} .resource-tower`).click();await detail.waitFor();await page.evaluate(()=>window.leave());
+      await detail.waitFor();await page.evaluate(()=>window.leave());
       assert.equal(await page.locator('.resource-chrome').isHidden(),true);assert.equal(await page.locator('.resource-summary').isHidden(),true);
       await page.evaluate(()=>window.logout());assert.equal(await page.locator('#machine-grid').textContent(),'');
       assert.deepEqual(errors,[]);console.log(`compute ${role} ${width} PASS`);

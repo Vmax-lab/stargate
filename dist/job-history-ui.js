@@ -28,12 +28,12 @@ export function installJobHistory(store,host,toast){
         text.append(name,detail);
         const restore=document.createElement('button');restore.type='button';restore.className='button';restore.textContent='恢复记录';restore.dataset.historyRestore=job.id;
         restore.addEventListener('click',async()=>{
-          restore.disabled=true;
+          const epoch=turn;restore.disabled=true;
           try{
             const result=await store.call('jobs.history.restore',{jobId:job.id});
             if(!current(epoch))return;
             toast(result.message);await store.refresh().catch(()=>{});await load(true);
-          }catch(reason){if(current(epoch)){error.textContent=reason.message;restore.disabled=false;}}
+          }catch(reason){if(current(epoch))error.textContent=reason.message;}finally{restore.disabled=false;}
         });
         row.append(text,restore);rows.push(row);
       }
@@ -49,5 +49,5 @@ export function installJobHistory(store,host,toast){
   dialog.querySelector('[data-history-refresh]').addEventListener('click',()=>load(true));
   more.addEventListener('click',()=>load());
   dialog.addEventListener('close',()=>{if(!dialog.open){turn++;cursor=null;void afterExit(dialog,()=>list.replaceChildren());}});
-  return {sync(active){button.hidden=!active;if(dialog.open&&(!active||owner!==binding()))dialog.close();}};
+  return {sync(active){button.hidden=!active;if(dialog.open&&(!active||owner!==binding())){dialog.close();list.replaceChildren();}}};
 }

@@ -206,7 +206,7 @@ function play(){
       const lead=flights.get(el.previousElementSibling),along=lead&&!lead.enter?lead:NONE;
       el.style.overflow='clip';fly(el,along.x,from+along.y,pace);if(el.firstElementChild)fly(el.firstElementChild,0,-from,pace);continue;
     }
-    fly(el,was.dir*30,was.dir?0:12,{duration:440,delay:Math.round(clear(el,box)+Math.min(order++,10)*26),easing:OUT},0);
+    fly(el,was.dir*30,was.dir?0:el.closest('[data-hangs]')?-12:12,{duration:440,delay:Math.round(clear(el,box)+Math.min(order++,10)*26),easing:OUT},0);
   }
   if(was.user)for(const el of was.renewed)if(el.isConnected&&now.has(el)&&was.boxes.has(el))el.animate([{opacity:.1},{opacity:1}],{duration:340,easing:'ease-out'});
 }

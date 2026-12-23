@@ -36,9 +36,9 @@ export function signOutText({team=false,portal=null,operator=false,together=fals
 // The sites, each a window onto the same morning: the main site has the whole horizon, STARGATE the part seen from orbit,
 // Mission the ridge. STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
 const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','ridge']];
-// Links to the main site. All but its front page say where they come from and, when followed, keep this tab's place,
-// so the page there can offer 「返回 STARGATE」.
-function leave(node,path){const front=path==='/';node.href=identityPortalLink(path,{from:!front});node.onclick=front?null:()=>{preparePortalReturn(path);};}
+// Links to the main site say where they come from. All but the one to its front page also keep this tab's place when
+// followed, so the page there can offer 「返回 STARGATE」.
+function leave(node,path){node.href=identityPortalLink(path,{from:true});node.onclick=path==='/'?null:()=>{preparePortalReturn(path);};}
 const place=([id,name,use,path,view])=>`<a class="place" data-site="${id}" data-view="${view}" href="#resources"${path?'':' aria-current="page"'}><img src="./places/${view}.webp" alt="" decoding="async" fetchpriority="low" draggable="false"><span class="place-words"><b>${name}</b><small>${use}</small></span>${path?'<svg class="place-go" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>':'<em>当前</em>'}</a>`;
 // Leaving walks into the picture: it grows until it is all there is, and the next page takes over from it.
 function walkInto(event){
@@ -52,7 +52,7 @@ function walkInto(event){
   const go=setTimeout(()=>{location.href=link.href;},380),stay=event=>{if(event.type==='keydown'&&event.key!=='Escape')return;clearTimeout(go);window.stop();walk.remove();removeEventListener('keydown',stay);};
   walk.addEventListener('click',stay);addEventListener('keydown',stay);
 }
-addEventListener('pageshow',()=>{for(const walk of document.querySelectorAll('.walk'))walk.remove();});
+globalThis.addEventListener?.('pageshow',()=>{for(const walk of document.querySelectorAll('.walk'))walk.remove();});
 // Whose accounts these are, or whose site our administrator is looking after. On a phone the two parts take a line each.
 function teamLabel(node,site,operator){
   const text=operator?['正在代管','',site||'团队站']:[(site||'')+'团队站',' · ','独立账号'];

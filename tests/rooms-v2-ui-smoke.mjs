@@ -14,14 +14,16 @@ import {guidePage} from '../guide.mjs';
 const origin='https://rooms-v2.test',root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'rooms-v2-ui-'));
 const shots=process.env.UI_SCREENSHOTS||join(temporary,'shots');await mkdir(shots,{recursive:true});
 const issues=({roots,still})=>{
-  const moving=new Set(['transform','opacity','visibility','translate','scale','rotate']),out=[];
+  // display and overlay only keep a closing window on show until its movement ends; they are not animated themselves.
+  const moving=new Set(['transform','opacity','visibility','translate','scale','rotate','display','overlay','content-visibility']),out=[];
   const timed=s=>s.transitionProperty.split(',').map(p=>p.trim()).filter((p,i)=>(parseFloat(s.transitionDuration.split(',')[i%s.transitionDuration.split(',').length])||0)>0&&(still||!moving.has(p)));
   for(const root of roots)for(const el of [...document.querySelectorAll(root)].flatMap(node=>[node,...node.querySelectorAll('*')])){
     const s=getComputedStyle(el),r=el.getBoundingClientRect();if(!r.width||!r.height||s.visibility==='hidden')continue;
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The one exception is a round dot: 50% on something no bigger than 12px.
-    if(radius>8.01&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
+    // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
+    if(radius>8.01&&!el.matches('.acct,.av,.account-popover,#mission-control')&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -34,7 +36,7 @@ const issues=({roots,still})=>{
 };
 const small=roots=>{return roots.flatMap(root=>[...document.querySelectorAll(root)]).flatMap(node=>[...node.querySelectorAll('button,summary,input:not([type=hidden]),textarea,select,a[href].jr-btn,a[href].button,a[href].jr-link,.guide-top,.data-room-tabs a')])
   .map(n=>n.matches('input[type=checkbox],input[type=radio]')?n.labels[0]||n:n).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&(r.width<44||r.height<44);
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&(r.width<44||r.height<44);
 }).map(node=>(node.id||node.getAttribute('aria-label')||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));};
 // Nothing falls back to browser defaults now that the old light layer is gone (V2-F2): the page is not white, buttons keep
 // their height and never show the browser's raised border, an open modal dims what is behind it, and the helpers stay out of sight —

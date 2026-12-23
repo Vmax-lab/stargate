@@ -452,7 +452,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
     const html=resourceCards({machines:shown,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
     if(html!==resourceHTML){resourceHTML=html;const sky=summary.querySelector('.resource-horizon'),next=document.createElement('template');next.innerHTML=html;
-      const arc=[...next.content.querySelectorAll(':scope>:is(.resource-arc,.resource-switch)')],marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
+      const arc=[...next.content.children].filter(node=>node.matches('.resource-arc,.resource-switch')),marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
       patch(grid,next.content);patch(sky,marks);sky.classList.toggle('empty',!arc.length);if(arriving&&arc.length){arriving=false;sky.querySelector('.resource-arc').classList.add('rise');}
       spy?.disconnect();for(const node of grid.querySelectorAll('[data-resource-machine]'))spy?.observe(node);if(lit){const key=lit;lit=null;light(key);}
       const used=new Set([...sky.querySelectorAll('.resource-arc i')].flatMap(mark=>[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}

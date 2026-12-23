@@ -20,10 +20,11 @@ export function createTrashUI({call,getContext,changed=()=>{},toast=()=>{}}){
           const button=event.target.closest('button');if(!button||button.disabled)return;
           const action=button.hasAttribute('data-trash-purge')?'purge':'restore';
           if(action==='purge'&&!window.confirm('彻底删除此条目？删除后不能恢复。'))return;
-          button.disabled=true;
+          // A row that did not change outlives the listing it came with, so it asks which one is on show now.
+          const token=turn;button.disabled=true;
           try{const result=await call('projects.retire.'+action,trashReference(context.machine,row));if(token!==turn)return;status(result.state==='RESTORED'?'已恢复':result.state==='PURGED'?'已彻底删除':'结果未知，请按原编号查询：'+row.key);await changed(row,result);await load();}
           catch(error){if(token===turn)status(error.message+'；原编号 '+row.key);}
-          finally{if(token===turn)button.disabled=false;}
+          finally{button.disabled=false;}
         });
         return line;
       }));

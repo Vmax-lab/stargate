@@ -77,9 +77,9 @@ try{
         const label=await page.locator('#sync-label').textContent();await page.clock.fastForward(16000);
         await page.waitForFunction(label=>{const text=document.querySelector('#sync-label').textContent;return text!==label&&text.startsWith('已同步');},label);await settle();
       };
-      const mark=()=>page.evaluate(()=>{const table=document.querySelector('#admin-section-members .adm-tbl');table.dataset.kept='1';
-        const rows=[...table.querySelectorAll('tbody>tr')].filter(row=>{const box=row.getBoundingClientRect();return box.bottom>0&&box.top<innerHeight;});for(const row of rows)row.dataset.kept='1';return rows.map(row=>row.dataset.admUser);});
-      const kept=()=>page.evaluate(()=>({table:!!document.querySelector('#admin-section-members .adm-tbl[data-kept]'),rows:[...document.querySelectorAll('#admin-section-members tr[data-kept]')].map(row=>row.dataset.admUser)}));
+      const mark=()=>page.evaluate(()=>{const table=document.querySelector('#admin-section-members .adm-tbl');table.kept=true;
+        const rows=[...table.querySelectorAll('tbody>tr')].filter(row=>{const box=row.getBoundingClientRect();return box.bottom>0&&box.top<innerHeight;});for(const row of rows)row.kept=true;return rows.map(row=>row.dataset.admUser);});
+      const kept=()=>page.evaluate(()=>({table:!!document.querySelector('#admin-section-members .adm-tbl')?.kept,rows:[...document.querySelectorAll('#admin-section-members tr')].filter(row=>row.kept).map(row=>row.dataset.admUser)}));
       // Nothing new: the page stays put and the section is left as it was.
       const onScreen=await mark();await poll();
       assert.equal(await page.evaluate(()=>scrollY),before,`${what}: a refresh with nothing new keeps the page where it was`);
@@ -89,13 +89,13 @@ try{
       const quota=2-total++%2,changed=members[name][11].id;await setQuota(name,members[name][11],quota);await poll();
       assert.equal((await page.locator(`[data-adm-user="${changed}"] td:nth-child(3)`).innerText()).trim(),`${quota} 张`,`${what}: the refresh shows the new quota`);
       assert.equal(await page.evaluate(()=>scrollY),before,`${what}: a refresh with a change keeps the page where it was`);
-      assert.deepEqual(await kept(),{table:true,rows:onScreen.filter(id=>id!==changed)},`${what}: only the changed row is swapped`);
+      assert.deepEqual(await kept(),{table:true,rows:onScreen},`${what}: the changed row is updated where it stands`);
       // The same lower down, on 维护模式.
       const low=await page.locator('#admin-section-maintenance').evaluate(section=>Math.min(document.documentElement.scrollHeight-innerHeight,Math.round(section.getBoundingClientRect().top+scrollY-innerHeight/3)));
       await page.evaluate(y=>scrollTo(0,y),low);await settle();const lower=await page.evaluate(()=>scrollY);
-      await page.locator('#admin-section-maintenance .adm-tbl').evaluate(table=>{table.dataset.kept='1';});await poll();
+      await page.locator('#admin-section-maintenance .adm-tbl').evaluate(table=>{table.kept=true;});await poll();
       assert.equal(await page.evaluate(()=>scrollY),lower,`${what}: a refresh keeps the page on 维护模式 too`);
-      assert.equal(await page.locator('#admin-section-maintenance .adm-tbl[data-kept]').count(),1,`${what}: a refresh with nothing new leaves 维护模式 alone`);
+      assert.equal(await page.locator('#admin-section-maintenance .adm-tbl').evaluate(table=>!!table.kept),true,`${what}: a refresh with nothing new leaves 维护模式 alone`);
       // Choosing a section on purpose still brings it to the top.
       await page.evaluate(()=>{location.hash='#admin/maintenance';});await settle();
       // … and to the point where its title is readable: below the sticky header, not under it.

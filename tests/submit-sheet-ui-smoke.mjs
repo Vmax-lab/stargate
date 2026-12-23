@@ -98,6 +98,7 @@ try{
   assert.equal(await sheet.locator('.jr-card.s-free').count(),3);
   assert.equal(await summary(),'将提交到 node-a · 1 张卡（GPU 5） · 普通优先级');assert.match(await tone(),/\brun\b/);
   assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 node-a');
+  await sheet.evaluate(node=>Promise.all(node.getAnimations().map(motion=>motion.finished.catch(()=>{}))));
   // Layout: two columns side by side on a wide screen; a full-screen single column on a phone; the buttons always on screen.
   const [first,second]=await sheet.locator('.jr-sh-col').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
   if(width>=1440)assert.ok(second.left>=first.right-1&&Math.abs(second.top-first.top)<1,'two columns at '+width);

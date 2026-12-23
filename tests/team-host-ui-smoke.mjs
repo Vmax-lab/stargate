@@ -251,7 +251,7 @@ try{
   };
   await enterTeam();
   const back=admin.locator('#sites a',{hasText:'返回 STARGATE'});
-  assert.ok(await back.isVisible());assert.equal(await back.evaluate(link=>link.href),home+'/');
+  await back.waitFor();assert.equal(await back.evaluate(link=>link.href),home+'/');
   for(const width of [1440,390,320]){
     await admin.setViewportSize({width,height:900});
     const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
@@ -264,7 +264,7 @@ try{
   await admin.locator('#switch-account').click();await admin.waitForURL(home+'/');
   await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
   await admin.locator('#account-menu-toggle').click();
-  assert.ok(await admin.locator('#site-links a',{hasText:'进入团队'}).isVisible(),'back on our site as our administrator');
+  await admin.locator('#site-links a',{hasText:'进入团队'}).waitFor();  // back on our site as our administrator
   // Our own site keeps no account buttons in its console: no 停用, no 删除.
   await admin.keyboard.press('Escape');
   await admin.evaluate(()=>{location.hash='#admin/members';});await admin.locator('[data-adm-user]').first().waitFor();

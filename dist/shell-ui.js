@@ -27,13 +27,15 @@ export function shellUI(store,{navigate,getPage,toast}){
   // Rooms stand side by side in the order of the bar, with the account's own pages at the far right. The old room goes out
   // on one side while the new one comes in from the other, heading first.
   const ORDER=[...roomOrder.filter(room=>room!=='workshop'),'workshop','me','admin'];let clear=null;
+  // A layout with the rooms listed down the side moves its pages up and down, clear of that list.
+  const slide=distance=>nav.offsetHeight>nav.offsetWidth?`translateY(${distance/2}px)`:`translateX(${distance}px)`;
   function depart(previous,side){
     const page=q(`[data-page="${CSS.escape(previous)}"]`),heading=q('.page-heading'),old=picture(heading);if(!page)return ()=>{};
     const at=page.getBoundingClientRect(),head=heading.getBoundingClientRect(),layer=document.createElement('div');layer.className='ghosts room-leaving';layer.setAttribute('aria-hidden','true');
     return ()=>{
       if(old){Object.assign(old.style,{position:'absolute',margin:'0',left:head.left+'px',top:head.top+'px',width:head.width+'px',height:head.height+'px'});layer.append(old);document.body.append(layer);}
       page.classList.add('leaving');page.inert=true;Object.assign(page.style,{left:at.left+'px',top:at.top+'px',width:at.width+'px'});
-      const away=[page,layer].flatMap(node=>[node.animate([{transform:'none'},{transform:`translateX(${side*-56}px)`}],{duration:220,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'}),node.animate([{opacity:1},{opacity:0}],{duration:150,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'})]);
+      const away=[page,layer].flatMap(node=>[node.animate([{transform:'none'},{transform:slide(side*-56)}],{duration:220,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'}),node.animate([{opacity:1},{opacity:0}],{duration:150,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'})]);
       clear=()=>{clear=null;for(const motion of away)motion.cancel();layer.remove();page.classList.remove('leaving');page.inert=false;for(const name of ['left','top','width'])page.style.removeProperty(name);};
       const own=clear;away[0].finished.then(()=>{if(clear===own)clear();},()=>{});
     };
@@ -49,7 +51,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     const target=q(`[data-page="${CSS.escape(next)}"]`);
     if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,7);
       const foot=q('.sky-footer');entrance=foot?[foot.animate([{opacity:0},{opacity:1}],{duration:260,delay:230,easing:'ease-out',fill:'backwards'})]:[];
-      entrance.push(...blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'})));for(const [index,motion] of entrance.slice(-blocks.length||Infinity).entries())carried(blocks[index],motion);
+      entrance.push(...blocks.map((node,index)=>node.animate([{opacity:0,transform:slide(side*72)},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'})));for(const [index,motion] of entrance.slice(-blocks.length||Infinity).entries())carried(blocks[index],motion);
       // The strip pinned under the top bar comes out from behind it once the page stands: until then rows would show through.
       const strip=target.querySelector('.resource-strip');if(strip)entrance.push(strip.animate([{opacity:0,transform:'translateY(-100%)'},{opacity:1,transform:'translateY(-100%)',offset:.05},{opacity:1,transform:'none'}],{duration:340,delay:460,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'}));}
     const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:520,easing:'cubic-bezier(.4,.05,.12,1)'});
