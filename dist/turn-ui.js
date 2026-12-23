@@ -135,12 +135,13 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
     if(hand?.moved)paint(hand.t);else if(motion){paint(at,true);cull(now());}else paint(at,true);
   }
 
-  // Taken by hand. Up and down still scrolls the page (touch-action), and what was a pull is not a press.
+  // Taken by hand. Up and down still scrolls the page (touch-action), and what was a pull is not a press; nor is one that
+  // stops it in full glide. With only `left` (up to 24px) to go it is as good as standing, and a press is a press.
   const past=t=>{const low=stops[0].at,high=stops.at(-1).at,over=t<low?t-low:t>high?t-high:0,most=Math.min(110,half*.5);return over?t-over+Math.sign(over)*most*(1-1/(Math.abs(over)*.55/most+1)):t;};
   view.addEventListener('pointerdown',event=>{
     if(!turning()||!event.isPrimary||event.button!==0||event.target.closest('.sky-turns'))return;
-    const moving=!!motion,t=at=stop();if(moving)paint(t);
-    hand={id:event.pointerId,x:event.clientX,start:t,t,moving,moved:false,seen:[{x:event.clientX,time:event.timeStamp}]};
+    const to=motion?.to,t=at=stop(),left=to===undefined?0:Math.max(1,Math.abs(to-t));if(left)paint(t);
+    hand={id:event.pointerId,x:event.clientX,start:t,t,left,moved:false,seen:[{x:event.clientX,time:event.timeStamp}]};
   });
   view.addEventListener('pointermove',event=>{
     if(!hand||event.pointerId!==hand.id)return;const gone=event.clientX-hand.x;
@@ -149,10 +150,10 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
     hand.t=past(hand.start-gone);if(!hand.frame)hand.frame=requestAnimationFrame(()=>{if(!hand)return;hand.frame=0;paint(hand.t);turned();});
   });
   const letGo=(event,thrown)=>{
-    if(!hand||event.pointerId!==hand.id)return;const {t,moved,moving,seen}=hand;cancelAnimationFrame(hand.frame);hand=null;view.classList.remove('held');at=t;
-    if(!moved&&!moving)return;
+    if(!hand||event.pointerId!==hand.id)return;const {t,moved,left,seen}=hand;cancelAnimationFrame(hand.frame);hand=null;view.classList.remove('held');at=t;
+    if(!moved&&!left)return;
     // The click that comes after it belongs to the pull.
-    const swallow=click=>{click.stopPropagation();click.preventDefault();};addEventListener('click',swallow,{capture:true,once:true});setTimeout(()=>removeEventListener('click',swallow,true),60);
+    if(moved||left>24){const swallow=click=>{click.stopPropagation();click.preventDefault();};addEventListener('click',swallow,{capture:true,once:true});setTimeout(()=>removeEventListener('click',swallow,true),60);}
     const first=seen[0],last=seen.at(-1),speed=thrown&&moved&&event.timeStamp-last.time<70&&last.time>first.time?(first.x-last.x)/(last.time-first.time):0,start=nearest(t);
     let end=nearest(t+speed*280);if(Math.abs(speed)>.35&&end===start&&(end.at-t)*speed<=0)end=stops[clamp(stops.indexOf(start)+Math.sign(speed),0,stops.length-1)];
     const way=end.at-t;void go(end.at,{easing:THROW,duration:Math.abs(speed)>.1&&way*speed>0?clamp(SLOPE*Math.abs(way/speed),360,1200):460});announce();

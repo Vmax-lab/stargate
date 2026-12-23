@@ -112,7 +112,16 @@ async function byHand(width){
     const rest=await turnOf(page,selector);assert.ok((await seenNow(page,selector)).length>=(width<760?2:5));await refresh();assert.equal(await turnOf(page,selector),rest,'a refresh does not turn it back');
     // At the end it gives a little, says so, and stands where it stood.
     for(let k=0;k<12&&await page.locator(selector+' [data-turn="1"]').getAttribute('aria-disabled')==='false';k++){await page.locator(selector+' [data-turn="1"]').click();await settled(page);}
-    const end=await turnOf(page,selector),right=page.locator(selector+' [data-turn="1"]');assert.equal(await right.getAttribute('aria-label'),'右边到头了');await right.focus();await page.keyboard.press('Enter');await page.waitForTimeout(120);assert.notEqual(await page.locator(selector+' :is(.resource-arc,.sky-arc)').evaluate(node=>getComputedStyle(node).transform),await page.evaluate(value=>new DOMMatrix(value).toString(),end),'it gives');assert.equal(await right.locator('b').innerText(),'到头了');await settled(page);assert.equal(await turnOf(page,selector),end);
+    const end=await turnOf(page,selector),right=page.locator(selector+' [data-turn="1"]');assert.equal(await right.getAttribute('aria-label'),'右边到头了');await right.focus();await page.keyboard.press('Enter');await page.waitForTimeout(120);assert.notEqual(await page.locator(selector+' :is(.resource-arc,.sky-arc)').evaluate(node=>getComputedStyle(node).transform),await page.evaluate(value=>new DOMMatrix(value).toString(),end),'it gives');assert.equal(await right.locator('b').innerText(),'到头了');await settled(page);assert.equal(await turnOf(page,selector),end);await refresh();assert.equal(await turnOf(page,selector),end,'a refresh at the far end does not turn it back');
+    // Pressed in full glide it only stops, whatever name was under the finger; with next to nothing left to go a press chooses.
+    const clock=await page.context().newCDPSession(page),pick=async()=>{
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));const [id]=(await seenNow(page,selector)).slice(-2),box=await view.locator(`[data-resource-jump="${id}"],[data-gauge="${id}"]`).boundingBox(),at=[box.x+box.width/2,box.y+box.height*.6];
+      assert.equal(await page.evaluate(([x,y])=>{const {resourceJump,gauge}=document.elementFromPoint(x,y).closest('button').dataset;return resourceJump||gauge;},at),id);await page.mouse.click(...at);return id;
+    };
+    await clock.send('Animation.enable');await clock.send('Animation.setPlaybackRate',{playbackRate:0});await page.locator(selector+' [data-turn="-1"]').click();await pick();await clock.send('Animation.setPlaybackRate',{playbackRate:1});await settled(page);assert.deepEqual(await chosen(),before,'a press in full glide only stops it');
+    while(await right.getAttribute('aria-disabled')==='false'){await right.click();await settled(page);}
+    await clock.send('Animation.setPlaybackRate',{playbackRate:0});await page.locator(selector+' [data-turn="-1"]').click();await view.evaluate(node=>{for(const motion of node.getAnimations({subtree:true}))if(!(motion instanceof CSSTransition)){const {duration}=motion.effect.getTiming();motion.currentTime=duration*.97;}});
+    const picked=await pick();await clock.send('Animation.setPlaybackRate',{playbackRate:1});await settled(page);assert.deepEqual(await chosen(),[picked],'a press at the very end of a glide chooses');await page.evaluate(()=>scrollTo(0,0));await clock.detach();
     // The keyboard reaches every server, and what has the focus is in sight.
     const names=view.locator('[data-resource-jump],.dr-gauge');await names.last().focus();await page.keyboard.press('Home');assert.equal(await names.first().evaluate(node=>node===document.activeElement),true);await settled(page);assert.ok((await seenNow(page,selector)).includes(machines[0].id));
     for(const [index,{id}] of machines.slice(1).entries()){
@@ -129,6 +138,18 @@ async function byHand(width){
       await page.evaluate(detail=>document.dispatchEvent(new CustomEvent('gpuq-open-resource',{detail})),{userId,machine:last});await settled(page);assert.ok((await seenNow(page,selector)).includes(last),'opened from elsewhere, it comes round');
       const flown=await page.evaluate(async machine=>{const detail={machine,gpus:[0],from:{x:20,y:20}};document.dispatchEvent(new CustomEvent('sg-job-sent',{detail}));await detail.flight;return true;},machines[0].id);assert.ok(flown&&(await seenNow(page,selector)).includes(machines[0].id),'a task that is sent finds its server');
     }else{await page.locator('[name=dataset-machine]').evaluate((node,value)=>{node.value=value;node.dispatchEvent(new Event('change',{bubbles:true}));},machines[7].id);await settled(page);assert.ok((await seenNow(page,selector)).includes(machines[7].id),'chosen elsewhere, it comes round');}
+  }
+  // On a phone a name comes in with its own stretch, not after it: at every frame of the glide it is as clear as it is far in.
+  if(width<760)for(const name of ['compute','data']){
+    const selector=await show(name),view=page.locator(selector),box=await view.boundingBox(),y=box.y+box.height*.55;await view.locator('[data-resource-jump],.dr-gauge').first().focus();await page.keyboard.press('Home');await settled(page);
+    // Looked at when a frame is done: how far its stretch is from the edge, along the limb, in halves of its width, and how clear its name is.
+    await view.evaluate(node=>{
+      const frames=window.frames_=[],arc=node.querySelector('.resource-arc,.sky-arc'),angle=style=>{const {a,b}=new DOMMatrix(style.transform);return Math.atan2(b,a);},names=[...node.querySelectorAll('[data-resource-jump],.dr-gauge')];
+      const sample=()=>{const radius=parseFloat(getComputedStyle(arc).transformOrigin.split(' ')[1]),turn=angle(getComputedStyle(arc)),edge=Math.asin(node.clientWidth/2/radius);for(const [index,place] of [...node.querySelectorAll('.sky-place')].entries()){const name=names[index],far=(edge-Math.abs(turn+angle(place.style)))*radius*2/parseFloat(name.style.getPropertyValue('--g'));if(far>.2)frames.push([place.dataset.key,Math.min(1,far),Number(getComputedStyle(name).opacity)]);}};
+      const look=()=>{if(window.frames_!==frames)return;setTimeout(sample);requestAnimationFrame(look);};requestAnimationFrame(look);
+    });
+    await page.mouse.move(box.x+box.width*.8,y);await page.mouse.down();await page.mouse.move(box.x+box.width*.3,y,{steps:8});await page.mouse.up();await settled(page);
+    const frames=await page.evaluate(()=>{const all=window.frames_;window.frames_=null;return all;}),partly=frames.filter(([,far])=>far<.9);assert.ok(frames.length>30&&partly.length,'the glide was seen');assert.deepEqual(frames.filter(([,far,clear])=>clear<far-.1).slice(0,3),[],name+' a name comes in with its stretch');
   }
   // A narrower window has room for fewer: the chosen one is among them.
   if(width>=760){
