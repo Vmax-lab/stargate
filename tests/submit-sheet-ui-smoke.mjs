@@ -256,7 +256,8 @@ try{
   await page.locator('[data-job="job-waiting"]').click();
   await page.locator('[data-priority="P3"]').click();
   await page.getByText(/已记下 P3.*预计按最低 P0/).first().waitFor();
-  assert.equal(await page.locator('[data-priority="P3"]').getAttribute('aria-pressed'),'true');
+  // The confirmation text shows first; the button follows with the refreshed task.
+  await page.locator('[data-priority="P3"][aria-pressed="true"]').waitFor();
   assert.equal(waiting.schedulerPriority,3);
   await page.keyboard.press('Escape');
   await cappedRow.click();
