@@ -13,7 +13,10 @@ export async function watchJob(call,jobId,{interval=5,json=false,signal,write=ch
     if(signal?.aborted)return 130;
     if(typeof job?.state!=='string')job={id:jobId,state:'UNKNOWN'};
     const key=feedbackKey(job);
-    if(key!==previous){write(json?JSON.stringify(job)+'\n':(job.nativeObservation?'门户历史结果（命令退出码仍按此结果）：\n':'')+jobFeedbackText(job)+(job.nativeObservation?'\n'+nativeObservationText(job.nativeObservation):'')+'\n\n');previous=key;}
+    if(key!==previous){
+      const observation=job.notSubmitted&&job.nativeObservation?.notSubmitted?null:job.nativeObservation;
+      write(json?JSON.stringify(job)+'\n':(observation?'门户历史结果（命令退出码仍按此结果）：\n':'')+jobFeedbackText(job)+(observation?'\n'+nativeObservationText(observation):'')+'\n\n');previous=key;
+    }
     if(JOB_TERMINAL.has(job.state))return watchExitCode(job);
     try{await delay(interval*1000,undefined,{signal});}catch(error){if(error.name!=='AbortError')throw error;}
   }

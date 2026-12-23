@@ -8,6 +8,8 @@ import {PortalService} from '../portal-service.mjs';
 import {MACHINES} from '../dist/model.js';
 import {publicJob,SUBMISSION_SAFE_WINDOW_MS} from '../execution.mjs';
 import {gpuCardUsage as usage} from '../dist/gpu-allocation.js';
+import {machineChoice} from '../dist/server-cap.js';
+import {watchJob} from '../job-watch.mjs';
 
 const machine=MACHINES[0].id,nodeId='J0123456789ab';
 const password='Submission-Recovery-Fixture-Only-2026!';
@@ -42,6 +44,62 @@ test('uncertain submissions automatically read the original UUID, adopt its nati
   const f=await fixture(t),job=await f.original();f.setHandler(()=>({nodeJobId:nodeId,state:'RUNNING',assignedIndices:[0]}));
   await f.start();assert.equal(job.state,'RUNNING');assert.equal(job.error,null);
   assert.deepEqual(f.calls,[{machine,op:'watch',args:{job:job.spec}}]);assert.equal(f.service.store.jobs.length,1);
+});
+
+const refusal={state:'FAILED',notSubmitted:true,failureCode:'SHARED_VRAM_LIMIT',assignedIndices:[],
+  error:'GPU 0 申请共享显存 24481 MiB，超过上限 24448 MiB。请调低显存或改用整卡。'};
+for(const lost of [false,true])test('shared VRAM refusal survives '+(lost?'lost sync acknowledgement':'first sync')+' without retry or quota',async t=>{
+  const f=await fixture(t);
+  const {result}=await f.submit();f.calls.length=0;
+  f.setHandler((_target,op)=>{if(lost&&op==='sync')throw Error('connection lost');return refusal;});
+  await f.start();
+  if(lost){
+    const pending=f.service.job(result.id);
+    assert.equal(pending.state,'SUBMITTING');assert.equal(usage([pending],f.user.id),1);
+    pending.submissionReconciliation.nextCheckAt=new Date(0).toISOString();await f.start();
+  }
+  await f.start();
+  const job=f.service.job(result.id);
+  assert.equal(job.state,'FAILED');assert.equal(job.submissionReconciliation,undefined);
+  assert.equal(job.schedulerState,'NOT_SUBMITTED');assert.equal(usage([job],f.user.id),0);
+  assert.equal(f.service.store.jobs.length,0);
+  const compact=f.service.state(f.service.principal(f.token)).jobs.find(row=>row.id===job.id);
+  assert.equal(compact.notSubmitted,true);assert.equal(compact.reason,refusal.error);
+  assert.equal(compact.failureCode,refusal.failureCode);
+  const host={reachable:true,gpus:[{index:0,memoryTotalMiB:24576}],
+    gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:[0],jobs:[]}};
+  const choice=machineChoice(MACHINES[0],host,f.user,[compact],{cards:1});
+  assert.deepEqual([choice.waiting,choice.free,choice.quotaReady],[0,1,true]);
+  for(const op of ['jobs.watch','jobs.completion','jobs.diagnostics']){
+    const {result:view}=await f.service.invoke(f.token,op,{jobId:job.id});
+    assert.equal(view.notSubmitted,true);assert.equal(view.error,refusal.error);assert.equal(view.failureCode,refusal.failureCode);
+    assert.equal(view.nativeObservation.status,'CONFIRMED');assert.equal(view.nativeObservation.latestAttempt,null);
+    assert.equal(view.nativeObservation.observedAt,null);assert.equal(view.nativeObservation.nodeJobId,null);
+    if(op==='jobs.completion'){assert.equal(view.completed,true);assert.match(view.message,/未派发/);}
+  }
+  const logs=await f.service.invoke(f.token,'jobs.logs',{jobId:job.id});
+  assert.match(logs.result.text,/没有运行日志.*24448 MiB/);
+  await assert.rejects(f.service.invoke(f.token,'jobs.logs',{jobId:job.id,download:true}),/没有运行日志/);
+  let feedback='';
+  assert.equal(await watchJob((op,args)=>f.service.invoke(f.token,op,args),job.id,{write:s=>feedback+=s}),1);
+  assert.match(feedback,/未派发.*24481 MiB.*24448 MiB/);
+  assert.equal(feedback.split('未派发').length,2);
+  assert.doesNotMatch(feedback,/节点运行结束|进度未上报|排队原因|节点状态未知/);
+  assert.equal((await f.submit()).result.id,result.id);
+  assert.deepEqual(f.calls.filter(c=>['watch','sync','diagnostics','logs'].includes(c.op)).map(c=>c.op),lost?['sync','watch']:['sync']);
+  f.service.reconciling=true;f.calls.length=0;
+  f.setHandler(()=>({state:'PENDING',nodeJobId:nodeId}));
+  const next=await f.submit({key:randomUUID()});await f.start();
+  assert.notEqual(next.result.id,job.id);assert.equal(f.service.job(next.result.id).nodeJobId,nodeId);
+  assert.deepEqual(f.calls.map(c=>[c.op,c.args.job.id]),[['sync',next.result.id]]);
+});
+
+test('an original-key cancellation observed during recovery cannot trigger another dispatch',async t=>{
+  const f=await fixture(t),job=await f.original();
+  f.setHandler(()=>({state:'CANCELED',notSubmitted:true,schedulerState:'NOT_SUBMITTED',assignedIndices:[]}));
+  await f.start();await f.start();
+  assert.equal(job.state,'CANCELED');assert.equal(job.notSubmitted,true);
+  assert.deepEqual(f.calls.map(c=>c.op),['watch']);
 });
 
 test('a definite pre-dispatch refusal ends the same UUID and releases quota without another sync',async t=>{
@@ -95,6 +153,7 @@ test('an unconfirmed node receipt preserves quota and exposes the reason after t
   job.dispatchStartedAt=new Date(Date.now()-SUBMISSION_SAFE_WINDOW_MS-1000).toISOString();
   f.setHandler(()=>{throw Object.assign(Error('private transport detail'),{code:'NODE_CONNECT_FAILED',status:503});});
   await f.start();assert.equal(job.state,'SUBMITTING');assert.equal(usage([job],f.user.id),1);
+  job.queueReason='等待调度器分配，原因未上报';assert.equal(publicJob(job).queueReason,null);
   assert.match(publicJob(job).error,/NODE_CONNECT_FAILED/);assert.doesNotMatch(publicJob(job).error,/private transport/);
   assert.deepEqual(f.calls.map(c=>c.op),['watch']);
 });

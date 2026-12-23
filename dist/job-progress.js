@@ -110,9 +110,8 @@ export function jobTiming(job){
 }
 export function jobTimingText(job){
   if(!JOB_TERMINAL.has(job.state))return '';
-  const timing=jobTiming(job);
-  return ['节点运行结束：'+(timing.workerFinishedAt||'未确认'),
-    '门户确认终态：'+(timing.terminalObservedAt||'未记录')].join(' · ');
+  const timing=jobTiming(job),portal='门户确认终态：'+(timing.terminalObservedAt||'未记录');
+  return job.notSubmitted?portal:'节点运行结束：'+(timing.workerFinishedAt||'未确认')+' · '+portal;
 }
 
 function progressCounts(s){
@@ -169,15 +168,19 @@ export function feedbackKey(job){
   return JSON.stringify([job.state,job.cancelRequested===true,job.error,job.queueReason,job.backfillFor,job.preparation,job.latestAttempt,job.progress?.stale,job.progress?.error,job.progress?.snapshot]);
 }
 
+export function submissionText(job){
+  if(job.notSubmitted)return '未派发，未运行训练。'+(clean(job.error||job.reason,512)||'');
+  return job.state==='SUBMITTING'&&job.submissionState?clean(job.error,512)||'正在核对派发状态。':'';
+}
 export function jobFeedbackText(job){
-  const prep=preparationText(job);
+  const submission=submissionText(job),prep=preparationText(job);
   const who=clean(job.submitter?.name||job.username,32)||'-';
   const parts=[`${clean(job.name,64)||'train'} · ${who} · ${clean(job.id,256)||'-'}`,
-    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${prep&&job.preparation?.state==='PREPARING'?prep:progressText(job.progress)}`];
-  if(['PENDING','QUEUED','SUBMITTING','PREPARING_DATA'].includes(job.state)&&job.queueReason)parts.push('排队原因：'+clean(job.queueReason,400));
+    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${submission||(job.preparation?.state==='PREPARING'&&prep)||progressText(job.progress)}`];
+  if(!submission&&['PENDING','QUEUED','SUBMITTING','PREPARING_DATA'].includes(job.state)&&job.queueReason)parts.push('排队原因：'+clean(job.queueReason,400));
   if(backfillText(job))parts.push(backfillText(job));
-  if(job.error)parts.push(clean(job.error,512));
-  else if(prep&&job.preparation?.state==='FAILED')parts.push(clean(prep,512));
+  if(!submission&&job.error)parts.push(clean(job.error,512));
+  else if(!submission&&prep&&job.preparation?.state==='FAILED')parts.push(clean(prep,512));
   const attempt=job.latestAttempt;
   if(attempt?.exitCode!==null&&attempt?.exitCode!==undefined)parts.push('退出码 '+attempt.exitCode);
   if(attempt?.failureReason)parts.push(attempt.failureReason);

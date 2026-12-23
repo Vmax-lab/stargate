@@ -54,6 +54,7 @@ function compactTerminalStateJob(job,users){
     ...(view.serverCap?{serverCap:view.serverCap,schedulerPriority:view.schedulerPriority,restartPolicy:view.restartPolicy,interactive:view.interactive}:{}),
     ...(view.gpuRelease?{gpuRelease:view.gpuRelease,...(view.slice?{slice:true}:{})}:{}),
     ...(view.after?.length?{after:view.after}:{}),
+    ...(view.notSubmitted?{notSubmitted:true,failureCode:view.failureCode??null}:{}),
     ...(view.project!==undefined?{project:view.project}:{}),
     ...(view.machineSelection!==undefined?{machineSelection:view.machineSelection}:{}),
     ...(view.selectionSummary!==undefined?{selectionSummary:view.selectionSummary}:{}),

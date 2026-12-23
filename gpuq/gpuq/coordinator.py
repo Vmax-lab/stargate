@@ -4905,8 +4905,16 @@ class Coordinator:
                     device is not None
                     and submission["vram_mb"]
                     > device.memory_total_mib - self.config.max_idle_memory_mb
+                    and self.store.get_job_by_submit_key(submission["submit_key"]) is None
                 ):
-                    raise ValueError("shared VRAM budget exceeds this GPU's capacity")
+                    # A fixed resource limit, unlike a busy GPU or a key conflict.
+                    # An existing key still goes through the store's idempotent lookup.
+                    limit = max(0, device.memory_total_mib - self.config.max_idle_memory_mb)
+                    raise ApiError(
+                        "BAD_SUBMISSION",
+                        f"shared VRAM budget exceeds this GPU's capacity ({limit} MiB)",
+                        rejection={"code": "SHARED_VRAM_LIMIT", "limit_mib": limit},
+                    )
             with self.store.transaction() as tx:
                 job = tx.submit_job(submission)
                 if (job["id"] == submission["id"] and server_cap.applies(job)
