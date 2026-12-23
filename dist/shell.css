@@ -15,16 +15,16 @@
  .sb .desktop-route-slide{transform:none!important}
  .sb #room-nav .nav-indicator{display:none}
 }
-.object-transition-layer{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:clip;pointer-events:none;z-index:60}.object-transition-layer::backdrop{background:transparent;pointer-events:none}.object-transition-layer>*{pointer-events:none!important}.sb .flip-ghost{color:var(--ink);background:var(--bg);border:0;box-shadow:none}.sb .exiting-layer{position:absolute!important;display:flex!important}
+.object-transition-layer{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:clip;pointer-events:none;z-index:60}.object-transition-layer::backdrop{background:transparent;pointer-events:none}.light-flight{position:absolute;width:0;height:0}.light-flight i{position:absolute;left:-14px;top:-14px;width:28px;height:28px;opacity:0;background:radial-gradient(closest-side,var(--limb) 9%,color-mix(in srgb,var(--limb-1) 55%,transparent) 26%,color-mix(in srgb,var(--limb-2) 26%,transparent) 55%,transparent)}
+/* One rolling digit: the cell cuts, the old digit rides above or below the new one. */
+.roll{display:inline-block;clip-path:inset(-.06em -.1em)}.roll>span{display:inline-block;position:relative}.roll>span[data-was]::before{content:attr(data-was);position:absolute;left:-1em;right:-1em;top:-100%;text-align:center}.roll.down>span[data-was]::before{top:100%}
+.object-transition-layer>*{pointer-events:none!important}.sb .flip-ghost{color:var(--ink);background:var(--bg);border:0;box-shadow:none}.sb .exiting-layer{position:absolute!important;display:flex!important}
 .sb .slot-vram::-webkit-progress-bar{background:transparent}.sb .slot-vram::-webkit-progress-value{background:var(--ink-3)}.sb .slot-vram::-moz-progress-bar{background:var(--ink-3)}
 .sb .server-id{display:inline-block;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:bottom}
 
 .sb #context-machine{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb #resource-primary{max-width:280px}
 .sb .toast{left:auto;transform:none;transition:opacity 220ms linear;z-index:65}
-@keyframes starbase-live{0%,100%{opacity:.32}50%{opacity:.8}}
-@keyframes starbase-inflight{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:no-preference){.sb .st.is-live.st-run .g::after{content:"";position:absolute;inset:-3px;border:1px solid currentColor;border-radius:50%;animation:starbase-live 2.4s linear infinite}.sb .st.is-live.st-start .g{animation:starbase-inflight 1.6s linear infinite}}
 .sb{--muted:var(--ink-3);--accent:var(--ink);--navy:var(--bg-1);--radius:8px;color-scheme:dark;font-size:14px;background:var(--bg);color:var(--ink)}
 html{background:#000}.sb>.shell{margin:0;width:100%;padding:0;background:var(--bg);min-height:100vh}
 .sb .topbar{backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -34,7 +34,7 @@ html{background:#000}.sb>.shell{margin:0;width:100%;padding:0;background:var(--b
 .sb .brand{display:flex;align-items:center;padding:0;width:185px;color:var(--ink);background:none}.sb .wordmark{font-size:21px;letter-spacing:5px}.sb .wordmark.footer-wordmark{font-size:calc(8px / .711);color:var(--ink-3)}
 .sb .topbar-right{display:flex;align-items:center;justify-content:flex-end;gap:20px;min-width:0}.sb .guide-link{font-size:12px;color:var(--ink-2);white-space:nowrap}
 .sb .nav{display:flex;align-items:center;gap:4px;white-space:nowrap}.sb .nav-item{margin:0;padding:0 14px;min-height:36px;border:0;border-radius:var(--r-xs);display:inline-flex;align-items:center;justify-content:center;gap:6px;background:none;font-size:14px;font-weight:500;color:var(--ink-2);line-height:1.2;transition:none}
-.sb .nav-item.active{background:var(--bg-3);color:var(--ink)}.sb .nav-item svg{display:none}.sb .nav-item:hover{color:var(--ink);background:var(--bg-2)}
+.sb .nav-item.active{background:var(--bg-3);color:var(--ink)}.sb .nav-item svg{display:none}@media (hover:hover){.sb .nav-item:hover{color:var(--ink);background:var(--bg-2)}}
 
 .sb .sync{display:flex;align-items:center;gap:7px;white-space:nowrap;background:none;border:0;font:11px var(--mono);color:var(--ink-3);padding:4px 0}.sb .sync-mark{font-size:15px}
 .sb .account-menu{position:relative;flex:none}.sb .account-menu>summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:9px}.sb .account-menu>summary::-webkit-details-marker{display:none}.sb .av{width:28px;height:28px;font-size:12px;background:var(--bg-3);color:var(--ink-2)}

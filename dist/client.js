@@ -45,7 +45,7 @@ export class DemoClient{
     const generation=++this.authGeneration,token=this.token;
 
     if(!this.authPending){this.sessionToken=token;for(const listener of this.authListeners)this.track(Promise.resolve().then(()=>listener((operation,args)=>this.invoke(operation,args,token))).catch(()=>{}));}
-    this.authPending++;this.token=null;this.principal=null;this.data=null;this.maintenanceStatusUnknown=false;
+    this.authPending++;this.logoutTogether=false;this.token=null;this.principal=null;this.data=null;this.maintenanceStatusUnknown=false;
     // Only identity changes are queued. Drain old requests (including bounded
     // terminal cleanup) before a new cookie can be installed or cleared.
     const pending=this.authTail.catch(()=>{}).then(async()=>{await Promise.allSettled([...this.inflight]);return action(generation);});
@@ -70,6 +70,7 @@ export class DemoClient{
         throw this.stale();
       }
       options.signal?.throwIfAborted();
+      if(operation==='state')this.logoutTogether=data.logoutTogether===true;
       if(data.state)this.data=data.state;if(data.principal)this.principal=data.principal;
       if(data.state?.operationalMaintenance!==undefined||operation==='maintenance.status')this.maintenanceObservation(!(operation==='maintenance.status'?data.result:this.data.operationalMaintenance));
       // Register resources synchronously inside the generation fence, before
@@ -77,7 +78,21 @@ export class DemoClient{
       options.accept?.(data.result);return data.result;
     })());
   }
-  logout(){return this.changeAuth(async generation=>{try{return (await this.invoke('logout',{},this.sessionToken)).result;}catch(error){if(generation!==this.authGeneration)throw this.stale();throw error;}finally{this.sessionToken=null;}});}
+  logout(){
+    const previous=this.production&&globalThis.GPUQ_CENTRAL_IDENTITY&&{
+      principal:this.principal,data:this.data,logoutTogether:this.logoutTogether,
+    };
+    return this.changeAuth(async generation=>{
+      try{return (await this.invoke('logout',{},this.sessionToken)).result;}
+      catch(error){
+        if(generation!==this.authGeneration)throw this.stale();
+        // Keep the menu usable on an unconfirmed sign-out. Never restore an
+        // expired identity or replace a newer login.
+        if(previous&&![401,403].includes(error.status))Object.assign(this,previous);
+        throw error;
+      }finally{this.sessionToken=null;}
+    });
+  }
   async refresh(){await this.call('state');}
   get users(){return this.data?.users||[];}
   get jobs(){return this.data?.jobs||[];}

@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """GPUQ-owned OCI process. All persistent mounts live on configured data disks."""
-import importlib.util,json,os,re,select,subprocess,sys,time,tempfile
+import contextlib,importlib.util,json,os,re,select,subprocess,sys,time,tempfile
 sys.dont_write_bytecode=True  # Native retries retain the immutable cohort, not a bytecode side tree.
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -136,26 +136,31 @@ def run_job(capture,*,resource_module):
     capture.phase='PROJECT_PREPARATION'
     store_module=local_module('gpuq_project_store','project-store.py')
     store=store_module.ProjectStore(root,config=cfg)
-    with local_module('output_store','output-store.py').activity(cfg):
-        return execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture)
+    return execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture)
 
 
 def execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture):
-    project=store.runtime_paths(spec,jid,interactive)
-    workspace=project['code']
-    # Mount by open FD to pin the directory and avoid a path replacement race.
-    workfd=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-    project_fds={name:os.open(project[name],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW) for name in ('home','output')} if project else {}
-    data=local_module('gpuq_local_data','local-data.py')
-    dataset_fds=[(data.open_directory(data.root(cfg,'datasetsRoot')),'/datasets')]
-    datafd=datalock=None
-    if project and project['environmentMode']=='oci':
-        capture.phase='OCI_EXECUTION'
-        try:
-            code=local_module('gpuq_personal_oci','personal-oci.py').run_project(cfg,{**spec,"id":jid},project,interactive,uuids,workfd,project_fds,dataset_fds,datafd,runtimefd,resourcefd,cgroupfd,stderr_sink=None if terminal else capture.stderr)
-            return code
-        finally:
-            for fd in [workfd,cgroupfd,resourcefd,*project_fds.values(),*(fd for fd,_ in dataset_fds),*([datafd] if datafd is not None else []),*([datalock] if datalock is not None else [])]:os.close(fd)
+    output_store=local_module('output_store','output-store.py')
+    prep_lock=contextlib.ExitStack()
+    try:
+        prep_lock.enter_context(output_store.io_lock(cfg))
+        project=store.runtime_paths(spec,jid,interactive)
+        workspace=project['code']
+        # Mount by open FD to pin the directory and avoid a path replacement race.
+        workfd=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        project_fds={name:os.open(project[name],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW) for name in ('home','output')} if project else {}
+        data=local_module('gpuq_local_data','local-data.py')
+        dataset_fds=[(data.open_directory(data.root(cfg,'datasetsRoot')),'/datasets')]
+        datafd=datalock=None
+        if project and project['environmentMode']=='oci':
+            capture.phase='OCI_EXECUTION'
+            try:
+                code=local_module('gpuq_personal_oci','personal-oci.py').run_project(cfg,{**spec,"id":jid},project,interactive,uuids,workfd,project_fds,dataset_fds,datafd,runtimefd,resourcefd,cgroupfd,stderr_sink=None if terminal else capture.stderr,on_ready=prep_lock.close)
+                return code
+            finally:
+                for fd in [workfd,cgroupfd,resourcefd,*project_fds.values(),*(fd for fd,_ in dataset_fds),*([datafd] if datafd is not None else []),*([datalock] if datalock is not None else [])]:os.close(fd)
+    finally:
+        prep_lock.close()
 
 
 if __name__ == "__main__":sys.exit(main())

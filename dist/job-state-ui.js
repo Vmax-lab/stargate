@@ -39,7 +39,7 @@ export function jobDuration(job){
 // Index into 提交 · 排队 · 启动 · 运行 · 结束. Unknown stops at the last stage the record proves.
 export function jobStage(job){
   if(QUEUED.includes(job.state))return 1;
-  if(job.state==='STARTING')return 2;
+  if(job.state==='STARTING'||(job.state==='RUNNING'&&!job.cancelRequested&&job.preparation?.state==='PREPARING'))return 2;
   if(job.state==='RUNNING')return 3;
   if(jobUnknown(job))return jobTimes(job).startedAt===null?1:3;
   return 4;
@@ -49,7 +49,8 @@ export function jobStage(job){
 export const jobReadoutApplies=job=>!QUEUED.includes(job.state)&&!endedJob(job)&&!STOPPED.includes(job.state);
 
 export function jobFailure(job){
-  const text=String(job.error||job.failure?.message||job.reason||'').trim().replace(/[。.]$/,'');
+  const prep=job.preparation?.state==='FAILED'?job.preparation.message:'';
+  const text=String(prep||job.error||job.failure?.message||job.reason||'').trim().replace(/[。.]$/,'');
   const code=Number.isInteger(job.exitCode)&&!text.includes(String(job.exitCode))?'退出码 '+job.exitCode:'';
   return [text,code].filter(Boolean).join('，');
 }
@@ -78,6 +79,8 @@ export function ago(secondsAgo){
 // of that report from the node; without that time it is not drawn as old, only described.
 export function jobProgress(job){
   if(jobUnknown(job))return {kind:'unknown'};
+  if(['STARTING','RUNNING'].includes(job.state)&&!job.cancelRequested&&job.preparation?.state==='PREPARING')
+    return {kind:'none',text:'准备环境中'};
   if(job.state!=='RUNNING'||job.cancelRequested)return {kind:'na'};
   const p=job.progress,s=p?.snapshot;
   if(!p||p.error||p.reported!==true||!s)return {kind:'none',text:p?.error?'进度上报无效':'未上报'};

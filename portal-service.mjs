@@ -9,7 +9,7 @@ import {SERVER_CARD_LIMIT} from './dist/server-cap.js';
 import {withServerPreview} from './machine-selection.mjs';
 import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
-import {borrowedServer,otherTeamJob,teamOwnerName,withoutBorrowed} from './teams.mjs';
+import {borrowedServer,foreignAccount,otherTeamJob,teamOwnerName} from './teams.mjs';
 import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
 import {installWorkshop,workshopCall} from './workshop.mjs';
@@ -22,6 +22,7 @@ import {installCloudImports,cloudImportCall} from './cloud-import.mjs';
 import {installTeamAccounts,accountOperation} from './accounts/portal.mjs';
 import {installProjectCatalog} from './project-catalog.mjs';
 import {installTaskDisplay,taskDisplayCall} from './task-display.mjs';
+import {installMemberOciCleanup} from './member-oci-cleanup.mjs';
 import {openStorage,migrateStorage,readStorage,writeStorage,saveStorageTimes} from './portal-storage.mjs';
 import {JSONItems} from './json-stream.mjs';
 import {PortalJobs,liveJob,JOB_HISTORY_DAYS,JOB_TRASH_DAYS} from './portal-jobs.mjs';
@@ -60,8 +61,9 @@ function compactTerminalStateJob(job,users){
     submitter:{name:view.submitter?.name??null,username:view.submitter?.username??null},
     createdAt:view.createdAt??null,startedAt:view.startedAt??view.workerStartedAt??null,
     finishedAt:view.finishedAt??view.terminalObservedAt??null,
+    ...(view.preparation?.state==='FAILED'?{preparation:view.preparation}:{}),
     exitCode:view.exitCode??view.latestAttempt?.exitCode??null,
-    reason:view.reason??view.latestAttempt?.failureReason??view.error??null};
+    reason:view.reason??(view.preparation?.state==='FAILED'?view.preparation.message:null)??view.latestAttempt?.failureReason??view.error??null};
 }
 
 export function migratePortalState(service,now=Date.now()){
@@ -95,7 +97,7 @@ export class PortalService extends DemoService{
     service.jobRows=new PortalJobs(service.db,()=>service.store.jobs);
     openStorage(service);
     migratePortalState(service);
-    installMaintenanceState(service);installCommunity(service);installWorkshop(service);installProjectCatalog(service);installTaskDisplay(service);
+    installMaintenanceState(service);installCommunity(service);installWorkshop(service);installProjectCatalog(service);installTaskDisplay(service);installMemberOciCleanup(service);
     const keyPath=path+'.invite-key';
     try{service.inviteKey=await readFile(keyPath);}catch(e){
       if(e.code!=='ENOENT')throw e;
@@ -241,6 +243,7 @@ export class PortalService extends DemoService{
           catch{previous??=readStorage(this,machine);row[part]={...previous[part],error:'暂时读不到，请稍后刷新。'};return false;}
         };
         try{await this.syncStorageLimits(machine);}catch{row.limitsSyncError='项目上限待推送，节点恢复后自动重试。';}
+        try{await this.retryMemberOciCleanup?.(machine);}catch{}
         await read('quota','projects.quota');
         const datasets=await read('datasets','datasets.list'),projects=await read('projects','projects.list',{includeUsage:true});
         if(!this.closing){row.scannedAt=new Date(Date.now()).toISOString();if(datasets&&projects)row.checkedAt=row.scannedAt;writeStorage(this,machine,row);}
@@ -448,6 +451,11 @@ export class PortalService extends DemoService{
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
     if(operation==='state')return this.readState(token,args,options.cli);
+    // A loan grants no access to another site's projects, workspaces or terminals.
+    if(this.team&&args.ownerId&&/^(projects\.|files\.|data\.upload\.|terminal\.|jobs\.submit$)/.test(operation)){
+      this.principal(token);
+      if(foreignAccount(this,args.ownerId))throw Object.assign(Error('项目不存在。'),{status:404});
+    }
     if(operation==='settings.anonymous-busy.set')return this.enqueue(()=>{
       const principal=this.principal(token);
       if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -531,7 +539,7 @@ export class PortalService extends DemoService{
       'policy.full':['userId'],'policy.save':['userId','total','limits'],'invites.list':[],'invites.rotate':['role'],'invites.disable':['role']};
     if(!Object.hasOwn(accountFields,operation))return Promise.reject(Object.assign(Error('未知操作。'),{status:400}));
     args=selectFields(args,accountFields[operation]);
-    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args));
+    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args,options));
     return this.enqueue(async()=>{
     const principal=this.principal(token),actor=principal.username;
     const before=structuredClone(this.export()),sessions=new Map(this.sessions);
@@ -557,7 +565,7 @@ export class PortalService extends DemoService{
     // Keep one actual file read in flight, even after the response deadline.
     // A stalled filesystem cannot accumulate unbounded background reads.
     if(!this.gpuqReadWork){
-      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines).then(snapshot=>this.team?withoutBorrowed(snapshot):snapshot);this.gpuqReadWork=work;
+      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines);this.gpuqReadWork=work;
       const release=()=>{if(this.gpuqReadWork===work)this.gpuqReadWork=null;};
       work.then(release,release);
     }
@@ -597,7 +605,7 @@ export class PortalService extends DemoService{
     const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
     const jobsTotal=visible.length+this.jobRows.historyCount(machines);
     const anonymousBusyDisplay=this.anonymousBusySetting.get()?.value!==0;
-    const gpuq=visibleGPUQStatus(snapshot,user,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
+    const gpuq=visibleGPUQStatus(snapshot,user,{team:this.team?this:null,jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
     const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});

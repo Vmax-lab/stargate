@@ -38,7 +38,7 @@ manifest 记录源码提交与 dirty 状态、node 文件路径和大小、pyz �
 
 现场桌面与节点服务使用不同账号时，若已自动识别到正确的桌面账号，沿用现有配置即可。仅在找不到、候选不唯一或选错时，才需在私有安装配置顶层指定 `consoleUser`。安装前确认真实桌面目录、数据集入口同盘、ACL 工具及文件系统支持。通过正常安装链核对返回值 `localImport.consoleUser`、`note`、`inboxAvailable` 和失败原因。安装成功本身不能说明桌面已可写。用桌面账号验证快捷方式、写入一个小测试文件夹、网页导入和自动挂载盘浏览。变更前保留原清单、入口及相关父目录 ACL、快捷方式状态。回退时按原清单重装，核对并恢复本次改动的 ACL 与链接，保留已导入的数据和用户文件。
 
-基础镜像本地副本：新账号第一次建项目环境要下载约 1GB 的基础镜像，走代理时很慢。档案的 `personalOci.baseImageArchive` 写一个本机 OCI 归档文件路径（`podman save --format oci-archive` 导出，数据盘上放一份，服务账户可读），`personalOci.baseImageLocal` 写归档里镜像的本地名（导入后镜像用这个名字，认不出锁定的哈希写法）。建环境时先检查该账号的镜像库有没有这个本地名，没有就从归档导入，然后用本地名建第一个容器；导入失败或仍找不到才退回下载。项目记录里的镜像仍是锁定的基础镜像，之后复制、重建照旧。只对档案里的 `baseImage` 生效，不开放任何下载入口，也不经过网络。不写这一项，行为不变。
+基础镜像本地副本：新账号第一次建项目环境要下载约 1GB 的基础镜像，走代理时很慢。档案的 `personalOci.baseImageArchive` 写一个本机 OCI 归档文件路径（`podman save --format oci-archive` 导出，数据盘上放一份，服务账户可读），`personalOci.baseImageLocal` 写归档里镜像的本地名（导入后镜像用这个名字，认不出锁定的哈希写法）。建环境时先检查该账号的镜像库有没有这个本地名，没有就从归档导入，然后用本地名建第一个容器；导入失败或仍找不到才退回下载（退回网络下载时最多重试 6 次，间隔从 2 秒起翻倍，总时长不超过 1800 秒）。项目记录里的镜像仍是锁定的基础镜像，之后复制、重建照旧。只对档案里的 `baseImage` 生效，不开放任何下载入口，也不经过网络。不写这一项，行为不变。
 
 换驱动后的 CDI：平台的 NVIDIA CDI 文件（各档案的 `personalOci.cdiSpec`，默认 `/etc/gpuq-console/cdi/gpuq-nvidia.json`）只生成一次，换驱动重启后仍指向旧驱动的库，容器会报 `cannot stat libEGL_nvidia.so.<旧版本>`。安装器把 `node/cdi-refresh.py` 复制为 root 所有的 `/usr/local/libexec/stargate/cdi-refresh.py`，并写系统级 `stargate-cdi-refresh.service`（oneshot，开机在服务账户的 `user@.service` 之前运行，安装时也运行一次）。它比对文件里 `libcuda`、`libnvidia-ml` 的版本和 `/sys/module/nvidia/version`：一致就不动；不一致就用 `nvidia-ctk cdi generate --format=json --device-name-strategy=uuid` 重新生成，只保留按 UUID 命名的整卡，沿用原权限原子替换。生成失败或版本对不上时保留原文件并在日志里说明，不挡开机和安装。所以换驱动后重启即可，不用再手动重装节点。
 

@@ -21,7 +21,7 @@ import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} 
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
-import {renderPass,installDingTalkSettings} from './pass-menu-ui.js';
+import {renderPass,installSites,installDingTalkSettings} from './pass-menu-ui.js';
 const store=await DemoClient.create(),$=s=>document.querySelector(s);
 const renderDingSettings=installDingTalkSettings(store);
 // The workshop's place in the top bar and phone bar goes before the shell measures the bar.
@@ -55,8 +55,8 @@ const isAdmin=()=>store.principal?.role==='admin';
 const own=()=>store.users.find(u=>u.id===store.principal?.userId);
 store.onAuthChange(()=>{MACHINES.length=0;});
 const placeToast=toastPosition($('#toast'));
-const rocket='<svg class="toast-rocket" width="12" height="18" viewBox="0 0 12 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M6 1c2.2 2 3 4.5 3 7v5H3V8c0-2.5.8-5 3-7z"/><path d="M3 13l-2 3M9 13l2 3M6 13v4"/></svg>';
-function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?rocket:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:450,easing:'cubic-bezier(.34,1.32,.5,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
+const ascent='<span class="toast-ascent" aria-hidden="true"><svg viewBox="0 0 34 18" fill="none" stroke="currentColor"><path d="M1 16.5h8C14 16.5 17 3 33 2.5"/></svg><i></i></span>';
+function toast(message,{launch=false}={}){clearTimeout(toastTimer);const target=$('#toast'),shown=target.classList.contains('visible');target.innerHTML=(launch?ascent:'')+'<span></span>';target.lastChild.textContent=message;target.classList.toggle('launch',launch);target.classList.add('visible');placeToast();if(!shown&&!reducedMotion())target.animate([{opacity:0,transform:'translateY(20px)'},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});toastTimer=setTimeout(()=>target.classList.remove('visible'),3500);}
 // When the sign-in runs out while someone is typing (a form field or text box, not search or the terminal), the page stays put: a bar offers signing in
 // in a new tab, and this tab carries on once the session is back. Nothing typed is thrown away.
 const typed=new Set(),expiredBar=$('#session-expired');
@@ -64,8 +64,8 @@ document.addEventListener('input',event=>{const el=event.target;if(event.isTrust
 function hasDraft(){for(const el of typed)if(!el.isConnected||!el.value.trim()||!(el.checkVisibility?el.checkVisibility({visibilityProperty:true}):el.getClientRects().length))typed.delete(el);return typed.size>0;}
 function sessionExpired(){const next=returnRoute(location.hash);expiredBar.querySelector('a').href='/auth/login'+(next?'?next='+encodeURIComponent(next):'');expiredBar.hidden=false;}
 function report(error){if(error.status===401&&hasDraft()){sessionExpired();return;}toast(error.message);if(error.status===401){store.principal=null;store.data=null;MACHINES.length=0;render();openLogin();}}
-// A site with a display name shows it next to the wordmark, so nobody acts on the wrong site.
-if(siteName){const label=$('#brand-site');label.textContent=siteName;label.hidden=false;label.closest('.brand')?.setAttribute('aria-label',`STARGATE · ${siteName} 算力`);}
+// A site with a display name shows it under the wordmark, so nobody acts on the wrong site.
+const sites={portal:identityPortal,team:ownAccounts(),site:siteName};installSites(sites);
 // Signing in again comes back to this page.
 function openLogin(){const next=returnRoute(location.hash);location.replace('/auth/login'+(next?'?next='+encodeURIComponent(next):''));}
 // Open the linked post or task after the target page is ready.
@@ -84,10 +84,10 @@ function render(preserve=false){
   for(const el of document.querySelectorAll('[data-admin-only]'))el.hidden=!admin||el.hasAttribute('data-admin-entry')&&!hasAdminSections();
   for(const el of document.querySelectorAll('[data-page]'))el.hidden=el.dataset.page!==page;
   for(const el of document.querySelectorAll('[data-nav]')){el.classList.toggle('active',el.dataset.nav===page);el.setAttribute('aria-current',el.dataset.nav===page?'page':'false');}
-  renderDingSettings();renderPass(store,{portal:identityPortal,team:ownAccounts(),site:siteName});renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
+  renderDingSettings();renderPass(store,sites);renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:[siteName?siteName+' · 管理台':'管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
-  const eyebrows={resources:computeServers(MACHINES).length+' 台服务器 · 实时',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'我提交的',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
+  const eyebrows={resources:computeServers(MACHINES).length+' 台服务器',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'我提交的',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
   let eyebrow=$('#page-eyebrow');if(!eyebrow){eyebrow=document.createElement('div');eyebrow.id='page-eyebrow';eyebrow.className='page-eyebrow';$('#page-title').before(eyebrow);}
   eyebrow.textContent=logged?eyebrows[page]||'':'';eyebrow.hidden=!eyebrow.textContent;
   $('#page-title').textContent=titles[page][0];$('#page-description').textContent=concisePage?'':titles[page][1];$('#page-description').hidden=concisePage||!titles[page][1];$('.help-links').hidden=concisePage;$('#breadcrumb').textContent=titles[page][0];
@@ -101,7 +101,7 @@ function render(preserve=false){
   const monitorNotice=logged&&store.production&&store.data?.gpuq?.stale&&page!=='resources'?'显卡监控待更新':'';
   if(concisePage){
     const mode=!logged?'请登录':!store.production?'演示':note?'额度 0':'';
-    $('#mode-note').innerHTML=[mode?`<span>${mode}</span>${copyHelp('当前状态',!logged?'在统一门户注册并登录。':!store.production?'演示不会连接真实服务器或启动训练。':'获得管理员授权后才能提交训练，仍可查看资源和参与协作。','/guide/start')}`:'',monitorNotice?`<span>监控未更新</span>${copyHelp('监控未更新','显卡占用暂时未知。任务停止、额度释放以平台确认的结果为准。','/guide/troubleshooting')}`:''].filter(Boolean).join(' · ');
+    $('#mode-note').innerHTML=[mode?`<span>${mode}</span>${copyHelp('当前状态',!logged?'登录后才能查看服务器和提交训练。':!store.production?'演示不会连接真实服务器或启动训练。':'获得管理员授权后才能提交训练，仍可查看资源和参与协作。','/guide/start')}`:'',monitorNotice?`<span>监控未更新</span>${copyHelp('监控未更新','显卡占用暂时未知。任务停止、额度释放以平台确认的结果为准。','/guide/troubleshooting')}`:''].filter(Boolean).join(' · ');
   }else $('#mode-note').textContent=[note,monitorNotice].filter(Boolean).join(' ');
   $('.demo-note').hidden=!note&&!monitorNotice;
   renderOperationalMaintenance();
@@ -111,13 +111,13 @@ function render(preserve=false){
   shell.update();
   adminConsole.update();
 }
-// Our administrators enter every team's site from here; inside one they find the way back.
+// Our administrators enter every team's site from here; inside one the top bar leads back.
 function renderSiteLinks(logged){
   const link=(href,text)=>Object.assign(document.createElement('a'),{href,textContent:text,className:'button quiet'});
-  const box=$('#site-links'),sites=logged?store.data?.teamSites||[]:[],home=logged&&typeof store.data?.platformHome==='string'?store.data.platformHome:null;
+  const box=$('#site-links'),teams=logged?store.data?.teamSites||[]:[];
   // Rebuild only when the links change, so the polling refresh keeps keyboard focus in the menu.
-  const key=JSON.stringify([sites,home]);if(box.dataset.key===key)return;box.dataset.key=key;
-  box.replaceChildren(...sites.map(site=>link(site.url,'进入团队 · '+site.name)),...(home?[link(home,'返回主站')]:[]));
+  const key=JSON.stringify(teams);if(box.dataset.key===key)return;box.dataset.key=key;
+  box.replaceChildren(...teams.map(site=>link(site.url,'进入团队 · '+site.name)));
   box.hidden=!box.childElementCount;
 }
 function renderResources(){
@@ -126,7 +126,7 @@ function renderResources(){
   $('#monitor-status').title=store.data?.gpuq?.checkedAt||'';
   renderResourceView();
 }
-async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
+async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());return true;}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button,a[data-nav]');if(!b||b.disabled)return;
   if(b.dataset.nav){event.preventDefault();choosePage(b.dataset.nav);return;}
@@ -138,11 +138,23 @@ document.addEventListener('click',async event=>{
   }
   const action=b.dataset.action||b.id;
   try{switch(action){
-    case 'refresh-state':await refresh();toast('已更新');break;
-    case 'switch-account':{const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;if(was)await store.logout();pendingRoute=null;location.assign(home||(was&&identityPortal?'/signed-out.html':'/auth/login'));break;}
+    case 'refresh-state':if(await refresh())toast('已更新');break;
+    case 'switch-account':{
+      const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;
+      b.disabled=true;
+      try{
+        const result=was?await store.logout():null;
+        pendingRoute=null;
+        location.assign(home||(was&&identityPortal?result?.endSession||'/signed-out.html':'/auth/login'));
+      }catch(error){
+        b.disabled=false;
+        if(!identityPortal||!store.principal||error.code==='STALE_SESSION')throw error;
+        await loadInventory();render(true);toast('暂时无法退出，请稍后再试');
+      }
+      break;
+    }
   }}catch(e){report(e);}
 });
-$('#edit-profile').addEventListener('click',()=>{const link=identityPortalLink('/account');if(link)location.assign(link);});
 for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}});
 adminRoomUI(store,{machines:MACHINES,refresh:()=>render(true)});
 if(store.principal)defaultPage();render();openPendingDetail();if(store.principal)shell.syncStatus('ready',Date.now());else openLogin();

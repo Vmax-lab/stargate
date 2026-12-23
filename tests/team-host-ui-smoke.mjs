@@ -22,10 +22,7 @@ const port=reserve.address().port;await new Promise(resolve=>reserve.close(resol
 const home=`http://gpu.example.localhost:${port}`,team=`http://vision.amax.example.localhost:${port}`;
 const bootstrap=join(dir,'bootstrap.json'),statusPath=join(dir,'status.json'),homePassword='Team-Host-Local-Fixture-Only-2026!';
 await writeFile(bootstrap,JSON.stringify({username:'admin',password:homePassword}));
-await writeFile(statusPath,JSON.stringify({version:1,checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,
-  gpus:[{index:0,memoryTotalMiB:24576,memoryUsedMiB:0,utilizationGpu:0,processes:[],processesAvailable:true}],
-  gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:[0],jobs:[],capabilities:[]}}))}));
-const bridge=async(_machine,operation)=>operation==='projects.list'?{projects:[],environmentModes:['oci']}:operation==='datasets.list'?{datasets:[]}:{};
+const bridge=async(_machine,operation)=>operation==='projects.list'?{projects:[{project:'demo',ownerId:member.id}],environmentModes:['oci']}:operation==='datasets.list'?{datasets:[]}:{};
 const {server,service}=await createPortalServer({database:join(dir,'portal.sqlite'),bootstrap,statusPath,secure:false,origin:home,bridge,
   teams:[{id:'vision',name:'视觉组',origin:team,machines:[MACHINES[0].id],bridge}]});
 const teamService=service.portals[1];
@@ -47,6 +44,16 @@ teamService.store.jobs.push({id:waiting,key:waiting,userId:busy.id,ownerId:busy.
 teamService.save();
 await teamService.invoke(operator.token,'users.enabled',{userId:busy.id,enabled:false});
 teamService.revokeSession(operator.token);
+// The portal has a genuine team queue entry. A waiting loan must never inflate that queue.
+const machine=MACHINES[0],borrower=service.store.users[0],loanName='training-'+'X'.repeat(48);
+borrower.name='成员甲';
+const loan={id:'J123456abcdef',owner:'guest:'+borrower.id,state:'RUNNING',assigned_gpu_indices:[0],name:loanName};
+const cards=Array.from({length:machine.cards},(_,index)=>({index,memoryTotalMiB:24576,memoryUsedMiB:index?512:12800,utilization:index?2:73,temperatureC:35,powerDrawW:21,
+  processesAvailable:true,processes:index?[]:[{pid:123,name:'hidden-command',memoryUsedMiB:12800,scheduling:{jobId:loan.id,priority:0}}]}));
+await writeFile(statusPath,JSON.stringify({checkedAt:new Date().toISOString(),hosts:[{id:machine.id,reachable:true,gpus:cards,
+  gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:cards.slice(1).map(g=>g.index),
+    jobs:[loan,{...loan,id:'J123456abcd00',state:'PENDING',assigned_gpu_indices:[],name:'hidden-waiting'}]}}]}));
+await teamService.refreshGPUQ();
 await mkdir(screenshots,{recursive:true});
 
 const browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP *.example.localhost 127.0.0.1'],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -80,18 +87,84 @@ try{
   assert.deepEqual((await context.cookies(team)).map(cookie=>cookie.name),['team_session'],'only the team session, kept by the team host');
   assert.deepEqual(await context.cookies(home),[],'nothing of the team reaches our host');
   assert.equal(await page.locator('a.guide-top').evaluate(link=>link.href),team+'/guide');
-  assert.equal(await page.locator('#brand-site').textContent(),'视觉组','the team site names its team next to the wordmark');
+  assert.equal(await page.locator('#brand-site').textContent(),'视觉组团队站 · 独立账号','the team site says whose it is and that its accounts are its own');
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
   assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
-  assert.equal(await page.locator('#current-account .current-account-role').textContent(),'视觉组 · 成员');
-  assert.equal(await page.locator('#pass-portal').isHidden(),true,'no way to our portal from a team site');
-  assert.equal(await page.locator('#pass-scope').textContent(),'只退出视觉组。');
+  assert.equal(await page.locator('#current-account .current-account-role').textContent(),'成员');
+  assert.equal(await page.locator('#sites-home').evaluate(link=>link.textContent+link.href),'回团队首页'+team+'/');
+  assert.equal(await page.locator('#site-menu').count(),0,'no way to our portal or other sites from a team site');assert.ok(await page.locator('#pass-devices').isHidden());
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出当前团队站。');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     const geometry=await inspectGeometry(page,{roots:['#room-nav']});
     assert.deepEqual(geometry.failures,[],JSON.stringify(geometry));
     await page.screenshot({path:join(screenshots,`team-host-workspace-${width}.png`)});
+  }
+  // The four loan surfaces share real card telemetry. There is no job link or control.
+  for(const width of [1440,390,320]){
+    const session=await browser.newContext({storageState:await context.storageState(),viewport:{width,height:844},hasTouch:width<760,reducedMotion:'reduce'});
+    const screen=await session.newPage(),q=selector=>screen.locator(selector);
+    screen.on('pageerror',error=>errors.push(error.message));
+    const check=async selector=>{
+      const area=q(selector),text=await area.innerText();
+      for(const label of ['借用',loanName,'成员甲','GPU 0','12.5 / 24.0 GiB','73%','立即让出'])assert.ok(text.includes(label),selector+' '+label);
+      assert.doesNotMatch(text,/hidden-|guest:|J123456/);
+      assert.ok(await area.evaluate(el=>el.scrollWidth<=el.clientWidth&&document.documentElement.scrollWidth<=innerWidth),selector+' fits '+width);
+    };
+    await screen.goto(team+'/#resources');await q('#startup-wordmark').waitFor({state:'hidden'});
+    const tower=q('[data-resource-card="0"]');await tower.waitFor();
+    assert.equal(await q('[data-summary=free]').innerText(),String(machine.cards-1));
+    assert.equal(await q('[data-summary=busy]').innerText(),'1');
+    assert.match(await q('[data-summary-note=busy]').innerText(),/可收回 1 张/);
+    assert.equal(await q('[data-summary=queued]').innerText(),'1');
+    await check('.resource-band');
+    assert.equal(await q('.resource-tower.lent').count(),1);
+    assert.ok(await tower.evaluate(el=>el.classList.contains('lent')));
+    const free=q('[data-resource-card="1"]');
+    assert.match(await free.getAttribute('aria-label'),/0\.5 .*2%/);
+    await free.click();
+    const metrics=await q('[data-resource-gpu="1"] .resource-card-metrics').innerText();
+    for(const reading of ['0.5','35','21'])assert.ok(metrics.includes(reading),metrics);
+    await tower.click();await check('.resource-gpu-who');
+    await q('[data-new-job-gpu="0"]').click();
+    const pick=q('.jr-sheet.on [data-gpu="0"]');await pick.waitFor();
+    assert.equal(await pick.getAttribute('aria-pressed'),'true');assert.ok(await pick.isEnabled());
+    assert.match(await pick.getAttribute('aria-label'),/借用.*成员甲.*73%/);
+    assert.equal(await q('.jr-sheet.on .jr-card.s-lent').count(),1);
+    assert.ok(await pick.evaluate(el=>el.classList.contains('s-lent')));
+    const idle=q('.jr-sheet.on [data-gpu="1"]');
+    assert.match(await idle.getAttribute('aria-label'),/空闲.*0\.5 \/ 24\.0 GiB/);
+    assert.doesNotMatch(await idle.innerText(),/未知/);
+    await check('.jr-sheet.on [data-gpu-note]');
+    assert.doesNotMatch(await q('.jr-sheet.on [data-summary]').innerText(),/排队/);
+    await screen.keyboard.press('Escape');await screen.evaluate(()=>location.hash='#jobs');
+    await q('[data-scope=mine]').click();assert.equal(await q('[data-loan]').count(),0);
+    await q('[data-scope=all]').click();await check('[data-loan]');
+    assert.match(await q('[data-loan]').innerText(),/只读，不计入本队任务/);
+    assert.equal(await q('[data-loan] :is(a,button,input,[tabindex])').count(),0);
+    await q('.jr-search').fill('queued-job');assert.equal(await q('[data-loan]').count(),0);
+    await q('.jr-search').fill('成员甲');assert.equal(await q('[data-loan]').count(),1);
+    if(width===390){
+      const original=await readFile(statusPath),sample=JSON.parse(original),host=sample.hosts[0];
+      for(let i=1;i<6;i++)host.gpuq.jobs.push({...loan,id:'J123456aaaa0'+i,name:'借用测试'+i,assigned_gpu_indices:[i]});
+      host.gpuq.schedulableIndices=host.gpuq.schedulableIndices.filter(i=>i>=6);
+      await writeFile(statusPath,JSON.stringify(sample));await teamService.refreshGPUQ();
+      await screen.reload();await q('[data-scope=all]').click();await q('.jr-search').fill('');
+      const summary=q('[data-loan] summary');await summary.waitFor();
+      assert.equal(await summary.innerText(),'6 项借用详情');
+      assert.doesNotMatch(await q('[data-loan]').innerText(),/借用测试5/);
+      await summary.click();assert.match(await q('[data-loan]').innerText(),/借用测试5/);
+      await q('.jr-search').fill('借用测试1');
+      assert.match(await q('[data-loan]').innerText(),/借用测试1/);
+      assert.doesNotMatch(await q('[data-loan]').innerText(),/借用测试2/);
+      await screen.evaluate(()=>location.hash='#resources');
+      await q('.resource-band summary').waitFor();
+      assert.equal(await q('.resource-tower.lent').count(),6);
+      assert.equal(await q('.resource-loans[open]:visible').count(),0);
+      await writeFile(statusPath,original);await teamService.refreshGPUQ();
+    }
+    await session.close();
   }
   await page.locator('#switch-account').click();await page.waitForURL(team+'/auth/login');
   assert.deepEqual([...hosts],[new URL(team).host],'the team page only asks its own host');
@@ -174,16 +247,15 @@ try{
     await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
     await admin.locator('#account-menu-toggle').click();
     assert.equal(await admin.locator('#current-account .current-account-user').textContent(),'@admin','signed in on the team host as its first account');
-    assert.equal(await admin.locator('#current-account .current-account-role').textContent(),'视觉组 · 管理员');
+    assert.equal(await admin.locator('#current-account .current-account-role').textContent(),'管理员');
+    assert.equal(await admin.locator('#brand-site').textContent(),'正在代管视觉组');assert.equal(await admin.locator('#switch-label').textContent(),'结束代管并返回');
   };
   await enterTeam();
-  const back=admin.locator('#site-links a',{hasText:'返回主站'});
+  const back=admin.locator('#sites-home',{hasText:'返回 STARGATE'});
   assert.ok(await back.isVisible());assert.equal(await back.evaluate(link=>link.href),home+'/');
   for(const width of [1440,390,320]){
     await admin.setViewportSize({width,height:900});
-    // Measure once the menu has finished opening.
-    await back.evaluate(node=>Promise.all(node.closest('.account-popover').getAnimations().map(animation=>animation.finished)));
-    const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回主站 at '+width+': '+JSON.stringify(box));
+    const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
   }
   await admin.setViewportSize({width:1440,height:1000});
   await back.click();await admin.waitForURL(home+'/');
@@ -199,7 +271,7 @@ try{
   await admin.evaluate(()=>{location.hash='#admin/members';});await admin.locator('[data-adm-user]').first().waitFor();
   assert.equal(await admin.locator('#admin-content [data-account]').count(),0,'our site has no team account buttons');
   assert.deepEqual(errors,[]);
-  console.log('Team host UI passed: team login 1440/390/320, member workspace on its own host, team admin deletes a stopped member and sees the refusal for one with a waiting task, admin enters from our menu, returns, signs out back to our site.');
+  console.log('Team host UI passed: team login and read-only loan on resources/detail/picker/list at 1440/390/320, member workspace on its own host, team admin deletes a stopped member and sees the refusal for one with a waiting task, admin enters from our menu, returns, signs out back to our site.');
 }finally{
   await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});
 }

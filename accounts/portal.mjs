@@ -1,6 +1,7 @@
 import {createDecipheriv} from 'node:crypto';
 import {TeamAccounts} from './index.mjs';
 import {CentralAccounts,identityConfig} from './central.mjs';
+import {signOutBrowser} from './web-logins.mjs';
 
 export function installTeamAccounts(service,path,{ownAccounts=false}={}){
   const central=ownAccounts?null:identityConfig(path);
@@ -31,7 +32,14 @@ export function installTeamAccounts(service,path,{ownAccounts=false}={}){
   service.refreshAccounts();service.save();
 }
 
-export async function accountOperation(service,token,operation,args){
+export async function accountOperation(service,token,operation,args,{centralBrowser=false}={}){
+  if(operation==='logout'&&centralBrowser){
+    const {username,endSession}=signOutBrowser(service.accounts,token);
+    // The shared commit has already taken effect. A local audit failure
+    // must not tell the browser it is still signed in.
+    try{if(username)service.audit(username,'logout',null,'ok');}catch{console.error('未能记录退出操作。');}
+    return {result:{loggedOut:true,...(endSession?{endSession}:{})},principal:null};
+  }
   const principal=service.principal(token),accounts=service.accounts;
   if(operation==='logout'){accounts.sessions.revoke(token);service.audit(principal.username,'logout',null,'ok');return {result:{loggedOut:true},principal:null};}
   if(operation!=='profile.update'&&principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
@@ -57,7 +65,9 @@ export async function accountOperation(service,token,operation,args){
       const user=accounts.get(args.userId);
       if(!user)throw Error('用户不存在。');
       if(user.enabled||service.store.jobs.some(job=>job.userId===user.id&&!['SUCCEEDED','FAILED','CANCELED'].includes(job.state)))throw Error('只能删除已停用且没有待完成任务的非当前账号。历史任务和文件保留。');
-      result=accounts.change(args.userId,'delete',null,principal.userId);break;
+      result=accounts.change(args.userId,'delete',null,principal.userId);
+      service.queueMemberOciCleanup?.(user,principal);
+      break;
     }
     case 'invites.list':return {result:{invitations:accounts.invitations(),code:accounts.currentInvite()},principal};
     case 'invites.rotate':case 'invites.disable':

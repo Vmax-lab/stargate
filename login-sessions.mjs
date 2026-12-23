@@ -8,7 +8,8 @@ export const LOGIN_POLICY=Object.freeze({
   perUser:128,total:100000,
 });
 const denied=(message='请先登录，或重新登录。',status=401)=>{throw Object.assign(Error(message),{status});};
-const tokenHash=token=>typeof token==='string'&&SHA256.test(token)?createHash('sha256').update(token).digest('hex'):null;
+export const loginDigest=value=>createHash('sha256').update(value).digest('hex');
+export const tokenHash=token=>typeof token==='string'&&SHA256.test(token)?loginDigest(token):null;
 
 export class LoginSessions{
   constructor(db,userById,{now=()=>Date.now(),initialPrune=true,identityApp=null}={}){
@@ -68,7 +69,8 @@ export class LoginSessions{
     // Check expiry BEFORE renewal. Avoid a disk write on every keystroke/poll.
     if(time-row.touched_at>=LOGIN_POLICY.touchMs){
       expires=time+LOGIN_POLICY.idleMs;
-      this.db.prepare('UPDATE login_sessions_v2 SET touched_at=?,expires_at=? WHERE token_hash=?').run(time,expires,hash);
+      // A sign-out on another connection can commit between the read and this touch.
+      if(!this.db.prepare('UPDATE login_sessions_v2 SET touched_at=?,expires_at=? WHERE token_hash=?').run(time,expires,hash).changes)denied();
     }
     return {userId:row.user_id,username:row.username,role:row.role,expires};
   }

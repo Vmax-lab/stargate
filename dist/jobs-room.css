@@ -8,7 +8,8 @@
 .sb .jr-link:not(:disabled,.danger):hover{color:var(--ink)}
 .sb .jr-link.danger:not(:disabled){color:var(--err)}
 .sb .jr-hint{color:var(--ink-3);font-size:var(--fs-small);margin:10px 0 0}
-.sb .jr-eyebrow{font:var(--fs-micro)/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.sb .jr-eyebrow{font:var(--fs-small)/1.5 var(--sans);letter-spacing:.02em;color:var(--ink-3);overflow-wrap:anywhere}
+.sb .jr-dr-title .jr-eyebrow{font-variant-numeric:tabular-nums}
 
 .sb .jr-seg{display:inline-flex;background:var(--bg-2);border-radius:var(--r-xs);padding:3px;position:relative}
 .sb .jr-seg button{position:relative;z-index:1;height:30px;padding:0 14px;border-radius:var(--r-2);border:0;background:none;font:inherit;font-size:var(--fs-meta);color:var(--ink-3);cursor:pointer}
@@ -26,28 +27,36 @@
 /* The job list and its recovery drawer keep their 44px targets even on desktop. */
 .sb #jobs-room :is(.jr-btn,.jr-seg button,.jr-search),.sb #jobs-new,.sb .jr-next-acts .jr-btn{height:var(--h-lg)}
 /* Count band: one number per state mark, the same marks as the list. */
-.sb .jr-tele{display:flex;flex-wrap:wrap;margin:0 0 var(--s-6);padding:0;list-style:none;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
-.sb .jr-tele li{display:flex;align-items:center;gap:10px;padding:14px var(--s-6) 14px 0;margin-right:var(--s-6);border-right:1px solid var(--line);white-space:nowrap}
-.sb .jr-tele li:last-child{border-right:0;margin-right:0}
+.sb .jr-tele{display:flex;flex-wrap:wrap;gap:var(--s-4) clamp(28px,4vw,72px);margin:0 0 var(--s-8);padding:0;list-style:none}
+.sb .jr-tele li{display:grid;grid-template-columns:auto auto;justify-content:start;align-items:center;gap:var(--s-1) 10px;white-space:nowrap}
+.sb .jr-tele b{grid-column:1/-1;grid-row:2;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb .jr-tele li:first-child b{font-weight:var(--w-reg)}
+.sb .jr-tele .zero b{color:var(--ink-3)}
+.sb .jr-tele .zero .jr-dot{opacity:.5}
 .sb .jr-tele .zero .jr-dot::after{display:none}
-.sb .jr-tele b{font-family:var(--display);font-stretch:125%;font-weight:var(--w-light);font-size:var(--num-m);line-height:1;font-variant-numeric:tabular-nums;color:var(--ink)}
-.sb .jr-tele span:last-child{font-size:var(--fs-small);color:var(--ink-2)}
+.sb .jr-tele span:last-child{grid-row:1;grid-column:2;font-size:var(--fs-small);color:var(--ink-2)}
 .sb .jr-rows{border-top:1px solid var(--line-2)}
 /* Header and rows share one set of tracks; the state column has a fixed width. */
 .sb #jobs-room{--jr-cols:12px minmax(0,2.3fr) minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,1.35fr) 8.5rem}
-.sb .jr-head{display:grid;grid-template-columns:var(--jr-cols);gap:var(--col-gap);padding:0 8px 8px;font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.04em}
+.sb .jr-head{display:grid;grid-template-columns:var(--jr-cols);gap:var(--col-gap);padding:0 8px 8px;font-size:var(--fs-small);color:var(--ink-3)}
 .sb .jr-head span:last-child{text-align:right}
-.sb .jr-row{display:grid;grid-template-columns:var(--jr-cols);gap:var(--col-gap);align-items:center;min-height:76px;padding:14px 8px;border:0;border-bottom:1px solid var(--line);width:100%;text-align:left;position:relative;isolation:isolate;background:none;color:var(--ink);font:inherit;cursor:pointer}
+/* Running tasks stand tall, the queue follows, what is over steps back: the order of attention, not only of the list. */
+.sb .jr-row{display:grid;grid-template-columns:var(--jr-cols);gap:var(--col-gap);align-items:center;min-height:68px;padding:12px 8px;border:0;border-bottom:1px solid var(--line);width:100%;text-align:left;position:relative;isolation:isolate;background:none;color:var(--ink);font:inherit;cursor:pointer}
+.sb .jr-row.live{min-height:92px}
+.sb .jr-row.live+.jr-row:not(.live),.sb .jr-row.wait+.jr-row.past{border-top:1px solid var(--line-3)}
+.sb .jr-row.past{min-height:60px}
+.sb .jr-row.past .jr-t{color:var(--ink-2)}
 /* Hover is an overlay that only changes opacity; the left bar grows with scaleY. */
 .sb .jr-row::after{content:"";position:absolute;inset:0;z-index:-1;background:var(--ink);opacity:0;transition:opacity var(--t-quick) var(--ease-out);pointer-events:none}
-.sb .jr-row:hover::after{opacity:.04}
+@media (hover:hover){.sb .jr-row:hover::after{opacity:.05}}
 .sb .jr-row::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;background:var(--ink);transform:scaleY(0);transition:transform var(--t-base) var(--ease-precise)}
 .sb .jr-row:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--ring)}
 .sb .jr-row:hover::before,.sb .jr-row:focus-visible::before{transform:scaleY(1)}
 .sb .jr-main{display:grid;min-width:0}
-.sb .jr-t{font-size:var(--fs-row);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .jr-t{font-size:var(--fs-row);font-weight:var(--w-med);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .jr-s{color:var(--ink-3);font-size:var(--fs-small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .jr-main .jr-s{margin-top:4px}
+.sb .jr-row .jr-s.mono{font-family:var(--sans);font-variant-numeric:tabular-nums}
 .sb .jr-s.fail{color:var(--err)}
 /* The data room's transfer bar. */
 .sb .jr-prog{height:3px;border-radius:var(--r-meter);background:var(--bg-3);overflow:hidden;margin-top:8px;position:relative;display:block}
@@ -61,35 +70,41 @@
 .sb .jr-stale{justify-self:start;display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:1px 6px;border:1px dashed var(--line-ctl);border-radius:var(--r-2);font:var(--fs-micro)/1.5 var(--mono);color:var(--ink-2);white-space:nowrap}
 .sb .jr-stale svg{flex:none}
 .sb .jr-ro-t .jr-stale{white-space:normal}
-.sb .jr-tape{position:relative;display:block;height:14px;min-width:48px}
-.sb .jr-tape::before{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(var(--line-3),var(--line-3)) right bottom/1px 4px no-repeat,repeating-linear-gradient(to right,var(--line-3) 0 1px,transparent 1px 25%)}
-.sb .jr-tape-tr{position:absolute;left:0;right:0;top:4px;height:2px;background:var(--line-2);overflow:hidden}
-.sb .jr-tape-tr i{position:absolute;inset:0;background:var(--ink);transform-origin:left center;transform:scaleX(var(--p,0));transition:transform var(--t-slow) var(--ease-precise)}
-.sb .jr-tape.dim .jr-tape-tr i{background:var(--ink-3)}
-.sb .jr-tape.unknown .jr-tape-tr{top:2px;height:6px;background:var(--jr-hatch);border:1px solid var(--line-3)}
+.sb .jr-tape{position:relative;display:block;height:9px;min-width:48px;overflow:hidden}
+.sb .jr-tape-tr{position:absolute;inset:0}
+.sb .jr-tape-tr::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:var(--line-3)}
+.sb .jr-tape-tr i{position:absolute;inset:0;border-right:2px solid var(--ink);transform:translateX(calc((var(--p,0) - 1) * 100%));transition:transform var(--t-slow) var(--ease-precise)}
+.sb .jr-tape-tr i::after{content:"";position:absolute;left:0;right:0;top:3px;height:3px;background:var(--ink)}
+.sb .jr-tape.dim .jr-tape-tr i{border-color:var(--ink-3)}
+.sb .jr-tape.dim .jr-tape-tr i::after{background:var(--ink-3)}
+.sb .jr-tape.unknown .jr-tape-tr{background:var(--jr-hatch);border:1px solid var(--line-3)}
+.sb .jr-tape.unknown .jr-tape-tr::before{display:none}
 .sb .jr-state{display:grid;justify-items:end;gap:2px;min-width:0;text-align:right}
 .sb .jr-word{font-size:var(--fs-meta);color:var(--ink-2);white-space:nowrap}
 .sb .jr-word.run{color:var(--run)}.sb .jr-word.queue{color:var(--queue)}.sb .jr-word.fail{color:var(--err)}
 .sb .jr-word.unknown{padding:0 6px;border-radius:var(--r-2);color:var(--ink);background:var(--jr-hatch);box-shadow:inset 0 0 0 1px var(--line-3)}
 .sb .jr-when{font-size:var(--fs-micro);color:var(--ink-3);white-space:nowrap}
+.sb .jr-row.live .jr-when{font:var(--w-reg) 19px/1.2 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
 .sb .jr-time{font-size:var(--fs-small);color:var(--ink-3);text-align:right;white-space:nowrap}
 .sb .jr-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
 .sb .jr-dot.run{position:relative;background:var(--run)}
-/* The run pulse: a ring that grows and fades (transform and opacity only). */
-.sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);animation:jr-ping var(--t-pulse) var(--ease-out) infinite}
+/* One ring per new sample (script); no samples, no beat. */
+.sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);opacity:0;pointer-events:none}
+.sb .jr-sky.flown .jr-trk .now .jr-mk::after{content:none}
 .sb .jr-dot.queue{background:var(--queue)}
-/* Finished is a hollow ring, stopped a grey disc, unknown the hatch: three different answers, three marks. */
-.sb .jr-dot.done{box-shadow:inset 0 0 0 1.5px var(--ink-2)}
+/* How it ended, in shape before colour: landed stands on the ground, failed is a line that broke, stopped is a grey
+   disc, unknown the hatch. */
+.sb .jr-dot.done{width:12px;height:12px;margin:-2px;border-radius:0;background:linear-gradient(var(--ink-2),var(--ink-2)) 50% 0/4px 9px no-repeat,linear-gradient(var(--ink-2),var(--ink-2)) 0 100%/100% 1.5px no-repeat}
 .sb .jr-dot.cancel{background:var(--ink-4)}
 .sb .jr-dot.unknown{width:10px;height:10px;margin:-1px;background:var(--jr-hatch-mark);box-shadow:inset 0 0 0 1px var(--ink-2)}
-.sb .jr-dot.fail{background:var(--err)}
-@keyframes jr-ping{0%{transform:none;opacity:1}70%,100%{transform:scale(var(--ping,3));opacity:0}}
-.sb .jr-empty{display:grid;justify-items:center;gap:14px;padding:48px 0 32px;color:var(--ink-3);text-align:center}
-.sb .jr-empty p{color:var(--ink-2);margin:0;font-size:var(--fs-body);line-height:1.6}
-.sb .jr-f9-pad{position:relative;display:block}
-.sb .jr-f9.jr-plume{position:absolute;top:0;left:0;opacity:.2;transform-origin:23px 143px;animation:jr-plume 1.6s ease-in-out infinite alternate}
-.sb .jr-empty:hover .jr-plume{animation-duration:.6s}
-@keyframes jr-plume{from{opacity:.2;transform:scaleY(.6)}to{opacity:.7;transform:scaleY(1)}}
+.sb .jr-dot.fail{width:14px;height:12px;margin:-2px -3px;border-radius:0;background:linear-gradient(var(--err),var(--err)) 0 3px/7px 2px no-repeat,linear-gradient(var(--err),var(--err)) 9px 8px/5px 2px no-repeat}
+.sb .jr-empty{display:grid;justify-items:center;gap:var(--s-4);padding:var(--s-10) 0 var(--s-8);color:var(--ink-3);text-align:center}
+.sb .jr-empty p{color:var(--ink-2);margin:0;font-size:var(--fs-body);line-height:1.7}
+.sb .jr-pad{position:relative;display:block;width:min(420px,78vw);aspect-ratio:320/120}
+.sb .jr-pad svg{position:absolute;inset:0;width:100%;height:100%;stroke:var(--ink);stroke-width:1}
+.sb .jr-pad path{vector-effect:non-scaling-stroke;stroke-linecap:butt;stroke-linejoin:miter}
+.sb .jr-pad .jr-pad-limb{stroke:var(--limb-1)}
+.sb .jr-pad>i{position:absolute;left:50%;bottom:34%;width:1px;height:62%;background:linear-gradient(to top,var(--ink),transparent);opacity:.7}
 
 .sb .jr-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-2);font-size:var(--fs-small);color:var(--ink-2);background:var(--bg-2);white-space:nowrap}
 .sb .jr-chip.run{color:var(--run);background:var(--run-bg)}
@@ -101,29 +116,31 @@
 /* Drawer: square, a thin edge, a plain scrim (no blur: it costs frames on slow machines). */
 .sb .jr-scrim{position:fixed;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity var(--t-base) var(--ease-out);z-index:var(--z-drawer)}
 .sb .jr-scrim.on{opacity:1;pointer-events:auto}
-.sb .jr-drawer{position:fixed;top:0;right:0;bottom:0;width:min(640px,100%);background:var(--bg-1);border-left:1px solid var(--line-2);z-index:calc(var(--z-drawer) + 1);transform:translateX(100%);visibility:hidden;transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base);display:flex;flex-direction:column;color:var(--ink);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
+.sb .jr-drawer{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:var(--bg);border-left:1px solid var(--line-2);z-index:calc(var(--z-drawer) + 1);transform:translateX(100%);visibility:hidden;transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base);display:flex;flex-direction:column;color:var(--ink);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
 .sb :is(.jr-drawer,.jr-sheet):focus{outline:none}
 .sb .jr-drawer.on{transform:none;visibility:visible;transition:transform var(--t-base) var(--ease-precise)}
 @keyframes jr-rise{from{opacity:0;transform:translateY(12px)}}
-.sb .jr-dr-h{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-4);padding:var(--s-5) var(--s-8);border-bottom:1px solid var(--line)}
+.sb .jr-dr-h{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-4);padding:var(--s-4) var(--s-8) 0}
 .sb .jr-dr-title{min-width:0;padding-top:12px}
 .sb .jr-dr-acts{display:flex;gap:4px;margin-right:-10px;flex:none}
-.sb .jr-dr-name{font-family:var(--display);font-size:var(--num-l);line-height:1.1;margin:var(--s-2) 0 var(--s-3);overflow-wrap:anywhere}
+.sb .jr-dr-name{font-family:var(--display);font-size:var(--fs-h2);line-height:1.25;margin:var(--s-1) 0 var(--s-2);overflow-wrap:anywhere}
 .sb .jr-dr-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .sb .jr-dr-meta .jr-hint{margin:0}
-.sb .jr-dr-b{overflow:auto;overscroll-behavior:contain;padding:var(--s-6) var(--s-8) var(--s-8);flex:1}
+.sb .jr-dr-b{overflow:auto;overscroll-behavior:contain;padding:0 var(--s-8) var(--s-8);flex:1}
 .sb .jr-x{width:var(--h-touch);height:var(--h-touch);border-radius:var(--r-s);display:grid;place-items:center;color:var(--ink-3);border:1px solid var(--line-2);background:none;flex:none;cursor:pointer;transition:transform var(--t-base) var(--ease-precise)}
 .sb .jr-x:hover{color:var(--ink);transform:rotate(90deg)}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
-.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg-1);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 12px));opacity:0;pointer-events:none;visibility:hidden;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out),visibility 0s var(--t-base)}
+.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 12px));opacity:0;pointer-events:none;visibility:hidden;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out),visibility 0s var(--t-base)}
 .sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out)}
+/* Submitted: the sheet lifts off the top of the screen. */
+.sb .jr-sheet.lift{visibility:visible;opacity:0;transform:translate(-50%,calc(-50% - 60vh));transition:transform 420ms cubic-bezier(.55,0,.85,.36),opacity 180ms linear 240ms,visibility 0s 420ms}
 /* New-task sheet: a head, two columns (01 the task, 02 the cards) and a bottom bar with the summary and the buttons. */
 .sb .jr-sheet-in{display:flex;flex-direction:column;flex:1;min-height:0}
 .sb .jr-sh{display:grid;grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0}
 .sb .jr-sh-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-4);padding:var(--s-6) var(--s-8) var(--s-5);border-bottom:1px solid var(--line)}
 .sb [data-sheet-where]{text-transform:none;letter-spacing:.04em}
-.sb .jr-sheet-title{font-family:var(--display);font-weight:var(--w-light);font-size:var(--num-l);line-height:1.15;margin:var(--s-2) 0 0;overflow-wrap:anywhere}
+.sb .jr-sheet-title{font-family:var(--display);font-size:var(--fs-h2);line-height:1.3;margin:var(--s-1) 0 0;overflow-wrap:anywhere}
 .sb .jr-sh-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);overflow:auto;overscroll-behavior:contain}
 .sb .jr-sh-col{display:flex;flex-direction:column;gap:var(--s-5);min-width:0;padding:var(--s-6) var(--s-8) var(--s-8)}
 .sb .jr-sh-col+.jr-sh-col{border-left:1px solid var(--line)}
@@ -149,30 +166,38 @@
 .sb .jr-toggle::before{content:"";width:14px;height:14px;border:1px solid var(--ink-2);border-radius:var(--r-xs)}
 .sb .jr-toggle[aria-pressed="true"]{color:var(--ink)}
 .sb .jr-toggle[aria-pressed="true"]::before{background:var(--ink);border-color:var(--ink)}
-/* Card cells: number, what is on the card, a memory band and the figures. Unknown is hatched, never free. */
+/* Card cells speak the language of the compute page's bays: a free card is four bright corners around an empty slot,
+   a used one a quiet hairline, unknown is hatched. Choosing a card closes the frame. */
 .sb .jr-gpus{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s-2)}
-.sb .jr-card{position:relative;display:grid;grid-template-rows:auto auto 1fr auto;gap:var(--s-1);min-width:0;min-height:112px;padding:10px 12px 12px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:var(--r-xs);color:var(--ink);font:inherit;text-align:left;cursor:pointer;isolation:isolate}
+.sb .jr-card{position:relative;display:grid;grid-template-rows:auto auto 1fr auto;gap:var(--s-1);min-width:0;min-height:112px;padding:12px;background:none;border:1px solid transparent;border-top-color:var(--line-3);border-radius:var(--r-0);color:var(--ink);font:inherit;text-align:left;cursor:pointer;isolation:isolate}
 .sb .jr-card::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:0;pointer-events:none;z-index:-1;transition:opacity var(--t-quick) var(--ease-out)}
-.sb .jr-card:hover:not(:disabled)::after{opacity:.04}
-.sb .jr-card-i{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--display);font-stretch:125%;font-weight:var(--w-light);font-size:28px;line-height:1;font-variant-numeric:tabular-nums}
+@media (hover:hover){.sb .jr-card:hover:not(:disabled)::after{opacity:.06}}
+.sb .jr-card.s-free{border-top-color:transparent}
+.sb .jr-card.s-free::before{content:"";--c:var(--ink);--a:linear-gradient(var(--c),var(--c));position:absolute;inset:-1px;pointer-events:none;background:var(--a) 0 0/12px 1px,var(--a) 0 0/1px 12px,var(--a) 100% 0/12px 1px,var(--a) 100% 0/1px 12px,var(--a) 0 100%/12px 1px,var(--a) 0 100%/1px 12px,var(--a) 100% 100%/12px 1px,var(--a) 100% 100%/1px 12px;background-repeat:no-repeat;transition:transform var(--t-base) var(--ease-precise)}
+.sb .jr-card.s-free:hover:not(:disabled)::before{transform:scale(.95,.96)}
+.sb .jr-card.s-free.s-lent::before{--c:var(--prep)}
+.sb .jr-card.s-free:disabled::before{--c:var(--line-ctl)}
+.sb .jr-card[aria-pressed="true"]::before{opacity:0}
+.sb .jr-card-i{display:flex;justify-content:space-between;align-items:baseline;font:var(--w-reg) 26px/1 var(--display);font-variant-numeric:tabular-nums}
+.sb .jr-card:not(.s-free,[aria-pressed="true"]) .jr-card-i{color:var(--ink-2)}
 .sb .jr-ck{width:18px;height:18px;flex:none;display:grid;place-items:center;border:1px solid var(--line-ctl);border-radius:var(--r-xs);color:var(--on-primary)}
 .sb .jr-ck svg{width:12px;height:12px;opacity:0;transform:scale(.6);transition:opacity var(--t-quick) var(--ease-out),transform var(--t-quick) var(--ease-precise)}
 .sb .jr-card-w{min-width:0;font-size:var(--fs-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .jr-who{color:var(--ink-3)}
 .sb .jr-card:is(.s-used,.s-split) .jr-card-w{color:var(--ink-2)}
-.sb .jr-card.s-lent{border-color:var(--prep);background-color:var(--prep-bg)}
+.sb .jr-card.s-lent{background-color:var(--prep-bg)}
 .sb .jr-card.s-lent .jr-card-w{color:var(--prep)}
 .sb .jr-card.s-unknown{background-image:var(--jr-hatch)}
-.sb .jr-card .jr-tape{min-width:0;height:10px}
+.sb .jr-card .jr-tape{align-self:end;min-width:0}
 .sb .jr-card-m{align-self:end;font:var(--fs-micro)/1.4 var(--mono);color:var(--ink-3)}
 .sb .jr-card[aria-pressed="true"]{border-color:var(--ink);background-color:var(--bg-3)}
 .sb .jr-card[aria-pressed="true"] .jr-ck{background:var(--ink);border-color:var(--ink)}
 .sb .jr-card[aria-pressed="true"] .jr-ck svg{opacity:1;transform:none}
 .sb .jr-card:disabled{opacity:1;cursor:not-allowed}
 .sb .jr-card:disabled :is(.jr-card-i,.jr-card-w){color:var(--ink-3)}
-.sb .jr-gpu-legend{margin:var(--s-1) 0 0;font-size:var(--fs-small);color:var(--ink-2)}
+.sb .jr-gpu-legend{overflow-wrap:anywhere;margin:var(--s-1) 0 0;font-size:var(--fs-small);color:var(--ink-2)}
 /* Bottom bar: what will be submitted (it informs; it is not another step), then the buttons. */
-.sb .jr-sh-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-3) var(--s-6);padding:var(--s-4) var(--s-8) calc(var(--s-4) + env(safe-area-inset-bottom));border-top:1px solid var(--line-2);background:var(--bg-1)}
+.sb .jr-sh-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-3) var(--s-6);padding:var(--s-4) var(--s-8) calc(var(--s-4) + env(safe-area-inset-bottom));border-top:1px solid var(--line-2);background:var(--bg)}
 .sb .jr-sh-foot .jr-error{grid-column:1/-1;margin:0}
 .sb .jr-launch{display:flex;align-items:baseline;gap:var(--s-3);min-width:0;margin:0;font-size:var(--fs-meta);line-height:1.6;color:var(--ink)}
 .sb .jr-launch-k{flex:none;font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em}
@@ -194,51 +219,112 @@
 .sb .jr-next-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
 .sb .jr-next-ref{margin-left:auto;font-size:var(--fs-micro);color:var(--ink-3)}
 
-/* Section rule: index, name, the sample time on the right, quarter ticks underneath. */
-.sb .jr-sec+.jr-sec{margin-top:var(--s-8)}
-.sb .jr-rule{position:relative;display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-2) var(--s-4);padding-bottom:var(--s-4);margin-bottom:var(--s-5)}
-.sb .jr-rule::after{content:"";position:absolute;left:0;right:0;bottom:0;height:7px;pointer-events:none;background:linear-gradient(var(--line-3),var(--line-3)) left bottom/100% 1px no-repeat,linear-gradient(var(--line-3),var(--line-3)) right bottom/1px 7px no-repeat,repeating-linear-gradient(to right,var(--line-3) 0 1px,transparent 1px 25%) left bottom/100% 7px no-repeat,repeating-linear-gradient(to right,var(--line-2) 0 1px,transparent 1px 6.25%) left bottom/100% 4px no-repeat}
-.sb .jr-rule-idx{font:var(--fs-micro) var(--mono);color:var(--ink-3)}
-.sb .jr-rule-name{margin:0;font-size:var(--fs-small);font-weight:var(--w-reg);color:var(--ink-2);letter-spacing:.12em}
+/* Section head: name, and the sample time on the right. */
+.sb .jr-sec{margin-top:var(--s-6)}
+.sb .jr-sec.jr-hud{position:relative;margin-top:0}
+.sb .jr-rule{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-1) var(--s-4);margin-bottom:var(--s-4)}
+.sb .jr-rule-name{margin:0;font-size:var(--fs-body);font-weight:var(--w-med);color:var(--ink)}
 .sb .jr-rule-meta{margin-left:auto;font:var(--fs-micro) var(--mono);color:var(--ink-3);white-space:nowrap}
-/* Readouts, 2×2: the number large, its unit small and set back, the sample or start time below. */
-.sb .jr-ros{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-6)}
-.sb .jr-ro{display:flex;flex-direction:column;gap:var(--s-2);min-width:0;padding-left:var(--s-4);border-left:1px solid var(--line-2)}
-.sb .jr-ro-k{font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em;white-space:nowrap}
-.sb .jr-ro-v{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;min-height:32px;font-family:var(--display);font-stretch:125%;font-weight:var(--w-light);font-size:var(--num-l);line-height:1;font-variant-numeric:tabular-nums;color:var(--ink)}
+/* The mission clock, then three dials: label, number and unit stand inside the arc, the details under it. */
+.sb .jr-ro{position:relative;min-width:0}
+.sb .jr-ro-k{font-size:var(--fs-small);color:var(--ink-3);white-space:nowrap}
+.sb .jr-ro-v{font-family:var(--display);font-weight:var(--w-reg);line-height:1;font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb .jr-hud>.jr-ro{position:relative;z-index:1;display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:var(--s-1) var(--s-3);padding-top:var(--s-6)}
+.sb .jr-hud>.jr-ro .jr-ro-v{grid-column:1/-1;grid-row:2;min-height:64px;display:flex;align-items:center;font-size:clamp(44px,11vw,64px);font-weight:var(--w-light);letter-spacing:-.01em}
+.sb .jr-hud>.jr-ro .jr-ub{height:48px;min-width:180px}
+/* What it waits for, right under the clock and at reading size. */
+.sb .jr-why{position:relative;z-index:1;margin:var(--s-1h) 0 0;font-size:var(--fs-body);line-height:1.6;color:var(--ink)}
+.sb .jr-why .jr-link{min-height:0;margin-block:-12px;padding-block:12px;white-space:nowrap}
+/* The way still to go, over the place where it will land. */
+.sb .jr-eta{position:absolute;z-index:1;top:var(--s-6);right:0;display:grid;justify-items:end;gap:2px;text-align:right}
+.sb .jr-eta b{font:var(--w-reg) 26px/34px var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb .jr-see{min-height:var(--h-touch);margin:calc((1.4em - var(--h-touch))/2) 0;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;text-decoration:underline;text-decoration-color:var(--line-ctl);text-underline-offset:4px;cursor:pointer}
+.sb .jr-see:hover{color:var(--ink)}
+.sb .jr-ros{display:grid;grid-template:54px 34px 60px auto/repeat(3,minmax(0,1fr));gap:0 var(--s-4);justify-items:center;text-align:center}
+/* The dials share one set of rows, so their arcs line up and a long note may run the full width under them. */
+.sb .jr-ros .jr-ro{display:contents}
+.sb .jr-ros .jr-ro:nth-child(1)>*{--col:1}.sb .jr-ros .jr-ro:nth-child(2)>*{--col:2}.sb .jr-ros .jr-ro:nth-child(3)>*{--col:3}
+.sb .jr-ros .jr-dial{grid-area:1/var(--col)/4/auto;align-self:start;width:min(148px,100%);aspect-ratio:1}
+.sb .jr-ros .jr-ro-k{grid-area:1/var(--col);align-self:end;padding-bottom:6px}
+.sb .jr-ros .jr-ro-v{grid-area:2/var(--col)/4/auto;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:34px}
+.sb .jr-ros .jr-ro-t{grid-column:1/-1;justify-self:end;justify-items:end;text-align:right}
+.sb .jr-ros .jr-ro-t:empty{display:none}
+.sb .jr-dial svg{display:block;width:100%;height:100%}
+/* Widths are in the drawing's own units (100 across). No non-scaling-stroke here: it measures the dash in screen
+   pixels and ignores pathLength, so the arc would no longer match its number. */
+.sb .jr-dial path{fill:none;stroke:var(--line-2);stroke-width:1.35;stroke-linecap:butt}
+.sb .jr-dial .on{stroke:var(--ink);stroke-width:2.7}
+.sb .jr-dial.dim .on{stroke:var(--ink-3)}
+.sb .jr-dial.na path{stroke:var(--line-3);stroke-width:.7;stroke-dasharray:1.35 3.4}
+/* Unknown: the same 270° ring, hatched. Never an empty dial, never a zero. */
+.sb .jr-dial.unknown{background:var(--jr-hatch-mark);-webkit-mask:radial-gradient(closest-side,transparent 80%,var(--void) 81% 95%,transparent 96%),conic-gradient(from 225deg,var(--void) 270deg,transparent 0);-webkit-mask-composite:source-in;mask:radial-gradient(closest-side,transparent 80%,var(--void) 81% 95%,transparent 96%) intersect,conic-gradient(from 225deg,var(--void) 270deg,transparent 0)}
+.sb .jr-dial.unknown svg{visibility:hidden}
 .sb .jr-num{white-space:nowrap}
-.sb .jr-ro-u{font:var(--fs-small) var(--mono);font-stretch:100%;color:var(--ink-3)}
+.sb .jr-ro-u{font:var(--fs-small)/1.2 var(--sans);color:var(--ink-3);white-space:nowrap}
 .sb .jr-ro-t{display:grid;gap:6px;font:var(--fs-micro)/1.5 var(--mono);color:var(--ink-3);overflow-wrap:anywhere}
 .sb .jr-ro.is-stale .jr-ro-v,.sb .jr-ro.is-na .jr-ro-v{color:var(--ink-3)}
 .sb .jr-ub{display:inline-flex;align-items:center;justify-content:center;min-width:112px;max-width:100%;height:32px;border:1px solid var(--line-3);border-radius:var(--r-2);background-image:var(--jr-hatch)}
-.sb .jr-ub>span{font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);font-stretch:100%;color:var(--ink);background:var(--bg-1);padding:0 6px}
+.sb .jr-ub>span{font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);color:var(--ink);background:var(--bg);padding:0 6px}
+.sb .jr-ros .jr-ub{min-width:64px;height:26px}
 .sb .jr-dr-note{margin:var(--s-4) 0 0;font-size:var(--fs-small);color:var(--ink-3)}
-/* 航迹: solid behind, dashed ahead, hatched where the record stops. */
-.sb .jr-trk{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;padding:0;list-style:none}
-.sb .jr-trk li{position:relative;display:flex;flex-direction:column;gap:4px;padding-top:22px;min-width:0}
-.sb .jr-trk li::before{content:"";position:absolute;left:0;right:0;top:6px;height:1px;background:var(--line-2)}
-.sb .jr-trk li:last-child::before{display:none}
-.sb .jr-trk li.past::before{background:var(--ink-3)}
-.sb .jr-trk li.to-next::before{background:repeating-linear-gradient(to right,var(--line-3) 0 3px,transparent 3px 7px)}
-.sb .jr-trk li.to-unk::before{top:3px;height:7px;background:var(--jr-hatch);border-top:1px solid var(--line-3);border-bottom:1px solid var(--line-3)}
-.sb .jr-mk{position:absolute;left:0;top:2px;z-index:1;width:9px;height:9px;border-radius:50%;background:var(--bg-1);border:1px solid var(--line-ctl)}
-.sb .jr-trk li.past .jr-mk{background:var(--ink-2);border-color:var(--ink-2)}
+/* 航迹: off the limb at 启动, up and over, down to the landing place. Solid behind, dotted ahead, hatched where the
+   record stops. Marks and names stand at (--x, --y), set from the same curve as the line; the limb is drawn on it too. */
+.sb .jr-sky{--side:var(--s-8);position:relative;height:200px;margin:-32px calc(-1 * var(--side)) 0;overflow:hidden}
+.sb .jr-hud.waits .jr-sky{margin-top:-10px}
+.sb .jr-sky>svg{position:absolute;left:var(--side);top:0;width:calc(100% - 2 * var(--side));height:200px;overflow:visible}
+.sb .jr-sky path{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round;stroke-linecap:butt}
+.sb .jr-limb{-webkit-mask-image:linear-gradient(to right,var(--void) 14%,color-mix(in srgb,var(--void) 26%,transparent) 62%,color-mix(in srgb,var(--void) 46%,transparent));mask-image:linear-gradient(to right,var(--void) 14%,color-mix(in srgb,var(--void) 26%,transparent) 62%,color-mix(in srgb,var(--void) 46%,transparent))}
+.sb .jr-limb .air{stroke:var(--limb-4);stroke-width:42;filter:blur(9px)}
+.sb .jr-limb .near{stroke:var(--limb-3);stroke-width:12;filter:blur(4px)}
+.sb .jr-limb .body{stroke:none;fill:var(--bg)}
+.sb .jr-limb .edge{stroke:var(--limb-1);stroke-width:1.5}
+.sb .jr-sky .ahead{stroke:var(--ink-3);stroke-width:1.5;stroke-dasharray:1.5 5}
+.sb .jr-sky pattern path{stroke:var(--ink-2);stroke-width:2}
+.sb .jr-sky .lost{stroke:url(#jr-hatch-band);stroke-width:9}
+.sb .jr-sky .pad{stroke:var(--ink-3);stroke-width:3}
+.sb .jr-sky .pad.lit{stroke:var(--ink)}
+.sb .jr-sky .shards{stroke:var(--err);stroke-width:2}
+.sb .jr-trk{position:absolute;left:var(--side);right:var(--side);top:0;height:100%;margin:0;padding:0;list-style:none}
+.sb .jr-trk li{position:absolute;left:calc(var(--x) * 100%);top:0;display:flex;flex-direction:column;gap:1px;padding-top:12px;transform:translateY(calc(var(--y) * 1px));white-space:nowrap}
+/* 运行 stands outside the climb, so the sky inside the arc stays clear. */
+.sb .jr-trk li:nth-child(4){align-items:flex-end;padding:0 13px 0 0;transform:translate(-100%,calc(var(--y) * 1px - 25px))}
+.sb .jr-trk li:nth-child(4) .jr-mk{left:auto;right:-4px;top:21px}
+.sb .jr-trk li.past:nth-child(4) .jr-mk,.sb .jr-sky.flown .jr-trk li.now:nth-child(4) .jr-mk{left:auto;right:-3px;top:22px}
+.sb .jr-trk li:last-child{align-items:center;transform:translate(-50%,calc(var(--y) * 1px))}
+.sb .jr-mk{position:absolute;left:-4px;top:-4px;z-index:1;width:9px;height:9px;border-radius:50%;background:var(--bg);border:1px solid var(--line-ctl)}
+.sb .jr-trk li:last-child .jr-mk{left:calc(50% - 4.5px)}
+.sb .jr-trk li.past .jr-mk{width:7px;height:7px;left:-3px;top:-3px;background:var(--ink);border-color:var(--ink)}
 .sb .jr-trk li.now .jr-mk{background:var(--run);border-color:var(--run)}
+.sb .jr-sky.flown .jr-trk li.now .jr-mk{width:7px;height:7px;left:-3px;top:-3px;background:var(--ink);border-color:var(--ink)}
 .sb .jr-trk li.now.q .jr-mk{background:var(--queue);border-color:var(--queue)}
-.sb .jr-trk li.now.q .jr-mk::after{border-color:var(--queue)}
-.sb .jr-trk li.unk .jr-mk{width:13px;height:13px;top:0;left:-2px;background:var(--bg-1) var(--jr-hatch-mark);border-color:var(--ink-2)}
+.sb .jr-trk li.unk .jr-mk{width:13px;height:13px;left:-6px;top:-6px;background:var(--bg) var(--jr-hatch-mark);border-color:var(--ink-2)}
+.sb .jr-trk li.unk:last-child .jr-mk{left:calc(50% - 6.5px)}
+/* Landed: it stands where it came down, the same mark a card in use has on the horizon. */
+.sb .jr-trk li.end-ok .jr-mk{left:calc(50% - 3.5px);top:-24px;width:7px;height:24px;border:0;border-radius:0;background:var(--ink);transform-origin:50% 100%}
+.sb .jr-trk li.end-ok .jr-mk::after{content:"";position:absolute;left:50%;bottom:-16px;width:80px;height:52px;margin-left:-40px;background:radial-gradient(closest-side,color-mix(in srgb,var(--limb) 60%,transparent),color-mix(in srgb,var(--limb-2) 30%,transparent) 46%,transparent);opacity:.55}
+/* Broke off or was stopped: the end stands in the air where it happened, its name beside it. */
+.sb .jr-trk li.broke{align-items:flex-end;padding:7px 12px 0 0;transform:translate(-100%,calc(var(--y) * 1px))}
+.sb .jr-trk li.broke.early{align-items:flex-start;padding:0 0 0 14px;transform:translate(0,calc(var(--y) * 1px - 100% + 6px))}
+.sb .jr-trk li.broke .jr-mk{left:auto;right:-5px;top:-4px}
+.sb .jr-trk li.broke.early .jr-mk{left:-5px;right:auto;top:auto;bottom:1px}
 .sb .jr-trk li.end-err .jr-mk{background:var(--err);border-color:var(--err);border-radius:var(--r-1)}
-.sb .jr-trk li.end-ok .jr-mk{border:1.5px solid var(--ink-2)}
 .sb .jr-trk li.end-stop .jr-mk{background:var(--ink-4);border-color:var(--ink-4)}
-.sb .jr-k{font-size:var(--fs-small);color:var(--ink-2);white-space:nowrap}
+/* The task itself, on its way: placed by the progress it reported. */
+.sb .jr-craft{position:absolute;z-index:2;left:calc(var(--side) + var(--x) * (100% - 2 * var(--side)));top:0;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--run);transform:translateY(calc(var(--y) * 1px))}
+.sb .jr-craft::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--run);opacity:0}
+.sb .jr-craft.dim{background:var(--ink-3)}
+.sb .jr-craft.dim::after{content:none}
+/* An ended flight keeps no light of its own; this one only flies the way down. */
+.sb .jr-craft.gone{width:7px;height:7px;margin:-3px 0 0 -3px;background:var(--limb);opacity:0}
+.sb .jr-k{font-size:var(--fs-small);line-height:1.35;color:var(--ink-2);white-space:nowrap}
 .sb .jr-trk li:is(.now,.unk,.end-err) .jr-k{color:var(--ink)}
 .sb .jr-tt{font:var(--fs-micro) var(--mono);color:var(--ink-3);white-space:nowrap}
 .sb .jr-trk li.end-err .jr-tt{color:var(--err)}
-.sb .jr-tabs{display:flex;gap:var(--s-1);border-bottom:1px solid var(--line-2);margin-top:var(--s-8);position:relative}
+.sb .jr-tabs{display:flex;gap:var(--s-1);border-bottom:1px solid var(--line-2);margin-top:var(--s-6);position:relative}
 .sb .jr-tabs button{min-height:var(--h-touch);min-width:var(--h-touch);padding:0 10px;color:var(--ink-3);font:inherit;font-size:var(--fs-meta);background:none;border:0;cursor:pointer}
 .sb .jr-tabs button[aria-selected="true"]{color:var(--ink)}
 .sb .jr-ul{position:absolute;bottom:-1px;left:0;height:2px;background:var(--ink);transition:transform var(--t-base) var(--ease-precise)}
-.sb .jr-log{font-family:var(--mono);font-size:var(--fs-small);line-height:1.7;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);padding:14px 16px;height:260px;overflow:auto;color:var(--ink-2);margin:16px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.sb .jr-log{font-family:var(--mono);font-size:var(--fs-small);line-height:1.7;background:var(--bg-1);border:0;border-radius:var(--r-0);padding:14px 16px;height:260px;overflow:auto;color:var(--ink-2);margin:16px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .sb .jr-log>div{min-height:1.7em}
 .sb .jr-confirm-title{font-size:var(--fs-h3)}
 .sb .jr-confirm-body{color:var(--ink-2);font-size:var(--fs-body);margin:8px 0 0}
@@ -250,6 +336,10 @@
 .sb .jr-notes{margin-top:12px;display:grid;gap:10px}
 .sb .jr-note{background:var(--bg-2);border-radius:var(--r-2);padding:10px 14px;font-size:var(--fs-body);line-height:1.55;overflow-wrap:anywhere}
 .sb .jr-note .jr-s{margin-bottom:4px}
+/* Borrowed cards head the list as quiet rows of it: a blue square where a task has its dot, the server and the hint on one line. */
+.sb .jr-note[data-loan]{position:relative;padding:var(--s-3) var(--s-2) var(--s-3) calc(var(--s-2) + 12px + var(--col-gap));background:none;border-bottom:1px solid var(--line);border-radius:0;font-size:var(--fs-meta);color:var(--ink-2)}
+.sb .jr-note[data-loan]::before{content:"";position:absolute;left:10px;top:calc(var(--s-3) + .775em - 4px);width:8px;height:8px;background:var(--prep)}
+.sb .jr-note[data-loan]>br:first-of-type{display:none}
 .sb .jr-note-form{display:grid;gap:10px;margin-top:12px;justify-items:end}
 .sb .jr-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:var(--s-6);padding-top:var(--s-4);border-top:1px solid var(--line-2);flex-wrap:wrap}
 .sb .jr-foot .jr-hint{margin:0}
@@ -258,14 +348,17 @@
 @media (max-width:760px){
   .sb .jr-row{grid-template-columns:12px minmax(0,1fr) auto;gap:8px 14px}
   .sb .jr-row>.jr-state{grid-column:3;grid-row:1}
+  .sb .jr-note[data-loan]{padding-left:34px}
   .sb .jr-row>.jr-progress{grid-column:2/-1;grid-row:2}
   .sb .jr-row>.jr-progress.na{display:none}
   .sb .jr-head{display:none}
-  .sb .jr-tele{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));border-bottom:0}
-  .sb .jr-tele li{margin:0;padding:12px 8px;border-right:0;border-bottom:1px solid var(--line-2)}
+  .sb .jr-tele{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-bottom:var(--s-6)}
+  .sb .jr-tele b{font-size:30px}
+  .sb .jr-row,.sb .jr-row.live,.sb .jr-row.past{min-height:64px}
   /* Full-screen sheet on a phone: one column, cards 4×2, the bottom bar stays at the bottom. */
   .sb .jr-sheet{inset:0;width:100%;height:100%;max-height:none;border:0;transform:translateY(12px)}
   .sb .jr-sheet.on{transform:none}
+  .sb .jr-sheet.lift{transform:translateY(-70vh)}
   .sb .jr-sh-head{padding:calc(var(--s-3) + env(safe-area-inset-top)) var(--s-5) var(--s-4)}
   .sb .jr-sheet-title{font-size:var(--num-m)}
   .sb .jr-sh-col{padding:var(--s-5)}
@@ -282,17 +375,27 @@
   /* Full-screen drawer on a phone. */
   .sb .jr-drawer{left:0;width:100%;border-left:0}
   .sb .jr-dr-h,.sb .jr-dr-b{padding-left:20px;padding-right:20px}
-  .sb .jr-ros{gap:var(--s-5) var(--s-4)}
-  .sb .jr-ro{padding-left:var(--s-3)}
+  .sb .jr-sky{--side:20px;margin-top:-20px}
+  /* No room beside the clock: what is left goes on its own line under it. */
+  .sb .jr-eta{position:relative;top:auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s-2);text-align:left}
+  .sb .jr-eta b{font-size:var(--fs-row);line-height:24px}
+  .sb .jr-ros{column-gap:var(--s-2)}
+  .sb .jr-ros{grid-template-rows:24px 34px 76px auto}
+  .sb .jr-ros .jr-dial{grid-area:2/var(--col)/4/auto;width:min(110px,100%)}
+  .sb .jr-dial path{stroke-width:1.8}.sb .jr-dial .on{stroke-width:3.6}.sb .jr-dial.na path{stroke-width:.9;stroke-dasharray:1.8 4.5}
+  .sb .jr-ros .jr-ro-v{grid-area:3/var(--col)}
+  .sb .jr-ros .jr-ro-v{font-size:26px;gap:3px}
+  .sb :is(.jr-ros .jr-ro-k,.jr-ro-u){font-size:var(--fs-micro)}
   .sb .jr-search{max-width:none}
 }
 @media (max-width:900px){.sb .jr-sh-body{grid-template-columns:minmax(0,1fr)}.sb .jr-sh-col+.jr-sh-col{border-left:0;border-top:1px solid var(--line)}}
-@media (max-width:420px){.sb .jr-ro-v{font-size:var(--num-m)}}
+@media (max-width:359px){.sb .jr-ros .jr-ro-v{font-size:22px}}
 @media (max-width:360px){.sb .jr-card{padding:8px 6px 10px}.sb .jr-card-i{font-size:20px}.sb .jr-ck{width:16px;height:16px}}
 @media (prefers-reduced-motion:reduce){
   /* Still a halo, so running still differs from queued. */
-  .sb .jr-dot.run::after,.sb .jr-trk .now .jr-mk::after{animation:none;transform:scale(2);opacity:.3}
-  .sb .jr-drawer,.sb .jr-sheet,.sb .jr-pill,.sb .jr-ul,.sb .jr-tape-tr i,.sb .jr-row::before,.sb .jr-row::after,.sb .jr-scrim,.sb .jr-btn,.sb .jr-card::after,.sb .jr-ck svg{transition:none}
+  .sb .jr-sheet.lift{transition:none}
+  .sb .jr-dot.run::after,.sb .jr-craft::after,.sb .jr-trk .now .jr-mk::after{animation:none;transform:scale(2);opacity:.3}
+  .sb .jr-drawer,.sb .jr-sheet,.sb .jr-pill,.sb .jr-ul,.sb .jr-tape-tr i,.sb .jr-row::before,.sb .jr-row::after,.sb .jr-scrim,.sb .jr-btn,.sb :is(.jr-card,.jr-card.s-free)::before,.sb .jr-card::after,.sb .jr-ck svg{transition:none}
 }
 .sb .jr-file-acts{display:flex;gap:14px}
 .sb .jr-foot-r{display:flex;flex-wrap:wrap;gap:var(--s-2) 18px;align-items:center;margin-left:auto}
@@ -304,7 +407,6 @@
 .sb [data-pane="diag"] dd{margin:0}
 .sb [data-pane="diag"] code{font-family:var(--mono);font-size:var(--fs-small)}
 .sb .jr-file .jr-link,.sb .jr-foot .jr-link{min-height:44px}
-.sb .jr-empty .jr-f9{width:46px;height:170px;display:block;fill:none;stroke:currentColor;stroke-width:1.2}
 .sb .jr-btn svg{width:14px;height:14px;flex:none}
 .sb .jr-more{display:block;width:100%;min-height:52px;background:none;border:0;border-bottom:1px solid var(--line-2);color:var(--ink-3);font:inherit;font-size:var(--fs-meta);cursor:pointer}
 .sb .jr-more:hover{color:var(--ink);background:var(--bg-1)}

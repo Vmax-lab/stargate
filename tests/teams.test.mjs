@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -29,6 +31,7 @@ async function fixture(t,{site,extraOrigins,directUploadOrigins}={}){
     return {};};
   const teamCalls=[],teamBridge=async(machine,operation,args)=>{teamCalls.push({machine,operation,args});
     if(operation==='projects.list')return {projects:[{project:'team-project',ownerId:team.member.id}]};
+    if(operation==='projects.status')return {project:args.project,ownerId:args.ownerId};
     if(operation==='datasets.list')return {datasets:[{name:'team-data',ownerId:team.member.id}]};
     if(operation==='files.direct.prepare')return {available:true,grantId:args.uploadId??randomUUID(),ticket:randomBytes(32).toString('hex'),endpoint:lane,
       certificateSha256:'a'.repeat(64),expiresAt:Date.now()/1000+300,chunkBytes:1024**2,file:{size:1}};
@@ -67,7 +70,7 @@ async function fixture(t,{site,extraOrigins,directUploadOrigins}={}){
   await writeFile(status,JSON.stringify({checkedAt:new Date().toISOString(),hosts:MACHINES.map(machine=>({id:machine.id,reachable:true,gpus:gpus(machine),
     gpuq:{connected:true,health:'ok',observeOnly:false,schedulableIndices:machine.id===shared?gpus(machine).slice(1).map(gpu=>gpu.index):[],jobs:[{id:'J0123456789ab',name:'home-secret-task',owner:'portal:'+home.member.id,state:'RUNNING',assigned_gpu_indices:[0],gpu_count:1}]}}))}));
   for(const portal of service.portals)await portal.refreshGPUQ();
-  return {dir,service,teamService,audioService,calls,teamCalls,home,team,audio,request,post,call,signIn,enter};
+  return {dir,server,service,teamService,audioService,calls,teamCalls,home,team,audio,request,post,call,signIn,enter};
 }
 
 test('a team portal shows only its own servers, members and work, to members and admins alike',async t=>{
@@ -107,7 +110,10 @@ test('accounts are separate, and a team only ever reaches its own data area on t
   assert.equal((await f.post(home.host,'/api/login',{username:'team-member',password})).status,401);
   assert.equal((await f.call(team,home.token,'state')).status,401,'a home login is not a team login');
   const before=f.calls.length,own=f.teamCalls.length;
-  await f.call(team,team.token,'projects.status',{machine:shared,ownerId:home.member.id,project:'home-secret-project'});
+  assert.equal((await f.call(team,team.token,'projects.status',{machine:shared,ownerId:home.member.id,project:'home-secret-project'})).status,404);
+  assert.equal(f.teamCalls.length,own,'known foreign projects never reach the team bridge');
+  const local=await f.call(team,team.admin,'projects.status',{machine:shared,ownerId:team.member.id,project:'team-project'});
+  assert.equal(local.status,200,local.error);assert.equal(local.result.project,'team-project');
   assert.equal(f.calls.length,before,'the home data area is never asked');assert.ok(f.teamCalls.length>own);
   const calls=f.teamCalls.length,task=await f.call(team,team.admin,'tasks.display.get',{machine:shared,nodeJobId:'J0123456789ab'});
   assert.equal(task.status,404);assert.equal(f.teamCalls.length,calls,'our task on the shared scheduler cannot be read or renamed');
@@ -132,8 +138,10 @@ test('automatic server choice never lands ordinary work on another team\'s serve
     selectMachine(f.service,f.service.store.get(user.id),{machineSelection,cards:1,minVramGiB:0,...(borrow?{borrow:true}:{})},()=>0);
   assert.notEqual((await pick({})).machine,shared);await assert.rejects(pick({candidates:[shared]}),/没有已授权/);
   assert.equal((await pick({},true)).machine,shared);await assert.rejects(pick({candidates:[private1]},true),/没有已授权/);
-  f.teamService.gpuq.hosts[0].gpuq.jobs[0].owner='guest:'+f.home.member.id;
-  assert.doesNotMatch(JSON.stringify(f.teamService.state(f.teamService.principal(f.team.admin)).gpuq),/home-secret/);
+  Object.assign(f.teamService.gpuq.hosts[0].gpuq.jobs[0],{owner:'guest:'+f.home.member.id,name:'测试借用'});
+  const {gpuq}=f.teamService.state(f.teamService.principal(f.team.admin));
+  assert.doesNotMatch(JSON.stringify(gpuq),/home-secret/);
+  assert.deepEqual(gpuq.hosts[0].tasks[0].submitter,{name:'平台管理员'},'never use the login as a display name');
 });
 
 test('our submit form learns which servers are borrowed; the team never does',async t=>{
@@ -177,22 +185,110 @@ test('a borrowed terminal whose cards went back says so; other attempts carry no
   assert.equal(Object.hasOwn(normalizeAttempt({id:'A1',state:'RUNNING'}),'gpusReturned'),false);
 });
 
-test('a team sees cards that our tasks borrow as free, like its other idle cards',async t=>{
+test('borrowed cards show real readings and a display-only task to the team, but remain selectable',async t=>{
   const f=await fixture(t),path=join(f.dir,'status.json'),data=JSON.parse(await readFile(path,'utf8'));
-  const host=data.hosts.find(row=>row.id===shared),job=host.gpuq.jobs[0];job.owner='guest:'+f.home.member.id;
-  for(const gpu of host.gpus)Object.assign(gpu,{processesAvailable:true,processes:[],memoryUsedMiB:0});
-  const busy=host.gpus[job.assigned_gpu_indices[0]];
-  Object.assign(busy,{utilization:97,memoryUsedMiB:20000,processes:[{pid:7,name:'python',owner:'x',memoryUsedMiB:20000,scheduling:{priority:0,jobId:job.id}}]});
+  const host=data.hosts.find(row=>row.id===shared),job=host.gpuq.jobs[0],admin=f.service.store.users.find(u=>u.role==='admin');
+  Object.assign(job,{owner:'guest:'+admin.id,name:'portal-01234567',state_reason:'private-reason',
+    display_metadata:{name:'试验甲',description:'private-notes',submitter:{name:'old-name',username:'private-login'}}});
+  host.gpuq.jobs.push({...job,id:'J0123456789ac',state:'PENDING',name:'queued-secret',assigned_gpu_indices:[],display_metadata:null});
+  Object.assign(host.gpus[1],{memoryUsedMiB:512,utilization:2,temperatureC:41,powerDrawW:23});
+  host.tasks=host.gpuq.jobs; // The probe also sends this list. It is never a public catalog.
   await writeFile(path,JSON.stringify(data));for(const portal of f.service.portals)await portal.refreshGPUQ();
-  const view=service=>service.state(service.principal(service===f.service?f.home.admin:f.team.admin)).gpuq.hosts.find(row=>row.id===shared);
-  const team=view(f.teamService),cards=team.gpus.map(({index,uuid,...gpu})=>gpu);
-  // The only trace of a borrowed card is the flag that colours it: no reading, task or name.
-  assert.deepEqual(team.gpus.filter(gpu=>gpu.lent).map(gpu=>gpu.index),job.assigned_gpu_indices);
-  for(const {lent,...card} of cards)assert.deepEqual(card,(({lent:_,...first})=>first)(cards[0]));
-  assert.equal(cards[0].available,true);assert.equal(cards[0].utilization,null);
-  assert.deepEqual([team.gpuq.jobs,team.tasks],[[],[]]);
-  assert.ok(f.teamService.gpuq.hosts.find(row=>row.id===shared).gpuq.schedulableIndices.includes(busy.index));
-  assert.equal(view(f.service).gpus[busy.index].utilization,97,'we still see our own use');
+  for(const token of [f.team.admin,f.team.token]){
+    const state=(await f.call(f.team,token,'state')).state,team=state.gpuq.hosts[0],gpu=team.gpus[0];
+    assert.equal(gpu.memoryUsedMiB,9000);
+    assert.equal(gpu.utilization,80);
+    assert.notEqual(gpu.available,true);
+    assert.equal(gpu.reclaimable,true);
+    assert.ok(team.gpuq.schedulableIndices.includes(0));
+    // Keep the blue flag on exactly the borrowed cards. Idle cards now show the actual sample, too.
+    assert.deepEqual(team.gpus.filter(gpu=>gpu.lent).map(gpu=>gpu.index),job.assigned_gpu_indices);
+    for(const card of team.gpus.slice(1)){
+      assert.equal(card.available,true);assert.equal(card.reclaimable,undefined);
+      for(const key of ['memoryUsedMiB','utilization','temperatureC','powerDrawW'])
+        assert.equal(card[key],host.gpus[card.index][key]??null);
+    }
+    assert.deepEqual(team.gpuq.jobs,[]);
+    assert.equal(team.tasks.length,1);
+    const [task]=team.tasks;
+    assert.equal(task.source,'borrowed');
+    assert.equal(task.name,'试验甲');
+    assert.deepEqual(task.submitter,{name:admin.name});
+    assert.deepEqual(task.assignedGpuIndices,[0]);
+    assert.deepEqual(gpu.processes[0].task,task);
+    assert.equal(gpu.processes[0].memoryUsedMiB,9000);
+    assert.deepEqual(state.jobs,[]);
+    assert.equal(state.jobsTotal,0);
+    assert.doesNotMatch(JSON.stringify(state.gpuq),/guest:|home-secret|home-os|J0123456789a|portal-01234567|private-|old-name|queued-secret|builtin-admin/);
+  }
+  const own=f.service.state(f.service.principal(f.home.admin)).gpuq.hosts.find(row=>row.id===shared);
+  assert.equal(own.gpus[0].utilization,80);
+  assert.equal(own.gpuq.jobs[0].owner,job.owner);
+  assert.equal(own.gpuq.jobs.length,2);
+  const choice=await selectMachine(f.teamService,f.teamService.store.get(f.team.member.id),{machineSelection:{},cards:1,placement:{gpuIndices:[0]}});
+  assert.equal(choice.selectionSummary.gpuPoolAvailable,true);
+  assert.equal(choice.selectionSummary.queuedJobs,0);
+  // gpuctl permits HTTP only on loopback. Route the actual client to the same team virtual host.
+  const cli=http.createServer((req,res)=>{req.headers.host=f.team.host;f.server.emit('request',req,res);});
+  await new Promise(resolve=>cli.listen(0,'127.0.0.1',resolve));
+  t.after(()=>cli.close());
+  const url='http://127.0.0.1:'+cli.address().port,session=join(f.dir,'session.json');
+  await writeFile(session,JSON.stringify({url,token:f.team.token,principal:f.teamService.principal(f.team.token),machine:shared}));
+  const run=async(...args)=>(await promisify(execFile)(process.execPath,[join(import.meta.dirname,'..','cli.mjs'),'--url',url,'--session-file',session,...args])).stdout;
+  const queue=await run('queue','--machine',shared);
+  assert.match(queue,/借用.*试验甲.*管理员.*GPU 0.*8\.8.*80%/);
+  assert.match(queue,/立即让出/);
+  const json=await run('queue','--json');
+  assert.doesNotMatch(queue+json,/J0123456789a|private-|guest:|builtin-admin|queued-secret|home-secret/);
+  const [item]=JSON.parse(json).data.hosts[0].tasks;
+  assert.deepEqual(item.readings,[{index:0,memoryUsedMiB:9000,memoryTotalMiB:24576,utilization:80}]);
+  assert.deepEqual(JSON.parse(await run('jobs','--json')).data,[]);
+  const sent=await f.call(f.team,f.team.token,'jobs.submit',{machine:shared,cards:1,placement:{gpuIndices:[0]},key:randomUUID(),argv:['true']});
+  assert.equal(sent.status,200,sent.error);
+  const [jobOnTeam]=f.teamService.store.jobs;
+  assert.deepEqual(jobOnTeam.placement.gpuIndices,[0]);
+  assert.equal(jobOnTeam.userId,f.team.member.id);
+  assert.equal(nativeJobRequest(f.teamService,jobOnTeam).borrow,undefined);
+});
+
+test('team members and admins cannot open, act on or fetch the output of a borrowed task',async t=>{
+  const f=await fixture(t),{team,home}=f;
+  const created=await f.call(home,home.admin,'jobs.submit',{machine:shared,project:'private-project',cards:1,borrow:true,key:randomUUID(),argv:['private-command']});
+  assert.equal(created.status,200,created.error);
+  const job=f.service.store.jobs[0],host=f.teamService.gpuq.hosts[0],native=host.gpuq.jobs[0];
+  Object.assign(native,{owner:'guest:'+job.userId,name:'借用示例'});
+  job.nodeJobId=native.id;
+  const calls=f.calls.length,teamCalls=f.teamCalls.length;
+  for(const token of [team.token,team.admin]){
+    const ticket=await f.call(team,token,'files.direct-ticket',{machine:shared,area:'output',runId:job.id,project:'private-project',action:'get',path:'result.bin'});
+    assert.equal(ticket.status,404,'a foreign run cannot mint a direct download even without an ownerId');
+    const view=f.teamService.state(f.teamService.principal(token)),[task]=view.gpuq.hosts[0].tasks;
+    assert.equal(task.source,'borrowed');
+    assert.doesNotMatch(JSON.stringify(view),/private-command|private-project|home-secret|guest:|J0123456789ab/);
+    assert.ok(!JSON.stringify(view).includes(job.id));
+    for(const jobId of [task.id,job.id,native.id]){
+      for(const op of ['state','jobs.logs','jobs.watch','jobs.diagnostics','jobs.completion','jobs.cancel','outputs.delete','community.notes.create']){
+        const args=op==='community.notes.create'?{jobId,key:randomUUID(),body:'测试'}:{jobId};
+        const reply=await f.call(team,token,op,args);
+        assert.ok([400,403,404].includes(reply.status),op+' '+reply.status);
+      }
+    }
+    const project={machine:shared,project:'private-project',ownerId:job.userId};
+    const output={...project,area:'output',runId:job.id,path:'result.bin'};
+    for(const [op,args] of [
+      ['tasks.display.get',{machine:shared,nodeJobId:native.id}],
+      ['tasks.display.set',{machine:shared,nodeJobId:native.id,name:'测试',description:''}],
+      ['files.list',output],['files.get',output],['files.list',{...output,ownerId:undefined}],
+      ['projects.status',project],['files.list',{...project,area:'code'}],
+      ['terminal.open',{...project,mode:'new',key:randomUUID(),clientId:randomUUID()}],
+      ['terminal.open',{...project,mode:'reconnect',id:job.id,key:randomUUID(),clientId:randomUUID()}]
+    ]){
+      const reply=await f.call(team,token,op,args);
+      assert.ok([400,403,404].includes(reply.status),op+' '+reply.status);
+    }
+  }
+  assert.equal(f.calls.length,calls,'no request reaches the home data area');
+  assert.equal(f.teamCalls.length,teamCalls,'the team rejects access before calling its bridge');
 });
 
 test('anonymous busy display is set and audited only by administrators of each site',async t=>{
@@ -205,6 +301,8 @@ test('anonymous busy display is set and audited only by administrators of each s
 
   const state=async(site,token)=>{const reply=await f.call(site,token,'state');assert.equal(reply.status,200,reply.text);return reply.state;};
   const teamView=await state(team,team.token),teamAdminView=await state(team,team.admin);
+  assert.equal(teamView.gpuq.hosts[0].gpus[1].utilization,97);
+  assert.equal(teamView.gpuq.hosts[0].tasks[0].name,'borrowed-task');
   assert.equal(teamAdminView.anonymousBusyDisplay,true);
   assert.equal((await state(home,home.admin)).anonymousBusyDisplay,true);
   assert.equal(Object.hasOwn(teamView,'anonymousBusyDisplay'),false);
@@ -217,6 +315,7 @@ test('anonymous busy display is set and audited only by administrators of each s
   const noGrant=await f.signIn(team,'no-grant',password);
   const initial=await state(team,noGrant);
   assert.equal(initial.gpuq.hosts[0].displayMasked,true);
+  assert.doesNotMatch(JSON.stringify(initial.gpuq),/borrowed-|guest:|reclaimable/);
   const result=await f.call(team,team.admin,operation,{enabled:false,unused:'ignored'});
   assert.equal(result.status,200,result.text);
   assert.deepEqual(result.result,{enabled:false});
@@ -232,6 +331,7 @@ test('anonymous busy display is set and audited only by administrators of each s
   assert.equal(Object.hasOwn(now,'anonymousBusyDisplay'),false);
   assert.deepEqual(now.jobs,[]);
   assert.equal(Object.hasOwn(gpuq,'tasks'),false);
+  assert.doesNotMatch(JSON.stringify(gpuq),/borrowed-|guest:|reclaimable/);
   assert.deepEqual(gpuq.gpus[0].processes,[{name:'使用中',memoryUsedMiB:9000}]);
   assert.equal(gpuq.gpus[0].utilization,80);
   for(const gpu of gpuq.gpus.slice(1)){
@@ -326,8 +426,8 @@ test('our root is our own site: no entrance, no team code, no remembered site',a
   assert.equal(again.status,302,'signed in already');assert.equal(again.headers.location,'/');
   assert.equal((await f.request(home.host,'/auth/login?prompt=login',{headers:{Cookie}})).status,200);
   assert.equal((await f.request(home.host,'/auth/login')).status,200);
-  // Next to team sites, our guide is for our signed-in members.
-  const moved=await f.request(home.host,'/guide/start');assert.equal(moved.status,302);assert.equal(moved.headers.location,'/auth/login');
+  // Next to team sites, our guide is for our signed-in members, and keeps the chapter across sign-in.
+  const moved=await f.request(home.host,'/guide/start');assert.equal(moved.status,302);assert.equal(moved.headers.location,'/auth/login?next=%2Fguide%2Fstart');
   assert.equal((await f.request(home.host,'/guide/start',{headers:{Cookie}})).status,200);
   assert.equal((await f.request(home.host,'/guide/user',{headers:{Cookie}})).headers.location,'/guide/start');
   // A team's sign-in page has no way to other teams or to us.

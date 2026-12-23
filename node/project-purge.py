@@ -104,19 +104,21 @@ class Trash:
         finally:os.close(fd)
 
     def move(self,folder,row):
-        source=Path(row['originalPath']);base=folder.parent;relative=str(source.relative_to(base))
-        payload=folder/(row['key']+'.data')
-        if not payload.exists():
-            with self.d.parent(base,relative) as (fd,name):
-                trashfd=self.d.open_directory(folder)
-                try:os.rename(name,payload.name,src_dir_fd=fd,dst_dir_fd=trashfd);os.fsync(fd);os.fsync(trashfd)
-                finally:os.close(trashfd)
-        link=self.storage.link_for_row(self.config,row) if base==self.history else None
-        if link:
-            if link[0].is_symlink() and os.readlink(link[0])==str(link[1]):link[0].unlink()
-            self.storage.tidy(base,source)
-        row['state']='TRASHED';self.s.atomic_json(folder/(row['key']+'.json'),row)
-        return row
+        guard=self.storage.io_lock(self.config) if row.get('kind')=='output' else contextlib.nullcontext()
+        with guard:
+            source=Path(row['originalPath']);base=folder.parent;relative=str(source.relative_to(base))
+            payload=folder/(row['key']+'.data')
+            if not payload.exists():
+                with self.d.parent(base,relative) as (fd,name):
+                    trashfd=self.d.open_directory(folder)
+                    try:os.rename(name,payload.name,src_dir_fd=fd,dst_dir_fd=trashfd);os.fsync(fd);os.fsync(trashfd)
+                    finally:os.close(trashfd)
+            link=self.storage.link_for_row(self.config,row) if base==self.history else None
+            if link:
+                if link[0].is_symlink() and os.readlink(link[0])==str(link[1]):link[0].unlink()
+                self.storage.tidy(base,source)
+            row['state']='TRASHED';self.s.atomic_json(folder/(row['key']+'.json'),row)
+            return row
 
     def delete(self,source,key,kind,actor,**metadata):
         key=self.key(key);path=Path(source);base=self.base(path);folder=self.folders(base,create=True)
@@ -148,6 +150,22 @@ class Trash:
             metadata={'outputJobs':[r['jobId'] for r in rows if (r['ownerId'],r['project'])==(user,project)],'outputsComplete':complete}
         return self.delete(path,key,'project',actor,project=project,userId=user,**metadata)
 
+    def delete_member_oci(self,user,key,actor,*,username=None,name=None):
+        owner=self.d.name(user);key=self.key(key)
+        base=self.d.root(self.config,'workspacesRoot');path=base/'.oci'/owner
+        folder=self.folders(base)
+        label=f'.oci/{owner}'
+        if isinstance(name,str) and name.strip():label+=f'（{name.strip()[:40]}）'
+        elif isinstance(username,str) and username.strip():label+=f'（{username.strip()[:40]}）'
+        meta={'userId':owner,'originalPathDisplay':label}
+        if isinstance(username,str) and username.strip():meta['username']=username.strip()[:40]
+        if isinstance(name,str) and name.strip():meta['name']=name.strip()[:40]
+        if (folder/(key+'.json')).exists():
+            return self.delete(path,key,'oci',actor,**meta)
+        if not os.path.lexists(path):
+            return {'key':key,'retirementId':key,'kind':'oci','userId':owner,'state':'ABSENT'}
+        return self.delete(path,key,'oci',actor,**meta)
+
     def output_key(self,key,job):return str(uuid.uuid5(uuid.UUID(key),'output:'+job))
 
     def retry_output(self,key,job,path=''):
@@ -165,10 +183,11 @@ class Trash:
         if row['kind']!='project' or row['state']!='TRASHED':return
         root=self.d.root(self.config,'root')
         def move_output(job,key):
-            if not initial and self.retry_output(key,job) is not None:return
-            path=self.storage.resolve(self.config,root/'outputs'/job)
-            self.delete(path,key,'output',row['actor'],jobId=job,project=row['project'],userId=row['userId'],
-                        projectTrashKey=row['key'],retainUntil=row['retainUntil'])
+            with self.storage.io_lock(self.config):
+                if not initial and self.retry_output(key,job) is not None:return
+                path=self.storage.resolve(self.config,root/'outputs'/job)
+                self.delete(path,key,'output',row['actor'],jobId=job,project=row['project'],userId=row['userId'],
+                            projectTrashKey=row['key'],retainUntil=row['retainUntil'])
         self.each_output(row,move_output)
 
     def each_output(self,row,action):
@@ -299,47 +318,49 @@ class Trash:
                     relative=str(path.relative_to(folder.parent))
                 except (ValueError,KeyError,TypeError) as error:
                     raise ValueError(f'无法恢复：该条回收站记录路径无效（{stuck_detail(error)}），请联系管理员检查。') from None
-                link=self.storage.link_for_row(self.config,row) if folder.parent==self.history else None
-                base=folder.parent
-                if row['kind']=='output' and row.get('jobId') and row.get('path'):
-                    # A partial restore must not recreate a deleted job root or
-                    # leave an unreachable subtree on the wrong disk.
-                    try:
-                        entry=self.d.root(self.config,'root')/'outputs'/self.d.name(row['jobId'])
-                        base=self.storage.resolve(self.config,entry)
-                        relative=str(path.relative_to(base))
-                    except (OSError,ValueError,KeyError):
-                        raise ValueError('请先恢复原任务输出目录，再恢复其中的文件。') from None
-                moved=False
-                try:
-                    with self.d.parent(base,relative,create=True) as (fd,name):
-                        try:os.stat(name,dir_fd=fd,follow_symlinks=False)
-                        except FileNotFoundError:pass
-                        else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
-                        source=self.d.open_directory(folder)
+                guard=self.storage.io_lock(self.config) if row.get('kind')=='output' else contextlib.nullcontext()
+                with guard:
+                    link=self.storage.link_for_row(self.config,row) if folder.parent==self.history else None
+                    base=folder.parent
+                    if row['kind']=='output' and row.get('jobId') and row.get('path'):
+                        # A partial restore must not recreate a deleted job root or
+                        # leave an unreachable subtree on the wrong disk.
                         try:
-                            # Match target project ID on regular files when restoring into an inheriting dir (e.g. inbox).
+                            entry=self.d.root(self.config,'root')/'outputs'/self.d.name(row['jobId'])
+                            base=self.storage.resolve(self.config,entry)
+                            relative=str(path.relative_to(base))
+                        except (OSError,ValueError,KeyError):
+                            raise ValueError('请先恢复原任务输出目录，再恢复其中的文件。') from None
+                    moved=False
+                    try:
+                        with self.d.parent(base,relative,create=True) as (fd,name):
+                            try:os.stat(name,dir_fd=fd,follow_symlinks=False)
+                            except FileNotFoundError:pass
+                            else:raise ValueError('原位置已有同名内容，请先改名再恢复。')
+                            source=self.d.open_directory(folder)
                             try:
-                                q=module('quota-ids');flags,_,_,dst_id,_=q.getx(fd)
-                                if flags&q.FS_XFLAG_PROJINHERIT:
-                                    item_fd=os.open(row['key']+'.data',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=source)
-                                    try:
-                                        if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
-                                    finally:os.close(item_fd)
-                            except OSError:pass
-                            with self.restore_link(link):
-                                os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd)
-                            moved=True
-                            os.fsync(fd);os.fsync(source)
-                        finally:os.close(source)
-                except FileNotFoundError:
-                    raise ValueError('无法恢复：回收站中的数据不存在，请联系管理员检查。') from None
-                except OSError as error:
-                    raise ValueError(f'无法恢复：移回原位置失败（{stuck_detail(error)}），请联系管理员在服务器上检查目录属主与权限。') from None
-                finally:
-                    if link and not moved:self.storage.tidy(folder.parent,path)
-                row.update(state='RESTORED',restoredBy=args.get('actor'),restoredAt=time.time())
-                self.s.atomic_json(folder/(row['key']+'.json'),row)
+                                # Match target project ID on regular files when restoring into an inheriting dir (e.g. inbox).
+                                try:
+                                    q=module('quota-ids');flags,_,_,dst_id,_=q.getx(fd)
+                                    if flags&q.FS_XFLAG_PROJINHERIT:
+                                        item_fd=os.open(row['key']+'.data',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=source)
+                                        try:
+                                            if __import__('stat').S_ISREG(os.fstat(item_fd).st_mode):q.setx(item_fd,dst_id)
+                                        finally:os.close(item_fd)
+                                except OSError:pass
+                                with self.restore_link(link):
+                                    os.rename(row['key']+'.data',name,src_dir_fd=source,dst_dir_fd=fd)
+                                moved=True
+                                os.fsync(fd);os.fsync(source)
+                            finally:os.close(source)
+                    except FileNotFoundError:
+                        raise ValueError('无法恢复：回收站中的数据不存在，请联系管理员检查。') from None
+                    except OSError as error:
+                        raise ValueError(f'无法恢复：移回原位置失败（{stuck_detail(error)}），请联系管理员在服务器上检查目录属主与权限。') from None
+                    finally:
+                        if link and not moved:self.storage.tidy(folder.parent,path)
+                    row.update(state='RESTORED',restoredBy=args.get('actor'),restoredAt=time.time())
+                    self.s.atomic_json(folder/(row['key']+'.json'),row)
             self.each_output(row,lambda job,key:self.restore({**args,'key':key}))
             return row
 
@@ -364,9 +385,10 @@ class Trash:
                         except FileNotFoundError:head={}
                         if head.get('container'):
                             owner=Path(row['originalPath']).parent.name
-                            engine=module('personal-oci').PersonalOCI(self.config,owner)
-                            # Remove the actual private container, not only its workspace files.
-                            engine.run('rm','--force',head['container'])
+                            if (self.d.root(self.config,'workspacesRoot')/'.oci'/owner).is_dir():
+                                engine=module('personal-oci').PersonalOCI(self.config,owner)
+                                # Remove the actual private container, not only its workspace files.
+                                engine.run('rm','--force',head['container'])
                     # Python 3.10: anchor the symlink-safe traversal at the held data-directory FD.
                     if __import__('stat').S_ISDIR(info.st_mode):
                         try:shutil.rmtree('/proc/self/fd/'+str(fd)+'/'+name)

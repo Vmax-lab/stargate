@@ -198,20 +198,21 @@ def create_server(node):
         def do_POST(self):self.execute()
         def execute(self):
             self.connection.settimeout(30)
-            transfer=contextlib.ExitStack()
             try:
                 parsed=urlsplit(self.path)
                 if parsed.path=='/capabilities':return self.response(200,{'protocol':2,'sourceReady':True,'fileTransfer':True})
                 matched=re.fullmatch(r'/v1/files/([a-f0-9-]{36})/(put|get|status)',parsed.path)
                 if not matched:raise ValueError('此传输地址不存在。')
                 key,action=matched.groups();row=direct.authorize(key,self.headers.get('Authorization','').removeprefix('Bearer '))
-                root=transfer.enter_context(direct.d.transfer_root(node.CONFIG,row['root']))
-                row={**row,'root':str(root)}
                 query=parse_qs(parsed.query);offset=int(query.get('offset',['0'])[0])
-                if action=='status':return self.response(200,{'ok':True,'result':module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root']).process('status',{'key':key})})
+                if action=='status':
+                    with direct.d.transfer_root(node.CONFIG,row['root']) as root:
+                        status=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=str(root)).process('status',{'key':key})
+                    return self.response(200,{'ok':True,'result':status})
                 if action!=row['action']:raise PermissionError('请重新获取对应上传或下载凭据。')
                 if action=='get':
-                    result=module('dataset-files').process(node.CONFIG,'files.get',{'path':row['path'],'offset':offset,'length':row['chunkBytes']},root=row['root'],binary=True)
+                    with direct.d.transfer_root(node.CONFIG,row['root']) as root:
+                        result=module('dataset-files').process(node.CONFIG,'files.get',{'path':row['path'],'offset':offset,'length':row['chunkBytes']},root=str(root),binary=True)
                     body=result.pop('data');result.update(protocol=2,path=row['path'])
                     self.send_response(200);self.send_header('Content-Length',str(len(body)));self.send_header('Content-Type','application/octet-stream')
                     self.send_header('X-GPUQ-File-Metadata',base64.urlsafe_b64encode(json.dumps(result).encode()).decode().rstrip('='))
@@ -221,7 +222,8 @@ def create_server(node):
                     self.end_headers();self.wfile.write(body);return
                 length=int(self.headers.get('Content-Length','0'))
                 if not 0<=length<=MAX_BODY:raise ValueError('单次传输正文不能超过16MiB。')
-                uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root'])
+                # Re-resolve per disk write inside Uploads without holding the output lock across network reads.
+                uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'])
                 with window.reserve(key,offset,length,uploads) as (previous,block):
                     raw=self.rfile.read(length)
                     try:
@@ -243,7 +245,6 @@ def create_server(node):
                     return self.response(409 if code=='UPLOAD_OFFSET_OUT_OF_ORDER' else 429,
                                          {'ok':False,'code':code,'error':str(error)})
                 self.close_connection=True;self.response(403 if isinstance(error,PermissionError) else 400,{'ok':False,'error':str(error)[:400],**({'code':'FILE_TICKET_EXPIRED'} if isinstance(error,TicketExpired) else {}),**({'code':'DATASET_DIRECTORY_LINK','datasetLink':error.dataset_link} if hasattr(error,'dataset_link') else {})})
-            finally:transfer.close()
     server=ThreadingHTTPServer((config['bind'],config['port']),Handler)
     server.daemon_threads=True
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2

@@ -98,8 +98,9 @@ try{
       assert.equal(await page.locator('#admin-section-maintenance .adm-tbl[data-kept]').count(),1,`${what}: a refresh with nothing new leaves 维护模式 alone`);
       // Choosing a section on purpose still brings it to the top.
       await page.evaluate(()=>{location.hash='#admin/maintenance';});await settle();
-      const {top,y,max,offset}=await page.locator('#admin-section-maintenance').evaluate(section=>({top:section.getBoundingClientRect().top,y:scrollY,max:document.documentElement.scrollHeight-innerHeight,offset:section.getBoundingClientRect().top+scrollY}));
-      assert.ok(Math.abs(y-Math.min(offset,max))<=2,`${what}: #admin/maintenance scrolls to that section (top ${top}, y ${y})`);
+      // … and to the point where its title is readable: below the sticky header, not under it.
+      const {top,y,max,header}=await page.locator('#admin-section-maintenance').evaluate(section=>({top:section.getBoundingClientRect().top,y:scrollY,max:document.documentElement.scrollHeight-innerHeight,header:document.querySelector('#app-topbar').getBoundingClientRect().bottom}));
+      assert.ok(top>=header-1&&(top<=header+48||y>=max-2),`${what}: #admin/maintenance scrolls to that section (top ${top}, header ${header}, y ${y} of ${max})`);
       await context.close();
     }
   }

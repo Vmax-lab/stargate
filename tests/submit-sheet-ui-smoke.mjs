@@ -161,7 +161,7 @@ try{
     assert.equal(await count(),'请选择');assert.equal(await submit.isDisabled(),true);
     assert.deepEqual(await submit.evaluate(node=>{
       const s=getComputedStyle(node);
-      return [s.opacity,s.color,s.backgroundColor,s.transform,node.getBoundingClientRect().height];
+      return [s.opacity,s.color,s.backgroundColor,s.transform,node.offsetHeight];
     }),['1','rgb(95, 97, 103)','rgb(24, 24, 28)','none',44]);
     assert.equal(await minus.isDisabled(),true);assert.deepEqual(await pressed(),[]);
   };
@@ -256,7 +256,8 @@ try{
   await page.locator('[data-job="job-waiting"]').click();
   await page.locator('[data-priority="P3"]').click();
   await page.getByText(/已记下 P3.*预计按最低 P0/).first().waitFor();
-  assert.equal(await page.locator('[data-priority="P3"]').getAttribute('aria-pressed'),'true');
+  // The confirmation text shows first; the button follows with the refreshed task.
+  await page.locator('[data-priority="P3"][aria-pressed="true"]').waitFor();
   assert.equal(waiting.schedulerPriority,3);
   await page.keyboard.press('Escape');
   await cappedRow.click();

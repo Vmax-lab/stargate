@@ -1,8 +1,10 @@
 """Output accounting and trash retries across a simulated pair of data disks."""
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
 import sqlite3
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -76,7 +78,7 @@ class OutputAccounting(unittest.TestCase):
         self.trash.s.atomic_json(self.jobs/(jid+'.json'),dict(id=jid,userId='submitter',ownerId=owner,
                                                             project='demo',name='same name'))
         with sqlite3.connect(self.config['database']) as db:
-            db.execute('INSERT INTO jobs VALUES (?,?)',(jid,'SUCCEEDED'))
+            db.execute('INSERT INTO jobs (submit_key,state) VALUES (?,?)',(jid,'SUCCEEDED'))
         path=self.store.workspace_output(owner,'demo',jobid=jid,archive=cold)
         (path/'result').write_text(jid)
         return jid,path
@@ -106,9 +108,20 @@ class OutputAccounting(unittest.TestCase):
 
     def archive_output(self,jid):
         archive=f.module('output-archive')
-        with patch.object(archive,'schedule',return_value={jid:1}), \
-             patch.object(archive.shutil,'disk_usage',return_value=SimpleNamespace(total=100,used=50)):
-            self.assertEqual(archive.collect({**self.config,'archiveOutputs':True})[0]['state'],'ARCHIVED')
+        with sqlite3.connect(self.config['database']) as db:
+            cols={row[1] for row in db.execute('PRAGMA table_info(jobs)')}
+            if 'finished_at' not in cols:
+                db.execute('ALTER TABLE jobs ADD COLUMN finished_at REAL')
+            db.execute('UPDATE jobs SET finished_at=? WHERE submit_key=?',(1.0,jid))
+        @contextlib.contextmanager
+        def ok_lease(fd):
+            yield SimpleNamespace(intact=lambda:True)
+        env={'clock':lambda:time.time()+100.0,'lease_fn':ok_lease,'psi_fn':lambda:0.0,
+             'tag_fn':lambda cfg,key,path:1000,'systemd_fn':lambda cmd:''}
+        with patch.object(archive.shutil,'disk_usage',return_value=SimpleNamespace(total=100,used=50)):
+            rows=archive.collect({**self.config,'archiveOutputs':True},env=env)
+            archived=[r for r in rows if r.get('jobId')==jid]
+            self.assertEqual(archived[0]['state'],'ARCHIVED',rows)
         return self.store.workspace_output('','',jobid=jid,create=False)
 
     def test_replay_after_restore_and_archive_keeps_the_restored_output(self):

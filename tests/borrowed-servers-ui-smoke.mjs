@@ -66,8 +66,8 @@ try{
   assert.equal(await page.locator(`[data-resource-machine="${own.id}"] .resource-closed`).count(),0);
   const compute=[await page.locator('.page-heading').innerText(),await page.locator('#page-resources').innerText()].join('\n');
   for(const word of [team.id,'其他团队','借用'])assert.equal(compute.includes(word),false,word+' is on the compute page');
-  assert.equal(await page.locator('#page-eyebrow').innerText(),'1 台服务器 · 实时');
-  assert.deepEqual([await page.locator('[data-summary="free"]').innerText(),await page.locator('[data-summary-note="free"]').innerText(),await page.locator('[data-summary-excluded]').innerText()],[String(own.cards),'','未计入：无']);
+  assert.equal(await page.locator('#page-eyebrow').innerText(),'1 台服务器');
+  assert.deepEqual([await page.locator('[data-summary="free"]').innerText(),await page.locator('[data-summary-note="free"]').innerText(),await page.locator('[data-summary-excluded]').innerText()],[String(own.cards),'','']);
   await noScroll(page);await shot('compute');
   // 项目: the server picker keeps it in its own group.
   await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();

@@ -21,7 +21,8 @@ import {guideTarget,guidePage} from './guide.mjs';
 import {LOGIN_POLICY} from './login-sessions.mjs';
 import {STARBASE_ASSETS} from './frontend-assets.mjs';
 import {directUploadConnectSources,homeUploadConnectSources} from './direct-upload-policy.mjs';
-import {centralLogin,returnRoute} from './accounts/oidc.mjs';
+import {centralLogin,returnLocation,authFailureView} from './accounts/oidc.mjs';
+import {linkedBrowser} from './accounts/web-logins.mjs';
 import {installedWorkshopPlugin} from './workshop.mjs';
 import {renderWorkshopFrame} from './workshop-frame.mjs';
 import {loadTeams,loadSiteName,teamBootstrap,checkTeams} from './teams.mjs';
@@ -145,11 +146,11 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
     const json=(code,data,extra={})=>{res.writeHead(code,{...headers,'Content-Type':'application/json; charset=utf-8',...extra});res.end(JSON.stringify(data));};
     const cookie=(token,name=cookieName)=>`${name}=${token}; Path=/; HttpOnly; SameSite=${central?'Lax':'Strict'}; Max-Age=${token?LOGIN_POLICY.cookieSeconds:0}${secure?'; Secure':''}${!central&&!team&&process.env.TEAM_SESSION_COOKIE_DOMAIN?'; Domain='+process.env.TEAM_SESSION_COOKIE_DOMAIN:''}`;
     const expiredCookies=()=>[cookie('')];
-    let inventoryRequest=false;
+    let inventoryRequest=false,path='',search=null;
     try{
       if(req.headers.host!==url.host)return json(403,{error:'Invalid host'});
       if(req.headers.origin&&req.headers.origin!==url.origin)return json(403,{error:'Cross-origin requests are not allowed'});
-      const path=new URL(req.url,origin).pathname,search=new URL(req.url,origin).searchParams;
+      const parsed=new URL(req.url,origin);path=parsed.pathname;search=parsed.searchParams;
       const moved=location=>{res.writeHead(302,{...headers,Location:location,'Content-Length':'0'});res.end();};
       // The session of this request: null when there is none, 'unknown' while our account service cannot say.
       const session=()=>{
@@ -190,8 +191,8 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         res.writeHead(302,{...headers,Location:'/','Content-Length':'0',...(kept?{}:{'Set-Cookie':[cookie(token)]})});return res.end();
       }
       // Already signed in to our site: go there instead of signing in again.
-      if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved('/'+returnRoute(search.get('next')));
-      if(loginHandler&&await loginHandler(req,res,headers,cookie))return;
+      if(!team&&path==='/auth/login'&&req.method==='GET'&&search.get('prompt')!=='login'&&typeof session()?.userId==='string')return moved(returnLocation(search.get('next')));
+      if(loginHandler&&await loginHandler(req,res,headers,cookie,path==='/auth/callback'?tokens(req).fromCookie:undefined))return;
       if(path==='/healthz'){
         if(service.accounts.central)service.accounts.sessions.assertIdentityFresh();
         return json(200,{ok:true,service:'gpuq-console',executionEnabled:service.executionEnabled});
@@ -252,15 +253,16 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
           try{
             // CLI submissions consume the durable receipt only. Browser writes
             // retain their dashboard; this presentation hint grants nothing.
-            const options={cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
+            const options={centralBrowser:!!(central&&!bearer&&fromCookie),cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
               streamStorage:['storage.snapshot','storage.refresh'].includes(data.operation),
               ...(bearer&&!req.headers.origin&&data.operation==='jobs.submit'?{omitResponseState:true}:{})};
             const result=await service.invoke(bearer||fromCookie,data.operation,data.args,options);
+            if(options.centralBrowser&&data.operation==='state'&&linkedBrowser(service.accounts,fromCookie))result.logoutTogether=true;
             if(!res.destroyed&&['storage.snapshot','storage.refresh'].includes(data.operation)){
               res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
               await pipeline(Readable.from(jsonChunks(result),{objectMode:false,highWaterMark:65536}),res);return;
             }
-            if(!res.destroyed)return json(200,result,data.operation==='logout'?{'Set-Cookie':expiredCookies()}:{});
+            if(!res.destroyed)return json(200,result,data.operation==='logout'&&!(central&&bearer)?{'Set-Cookie':expiredCookies()}:{});
           }finally{if(controller){req.removeListener('aborted',abort);res.removeListener('close',abort);}}
           return;
         }
@@ -304,7 +306,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       // Next to team sites, our own guide is for our signed-in members only.
       const guide=guideTarget(path,!!team);
       if(guide){
-        if(!team&&rows.length&&session()===null)return moved('/auth/login');
+        if(!team&&rows.length&&session()===null)return moved('/auth/login?next='+encodeURIComponent(guide.redirect||path));
         if(guide.redirect){res.writeHead(302,{...headers,Location:guide.redirect});return res.end();}
         const text=await guidePage(guide.chapter,url.origin,!!team);res.writeHead(200,{...headers,'Content-Type':mime.html});return res.end(req.method==='HEAD'?undefined:text);
       }
@@ -314,6 +316,12 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
         // A sent picture never changes, so the browser keeps its copy across chat polls.
         res.writeHead(200,{...headers,'Cache-Control':'private, max-age=2592000, immutable','Content-Type':image.type,'Content-Length':image.data.byteLength,'Content-Security-Policy':"default-src 'none'; sandbox"});
         return res.end(req.method==='HEAD'?undefined:image.data);
+      }
+      if(path==='/resume'){
+        if(team)return json(404,{error:'Not found'});
+        const content=await readFile(new URL('./dist/resume.html',import.meta.url));
+        res.writeHead(200,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.html});
+        return res.end(req.method==='HEAD'?undefined:content);
       }
       const file=files[path];if(!file)return json(404,{error:'Not found'});
       inventoryRequest=file==='machines.js';
@@ -343,6 +351,23 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       res.writeHead(200,{...headers,'Content-Type':mime[file.split('.').pop()]});res.end(req.method==='HEAD'?undefined:content);
     }catch(e){
       if(res.headersSent||res.destroyed){if(!res.destroyed)res.destroy();return;}
+      if(req.method==='GET'&&['/auth/callback','/auth/login','/auth/register'].includes(path)){
+        const view=authFailureView(e,{portalOrigin:central?service.accounts.config.portalOrigin:null,next:e?.next||search?.get('next')});
+        console.error(`[auth] ${path} failed (${view.httpStatus}): ${e?.code||e?.status||'error'} ${view.title}`);
+        try{
+          const template=await readFile(new URL('./dist/state.html',import.meta.url),'utf8');
+          const buttons=view.actions.map(action=>`<a class="so-button${action.primary?' primary':''}" href="${escapeHTML(action.href)}">${escapeHTML(action.label)}</a>`).join('');
+          const site=shownName();
+          const html=template
+            .replaceAll('{{title}}',escapeHTML(view.title))
+            .replaceAll('{{message}}',escapeHTML(view.message))
+            .replaceAll('{{sites}}','')
+            .replaceAll('{{actions}}',buttons)
+            .replace('<span id="so-site" hidden></span>',site?`<span id="so-site">${escapeHTML(site)}</span>`:'<span id="so-site" hidden></span>');
+          res.writeHead(view.httpStatus,{...headers,'Cache-Control':'private, no-store','Content-Type':mime.html});
+          return res.end(html);
+        }catch{return json(view.httpStatus,{error:view.message});}
+      }
       // An old asset response must never clear a newer login cookie.
       if(inventoryRequest&&(e.status===401||e.status===403)){res.writeHead(401,{...headers,'Content-Length':'0'});return res.end();}
       // Authentication failure may belong to an older request from another

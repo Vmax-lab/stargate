@@ -9,14 +9,15 @@ import {runCloudFiles} from './client-cloud-files.mjs';
 import {runCommunityCommand,formatCommunityResult,communityJSON,showCLIAnnouncements,communityHelp} from './community-cli.mjs';
 import {borrowHelp,borrowCommand,borrowTargets,formatBorrowTargets} from './borrow-cli.mjs';
 import {watchJob} from './job-watch.mjs';
-import {progressText,jobTimingText,backfillText} from './dist/job-progress.js';
+import {progressText,jobTimingText,backfillText,preparationText} from './dist/job-progress.js';
 import {diskLabel} from './dist/disk-media.js';
 import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
 import {SERVER_CARD_LIMIT,capMessage} from './dist/server-cap.js';
-import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote} from './dist/gpu-allocation.js';
+import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote,borrowedText,borrowedReadings,loanHint} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
 import {commandPost} from './client-http.mjs';
+import {detectSiteMode,loginGuidance,centralRegisterGuidance,formatAuthHint} from './client-login-copy.mjs';
 import {readCLIState,submitJobWithReceipt} from './client-state.mjs';
 import {availableMachines,assertMachineAccess} from './machine-access.mjs';
 import {defaultPlatformControlTransport,finishPlatformControlTransport} from './client-windows-control.mjs';
@@ -145,6 +146,7 @@ var options;
 var positionals;
 var training;
 var wantsJSON = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length).includes("--json");
+var activeCommand = "";
 function fail9(message) {
   throw Error(message);
 }
@@ -332,10 +334,16 @@ async function main() {
   let targetOwnerId;
   const call = (operation, args2 = {}, signal) => post("call", { operation, args: {...(targetOwnerId&&/^(projects\.|files\.|data\.|datasets\.|cloud\.|terminal\.|jobs\.submit$)/.test(operation)?{ownerId:targetOwnerId}:{}),...args2} }, signal);
   let command = positionals[0];
+  activeCommand = command;
   let result, storageNotices, available=[], mode = { demo: true, gpuqConnected: false };
   if (command === "register") {
     if (positionals.length !== 2) fail9("Usage: register USERNAME");
     if (options["password-stdin"]) fail9("Use --credentials-stdin with JSON {invite,password} for registration.");
+    if (!options.json && !options["credentials-stdin"] && process.stdin.isTTY) {
+      const siteMode = await detectSiteMode(base, { fetchImpl: controlTransport.fetchImpl });
+      const redirectNote = centralRegisterGuidance(base.origin, siteMode);
+      if (redirectNote) fail9(redirectNote);
+    }
     let credentials;
     if (options["credentials-stdin"]) {
       let value = "";
@@ -353,6 +361,10 @@ async function main() {
     result = await post("register", { username: positionals[1], ...credentials, ...options["display-name"] ? { name: displayName(options["display-name"]) } : {} });
     mode = { demo: false, gpuqConnected: false };
   } else if (command === "login") {
+    if (!options.json && process.stdin.isTTY && !options["password-stdin"]) {
+      const siteMode = await detectSiteMode(base, { fetchImpl: controlTransport.fetchImpl });
+      process.stderr.write(loginGuidance(base.origin, siteMode) + "\n");
+    }
     if (positionals.length === 1 && process.stdin.isTTY) {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       positionals.push(await rl.question("用户名: "));
@@ -481,7 +493,14 @@ async function main() {
       if (positionals.length !== 1 || training.length || options.machines.length > 1 || Object.keys(options).some((k) => !["machines", "url", "session-file", "json"].includes(k))) fail9("Usage: queue [--machine SERVER]");
       const selected = options.machines.length ? machineName(options.machines[0]) : null;
       if (selected && !state.machines.some((m) => m.id === selected)) fail9("这台机器未授权或不存在");
-      result = { stale: state.gpuq?.stale !== false, hosts: (state.gpuq?.hosts || []).filter((h) => !selected || h.id === selected).map((h) => ({ machine: h.id, reachable: h.reachable, checkedAt: state.gpuq.checkedAt, tasks: (h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId), migGpus: (h.gpus||[]).filter((g) => g.mig?.enabled === true).map((g) => ({ index: g.index, instances: g.mig.instances ?? null, note: sliceCardNote(g, h) || migCardNote(g) })) })) };
+      const hosts=(state.gpuq?.hosts||[]).filter(h=>!selected||h.id===selected).map(h=>{
+        const tasks=(h.tasks||[]).filter(task=>!targetOwnerId||(task.ownerId||task.userId||task.owner?.id)===targetOwnerId)
+          .map(task=>task.source==='borrowed'?{...task,readings:borrowedReadings(h,task),...(h.samplingStale?{samplingStale:true}:{})}:task);
+        const migGpus=(h.gpus||[]).filter(g=>g.mig?.enabled===true)
+          .map(g=>({index:g.index,instances:g.mig.instances??null,note:sliceCardNote(g,h)||migCardNote(g)}));
+        return {machine:h.id,reachable:h.reachable,checkedAt:state.gpuq.checkedAt,tasks,migGpus};
+      });
+      result={stale:state.gpuq?.stale!==false,hosts};
     } else if (command === "task-label") {
       const action = positionals[1], setting = action === "set", allowed = ["machines", "url", "session-file", "json", ...setting ? ["name", "description"] : []];
       if (!["get", "set"].includes(action) || positionals.length !== 4 || training.length || options.machines.length || Object.keys(options).some((k) => !allowed.includes(k))) fail9("Usage: task-label get|set SERVER NODE_JOB_ID [--name TEXT --description TEXT]");
@@ -830,7 +849,8 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     for (const h of result.hosts) {
       console.log(`${h.machine} · ${h.reachable ? "可采集" : "监控不可用"} · ${h.checkedAt || "暂无采集时间"}`);
       for (const card of h.migGpus || []) console.log(`  GPU ${card.index}：${card.note}`);
-      for (const t of h.tasks) console.log(`  ${t.id} · ${t.state} · ${t.name}
+      if(h.tasks.some(t=>t.source==='borrowed'))console.log('  '+loanHint(!result.stale&&!h.tasks.some(t=>t.samplingStale)));
+      for (const t of h.tasks) console.log(t.source==='borrowed'?'  '+borrowedText(t,t.readings):`  ${t.id} · ${t.state} · ${t.name}
   提交者：${t.submitter?.name || "未知"}${t.submitter?.username && t.submitter.username !== t.submitter.name ? "（" + t.submitter.username + "）" : ""}
   描述：${t.description || "未填写描述"}
   分配 GPU：${t.gpuRelease?'已释放显卡':t.assignedGpuIndices?.join(", ") || "—"}`);
@@ -839,7 +859,7 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     return;
   }
   if (command === "logout") {
-    console.log("已退出登录。");
+    console.log("已退出当前命令行会话。");
     return;
   }
   if (command === "use") {
@@ -932,7 +952,7 @@ ${n.body}
     }
     console.log(result.length ? [...result].slice(-50).reverse().map((j) => `${j.id}  ${j.state}${j.historyExpired?"（明细已清理，输出保留）":j.preempted ? "（让位中断，不会自动重跑）" : j.latestAttempt?.gpusReturned ? "（显卡已被对方团队收回，终端保留，空出来后自动接回）" : ""}
   ${j.machine} · ${allocationLabel(j)} · ${j.name || "train"} · 优先级 ${Number.isInteger(j.schedulerPriority) ? 'P'+j.schedulerPriority : ["idle", "normal", "high"].includes(j.priority) ? j.priority : "未提供"}${j.serverCap?.limited&&!j.gpuRelease?' · 本机超额（期望 P'+j.serverCap.requestedPriority+'）':''}${j.schedulerState ? " · 调度 "  + j.schedulerState : ""}${j.queueReason ? "\n  排队原因：" + j.queueReason : ""}${backfillText(j)?"\n  "+backfillText(j):""}
-  ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(j.error||j.reason?' · '+(j.error||j.reason):'')+'\n  ':''}${progressText(j.progress)}${jobTimingText(j) ? "\n  " + jobTimingText(j) : ""}\n  ${gpuMetricsText(j.gpuMetrics)}`).join("\n") : options.key?"当前平台记录中未找到此 key；提交结果仍未知，请保留原 key 继续查询。":"暂无任务。");
+  ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(j.error||j.reason?' · '+(j.error||j.reason):'')+'\n  ':''}${preparationText(j)&&j.preparation?.state==='PREPARING'?preparationText(j):progressText(j.progress)}${j.state==='FAILED'&&(j.preparation?.state==='FAILED'||j.error)?'\n  失败原因：'+(j.preparation?.state==='FAILED'?j.preparation.message:j.error):''}${jobTimingText(j) ? "\n  " + jobTimingText(j) : ""}\n  ${gpuMetricsText(j.gpuMetrics)}`).join("\n") : options.key?"当前平台记录中未找到此 key；提交结果仍未知，请保留原 key 继续查询。":"暂无任务。");
     if (result.length > 50) console.log("显示最近 50 条；完整记录：gpuctl jobs --json");
     return;
   }
@@ -954,7 +974,7 @@ ${n.body}
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main().catch((error2) => {
-    console.error(wantsJSON ? maintenanceJSON({ ok: false, error: error2.message, ...error2.terminal ? { terminal: error2.terminal, ...terminalErrorMetadata(error2) } : {}, ...error2.receipt ? {receipt:error2.receipt} : {}, ...error2.download ? {download:error2.download} : {} }) : `Error: ${maintenanceVisible(error2.message)}`);
+    console.error(wantsJSON ? maintenanceJSON({ ok: false, error: error2.message, ...error2.terminal ? { terminal: error2.terminal, ...terminalErrorMetadata(error2) } : {}, ...error2.receipt ? {receipt:error2.receipt} : {}, ...error2.download ? {download:error2.download} : {} }) : `Error: ${maintenanceVisible(formatAuthHint(error2, activeCommand))}`);
     process.exitCode = 1;
   });
 }

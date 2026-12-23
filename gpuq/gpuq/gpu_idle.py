@@ -147,7 +147,9 @@ def _activity(c, physical, tables, active, sampler, max_gap):
                     other = mig.live_slice(c, peer)
                     if other and other.card_uuid == parent:
                         located.update(pids_on_peer)
-        for gi, ci, pid, _ in rows or ():
+        for gi, ci, pid, _, draws in rows or ():
+            if mig.desktop(c, pid, draws):
+                continue
             if item:
                 if gi is None or ci is None:
                     if owner(pid) == aid:

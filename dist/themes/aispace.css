@@ -23,6 +23,8 @@ body.sb[data-workshop-layout="aispace"] {
   & #app-topbar .brand {width:calc(var(--aispace-sidebar) - 22px);gap:8px;}
   & #app-topbar .brand-wordmark {width:126px;height:18px;}
   & #app-topbar .brand-ring {color:#fff;width:20px;}
+  & #app-topbar #sites :is(a,button,.brand-name,.brand-wordmark,svg):not(.site-panel *),& #app-topbar .acct * {color:#fff;}
+  & #app-topbar #sites.joined .brand {width:auto;}
   & #app-topbar .topbar-right {margin-left:auto;gap:12px;}
   & #app-topbar :is(.command-trigger,.guide-top,.sync,.acct) {color:#fff;border-color:#ffffff60;border-radius:3px;}
   & #app-topbar :is(.command-trigger,.guide-top,.sync,.acct):hover {background:#ffffff20;color:#fff;}
@@ -82,6 +84,8 @@ body.sb[data-workshop-layout="aispace"] {
   & #project-terminal-host:empty::before {color:var(--ink-3);}
   & .dr-toolbar h2 {color:var(--ink);}
   & .resource-portrait .resource-identity {font:500 26px/1.4 var(--sans);letter-spacing:0;margin:12px 0;}
+  & .resource-strip {left:var(--aispace-sidebar);}
+  & .resource-bay-value small {display:none;}
   & .resource-chassis {box-shadow:none;border-radius:3px;background:var(--bg-2);}
   & #account-menu .account-popover,& #mission-control {background:#fff;border-radius:4px;backdrop-filter:none;}
   & #page-community :is(.community-toolbar-actions>.button,.chat-message .community-body,#community-chat-body) {color:var(--ink);}
@@ -109,6 +113,7 @@ body.sb[data-workshop-layout="aispace"] {
     & .jr-dr-h,& .jr-dr-b {padding:16px;}
     & .jr-hud {padding:10px;}
     & .jr-sheet {max-height:calc(100dvh - 24px);width:calc(100% - 24px);}
+    & .resource-strip {left:0;}
     & .resource-portrait .resource-identity {font-size:22px;}
   }
 }
@@ -143,8 +148,8 @@ body.sb[data-workshop-layout="aispace"] {
   & .jr-dr-b {display:flex;flex-direction:column;gap:0;padding:18px 22px;}
   & .jr-dr-b>.jr-tabs {order:-2;margin:0 0 20px;flex-shrink:0;}
   & .jr-dr-b>.jr-tabs button {padding:10px 12px;min-height:44px;font-size:14px;}
-  & .jr-dr-b>.jr-hud {display:none;}
-  & .jr-drawer.aispace-detail .jr-dr-b>.jr-hud {display:grid;}
+  & .jr-dr-b .jr-hud {display:none;}
+  & .jr-drawer.aispace-detail .jr-dr-b .jr-hud {display:grid;}
   & .jr-drawer.aispace-detail .jr-pane {display:none;}
   & .jr-dr-b>.jr-foot {margin-top:20px;flex-shrink:0;}
   & .jr-log {margin:0;border-radius:0;border:1px solid var(--line);background:white;color:#35465c;padding:0;counter-reset:aispace-log;height:auto;min-height:180px;max-height:55vh;line-height:1.8;}
