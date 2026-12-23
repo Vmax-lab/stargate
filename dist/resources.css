@@ -60,7 +60,7 @@
 .sb .resource-arc i.unknown{width:2px;height:17px;margin-left:-1px;background:repeating-linear-gradient(to top,var(--mist) 0 2px,transparent 2px 5px)}
 .sb .resource-arc i.pause{width:7px;height:13px;margin-left:-3.5px;background:linear-gradient(to right,var(--mist) 0 2px,transparent 2px 5px,var(--mist) 5px)}
 /* A server that is not open to me lights nothing up, whatever its cards do. */
-.sb .resource-arc i.closed{width:3px;height:8px;margin-left:-1.5px;border:0;opacity:.7;background:var(--mist)}
+.sb .resource-arc i.closed{width:3px;height:9px;margin-left:-1.5px;border:0;opacity:.85;background:var(--mist)}
 .sb .resource-arc i.closed::before,.sb .resource-arc i.closed:not(.lit)::after{content:none}
 /* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
    lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
@@ -99,6 +99,7 @@
 .sb .resource-unknown>span{padding:0 6px;border-radius:var(--r-2);background:var(--bg);font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);letter-spacing:.04em;color:var(--ink)}
 .sb .resource-band .resource-unknown{flex:none;height:22px;min-width:0;padding:0 2px}
 .sb .resource-band>.resource-swatch{margin-top:4px}
+.sb .resource-band>div>.resource-swatch{margin-right:7px}
 /* Line gauge: a hairline track and the reading drawn over it, with a tick at its end. */
 .sb .resource-tape{position:relative;display:block;height:9px;min-width:48px;margin-top:2px;overflow:hidden}
 .sb .resource-tape::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:var(--line-3)}
@@ -367,7 +368,7 @@
  .sb .resource-arc i.used{--tall:30px}
  .sb .resource-arc i.unknown{height:14px}
  .sb .resource-arc i.pause{width:5px;height:11px;margin-left:-2.5px;background:linear-gradient(to right,var(--mist) 0 1.5px,transparent 1.5px 3.5px,var(--mist) 3.5px)}
- .sb .resource-arc i.closed{height:6px}
+ .sb .resource-arc i.closed{width:2px;height:8px;margin-left:-1px}
  /* The strip to swipe; it runs to both edges of the screen. */
  .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
  .sb .resource-switch::-webkit-scrollbar{display:none}

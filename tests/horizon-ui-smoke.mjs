@@ -23,6 +23,13 @@ const html=`<!doctype html><html><head><meta name="viewport" content="width=devi
       gpus:silent.includes(order)?[]:Array.from({length:machine.cards},(_,index)=>gpu(index,state!=='mixed'||index>4||order===4?'free':order===0&&index>2?'mine':'used'))}));
     render();
   };
+  // Every state a card can be in, or only a server that is not open: the legend must name what is drawn and nothing else.
+  window.rare=only=>{
+    window.fleet(only?[4]:[6,2,2],'free');const hosts=store.data.gpuq.hosts,name=order=>machines[order].id;
+    delete limits[name(only?0:2)];hosts[only?0:2].gpus[0]=gpu(0,'used');
+    if(!only){hosts[0].gpus=[gpu(0,'mine'),gpu(1,'used'),gpu(2,'free'),{...gpu(3,'free'),mig:{enabled:true}},{...gpu(4,'used'),lent:true},{...gpu(5,'free'),processesAvailable:false}];store.data.operationalMaintenance={machines:{[name(1)]:{reason:'更换风扇',since:checkedAt}}};}
+    render();store.data.operationalMaintenance={machines:{}};
+  };
   const render=resourcesUI(store,{machines,getPage:()=>'resources',navigate(){}});window.ready=true;
 </script></body></html>`;
 // Runs in the page. Marks and beams are rotated, so both are walked point by point in their own coordinates.
@@ -69,6 +76,12 @@ try{
       if(!seen.beams||seen.shortest<14||seen.longest<(width<760?40:56))problems.push(`${label} beams ${seen.shortest}–${seen.longest}`);
       // Six servers with 13-letter names have room for every name at every width, and so does the strip to swipe on a phone.
       if((name==='six'||width<760)&&seen.names.some(server=>server.cut))problems.push(label+' cuts '+seen.names.filter(server=>server.cut).map(server=>server.id).join(', '));
+    }
+    for(const [only,names] of [[false,'我的 在用 空闲 半卡 MIG 借用 未知 维护 未开通 · 匿名'],[true,'未开通 · 匿名']]){
+      await page.evaluate(only=>window.rare(only),only);if(shots)await page.screenshot({path:join(shots,`horizon-${width}-${only?'closed':'rare'}.png`)});
+      const legend=await page.evaluate(()=>[...document.querySelectorAll('[data-legend]')].filter(item=>item.getClientRects().length).map(item=>item.textContent.trim()).join(' '));
+      if(legend!==names)problems.push(`${width} the legend says ${legend}, not ${names}`);
+      const sideways=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);if(sideways>0)problems.push(`${width} legend scrolls sideways ${sideways}`);
     }
     await context.close();
   }));

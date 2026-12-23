@@ -458,7 +458,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
       const arc=[...next.content.children].filter(node=>node.matches('.resource-arc,.resource-switch')),marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
       patch(grid,next.content);patch(sky,marks);sky.classList.toggle('empty',!arc.length);if(arriving&&arc.length){arriving=false;sky.querySelector('.resource-arc').classList.add('rise');}
       spy?.disconnect();for(const node of grid.querySelectorAll('[data-resource-machine]'))spy?.observe(node);if(lit){const key=lit;lit=null;light(key);}
-      const used=new Set([...sky.querySelectorAll('.resource-arc i')].flatMap(mark=>[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}
+      const used=new Set([...sky.querySelectorAll('.resource-arc i')].flatMap(mark=>mark.matches('.closed')?['closed']:[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}
     chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
     chrome.querySelector('[data-resource-rule-meta]').textContent='卡位读数：'+(metricMode==='utilization'?'利用率 %':'显存 GiB');
     for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
