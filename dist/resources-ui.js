@@ -7,7 +7,7 @@ import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} f
 import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
-import {bring} from './flow-ui.js';
+import {bring,onPurpose} from './flow-ui.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -483,7 +483,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();
     const box=row(id)?.getBoundingClientRect();if(!box||at===undefined)return;
     const low=box.top-at,below=box.bottom-low-innerHeight+16,room=at-bar()-64;
-    scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'});
+    onPurpose(row(id),()=>scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'}));
   }
   function show(id){selected=id;render();bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
@@ -493,7 +493,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(!button||button.disabled||![grid,chrome,summary].some(part=>part.contains(button)))return;
     if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
     if(button.dataset.resourceSelect){if(selected===button.dataset.resourceSelect)fold();else choose(button.dataset.resourceSelect);return;}
-    if(button.hasAttribute('data-strip-top')){scrollTo({top:0});document.querySelector('#main-content')?.focus({preventScroll:true});return;}
+    if(button.hasAttribute('data-strip-top')){onPurpose(document.documentElement,()=>scrollTo({top:0}));document.querySelector('#main-content')?.focus({preventScroll:true});return;}
     if(button.dataset.stripJump){bring(row(button.dataset.stripJump),{block:'start'});return;}
     if(button.dataset.resourceJump){show(button.dataset.resourceJump);return;}
     // Pressing the open card again folds it.

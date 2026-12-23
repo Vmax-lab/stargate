@@ -92,11 +92,12 @@ try{
   const shot=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(width<760)assert.deepEqual(await smallTargets(),[],name+': every chat control is a 44px target on phones');await page.screenshot({path:join(shots,`chat-${name}-${width}.png`),animations:'disabled'});};
   await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);await shot('lab');await page.locator('#community-messages').evaluate(n=>n.scrollTop=n.scrollHeight);await shot('lab-bottom');
   // Entrances are played by script (dist/flow-ui.js); note which messages get one, so a slow runner cannot miss it.
-  await page.evaluate(()=>{window.entered=[];const play=Element.prototype.animate;Element.prototype.animate=function(frames,options){if(this.dataset.messageId&&frames[0]?.opacity===0)window.entered.push(this.dataset.messageId);return play.call(this,frames,options);};});
+  await page.evaluate(()=>{window.entered=[];window.slid=[];const play=Element.prototype.animate;Element.prototype.animate=function(frames,options){if(this.dataset.messageId&&frames[0]?.opacity===0)window.entered.push(this.dataset.messageId);else if(this.dataset.messageId&&parseFloat(frames[0]?.translate?.split(' ')[1])>1)window.slid.push(this.dataset.messageId);return play.call(this,frames,options);};});
   // Wait for the genuine five-second poll; never call the rendering code from the test.
   messages.push(row(9,peer,'轮询带来的一条新消息。'));await page.locator('[data-message-id="9"]').waitFor();
   await page.waitForFunction(()=>window.entered.length);
   assert.deepEqual(await page.evaluate(()=>[...new Set(window.entered)]),['9'],'only the new message comes in');
+  assert.ok(await page.evaluate(()=>window.slid.includes('8')),'the ones before it slide up to make room');
   await page.waitForTimeout(300);await input.fill('我的新消息');
   assert.deepEqual(await sendStyle(),['false','1','rgb(0, 0, 0)','rgb(237, 238, 240)']);
   await input.press('Enter');await page.locator('[data-message-id="10"]').waitFor();
@@ -111,6 +112,18 @@ try{
   // Notes stay functional on the posts tab after moving out of chat.
   if(width<900)await page.getByRole('tab',{name:'帖子',exact:true}).click();await page.locator('#community-task-notes summary').click();await page.locator('#task-note-lifetime').selectOption('general');await page.locator('#task-note-body').fill('帖子栏中的任务留言');await page.getByRole('button',{name:'发布留言',exact:true}).click();await page.locator('#task-notes-list').filter({hasText:'帖子栏中的任务留言'}).waitFor();
   if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();const count=calls.filter(c=>c.op==='community.notes.list').length;await page.waitForTimeout(5500);assert.equal(calls.filter(c=>c.op==='community.notes.list').length,count,'hidden notes stop polling');}
+  // Someone scrolls up at the very moment the refreshed list is drawn: it stands there, and nothing comes flying after them.
+  await page.locator('#community-messages').evaluate(list=>{
+    list.scrollTop=list.scrollHeight;
+    window.stray=new Promise(done=>new MutationObserver(async(_,watch)=>{
+      watch.disconnect();const from=list.scrollTop,row=list.querySelector('.chat-message'),tops=[];list.scrollTop=0;
+      do{await new Promise(requestAnimationFrame);tops.push(row.getBoundingClientRect().top-list.getBoundingClientRect().top);}while(tops.length<4||list.getAnimations({subtree:true}).some(motion=>motion.playState==='running'));
+      done({from,most:Math.round(Math.max(...tops.map(top=>Math.abs(top-tops.at(-1)))))});
+    }).observe(list,{childList:true}));
+  });
+  messages.push(row(32,peer,'有人正在往上翻'));await page.locator('#chat-refresh').click();const stray=await page.evaluate(()=>window.stray);
+  assert.ok(stray.from>200,JSON.stringify(stray));assert.equal(stray.most,0,'the list stands where it was scrolled to '+JSON.stringify(stray));
+  await page.locator('#community-messages').evaluate(n=>n.scrollTop=n.scrollHeight);
   // History controls float above the list without covering its date separator.
   earlier=true;await page.locator('#chat-refresh').click();await page.locator('#chat-older').waitFor({state:'visible'});assert.ok(await page.locator('#community-messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2),'history controls keep latest messages in view');await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);
   // Watched until everything has come to rest: from the moment a control can be seen it stands clear of the first date.
