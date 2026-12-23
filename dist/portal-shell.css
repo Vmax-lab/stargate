@@ -207,8 +207,11 @@
 }
 .sb .place:focus-visible{outline:2px solid #fff;outline-offset:-4px;z-index:3}
 .sb .place:active img{transform:scale(1.03)}
-.sb .walk{position:fixed;inset:0;z-index:90;overflow:hidden;background:#0a0d16;pointer-events:none}
+.sb .walk{position:fixed;inset:0;z-index:90;overflow:hidden;background:#0a0d16}
 .sb .walk img{width:100%;height:100%;object-fit:cover}
+.sb .walk p{position:absolute;left:max(20px,var(--page-edge));bottom:40px;font-size:20px;color:#fff;animation:walk-slow .4s 1.6s ease-out backwards}
+.sb .walk small{display:block;margin-top:6px;font-size:var(--fs-meta);color:#d9dce6}
+@keyframes walk-slow{from{opacity:0}}
 /* Opening: the pictures settle back from close up, and what is under them follows line by line. */
 @media (prefers-reduced-motion:no-preference){
  .sb #account-menu .account-popover>:not(.places){transition:translate var(--t-slow) var(--ease-move) calc(var(--n,0)*34ms + 60ms),opacity var(--t-base) ease-out calc(var(--n,0)*34ms + 60ms),scale var(--t-base) var(--ease-precise),transform var(--t-quick) var(--ease-precise)!important}

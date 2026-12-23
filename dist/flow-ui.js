@@ -2,10 +2,17 @@
 // that is still there slides from its old place to its new one, what is new comes in and what is gone goes out. The
 // change itself is immediate: only `translate` and `opacity` play on top of it, so a new click, a refresh or a second
 // change can come at any moment and the movement carries on from where it is.
+// Two lines of words never cross: what goes has faded before anything moves, what comes waits until its place is clear,
+// and a row that overtakes others goes out in one place and comes in at the other.
 import {reducedMotion} from './motion-ui.js';
-export const MOVE='cubic-bezier(.32,.72,0,1)',OUT='cubic-bezier(.16,1,.3,1)';
+const curve=(x1,y1,x2,y2)=>{
+  const steps=Array.from({length:81},(_,index)=>{const t=index/80,u=1-t,on=(a,b)=>3*u*u*t*a+3*u*t*t*b+t*t*t;return [on(x1,x2),on(y1,y2)];});
+  return {css:`cubic-bezier(${x1},${y1},${x2},${y2})`,when:done=>steps.find(([,y])=>y>=done)?.[0]??1};
+};
+// MOVE sets off gently and settles slowly; GLIDE takes over from a movement that is already under way.
+const MOVE=curve(.4,.05,.12,1),GLIDE=curve(.32,.72,0,1),OUT='cubic-bezier(.2,.7,.2,1)',EXIT=120;
 const ROOTS='#main-content,dialog[open],.jr-drawer,.jr-sheet',SKIP='svg,script,style,template,.xterm,.resource-arc,.resource-strip,.roll,.ghosts,[data-still]';
-const flights=new Map(),folding=new Map(),NONE={x:0,y:0};
+const flights=new Map(),folding=new Map(),exits=new Set(),NONE={x:0,y:0};
 let armed=null,quietUntil=0;
 const still=()=>reducedMotion()||document.hidden||performance.now()<quietUntil;
 const left=flight=>1-(flight.motion.effect?.getComputedTiming().progress??1);
@@ -19,8 +26,8 @@ function measure(roots){
       const r=el.getBoundingClientRect();
       if(!r.width&&!r.height){if(el.childElementCount&&getComputedStyle(el).display==='contents')walk(el,above,flyX,flyY);continue;}
       const flight=flights.get(el),rest=flight?left(flight):0,x=flyX+(flight?flight.x*rest:0),y=flyY+(flight?flight.y*rest:0);
-      const far=r.bottom<-high/2||r.top>high*1.5;
-      boxes.set(el,{x:r.left-x,y:r.top-y,w:r.width,h:r.height,vx:r.left,vy:r.top,far,above});
+      const far=r.bottom<-high/5||r.top>high*1.2;
+      boxes.set(el,{x:r.left-x,y:r.top-y,w:r.width,h:r.height,vx:r.left,vy:r.top,far,above,n:boxes.size});
       if(!far)walk(el,el,x,y);
     }
   };
@@ -29,9 +36,9 @@ function measure(roots){
   for(const root of boxes.roots)walk(root,root,0,0);
   return boxes;
 }
-function fly(el,x,y,options,opacity){
-  flights.get(el)?.motion.cancel();
-  const motion=el.animate([{translate:`${x}px ${y}px`,...(opacity?{opacity:0}:{})},{translate:'0px 0px',...(opacity?{opacity:1}:{})}],{fill:'backwards',...options}),flight={x,y,motion};
+function fly(el,x,y,options,from){
+  const enter=from!==undefined;flights.get(el)?.motion.cancel();
+  const motion=el.animate([{translate:`${x}px ${y}px`,...(enter?{opacity:from}:{})},{translate:'0px 0px',...(enter?{opacity:1}:{})}],{fill:'backwards',...options}),flight={x,y,motion,enter};
   flights.set(el,flight);
   const done=()=>{if(flights.get(el)===flight){flights.delete(el);el.style.removeProperty('overflow');}};
   motion.finished.then(done,done);return motion;
@@ -43,7 +50,7 @@ export function arm({user=false,dir=0}={}){
   if(still())return;
   if(armed){armed.user||=user;armed.dir||=dir;return;}
   const roots=[...document.querySelectorAll(ROOTS)];
-  armed={roots,boxes:measure(roots),ghosts:[],renewed:new Set(),user,dir};
+  armed={roots,moving:flights.size>0,boxes:measure(roots),ghosts:[],renewed:new Set(),user,dir};
   requestAnimationFrame(play);
 }
 // For a moment nothing slides: the whole page is about to be exchanged, and that has its own movement.
@@ -82,33 +89,46 @@ export function leaving(el,stays){
   const flight=flights.get(el),shut=el.matches('.fold')&&flight?flight.y*left(flight):0;
   armed.ghosts.push({el,box,clone,shut,stays,anchor:el.previousElementSibling||box.above,host:el.closest('dialog,.jr-drawer,.jr-sheet')});
 }
-function gone(ghost,now,was,duration){
+function gone(ghost,now,was,pace){
   const {el,box,clone,shut,anchor,host}=ghost,fold=el.matches('.fold'),layer=document.createElement('div');layer.className='ghosts';layer.setAttribute('aria-hidden','true');
   const base=host?host.getBoundingClientRect():{left:-scrollX,top:-scrollY},sx=host?host.scrollLeft-host.clientLeft:0,sy=host?host.scrollTop-host.clientTop:0;
   Object.assign(layer.style,{width:(host||document.documentElement).scrollWidth+'px',height:(host||document.documentElement).scrollHeight+'px'});
   Object.assign(clone.style,{position:'absolute',margin:'0',right:'auto',bottom:'auto',width:box.w+'px',height:box.h+'px',left:box.vx-base.left+sx+'px',top:box.vy-shut-base.top+sy+'px'});
-  layer.append(clone);(host||document.body).append(layer);
-  // It keeps to what it stood under, wherever that goes.
-  const a=was.boxes.get(anchor),b=now.get(anchor),dx=a&&b?b.x-a.vx:0,dy=a&&b?b.y-a.vy:0,ends=[];
+  layer.append(clone);(host||document.body).append(layer);const ends=[];
   if(fold){
-    clone.style.overflow='clip';const inner=clone.firstElementChild,options={duration,easing:MOVE,fill:'forwards'};
-    const motion=clone.animate([{translate:`0px ${shut}px`},{translate:`${dx}px ${dy-box.h}px`}],options);
+    // An opened section is drawn up again under whatever it hangs from, at the pace of what closes up below it.
+    const a=was.boxes.get(anchor),b=now.get(anchor),dx=a&&b?b.x-a.vx:0,dy=a&&b?b.y-a.vy:0,options={...pace,fill:'both'};
+    clone.style.overflow='clip';const inner=clone.firstElementChild,motion=clone.animate([{translate:`0px ${shut}px`},{translate:`${dx}px ${dy-box.h}px`}],options);
     inner?.animate([{translate:`0px ${-shut}px`},{translate:`0px ${box.h}px`}],options);
     folding.set(el.dataset.fold,{layer,open:()=>shut+(-box.h-shut)*(motion.effect.getComputedTiming().progress??1)});ends.push(motion);
-  }else{
-    const way=was.dir?`${dx-was.dir*22}px ${dy}px`:`${dx}px ${dy-6}px`;
-    clone.animate([{translate:'0px 0px'},{translate:way}],{duration:Math.max(260,duration*.8),easing:MOVE,fill:'forwards'});
-    ends.push(clone.animate([{opacity:getComputedStyle(clone).opacity},{opacity:0}],{duration:200,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'}));
-  }
-  const done=()=>{layer.remove();if(folding.get(el.dataset.fold)?.layer===layer)folding.delete(el.dataset.fold);};
+  }else ends.push(clone.animate([{translate:'0px 0px',opacity:getComputedStyle(clone).opacity},{translate:was.dir?`${was.dir*-20}px 0px`:'0px -5px',opacity:0}],{duration:EXIT,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'}));
+  if(!fold)exits.add(ends[0]);
+  const done=()=>{layer.remove();exits.delete(ends[0]);if(folding.get(el.dataset.fold)?.layer===layer)folding.delete(el.dataset.fold);};
   Promise.all(ends.map(motion=>motion.finished)).then(done,done);
+}
+// The rows that overtake others, or wrap to another line: all but the longest run that keeps its order.
+function overtaking(now,was){
+  const rows=new Map(),out=new Set();
+  for(const [el,b] of now){
+    const a=was.boxes.get(el);if(!a||a.above!==b.above||a.far&&b.far)continue;
+    if(Math.abs(a.x-b.x)>b.w/2&&Math.abs(a.y-b.y)>b.h/2)out.add(el);
+    else if(rows.has(b.above))rows.get(b.above).push([el,a.n]);else rows.set(b.above,[[el,a.n]]);
+  }
+  for(const list of rows.values()){
+    if(list.every(([,n],index)=>!index||list[index-1][1]<n))continue;
+    const ends=[],before=[];
+    for(const [index,[,n]] of list.entries()){let at=ends.findIndex(end=>list[end][1]>n);if(at<0)at=ends.length;before[index]=at?ends[at-1]:-1;ends[at]=index;}
+    const keep=new Set();for(let at=ends.at(-1)??-1;at>=0;at=before[at])keep.add(at);
+    for(const [index,[el]] of list.entries())if(!keep.has(index))out.add(el);
+  }
+  return out;
 }
 function play(){
   const was=armed;armed=null;if(!was||still())return;
   const roots=was.roots.filter(root=>root.isConnected),now=measure(roots),known=new Set(now.roots.filter(root=>was.boxes.roots.includes(root))),fresh=[],shift=new Map();
   // Sections that were only hidden can still have their picture taken.
   for(const [el,box] of was.boxes)if(!now.has(el)&&el.hidden&&el.isConnected&&now.has(box.above)){armed=was;el.hidden=false;for(const motion of el.getAnimations({subtree:true}))motion.finish?.();leaving(el);el.hidden=true;armed=null;}
-  const ghosts=was.ghosts.filter(ghost=>!ghost.stays?.());
+  const ghosts=was.ghosts.filter(ghost=>!ghost.stays?.()),jumps=overtaking(now,was);
   // What changed its place by itself, not just along with what it stands in.
   let reach=0;
   for(const [el,b] of now){
@@ -118,29 +138,53 @@ function play(){
     if(Math.abs(x-above.x)>.5||Math.abs(y-above.y)>.5){if(!driven(el))reach=Math.max(reach,Math.abs(x-above.x),Math.abs(y-above.y));}
     shift.set(el,{x,y});
   }
+  for(const el of jumps){
+    const box=was.boxes.get(el);if(ghosts.length>13||box.vy>innerHeight||box.vy+box.h<0)continue;
+    const clone=picture(el);if(clone)ghosts.push({el,box,clone,shut:0,host:el.closest('dialog,.jr-drawer,.jr-sheet')});
+  }
   for(const {el,box} of ghosts)if(el.matches('.fold'))reach=Math.max(reach,box.h);
-  const duration=Math.round(Math.min(600,360+Math.min(reach,innerHeight)*.32)),options={duration,easing:MOVE},high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v));
+  // Something new among rows that are still on their way: they are taken over too, so that it can wait for them.
+  if(!reach&&flights.size&&(fresh.length||jumps.size))reach=1;
+  // A movement under way is taken over at once; otherwise what goes has the first moment to itself.
+  const way=was.moving?GLIDE:MOVE,wait=!was.moving&&ghosts.some(({el})=>!el.matches('.fold'))?EXIT-30:0,pace={duration:Math.round(Math.min(640,420+Math.min(reach,innerHeight)*.3)),delay:wait,easing:way.css};
+  const high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v)),movers=[];
   if(reach){
     const sums=new Map();
     for(const [el,b] of now){
-      const a=was.boxes.get(el),up=sums.get(b.above)||NONE;
+      const a=was.boxes.get(el),up=sums.get(b.above)===undefined?NONE:sums.get(b.above);
+      if(jumps.has(el)||!up){flights.get(el)?.motion.cancel();sums.set(el,null);continue;}
       if(!a){sums.set(el,up);continue;}
       const x=limit(a.vx-b.x),y=limit(a.vy-b.y),mine={x:x-up.x,y:y-up.y},moves=(Math.abs(mine.x)>.5||Math.abs(mine.y)>.5)&&!(a.far&&b.far);
       if(moves&&driven(el)){sums.set(el,{x,y});continue;}
-      if(moves){fly(el,mine.x,mine.y,options);sums.set(el,{x,y});}
+      // Still on its way in, and its place has not changed: let it finish. Otherwise it comes in at its new place.
+      const flight=flights.get(el),place=shift.get(el),above=shift.get(b.above)||NONE;
+      if(flight?.enter&&Math.abs(place.x-above.x)<.5&&Math.abs(place.y-above.y)<.5){sums.set(el,{x,y});continue;}
+      if(moves){fly(el,mine.x,mine.y,pace,flight?.enter?+getComputedStyle(el).opacity:undefined);sums.set(el,{x,y});if(Math.abs(y)>1)movers.push({el,x:b.x,w:b.w,h:b.h,from:b.y+y,by:-y});}
       else{flights.get(el)?.motion.cancel();sums.set(el,up);}
     }
   }
-  for(const ghost of ghosts)gone(ghost,now,was,duration);
+  for(const ghost of ghosts)gone(ghost,now,was,pace);
+  // What is still fading, from this change or the one before it.
+  const fading=Math.max(0,...[...exits].map(motion=>EXIT-10-(motion.currentTime||0)));
+  // How long until nothing that moves still stands on this place. Rows have some air above and below their words.
+  const clear=(el,box)=>{
+    let part=0;const air=h=>Math.min(14,h*.2);
+    for(const row of movers){
+      if(row.x>=box.x+box.w||row.x+row.w<=box.x||row.el.contains(el))continue;
+      const done=row.by>0?(box.y+box.h-air(box.h)-row.from-air(row.h))/row.by:(row.from+row.h-air(row.h)-box.y-air(box.h))/-row.by;
+      if(done>part&&done<=1)part=done;
+    }
+    return Math.max(fading,part?wait+pace.duration*way.when(part):0);
+  };
   let order=0;
-  for(const el of fresh){
+  for(const el of [...fresh,...jumps]){
     const box=now.get(el);
     if(box.y>innerHeight||box.y+box.h<0||order>24||['absolute','fixed'].includes(getComputedStyle(el).position))continue;
     if(el.matches('.fold')){
       const old=folding.get(el.dataset.fold),from=old?old.open():-box.h;old?.layer.remove();folding.delete(el.dataset.fold);
-      el.style.overflow='clip';fly(el,0,from,options);if(el.firstElementChild)fly(el.firstElementChild,0,-from,options);continue;
+      el.style.overflow='clip';fly(el,0,from,pace);if(el.firstElementChild)fly(el.firstElementChild,0,-from,pace);continue;
     }
-    fly(el,was.dir*30,was.dir?0:16,{duration:460,delay:Math.min(order++,10)*30+(reach>24?duration*.34:ghosts.length?70:0),easing:OUT},true);
+    fly(el,was.dir*30,was.dir?0:12,{duration:440,delay:Math.round(clear(el,box)+Math.min(order++,10)*26),easing:OUT},0);
   }
   if(was.user)for(const el of was.renewed)if(el.isConnected&&now.has(el)&&was.boxes.has(el))el.animate([{opacity:.1},{opacity:1}],{duration:340,easing:'ease-out'});
 }

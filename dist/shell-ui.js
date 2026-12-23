@@ -33,7 +33,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     return ()=>{
       if(old){Object.assign(old.style,{position:'absolute',margin:'0',left:head.left+'px',top:head.top+'px',width:head.width+'px',height:head.height+'px'});layer.append(old);document.body.append(layer);}
       page.classList.add('leaving');page.inert=true;Object.assign(page.style,{left:at.left+'px',top:at.top+'px',width:at.width+'px'});
-      const away=[page,layer].flatMap(node=>[node.animate([{transform:'none'},{transform:`translateX(${side*-72}px)`}],{duration:320,easing:'cubic-bezier(.2,0,0,1)',fill:'forwards'}),node.animate([{opacity:1},{opacity:0}],{duration:170,easing:'ease-out',fill:'forwards'})]);
+      const away=[page,layer].flatMap(node=>[node.animate([{transform:'none'},{transform:`translateX(${side*-56}px)`}],{duration:220,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'}),node.animate([{opacity:1},{opacity:0}],{duration:150,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'})]);
       clear=()=>{clear=null;for(const motion of away)motion.cancel();layer.remove();page.classList.remove('leaving');page.inert=false;for(const name of ['left','top','width'])page.style.removeProperty(name);};
       const own=clear;away[0].finished.then(()=>{if(clear===own)clear();},()=>{});
     };
@@ -48,8 +48,8 @@ export function shellUI(store,{navigate,getPage,toast}){
     if(still)return;
     const target=q(`[data-page="${CSS.escape(next)}"]`);
     if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,7);
-      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*96}px)`},{opacity:1,transform:'none'}],{duration:620,delay:90+index*45,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}));}
-    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:560,easing:'cubic-bezier(.32,.72,0,1)'});
+      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'}));}
+    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:520,easing:'cubic-bezier(.4,.05,.12,1)'});
   }
   document.addEventListener('click',event=>{
     for(const menu of menus())if(!menu.contains(event.target))menu.open=false;

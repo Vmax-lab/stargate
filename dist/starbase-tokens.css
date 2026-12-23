@@ -85,7 +85,7 @@
   --t-instant:var(--t-fast); /* v2 name */
   --t-quick:200ms;    /* hover, colour, small text swaps */
   --t-base:380ms;--t-panel:520ms;--t-slow:640ms;--t-pulse:2400ms; /* t-panel: drawers and sheets */
-  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);--ease-move:cubic-bezier(.32,.72,0,1);--ease-exit:cubic-bezier(.4,0,.6,1);
+  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);--ease-move:cubic-bezier(.4,.05,.12,1);--ease-exit:cubic-bezier(.4,0,.6,1);
   /* measured value, symmetric */
   font-family:var(--sans);color:var(--ink);background:var(--bg);
   font-size:var(--fs-body);line-height:1.6;letter-spacing:.005em;

@@ -22,7 +22,7 @@
  @starting-style{.sb .copy-help-popup:is(:popover-open,.is-open){opacity:0;transform:translateY(-14px) scale(.92)}}
  /* Sheets rise into the middle; drawers slide from their edge. */
  .sb dialog:not(.inline){--away:translateY(18px) scale(.97);opacity:0;transform:var(--away);transition:transform 260ms var(--ease-exit),opacity 220ms ease-in,overlay 260ms allow-discrete,display 260ms allow-discrete}
- .sb dialog[open]:not(.inline){opacity:1;transform:none;transition:transform var(--t-panel) var(--ease-precise),opacity 240ms ease-out,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
+ .sb dialog[open]:not(.inline){opacity:1;transform:none;transition:transform var(--t-panel) var(--ease-move),opacity 240ms ease-out,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
  @starting-style{.sb dialog[open]:not(.inline){opacity:0;transform:translateY(44px) scale(.955)}}
  .sb dialog:not([open]){pointer-events:none}
  .sb dialog::backdrop{opacity:0;transition:opacity 260ms ease-in,overlay 260ms allow-discrete,display 260ms allow-discrete}

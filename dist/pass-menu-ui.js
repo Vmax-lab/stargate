@@ -35,7 +35,7 @@ export function signOutText({team=false,portal=null,operator=false,together=fals
 
 // The sites, each a window onto the same morning: the main site has the whole horizon, STARGATE the part seen from orbit,
 // Mission the ridge. STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
-const PLACES=[['portal','J4RV1S 主站','返回主站','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','ridge']];
+const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','ridge']];
 // Links to the main site. All but its front page say where they come from and, when followed, keep this tab's place,
 // so the page there can offer 「返回 STARGATE」.
 function leave(node,path){const front=path==='/';node.href=identityPortalLink(path,{from:!front});node.onclick=front?null:()=>{preparePortalReturn(path);};}
@@ -45,10 +45,12 @@ function walkInto(event){
   const link=event.currentTarget,picture=link.querySelector('img');
   if(event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||reducedMotion()||!picture.naturalWidth)return;
   event.preventDefault();
-  const from=picture.getBoundingClientRect(),walk=document.createElement('div'),wide=innerWidth,high=innerHeight;walk.className='walk';walk.append(picture.cloneNode());document.body.append(walk);
+  const from=picture.getBoundingClientRect(),walk=document.createElement('div'),wide=innerWidth,high=innerHeight;walk.className='walk';walk.innerHTML=`<p role="status">正在打开 ${esc(link.querySelector('b').textContent)}…<small>点一下就留在这里</small></p>`;walk.prepend(picture.cloneNode());document.body.append(walk);
   const scale=Math.max(from.width/wide,from.height/high),start=`translate(${from.left+from.width/2-wide/2}px,${from.top+from.height/2-high/2}px) scale(${scale})`;
   walk.animate([{opacity:0,transform:start},{opacity:1,offset:.12},{opacity:1,transform:'none'}],{duration:560,easing:'cubic-bezier(.45,0,.1,1)',fill:'forwards'});
-  setTimeout(()=>{location.href=link.href;},380);setTimeout(()=>walk.remove(),8000);
+  // A slow answer says so after a moment, and a press (or Esc) stays here after all.
+  const go=setTimeout(()=>{location.href=link.href;},380),stay=event=>{if(event.type==='keydown'&&event.key!=='Escape')return;clearTimeout(go);window.stop();walk.remove();removeEventListener('keydown',stay);};
+  walk.addEventListener('click',stay);addEventListener('keydown',stay);
 }
 addEventListener('pageshow',()=>{for(const walk of document.querySelectorAll('.walk'))walk.remove();});
 // Whose accounts these are, or whose site our administrator is looking after. On a phone the two parts take a line each.
@@ -61,7 +63,7 @@ export function installSites({portal=null,team=false,site=null}={}){
   const brand=document.querySelector('#brand'),label=document.querySelector('#brand-site'),places=document.querySelector('#sites'),menu=document.querySelector('#account-menu');
   if(site||team){if(team)teamLabel(label,site,false);else label.textContent=site;label.hidden=false;if(site)brand.setAttribute('aria-label',`STARGATE · ${site} 算力`);}
   if(!portal&&!team)return;
-  places.innerHTML=(team?[['team','团队首页','返回团队首页','/','home']]:PLACES).map(place).join('');places.hidden=false;menu.classList.add('has-places');
+  places.innerHTML=(team?[['team','团队首页','团队自己的入口','/','home']]:PLACES).map(place).join('');places.hidden=false;menu.classList.add('has-places');
   for(const [id,,,path] of team?[['team',,,'/']]:PLACES){
     const link=places.querySelector(`[data-site=${id}]`);
     if(!path){link.addEventListener('click',event=>{event.preventDefault();menu.open=false;menu.querySelector('summary').focus();});continue;}
@@ -85,7 +87,7 @@ export function renderPass(store,{portal=null,team=false,site=null}={}){
   // Our administrator inside a team's site: the way back and who is being looked after take the team's own place.
   if(team){
     const back=q('#sites [data-site=team]'),view=platform?'orbit':'home';back.href=platform||'/';
-    back.querySelector('b').textContent=platform?'返回 STARGATE':'团队首页';back.querySelector('small').textContent=platform?`正在代管 ${site||'团队站'}`:'返回团队首页';
+    back.querySelector('b').textContent=platform?'返回 STARGATE':'团队首页';back.querySelector('small').textContent=platform?`正在代管 ${site||'团队站'}`:'团队自己的入口';
     if(back.dataset.view!==view){back.dataset.view=view;back.querySelector('img').src=`./places/${view}.webp`;}
     teamLabel(q('#brand-site'),site,!!platform);
   }
