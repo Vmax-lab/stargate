@@ -177,7 +177,7 @@ export function datasetsUI(store,toast){
   function openDataset(dataset){
     if(selected===dataset&&!q('[data-dataset-files]').hidden){closeBrowse();return;}
     const files=q('[data-dataset-files]'),place=card(machine())?.querySelector('[data-storage-datasets]'),row=[...place?.querySelectorAll('[data-dataset-row]')||[]].find(node=>node.dataset.datasetRow===dataset);
-    arm({user:true});files.hidden=true;selected=dataset;path='.';if(row)row.after(files);else place?.append(files);markOpen();
+    arm({user:true});if(!files.hidden)leaving(files);files.hidden=true;selected=dataset;path='.';if(row)row.after(files);else place?.append(files);markOpen();
     void run(async()=>{await browse();files.scrollIntoView({block:'nearest',behavior:reducedMotion()?'instant':'smooth'});});
   }
   function build(machines){

@@ -18,16 +18,18 @@ const still=()=>reducedMotion()||document.hidden||performance.now()<quietUntil;
 const left=flight=>1-(flight.motion.effect?.getComputedTiming().progress??1);
 
 // Where everything visible stands: laid out (x, y: without our own movement) and as seen (vx, vy).
-function measure(roots){
-  const boxes=new Map(),high=innerHeight;
+function measure(roots,asleep){
+  const boxes=new Map(),high=innerHeight;boxes.asleep=asleep||new Set();
   const walk=(parent,above,flyX,flyY)=>{
     for(const el of parent.children){
-      if(el.matches(SKIP))continue;
+      // What a closed section holds has a size too, but nobody sees it.
+      if(el.matches(SKIP)||parent.tagName==='DETAILS'&&!parent.open&&el.tagName!=='SUMMARY')continue;
       const r=el.getBoundingClientRect();
       if(!r.width&&!r.height){if(el.childElementCount&&getComputedStyle(el).display==='contents')walk(el,above,flyX,flyY);continue;}
       const flight=flights.get(el),rest=flight?left(flight):0,x=flyX+(flight?flight.x*rest:0),y=flyY+(flight?flight.y*rest:0);
       const far=r.bottom<-high/5||r.top>high*1.2;
       boxes.set(el,{x:r.left-x,y:r.top-y,w:r.width,h:r.height,vx:r.left,vy:r.top,far,above,n:boxes.size});
+      if(asleep?asleep.has(el):onWay(el)){boxes.asleep.add(el);continue;}
       if(!far)walk(el,el,x,y);
     }
   };
@@ -43,6 +45,8 @@ function fly(el,x,y,options,from){
   const done=()=>{if(flights.get(el)===flight){flights.delete(el);el.style.removeProperty('overflow');}};
   motion.finished.then(done,done);return motion;
 }
+// How far sideways, going by the end that moved less: what is set flush right and grows does not travel.
+const step=(from,to,was,is)=>{const start=from-to,end=start+was-is;return start*end<=0?0:Math.abs(start)<Math.abs(end)?start:end;};
 // Someone else is moving this element right now (a page coming in, a drawer): that is not a change of place.
 const driven=el=>el.getAnimations().some(motion=>motion!==flights.get(el)?.motion&&motion.playState==='running'&&(motion.transitionProperty||'transform')==='transform');
 
@@ -55,6 +59,10 @@ export function arm({user=false,dir=0}={}){
 }
 // For a moment nothing slides: the whole page is about to be exchanged, and that has its own movement.
 export function quiet(){armed=null;quietUntil=performance.now()+40;for(const {motion} of [...flights.values()])motion.cancel();}
+// A block on its way in with its page carries its rows along; until it is there, nothing inside it moves by itself.
+const carriers=new WeakMap();
+export const carried=(block,motion)=>carriers.set(block,motion);
+const onWay=el=>{const motion=carriers.get(el);return motion?.playState==='running'&&(motion.effect.getComputedTiming().progress??0)<.5;};
 export const renewed=nodes=>{if(armed)for(const el of nodes)if(!el.closest('[data-tick]'))armed.renewed.add(el);};
 
 // `next` takes over from `old`: what stood there before now counts as where the new one comes from.
@@ -100,7 +108,7 @@ function gone(ghost,now,was,pace){
     const a=was.boxes.get(anchor),b=now.get(anchor),dx=a&&b?b.x-a.vx:0,dy=a&&b?b.y-a.vy:0,options={...pace,fill:'both'};
     clone.style.overflow='clip';const inner=clone.firstElementChild,motion=clone.animate([{translate:`0px ${shut}px`},{translate:`${dx}px ${dy-box.h}px`}],options);
     inner?.animate([{translate:`0px ${-shut}px`},{translate:`0px ${box.h}px`}],options);
-    folding.set(el.dataset.fold,{layer,open:()=>shut+(-box.h-shut)*(motion.effect.getComputedTiming().progress??1)});ends.push(motion);
+    folding.set(el.dataset.fold,{layer,anchor,open:()=>shut+(-box.h-shut)*(motion.effect.getComputedTiming().progress??1)});ends.push(motion);
   }else ends.push(clone.animate([{translate:'0px 0px',opacity:getComputedStyle(clone).opacity},{translate:was.dir?`${was.dir*-20}px 0px`:'0px -5px',opacity:0}],{duration:EXIT,easing:'cubic-bezier(.3,0,.7,1)',fill:'forwards'}));
   if(!fold)exits.add(ends[0]);
   const done=()=>{layer.remove();exits.delete(ends[0]);if(folding.get(el.dataset.fold)?.layer===layer)folding.delete(el.dataset.fold);};
@@ -125,7 +133,7 @@ function overtaking(now,was){
 }
 function play(){
   const was=armed;armed=null;if(!was||still())return;
-  const roots=was.roots.filter(root=>root.isConnected),now=measure(roots),known=new Set(now.roots.filter(root=>was.boxes.roots.includes(root))),fresh=[],shift=new Map();
+  const roots=was.roots.filter(root=>root.isConnected),now=measure(roots,was.boxes.asleep),known=new Set(now.roots.filter(root=>was.boxes.roots.includes(root))),fresh=[],shift=new Map();
   // Sections that were only hidden can still have their picture taken.
   for(const [el,box] of was.boxes)if(!now.has(el)&&el.hidden&&el.isConnected&&now.has(box.above)){armed=was;el.hidden=false;for(const motion of el.getAnimations({subtree:true}))motion.finish?.();leaving(el);el.hidden=true;armed=null;}
   const ghosts=was.ghosts.filter(ghost=>!ghost.stays?.()),jumps=overtaking(now,was);
@@ -134,7 +142,7 @@ function play(){
   for(const [el,b] of now){
     const a=was.boxes.get(el),above=shift.get(b.above)||NONE;
     if(!a){shift.set(el,above);const box=was.boxes.get(b.above);if(known.has(b.above)||box&&!box.far)fresh.push(el);continue;}
-    const x=a.x-b.x,y=a.y-b.y;
+    const x=step(a.x,b.x,a.w,b.w),y=a.y-b.y;
     if(Math.abs(x-above.x)>.5||Math.abs(y-above.y)>.5){if(!driven(el))reach=Math.max(reach,Math.abs(x-above.x),Math.abs(y-above.y));}
     shift.set(el,{x,y});
   }
@@ -145,21 +153,30 @@ function play(){
   for(const {el,box} of ghosts)if(el.matches('.fold'))reach=Math.max(reach,box.h);
   // Something new among rows that are still on their way: they are taken over too, so that it can wait for them.
   if(!reach&&flights.size&&(fresh.length||jumps.size))reach=1;
+  // A section that opens again under another row does not carry on from where it was: the old one fades, the new one is drawn out.
+  let elsewhere=false;
+  for(const el of fresh){
+    const old=el.matches('.fold')&&folding.get(el.dataset.fold);if(!old||old.anchor===el.previousElementSibling)continue;
+    elsewhere=true;folding.delete(el.dataset.fold);const motion=old.layer.animate([{opacity:1},{opacity:0}],{duration:EXIT,fill:'forwards'});
+    exits.add(motion);motion.finished.finally(()=>{exits.delete(motion);old.layer.remove();}).catch(()=>{});
+  }
   // A movement under way is taken over at once; otherwise what goes has the first moment to itself.
-  const way=was.moving?GLIDE:MOVE,wait=!was.moving&&ghosts.some(({el})=>!el.matches('.fold'))?EXIT-30:0,pace={duration:Math.round(Math.min(640,420+Math.min(reach,innerHeight)*.3)),delay:wait,easing:way.css};
-  const high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v)),movers=[];
+  const way=was.moving&&!elsewhere?GLIDE:MOVE,wait=elsewhere||!was.moving&&ghosts.some(({el})=>!el.matches('.fold'))?EXIT-30:0,pace={duration:Math.round(Math.min(640,420+Math.min(reach,innerHeight)*.3)),delay:wait,easing:way.css};
+  const high=innerHeight*1.2,limit=v=>Math.max(-high,Math.min(high,v)),movers=[],coming=[];
   if(reach){
     const sums=new Map();
     for(const [el,b] of now){
       const a=was.boxes.get(el),up=sums.get(b.above)===undefined?NONE:sums.get(b.above);
       if(jumps.has(el)||!up){flights.get(el)?.motion.cancel();sums.set(el,null);continue;}
       if(!a){sums.set(el,up);continue;}
-      const x=limit(a.vx-b.x),y=limit(a.vy-b.y),mine={x:x-up.x,y:y-up.y},moves=(Math.abs(mine.x)>.5||Math.abs(mine.y)>.5)&&!(a.far&&b.far);
+      const x=limit(step(a.vx,b.x,a.w,b.w)),y=limit(a.vy-b.y),mine={x:x-up.x,y:y-up.y},moves=(Math.abs(mine.x)>.5||Math.abs(mine.y)>.5)&&!(a.far&&b.far);
       if(moves&&driven(el)){sums.set(el,{x,y});continue;}
       // Still on its way in, and its place has not changed: let it finish. Otherwise it comes in at its new place.
       const flight=flights.get(el),place=shift.get(el),above=shift.get(b.above)||NONE;
-      if(flight?.enter&&Math.abs(place.x-above.x)<.5&&Math.abs(place.y-above.y)<.5){sums.set(el,{x,y});continue;}
-      if(moves){fly(el,mine.x,mine.y,pace,flight?.enter?+getComputedStyle(el).opacity:undefined);sums.set(el,{x,y});if(Math.abs(y)>1)movers.push({el,x:b.x,w:b.w,h:b.h,from:b.y+y,by:-y});}
+      if(flight?.enter&&Math.abs(place.x-above.x)<.5&&Math.abs(place.y-above.y)<.5){sums.set(el,{x,y});coming.push([el,b,flight]);continue;}
+      // Hardly to be seen yet, and pushed on by something newer: it comes in again at its new place.
+      if(moves&&flight?.enter&&+getComputedStyle(el).opacity<.4){flight.motion.cancel();sums.set(el,null);fresh.push(el);continue;}
+      if(moves){fly(el,mine.x,mine.y,pace,flight?.enter?+getComputedStyle(el).opacity:undefined);sums.set(el,{x,y});if(Math.abs(x)>1||Math.abs(y)>1)movers.push({el,x:b.x,y:b.y,w:b.w,h:b.h,dx:x,dy:y});}
       else{flights.get(el)?.motion.cancel();sums.set(el,up);}
     }
   }
@@ -167,22 +184,28 @@ function play(){
   // What is still fading, from this change or the one before it.
   const fading=Math.max(0,...[...exits].map(motion=>EXIT-10-(motion.currentTime||0)));
   // How long until nothing that moves still stands on this place. Rows have some air above and below their words.
+  const off=(from,size,by,start,length)=>by>0?(start+length-from)/by:by<0?(from+size-start)/-by:Infinity,apart=(a,size,start,length)=>a>=start+length?1:a+size<=start?-1:0;
   const clear=(el,box)=>{
-    let part=0;const air=h=>Math.min(14,h*.2);
+    let part=0;const air=h=>Math.min(14,h*.2),y=box.y+air(box.h),h=box.h-2*air(box.h);
     for(const row of movers){
-      if(row.x>=box.x+box.w||row.x+row.w<=box.x||row.el.contains(el))continue;
-      const done=row.by>0?(box.y+box.h-air(box.h)-row.from-air(row.h))/row.by:(row.from+row.h-air(row.h)-box.y-air(box.h))/-row.by;
+      const ry=row.y+air(row.h),rh=row.h-2*air(row.h),sideways=apart(row.x,row.w,box.x,box.w),upright=apart(ry,rh,y,h);
+      if(sideways&&sideways===apart(row.x+row.dx,row.w,box.x,box.w)||upright&&upright===apart(ry+row.dy,rh,y,h)||row.el.contains(el))continue;
+      const done=Math.min(...[off(row.x+row.dx,row.w,-row.dx,box.x,box.w),off(ry+row.dy,rh,-row.dy,y,h)].filter(value=>value>0&&value<=1),2);
       if(done>part&&done<=1)part=done;
     }
     return Math.max(fading,part?wait+pace.duration*way.when(part):0);
   };
+  // What had only just begun to come in waits again if something now has to pass over its place.
+  for(const [el,box,{x,y,motion}] of coming){const wait=clear(el,box);if(wait>fading&&+getComputedStyle(el).opacity<.2)fly(el,x,y,{duration:motion.effect.getTiming().duration,delay:Math.round(wait),easing:OUT},0);}
   let order=0;
   for(const el of [...fresh,...jumps]){
     const box=now.get(el);
     if(box.y>innerHeight||box.y+box.h<0||order>24||['absolute','fixed'].includes(getComputedStyle(el).position))continue;
     if(el.matches('.fold')){
       const old=folding.get(el.dataset.fold),from=old?old.open():-box.h;old?.layer.remove();folding.delete(el.dataset.fold);
-      el.style.overflow='clip';fly(el,0,from,pace);if(el.firstElementChild)fly(el.firstElementChild,0,-from,pace);continue;
+      // The row it hangs from may be moving too: the section goes along with it.
+      const lead=flights.get(el.previousElementSibling),along=lead&&!lead.enter?lead:NONE;
+      el.style.overflow='clip';fly(el,along.x,from+along.y,pace);if(el.firstElementChild)fly(el.firstElementChild,0,-from,pace);continue;
     }
     fly(el,was.dir*30,was.dir?0:12,{duration:440,delay:Math.round(clear(el,box)+Math.min(order++,10)*26),easing:OUT},0);
   }

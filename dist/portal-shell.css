@@ -216,9 +216,11 @@
 @media (prefers-reduced-motion:no-preference){
  .sb #account-menu .account-popover>:not(.places){transition:translate var(--t-slow) var(--ease-move) calc(var(--n,0)*34ms + 60ms),opacity var(--t-base) ease-out calc(var(--n,0)*34ms + 60ms),scale var(--t-base) var(--ease-precise),transform var(--t-quick) var(--ease-precise)!important}
  .sb .account-popover>:nth-child(3){--n:1}.sb .account-popover>:nth-child(4){--n:2}.sb .account-popover>:nth-child(5){--n:3}.sb .account-popover>:nth-child(6){--n:4}.sb .account-popover>:nth-child(7){--n:5}.sb .account-popover>:nth-child(n+8){--n:6}
- .sb #account-menu:not([open]) .account-popover>:not(.places){translate:0 26px;opacity:0;transition-delay:0s!important;transition-duration:var(--t-quick)!important}
+ .sb #account-menu:not([open]) .account-popover>:not(.places){translate:0 26px;opacity:0;transition-delay:0s!important;transition-duration:var(--t-quick),60ms,0s,0s!important}
  .sb #account-menu:not([open]) .place img{transform:scale(1.35);transition-duration:var(--t-quick)}
- .sb #account-menu:not([open]) .place-words{transform:translateY(16px);transition-duration:var(--t-quick)}
+ .sb .place :is(.place-words,em){transition:transform var(--t-panel) var(--ease-precise),opacity 200ms ease-out 110ms}
+ .sb #account-menu:not([open]) .place :is(.place-words,em){opacity:0;transition:transform var(--t-quick) ease-in,opacity 60ms linear}
+ .sb #account-menu:not([open]) .place-words{transform:translateY(16px)}
 }
 
 /* Below the sites: who, the account itself (on the main site), this site's own things, then one way out with its scope. */

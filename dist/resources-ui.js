@@ -10,7 +10,7 @@ import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borr
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
-function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/></svg></summary><div class="resource-info-content" role="note">${text}</div></details>`;}
+function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/></svg></summary><div class="resource-info-content" role="note"><div>${text}</div></div></details>`;}
 const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未采到进程时仍可能有任务占卡。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'卡位显示调度器已分配的任务，进程归属另按节点确认。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
 function clock(value,seconds=false){return Number.isFinite(Date.parse(value))?new Date(value).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{})}):'—';}
 // Each server says in one line why its cards are not offered as free.

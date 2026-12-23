@@ -4,7 +4,7 @@ import {roomForPage,roomOrder} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
 import {skyReading} from './sky-ui.js';
 import {installWordmark} from './startup-ui.js';
-import {installFlow,quiet,picture,arm} from './flow-ui.js';
+import {installFlow,quiet,picture,arm,carried} from './flow-ui.js';
 import {patch} from './patch-ui.js';
 
 export function shellUI(store,{navigate,getPage,toast}){
@@ -48,7 +48,8 @@ export function shellUI(store,{navigate,getPage,toast}){
     if(still)return;
     const target=q(`[data-page="${CSS.escape(next)}"]`);
     if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,7);
-      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'}));}
+      const foot=q('.sky-footer');entrance=foot?[foot.animate([{opacity:0},{opacity:1}],{duration:260,delay:230,easing:'ease-out',fill:'backwards'})]:[];
+      entrance.push(...blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*72}px)`},{opacity:1,offset:.55},{opacity:1,transform:'none'}],{duration:560,delay:115+index*28,easing:'cubic-bezier(.2,.7,.2,1)',fill:'backwards'})));for(const [index,motion] of entrance.slice(-blocks.length||Infinity).entries())carried(blocks[index],motion);}
     const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:520,easing:'cubic-bezier(.4,.05,.12,1)'});
   }
   document.addEventListener('click',event=>{

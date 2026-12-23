@@ -26,7 +26,7 @@ export function containerContextPrompt({environmentMode,trainingTarget,source=''
 }
 const infoMark='<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.25"/><path d="M8 7v4M8 4.5v.1"/></svg>';
 export function infoHTML(text,label='说明'){
-  return `<details class="ui-info"><summary aria-label="${escapeUI(label)}">${infoMark}</summary><div class="ui-info-content" role="note">${escapeUI(text)}</div></details>`;
+  return `<details class="ui-info"><summary aria-label="${escapeUI(label)}">${infoMark}</summary><div class="ui-info-content" role="note"><span>${escapeUI(text)}</span></div></details>`;
 }
 // Keep the original node and its aria-describedby ID when moving copy offscreen.
 export function discloseInfo(element,label='说明'){

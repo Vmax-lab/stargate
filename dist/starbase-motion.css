@@ -14,20 +14,28 @@
  .sb :is(.account-menu,.resource-info,.ui-info)::details-content{transition:content-visibility var(--t-quick) allow-discrete}
  .sb :is(.account-popover,.resource-info-content,.ui-info-content){transition:transform var(--t-base) var(--ease-move),opacity var(--t-fast) ease-out}
  .sb .account-popover{transition-duration:var(--t-panel),var(--t-fast)}
- .sb :is(.account-menu,.resource-info,.ui-info):not([open])>:is(.account-popover,.resource-info-content,.ui-info-content){opacity:0;transform:translateY(-14px) scale(.94);transition-duration:var(--t-quick)}
+ .sb :is(.account-menu,.resource-info,.ui-info):not([open])>:is(.account-popover,.resource-info-content,.ui-info-content){opacity:0;transform:translateY(-14px) scale(.94);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms}
  .sb .account-menu:not([open])>.account-popover{transform:translateY(-20px) scale(.86)}
  @starting-style{.sb [open]>:is(.account-popover,.resource-info-content,.ui-info-content){opacity:0;transform:translateY(-18px) scale(.92)}}
- .sb .copy-help-popup{opacity:0;transform:translateY(-10px) scale(.95);transition:transform var(--t-quick) ease-out,opacity var(--t-quick) ease-out,overlay var(--t-quick) allow-discrete,display var(--t-quick) allow-discrete}
- .sb .copy-help-popup:is(:popover-open,.is-open){opacity:1;transform:none;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out,overlay var(--t-base) allow-discrete,display var(--t-base) allow-discrete}
+ .sb .copy-help-popup{opacity:0;transform:translateY(-10px) scale(.95);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms,overlay var(--t-quick) allow-discrete,display var(--t-quick) allow-discrete}
+ .sb .copy-help-popup:is(:popover-open,.is-open){opacity:1;transform:none;transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,overlay var(--t-base) allow-discrete,display var(--t-base) allow-discrete}
  @starting-style{.sb .copy-help-popup:is(:popover-open,.is-open){opacity:0;transform:translateY(-14px) scale(.92)}}
  /* Sheets rise into the middle; drawers slide from their edge. */
- .sb dialog:not(.inline){--away:translateY(18px) scale(.97);opacity:0;transform:var(--away);transition:transform 260ms var(--ease-exit),opacity 220ms ease-in,overlay 260ms allow-discrete,display 260ms allow-discrete}
- .sb dialog[open]:not(.inline){opacity:1;transform:none;transition:transform var(--t-panel) var(--ease-move),opacity 240ms ease-out,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
+ .sb dialog:not(.inline){--away:translateY(18px) scale(.97);opacity:0;transform:var(--away);transition:transform 260ms var(--ease-exit),opacity 170ms linear 70ms,overlay 260ms allow-discrete,display 260ms allow-discrete}
+ .sb dialog[open]:not(.inline){opacity:1;transform:none;transition:transform var(--t-panel) var(--ease-move),opacity 100ms linear,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
  @starting-style{.sb dialog[open]:not(.inline){opacity:0;transform:translateY(44px) scale(.955)}}
  .sb dialog:not([open]){pointer-events:none}
  .sb dialog::backdrop{opacity:0;transition:opacity 260ms ease-in,overlay 260ms allow-discrete,display 260ms allow-discrete}
  .sb dialog[open]::backdrop{opacity:1;transition:opacity var(--t-base) ease-out,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
  @starting-style{.sb dialog[open]::backdrop{opacity:0}}
+ /* A surface is solid before its words appear and loses them before it fades, so no words ever stand over other words. */
+ .sb :is(.resource-info-content,.ui-info-content,.copy-help-popup)>*,.sb dialog:not(.inline)>*{transition:opacity 40ms linear}
+ .sb :is(:is(.resource-info,.ui-info):not([open])>*,.copy-help-popup:not(:popover-open,.is-open),dialog:not([open],.inline))>*{opacity:0}
+ .sb :is(.copy-help-popup:is(:popover-open,.is-open),dialog[open]:not(.inline))>*{transition:opacity 180ms ease-out 80ms}
+ .sb [open]>:is(.resource-info-content,.ui-info-content)>*{animation:words-in 180ms ease-out 80ms backwards}
+ @keyframes words-in{from{opacity:0}}
+ @starting-style{.sb :is(.copy-help-popup:is(:popover-open,.is-open),dialog[open]:not(.inline))>*{opacity:0}}
+ .sb dialog:is(.work-sheet,.community-detail,.community-composer)>*{opacity:1!important;transition:none}
  .sb dialog:is(.work-sheet,.community-detail,.community-composer){--away:translateX(100%);opacity:1;transition:transform 340ms var(--ease-exit),overlay 340ms allow-discrete,display 340ms allow-discrete}
  .sb dialog:is(.work-sheet,.community-detail,.community-composer)[open]{transition:transform var(--t-panel) var(--ease-move),overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
  @starting-style{.sb dialog:is(.work-sheet,.community-detail,.community-composer)[open]{opacity:1;transform:translateX(100%)}}
