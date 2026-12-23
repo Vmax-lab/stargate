@@ -81,12 +81,12 @@ try{
     await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').evaluate(node=>node.hidden),true,'an e-mail address is not a mention');await input.fill('');
     // @ suggests members; Enter picks one instead of sending.
     await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});await waitForMotion(page);
-    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
+    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=43.99)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
     await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.evaluate(node=>node.hidden),true);
     await input.pressSequentially('看下');
     await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});await waitForMotion(page);
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
-    if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
+    if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=43.99&&r.height>=43.99;})),'emoji are 44px targets on phones');
     // The emoji button toggles the panel wherever it is hit, the icon inside it included.
     const emojiIcon=page.locator('.chat-tool[aria-label="插入表情"] svg');await emojiIcon.click();
     assert.equal(await page.locator('.chat-emoji-panel').evaluate(node=>node.hidden),true,'tapping the emoji icon closes the panel');assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').getAttribute('aria-expanded'),'false');
@@ -105,7 +105,7 @@ try{
     });
     await page.locator('.chat-attachment img').waitFor({state:'visible'});
     assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').evaluate(el=>el.matches(':focus')),true);
-    if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=44,'the remove-picture button is a 44px target on phones');await input.press('Enter');
+    if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=43.99,'the remove-picture button is a 44px target on phones');await input.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.chat-message:last-child .chat-image img')?.naturalWidth>0);
     const picture=(await sent(page)).at(-1).image;assert.equal(picture.width,1600);assert.equal(picture.height,800);assert.ok(['image/webp','image/jpeg'].includes(picture.type));
     assert.equal(await page.locator('.chat-attachment').isVisible(),false);

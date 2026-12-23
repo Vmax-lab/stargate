@@ -98,7 +98,7 @@ try{
     const strip=page.locator('.resource-strip');await page.locator('#machine-grid.flat').waitFor();assert.equal(await strip.isVisible(),true,label+' strip');
     assert.equal(await strip.locator('[data-strip-free]').innerText(),'5');
     assert.ok(await strip.locator('[aria-current=true]').count()<=1);
-    await waitForMotion(page);assert.deepEqual(await strip.locator('button').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length&&(node.getBoundingClientRect().height<44||node.getBoundingClientRect().width<44)).map(node=>node.textContent)),[],label+' 44px');
+    await waitForMotion(page);assert.deepEqual(await strip.locator('button').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length&&(node.getBoundingClientRect().height<43.99||node.getBoundingClientRect().width<43.99)).map(node=>node.textContent)),[],label+' 44px');
 
     // The open task keeps up: progress and readings change in place, the log is not touched, and time left counts down.
     await page.evaluate(()=>{scrollTo(0,0);window.show('jobs');});

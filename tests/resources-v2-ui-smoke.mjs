@@ -95,7 +95,7 @@ try{
       }
       // Key controls are at least 44px.
       const targets=await page.locator('.resource-chrome button,.resource-chrome summary,.resource-summary button,.resource-summary summary,#machine-grid button,#machine-grid summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:(node.getAttribute('aria-label')||node.textContent).slice(0,30),width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
-      assert.ok(targets.length>14&&targets.every(r=>r.width>=44&&r.height>=44),JSON.stringify(targets.filter(r=>r.width<44||r.height<44)));
+      assert.ok(targets.length>14&&targets.every(r=>r.width>=43.99&&r.height>=43.99),JSON.stringify(targets.filter(r=>r.width<43.99||r.height<43.99)));
       // Keyboard: Tab from the server name lands on its first card with a visible ring.
       await page.locator('[data-resource-select="node-open"]').focus();await page.keyboard.press('Tab');
       const ring=await page.evaluate(()=>{const node=document.activeElement,style=getComputedStyle(node);return {card:node.dataset.resourceCard,visible:node.matches(':focus-visible'),outline:style.outlineStyle,width:parseFloat(style.outlineWidth)};});

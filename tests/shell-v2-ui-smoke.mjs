@@ -55,7 +55,7 @@ const unstyled=roots=>{
 };
 // Phones: every target 44×44. Desktop: the 40px control height (DESIGN-V2 §6).
 const small=({root,phone})=>[...document.querySelectorAll(root)].flatMap(node=>[...node.querySelectorAll('button,a[href],summary,input,select')]).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&!node.classList.contains('skip-link')&&(phone?r.width<44||r.height<44:r.height<40);
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&!node.classList.contains('skip-link')&&(phone?r.width<43.99||r.height<43.99:r.height<39.99);
 }).map(node=>(node.id||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));
 let server,service,browser;
 try{

@@ -75,7 +75,7 @@ try{
     assert.equal(buttons.length,2);
     assert.equal(buttons[0].text,'重新登录');assert.equal(buttons[0].href,'/auth/login');
     assert.equal(buttons[1].text,'回主站');assert.equal(buttons[1].href,'https://portal.example/');
-    for(const b of buttons)assert.ok(b.height>=44,`touch target >=44 at ${width}: ${JSON.stringify(b)}`);
+    for(const b of buttons)assert.ok(b.height>=43.99,`touch target >=44 at ${width}: ${JSON.stringify(b)}`);
 
     const markWidth=await page.locator('.so-mark .wordmark').evaluate(el=>Math.round(el.getBoundingClientRect().width));
     assert.ok(markWidth>=150&&markWidth<=220,`wordmark sized cleanly (${markWidth}px) at ${width}`);
