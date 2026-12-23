@@ -11,8 +11,7 @@ export function createWorkshopNative({store,navigate,openProject,toast}){
   navigate(page);
   if(type==='project'){const opened=await openProject({...request.project,refresh:true,userId:store.principal?.userId,authGeneration:store.authGeneration});if(!opened)throw Error('项目暂未打开，请刷新或稍后再试。');}
   if(stamp!==turn)return {opened:false};
-  if(type==='datasets'&&!request.dataset&&request.machine){const select=document.querySelector('[name=dataset-machine]');if(select){select.value=request.machine;select.dispatchEvent(new Event('change',{bubbles:true}));}}
-  if(type==='datasets'&&request.dataset)document.dispatchEvent(new CustomEvent('gpuq-open-dataset',{detail:{userId:store.principal?.userId,machine:request.machine,dataset:request.dataset}}));
+  if(type==='datasets'&&request.machine)document.dispatchEvent(new CustomEvent('gpuq-open-dataset',{detail:{userId:store.principal?.userId,machine:request.machine,dataset:request.dataset}}));
   if(type==='submit')document.querySelector('#jobs-new')?.click();
   if(type==='job')document.dispatchEvent(new CustomEvent('sg-open-job',{detail:{id:request.jobId}}));
   const node=document.querySelector(type==='project'?'#execution-host':type==='job'?'.jr-drawer.on':type==='submit'?'.jr-sheet.on':'#page-'+page);

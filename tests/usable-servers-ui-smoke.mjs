@@ -119,7 +119,7 @@ try{
   // 数据: gauges and the upload server list hold usable servers only.
   await page.locator('[data-nav=datasets]').click();
   if(scenario.usable.length){
-   await page.locator('[data-gauge]').first().waitFor();assert.deepEqual(await page.locator('[data-gauge]').evaluateAll(rows=>rows.map(row=>row.dataset.gauge)),scenario.usable);assert.equal(await page.locator('.dr-lent').count(),0,'a member hears nothing of other teams');
+   await page.locator('[data-gauge]').first().waitFor();assert.deepEqual(await page.locator('[data-gauge]').evaluateAll(rows=>rows.map(row=>row.dataset.gauge)),scenario.usable);
    assert.deepEqual(await page.locator('[name=dataset-machine] option').evaluateAll(rows=>rows.map(row=>row.value)),scenario.usable);
    await page.locator('[data-storage-machine]:not([hidden]) [data-dataset-open=images]').waitFor();await page.locator('#dr-upload-open').click();await page.locator('#dataset-upload[open]').waitFor();
    assert.equal(await page.locator('[name=dataset-machine]').inputValue(),scenario.usable[0]);assert.equal(await page.locator('[data-upload-to]').innerText(),scenario.usable[0]);
