@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {chromium} from 'playwright';
+import {turnTo} from './horizon-geometry.mjs';
 import {createPortalServer} from '../portal-server.mjs';
 import {setProjectShared} from '../project-catalog.mjs';
 import {readStorage,writeStorage} from '../portal-storage.mjs';
@@ -64,7 +65,7 @@ try{
   const login=await context.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:role==='admin'?'admin':'member',password,client:'browser'}});assert.equal(login.ok(),true,'login HTTP '+login.status());
   await page.goto(origin+'/#storage');await page.locator('[data-nav=datasets][aria-current=page]').waitFor();
   await page.waitForFunction(()=>[...document.querySelectorAll('[data-storage-machine]')].every(node=>node.dataset.loading==='false'));
-  const card=id=>page.locator(`[data-storage-machine=${id}]`),show=async id=>{await page.locator(`[data-gauge=${id}]`).click();await card(id).waitFor({state:'visible'});};
+  const card=id=>page.locator(`[data-storage-machine=${id}]`),show=async id=>{await turnTo(page,'.dr-sky',id);await page.locator(`[data-gauge=${id}]`).click();await card(id).waitFor({state:'visible'});};
   // gpu-1: one card per data disk, listed parts add up to used space, no "其他".
   await show('gpu-1');const first=card('gpu-1');
   assert.match(await first.locator('[data-storage-caption]').innerText(),/统计于 [34] 分钟前/,'the caption shows the node sample time');

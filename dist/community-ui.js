@@ -124,7 +124,7 @@ export function createCommunityUI(store,toast){
     const view=q('.cm-sky');if(!view)return;
     const spoken=[...messages,...posts].filter(item=>item.author?.id).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt)),people=new Map(spoken.map(item=>[item.author.id,item.author])),mine=store.principal?.userId;
     const rows=[...people.values()].slice(0,8).sort((a,b)=>String(a.id).localeCompare(String(b.id))).map(author=>({key:author.id,name:author.name||author.username||'成员',state:author.id===mine?'person here':'person'}));
-    const at=showPlaces(view,rows,patch),lines=new Map();
+    const at=showPlaces(view,rows,patch,'位'),lines=new Map();
     for(const [index,item] of messages.entries()){const before=messages[index-1]?.author?.id,now=item.author?.id;if(before&&now&&before!==now&&at.has(before)&&at.has(now)){const key=[before,now].sort().join();lines.delete(key);lines.set(key,{from:at.get(before),to:at.get(now),share:1,state:'past'});}}
     const list=[...lines.values()].slice(-6);if(list.length)list.at(-1).state='going';linkSky(view,list);
   }

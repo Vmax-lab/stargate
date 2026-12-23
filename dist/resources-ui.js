@@ -8,6 +8,7 @@ import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,ownServers,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
 import {bring,onPurpose} from './flow-ui.js';
+import {turner} from './turn-ui.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
@@ -259,10 +260,10 @@ function selectedDetail(view,{admin,mine,production,index,idPrefix='',usable=[]}
 }
 // One row per server: name, spec and sampling; why its cards are not free; its
 // card strip; free and queued counts. The chosen card's readings open under it.
+const scheduler=(view,production)=>!production||!view.fresh||view.host?.metricsOnly||view.host?.displayMasked?'':view.host.gpuq?.observeOnly?'仅观察':view.host.gpuq?.connected!==true?'训练连接不可用':view.host.gpuq?.health==='degraded'?'调度异常':'';
 function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idPrefix}){
   const m=view.machine,totals=resourceTotals([view],{mine}),reading=queuedTasks(view);
-  const scheduler=!production||!view.fresh||view.host?.metricsOnly||view.host?.displayMasked?'':view.host.gpuq?.observeOnly?'仅观察':view.host.gpuq?.connected!==true?'训练连接不可用':view.host.gpuq?.health==='degraded'?'调度异常':'';
-  const status=[...new Set([view.status,scheduler].filter(Boolean))].join(' · ');
+  const status=[...new Set([view.status,scheduler(view,production)].filter(Boolean))].join(' · ');
   const tag=open?'':'<span class="resource-closed">未开通</span>';
   // Nothing out of the ordinary: the live dot says it, the words stay for a screen reader.
   const calm=open&&status==='监控在线';
@@ -276,8 +277,14 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
 // decorative; the button under each group names the server, says what it offers and jumps to its row.
 // Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM. Each button also carries what CSS
 // needs to give a small server the room its neighbours do not use for their names: distances to both, and their letters.
-const ARC_GAP=1.6,ARC_MIN=4,ARC_FILL=24;
-function horizon(views,{mine,open,jump,size,selected}){
+// A card never gets less than ARC_SLOT pixels and a server never less than ARC_ROOM: what does not fit then is turned to (turn-ui.js).
+const ARC_GAP=1.6,ARC_MIN=4,ARC_FILL=24,ARC_SLOT=13,ARC_ROOM=104;
+function arcSize(view,width){
+  const total=Number(view.querySelector('[data-arc-cards]')?.dataset.arcCards)||1,slot=width<720?11:ARC_SLOT;
+  const fit=[...view.querySelectorAll('.sky-place')].reduce((sum,{dataset})=>sum+Math.max((dataset.to-dataset.from)*total*slot,ARC_ROOM),0);
+  return {fit,full:total*(width<720?slot:slot+1)};
+}
+function horizon(views,{mine,open,jump,size,selected,production}){
   const spans=views.map(view=>Math.max(view.count,ARC_MIN)),used=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1),total=Math.max(used,ARC_FILL);
   // A small fleet gathers at the top of the arc instead of spreading thin across it.
   let from=(total-used)/2;const marks=[],buttons=[];
@@ -285,17 +292,19 @@ function horizon(views,{mine,open,jump,size,selected}){
   const letters=views.map(view=>Math.max([...view.machine.id].length,[...jump(view)+size(view)].reduce((sum,char)=>sum+(char>'\u2e80'?2:1),0)));
   const cell=span=>(span+ARC_GAP)/2/total,vars=values=>esc(Object.entries(values).map(([key,value])=>key+':'+(+value.toFixed(5))).join(';'));
   for(const [order,view] of views.entries()){
-    const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2;
+    const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2,{free,unknown}=resourceTotals([view],{mine}),cards=[];
+    const note=!open(view)?'':view.maintenance?'维护':free===null||unknown?'未知':/异常|不可用/.test(scheduler(view,production))?'异常':'';
     for(let index=0;index<view.count;index++){
       const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state!=='unknown'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
-      marks.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-card="${esc(view.machine.id)}:${index}" data-arc="x:${at(lead+index+.5)}"></i>`);
+      cards.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-card="${esc(view.machine.id)}:${index}" data-x="${at(lead+index+.5)}"></i>`);
     }
+    marks.push(`<div class="sky-place" data-key="${esc(view.machine.id)}" data-from="${at(-ARC_GAP/2)}" data-to="${at(span+ARC_GAP/2)}" data-need="${Math.min(150,Math.round(Math.max([...view.machine.id].length*7.2,size(view)?98:52)))}" data-note="${note}">${cards.join('')}</div>`);
     buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc="${vars({x:+at(span/2),w:span/total,n:letters[order],c:cell(span),
       // At either end the page margin is free too.
       l:order?cell(span)+cell(spans[order-1]):(from+span/2)/total,ln:order?letters[order-1]:-8,r:order<views.length-1?cell(span)+cell(spans[order+1]):1-(from+span/2)/total,rn:order<views.length-1?letters[order+1]:-8})}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}<span class="resource-jump-size">${size(view)}</span></span></button>`);
     from+=span+ARC_GAP;
   }
-  return `<div class="resource-arc" data-arc-cards="${total.toFixed(2)}" aria-hidden="true">${marks.join('')}</div><nav class="resource-switch" aria-label="跳到服务器">${buttons.join('')}</nav>`;
+  return `<div class="sky-window"><div class="resource-arc" data-arc-cards="${total.toFixed(2)}" aria-hidden="true">${marks.join('')}</div></div><nav class="resource-switch" aria-label="跳到服务器">${buttons.join('')}</nav>`;
 }
 export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',usable=[]}={}){
   const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance}));
@@ -307,7 +316,7 @@ export function resourceCards({machines=[],limits={},snapshot,admin=false,manage
   // One button per server: under its marks on the horizon, or a strip to swipe on phones; it says why a server offers nothing.
   const jump=view=>{const totals=resourceTotals([view],{mine});return !open(view)?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
   const size=view=>open(view)&&cardSize(view)?' · '+cardSize(view):'';
-  return `${horizon(views,{mine,open,jump,size,selected})}<nav class="resource-strip" aria-label="服务器一览">${stripHTML(views,{mine,open,jump})}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
+  return `${horizon(views,{mine,open,jump,size,selected,production})}<nav class="resource-strip" aria-label="服务器一览">${stripHTML(views,{mine,open,jump})}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
     detail:view===selected?selectedDetail(view,{admin:management,mine,production,index,idPrefix,usable},jobsById):''})).join('')}`;
 }
 export function monitorSummary(snapshot,production){
@@ -346,6 +355,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   grid.before(chrome);
   let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map(),arriving=true,seen=new Map(),pulse=new Map(),freeWas='',lit=null,spy=null,spots=null;const expanded=new Map(),selectedGPUs=new Map();
   const identity=()=>store.principal?store.principal.userId+'|'+store.principal.role:null;
+  const turn=turner(summary.querySelector('.resource-horizon'),{size:width=>arcSize(summary,width),turned:()=>{spots=null;}});
   const row=id=>grid.querySelector(`[data-resource-machine="${CSS.escape(id)}"]`);
   function applyMeasurements(){
     const nextLevels=new Map(),moved=[],visible=getPage()==='resources'&&!document.hidden,still=reducedMotion();
@@ -410,8 +420,8 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function pointAt(event){
     if(event.pointerType!=='mouse')return;
     let best=null,near=14;
-    spots??=[...summary.querySelectorAll('.resource-arc i')].map(mark=>[mark.dataset.card,mark.getBoundingClientRect()]);
-    for(const [key,box] of spots){const away=Math.abs(event.clientX-(box.left+box.right)/2);if(away<near&&event.clientY<box.bottom+4&&event.clientY>box.top-48){near=away;best=key;}}
+    spots??=[...summary.querySelectorAll('.resource-arc i')].filter(mark=>!mark.parentElement.style.opacity).map(mark=>[mark.dataset.card,mark.getBoundingClientRect()]);
+    if(!summary.querySelector('.held'))for(const [key,box] of spots){const away=Math.abs(event.clientX-(box.left+box.right)/2);if(away<near&&event.clientY<box.bottom+4&&event.clientY>box.top-48){near=away;best=key;}}
     if(best===lit)return;light(best);summary.querySelector('.resource-horizon').classList.toggle('aimed',!!best);if(!best)return;
     const bay=bayOf(best),button=summary.querySelector(`[data-resource-jump="${CSS.escape(best.slice(0,best.lastIndexOf(':')))}"]`);
     if(bay&&button)button.dataset.point=`GPU ${best.slice(best.lastIndexOf(':')+1)} · ${bay.querySelector('.resource-bay-word').textContent}`;
@@ -441,7 +451,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(getPage()!=='resources')return;
     const {machine,gpus=[],from}=event.detail,root=grid.classList.contains('flat')?grid.querySelector('.resource-strip'):summary;
     const named=gpus.map(index=>root.querySelector(`[data-card="${CSS.escape(machine+':'+index)}"]`)).filter(Boolean),server=root.querySelector(`[data-resource-jump="${CSS.escape(machine||'')}"] .server-id,[data-strip-jump="${CSS.escape(machine||'')}"] .server-id`),targets=named.length?named:[server].filter(Boolean);
-    if(targets.length)event.detail.flight=Promise.all(targets.map((node,index)=>new Promise(done=>setTimeout(()=>{const box=node.getBoundingClientRect();flyLight(from,{x:(box.left+box.right)/2,y:named.length?box.top:(box.top+box.bottom)/2}).then(flown=>{if(flown)glow(node);done();});},index*70))));
+    if(targets.length)event.detail.flight=turn.reveal(machine).then(()=>Promise.all(targets.map((node,index)=>new Promise(done=>setTimeout(()=>{const box=node.getBoundingClientRect();flyLight(from,{x:(box.left+box.right)/2,y:named.length?box.top:(box.top+box.bottom)/2}).then(flown=>{if(flown)glow(node);done();});},index*70)))));
   });
   function render(){
     if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();}
@@ -452,7 +462,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
     const html=resourceCards({machines:shown,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
     if(html!==resourceHTML){resourceHTML=html;const sky=summary.querySelector('.resource-horizon'),next=document.createElement('template');next.innerHTML=html;
-      const arc=[...next.content.children].filter(node=>node.matches('.resource-arc,.resource-switch')),marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
+      const arc=[...next.content.children].filter(node=>node.matches('.sky-window,.resource-switch')),marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
       patch(grid,next.content);patch(sky,marks);sky.classList.toggle('empty',!arc.length);if(arriving&&arc.length){arriving=false;sky.querySelector('.resource-arc').classList.add('rise');}
       spy?.disconnect();for(const node of grid.querySelectorAll('[data-resource-machine]'))spy?.observe(node);if(lit){const key=lit;lit=null;light(key);}
       const used=new Set([...sky.querySelectorAll('.resource-arc i')].flatMap(mark=>mark.matches('.closed')?['closed']:[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}
@@ -468,7 +478,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     summary.querySelector('[data-summary-excluded]').textContent=excluded&&'未计入：'+excluded;
     summary.querySelector('[data-summary-sample]').textContent='采样 '+clock(store.data?.gpuq?.checkedAt,true);
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);}
-    spots=null;applyMeasurements();playChanges();
+    spots=null;applyMeasurements();turn.update();playChanges();
   }
   // Folding returns focus to what opened the readings: the chosen card, or else the server name.
   function fold(){
@@ -477,12 +487,12 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   }
   // The row someone pressed stays under their hand while another one folds above it, and what it opens comes into view.
   function choose(id,card){
-    const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();
+    const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();void turn.reveal(id);
     const box=row(id)?.getBoundingClientRect();if(!box||at===undefined)return;
     const low=box.top-at,below=box.bottom-low-innerHeight+16,room=at-bar()-64;
     onPurpose(row(id),()=>scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'}));
   }
-  function show(id){selected=id;render();bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
+  function show(id){selected=id;render();void turn.reveal(id);bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
     const button=event.target.closest('button');
     // Aimed at one mark on the horizon: its server opens on that card.

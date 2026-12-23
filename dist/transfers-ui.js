@@ -75,7 +75,7 @@ export function transfersUI(store,toast){
   function renderSky(){
     const view=section.querySelector('.sky-view');if(!view)return;
     const open=[...records.values()].filter(row=>!done.has(row.state)),here=open.some(row=>!row.from),stops=[...(here?[['','本机']]:[]),...ownServers(usableMachines(store)).map(row=>[row.id,row.name||row.id])];
-    const place=showPlaces(view,stops.map(([id,name])=>({key:id,name,state:id?'station':'station here'})),patch);
+    const place=showPlaces(view,stops.map(([id,name])=>({key:id,name,state:id?'station':'station here',apart:!id,flag:open.some(row=>row.machine===id&&attention.has(row.state))?'待处理':''})),patch,'台');
     linkSky(view,open.map(row=>{
       const {share}=transferShare(row),away=row.kind==='download';
       return {from:place.get(away?row.machine:row.from||''),to:place.get(away?'':row.machine),share:share===null&&waiting.has(row.state)?0:share,state:Object.hasOwn(stateNames,row.state)?row.state==='FAILED'?'err':attention.has(row.state)?'halt':'going':'halt'};
