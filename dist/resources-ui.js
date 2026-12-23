@@ -429,7 +429,9 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   // The line comes in when the horizon has left under the top bar, and its current group follows the row being read.
   const bar=()=>parseFloat(getComputedStyle(document.documentElement.querySelector('.sb.root')||document.body).getPropertyValue('--topbar-height'))||64;
   if(globalThis.IntersectionObserver){
-    new IntersectionObserver(([entry])=>{if(entry.boundingClientRect.height)grid.classList.toggle('flat',!entry.isIntersecting&&entry.boundingClientRect.bottom<innerHeight/2);},{rootMargin:`-${bar()}px 0px 0px`}).observe(summary.querySelector('.resource-horizon'));
+    // It hangs from the window only while nothing around it is on its way; until then it would drift along.
+    let flat=false;const around=()=>{const moves=[];for(let at=grid;at;at=at.parentElement)moves.push(...at.getAnimations());return moves.map(motion=>motion.finished.catch(()=>{}));};
+    new IntersectionObserver(async([entry])=>{if(!entry.boundingClientRect.height)return;const now=flat=!entry.isIntersecting&&entry.boundingClientRect.bottom<innerHeight/2;if(now)await Promise.all(around());if(now===flat)grid.classList.toggle('flat',flat);},{rootMargin:`-${bar()}px 0px 0px`}).observe(summary.querySelector('.resource-horizon'));
     spy=new IntersectionObserver(entries=>{
       for(const entry of entries)entry.target.classList.toggle('reading',entry.isIntersecting);
       const first=grid.querySelector('.resource-row.reading')?.dataset.resourceMachine;

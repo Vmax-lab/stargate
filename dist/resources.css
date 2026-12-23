@@ -120,8 +120,8 @@
 
 /* The horizon laid flat: a line under the top bar with the free count and every card, once the sky has scrolled away.
    The ticks stand up as it arrives; nothing on it moves after that. */
-.sb .resource-strip{position:fixed;z-index:var(--z-sticky);top:var(--topbar-height);left:0;right:0;display:flex;align-items:stretch;height:48px;padding:0 var(--page-edge,var(--gutter));border-bottom:1px solid var(--line-2);background:var(--bg);visibility:hidden;opacity:0;transform:translateY(-100%);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick),visibility 0s var(--t-base)}
-.sb #machine-grid.flat .resource-strip{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+.sb .resource-strip{position:fixed;z-index:var(--z-sticky);top:var(--topbar-height);left:0;right:0;display:flex;align-items:stretch;height:48px;padding:0 var(--page-edge,var(--gutter));border-bottom:1px solid var(--line-2);background:var(--bg);visibility:hidden;transform:translateY(-102%);transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base)}
+.sb #machine-grid.flat .resource-strip{visibility:visible;transform:none;transition-delay:0s}
 .sb .resource-strip button{position:relative;display:flex;align-items:center;gap:var(--s-2);min-width:var(--h-touch);padding:0 var(--s-3);border:0;background:none;font:var(--fs-meta)/1 var(--sans);color:var(--ink-2);white-space:nowrap;cursor:pointer}
 .sb .resource-strip button:not(.resource-strip-top){flex:1 1 0;min-width:0;justify-content:center}
 .sb .resource-strip b{font:var(--w-reg) var(--fs-row)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}

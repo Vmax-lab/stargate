@@ -155,9 +155,10 @@ export function adminRoomUI(store,{machines,refresh}){
     function render(){
       const connected=info?.aliyunConnected===true,known=typeof info?.aliyunConnected==='boolean',off=busy?'disabled':'';
       patch(el,`<div class="adm-head"><h2>云盘连接</h2></div><p class="jr-hint adm-lede">成员导入阿里云盘分享时用这个账号。扫码授权可能允许访问整个云盘，只连接你有权使用的账号。</p>
-        <div class="adm-scroll"><table class="adm-tbl"><tbody><tr><td><div class="adm-name">阿里云盘</div><div class="adm-sub" id="cloud-auth-status" role="status">${esc(note)}</div></td>
+        <div class="adm-scroll"><table class="adm-tbl"><tbody><tr><td><div class="adm-name">阿里云盘</div></td>
           <td class="adm-sub">${connected?'<span class="jr-chip run">已连接</span>':known?'未连接':'状态未知'}</td>
           <td class="adm-acts"><button type="button" class="jr-btn ${connected?'ghost':'primary'}" id="cloud-auth-begin" ${off}>${connected?'重新授权':'连接'}</button>${connected?`<button type="button" class="jr-link" id="cloud-auth-disconnect" ${off}>断开</button>`:''}${known?'':`<button type="button" class="jr-link" id="cloud-auth-info" ${off}>重新查询</button>`}</td></tr></tbody></table></div>
+        <p class="adm-sub adm-note" id="cloud-auth-status" role="status">${esc(note)}</p>
         ${login?`<div class="adm-qr"><img id="cloud-auth-qr" src="${esc(login.image)}" alt="用阿里云盘 App 扫码授权" width="200" height="200"><button type="button" class="jr-btn" id="cloud-auth-check" ${off}>我已确认，检查状态</button></div>`:''}`);
     }
     const call=(operation,args={})=>store.call(operation,args,{signal:ctx.signal});
