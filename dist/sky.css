@@ -51,6 +51,8 @@
 /* It is gone before the list begins: rows and their words stand on plain black. */
 .sb .sky-limb{top:calc(var(--top) - 200px);height:calc(290px + 100cqw * .05);opacity:.92;--fade:linear-gradient(var(--void) calc(100% - 130px),transparent);-webkit-mask-image:var(--sunlit),var(--fade);mask-image:var(--sunlit),var(--fade);-webkit-mask-composite:source-in;mask-composite:intersect}
 .sb [data-page]:has(>*>.sky-view,>.sky-view){position:relative;z-index:0}
+/* What leans past the edge is cut there instead of widening the page. On a wider screen the page column ends before the screen does, and the planet goes on. */
+@media (max-width:1900px){.sb:has([data-page]:not([hidden]) .sky-view) #main-content{overflow-x:clip}}
 .sb:has([data-page]:not([hidden]) .sky-view) .page-heading{position:relative;z-index:1}
 .sb .sky-view::after{top:var(--top)}
 .sb .sky-arc{top:var(--top)}

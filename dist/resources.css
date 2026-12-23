@@ -25,7 +25,7 @@
 .sb .resource-horizon.aimed{cursor:pointer}
 .sb .resource-horizon.empty :is(.resource-arc,.resource-switch){display:none}
 /* The outermost beam and the light on a mark may lean past the edge; cut them there instead of widening the page. */
-.sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}
+@media (max-width:1900px){.sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}}
 .sb .resource-limb{top:-150px}
 .sb .resource-horizon::after{top:50px}
 .sb .resource-arc{top:50px}

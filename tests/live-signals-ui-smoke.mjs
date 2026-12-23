@@ -8,7 +8,7 @@ import {chromium} from 'playwright';
 
 const root=resolve(import.meta.dirname,'../dist'),origin='https://signals-fixture.test';
 const index=await readFile(join(root,'index.html'),'utf8'),sheets=[...index.matchAll(/<link[^>]+href="([^"]+\.css)"/g)].map(match=>match[1].replace(/^\.?\/?/,''));
-const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${sheets.map(name=>`<link rel="stylesheet" href="/${name}">`).join('')}</head><body class="sb root"><main id="main"><div class="page-heading"><h1 id="page-title">算力</h1><div class="heading-actions"></div></div><section data-page="resources" id="page-resources"><div class="section-kicker"><span id="resource-summary"></span></div><p id="monitor-status"></p><div class="resource-grid" id="machine-grid"></div></section><section data-page="jobs" id="page-jobs" hidden><div id="jobs-room"></div></section></main><script type="module">
+const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${sheets.map(name=>`<link rel="stylesheet" href="/${name}">`).join('')}</head><body class="sb root"><div class="shell"><main id="main-content"><div class="page-heading"><h1 id="page-title">算力</h1><div class="heading-actions"></div></div><section data-page="resources" id="page-resources"><div class="section-kicker"><span id="resource-summary"></span></div><p id="monitor-status"></p><div class="resource-grid" id="machine-grid"></div></section><section data-page="jobs" id="page-jobs" hidden><div id="jobs-room"></div></section></main></div><script type="module">
   import {resourcesUI} from '/resources-ui.js';
   import {jobsRoom} from '/jobs-room.js';
   const machines=['alpha','beta','gamma'].map(id=>({id,model:'Example GPU',cards:8,memory:'24 GB'})),limits=Object.fromEntries(machines.map(({id})=>[id,8]));
@@ -92,7 +92,7 @@ try{
     }
 
     // Past the horizon the number stays in sight as one line, and leads to every server.
-    await page.evaluate(()=>{document.querySelector('#main').style.paddingBottom='900px';scrollTo(0,document.querySelector('.resource-row').getBoundingClientRect().top+scrollY-120);});
+    await page.evaluate(()=>{document.querySelector('#main-content').style.paddingBottom='900px';scrollTo(0,document.querySelector('.resource-row').getBoundingClientRect().top+scrollY-120);});
     const strip=page.locator('.resource-strip');await page.locator('#machine-grid.flat').waitFor();assert.equal(await strip.isVisible(),true,label+' strip');
     assert.equal(await strip.locator('[data-strip-free]').innerText(),'5');
     assert.ok(await strip.locator('[aria-current=true]').count()<=1);
