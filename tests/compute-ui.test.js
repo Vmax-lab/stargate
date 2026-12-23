@@ -6,7 +6,7 @@ const machine={id:'fixture-node-a',cards:2,model:'Example GPU'};
 const gpu=(index,overrides={})=>({index,utilization:75,memoryUsedMiB:4096,memoryTotalMiB:8192,temperatureC:42,processesAvailable:true,processes:[],...overrides});
 function render({gpus=[gpu(0),gpu(1)],disks=[],host={},metricMode='memory',...options}={}){
   return resourceCards({machines:[machine],production:true,userId:'member-a',jobs:[{id:'mine',userId:'member-a'}],metricMode,
-    snapshot:{stale:false,hosts:[{id:machine.id,reachable:true,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true},tasks:[],gpus,disks,...host}]},...options});
+    snapshot:{stale:false,hosts:[{id:machine.id,reachable:true,checkedAt:'2026-10-15T18:00:00Z',gpuq:{connected:true,health:'ok',schedulableIndices:[0,1]},tasks:[],gpus,disks,...host}]},...options});
 }
 
 const progressJob=()=>({id:'peer-job',name:'训练 <demo>',userId:'member-b',state:'RUNNING',latestAttempt:{ordinal:1,startedAt:1000},
@@ -71,18 +71,31 @@ test('mixed ownership only paints the memory supported by my process evidence wh
   assert.match(render({gpus:[gpu(0,{processes:[{task:{id:'mine',name:'my task'}}]}),gpu(1)]}),/class="resource-fill-own"[^>]*width="100"/);
 });
 test('disks follow observed inventory, merge known filesystems and keep missing samples unknown',()=>{
-  const disk={mountPoint:'/fixture/ssd',totalBytes:1024**4,usedBytes:256*1024**3,availableBytes:768*1024**3};
-  const single=render({disks:[disk]});assert.equal((single.match(/class="resource-disk /g)||[]).length,1);assert.match(single,/SSD · 工作区与数据集共用/);assert.doesNotMatch(single,/数据集 HDD/);
+  const disk={mountPoint:'/fixture/ssd',media:'hdd',roles:['workspace','datasets'],totalBytes:1024**4,usedBytes:256*1024**3,availableBytes:768*1024**3};
+  assert.match(render({disks:[{...disk,usedBytes:disk.totalBytes*.90,availableBytes:disk.totalBytes*.1}]}),/已用 90.0%，请及时备份并清理/);
+  assert.match(render({disks:[{...disk,usedBytes:disk.totalBytes*.95,availableBytes:disk.totalBytes*.05}]}),/resource-disk measured low urgent/);
+  const single=render({disks:[disk]});assert.equal((single.match(/class="resource-disk /g)||[]).length,1);assert.match(single,/HDD · 工作区与数据集共用/);assert.doesNotMatch(single,/SSD/);
   assert.equal((render({disks:[disk,{...disk,mountPoint:'/fixture/hdd'}]}).match(/class="resource-disk /g)||[]).length,2);
-  assert.equal((render({disks:[{...disk,filesystem:'shared'},{...disk,mountPoint:'/fixture/datasets',filesystem:'shared'}]}).match(/class="resource-disk /g)||[]).length,1);
+  // The node names the filesystem id `fs`; one filesystem behind two mounts is one disk.
+  assert.equal((render({disks:[{...disk,fs:'shared'},{...disk,mountPoint:'/fixture/datasets',fs:'shared'}]}).match(/class="resource-disk /g)||[]).length,1);
+  assert.equal((render({disks:[{...disk,fs:'1'},{...disk,mountPoint:'/fixture/datasets',fs:'2'}]}).match(/class="resource-disk /g)||[]).length,2);
   const unknown=render({disks:[{mountPoint:'/fixture/ssd',totalBytes:null,usedBytes:null,availableBytes:null}]});assert.match(unknown,/resource-disk unknown/);assert.match(unknown,/可用 未知/);assert.doesNotMatch(unknown,/可用 0/);
   assert.match(render(),/数据盘读数未知/);
   assert.match(render({disks:[{...disk,availableBytes:63*1024**3}]}),/空间不足，低于 64 GiB/);
   assert.doesNotMatch(render({disks:[{...disk,availableBytes:64*1024**3}]}),/空间不足/);
 });
+test('disk labels use roles and measured media even when the mount name says otherwise',()=>{
+  for(const [media,label] of [['ssd','SSD'],['hdd','HDD'],['mixed','混合盘'],[null,'数据盘']]){
+    const disk={mountPoint:'/fixture/ssd-hdd',media,roles:['workspace'],totalBytes:1024**4,usedBytes:0,availableBytes:1024**4};
+    const html=render({disks:[disk]});assert.ok(html.includes('工作区 · '+label));assert.doesNotMatch(html,/共用/);
+    assert.ok(render({disks:[{...disk,roles:['datasets']}]}).includes('数据集 · '+label));
+    assert.ok(render({disks:[{...disk,roles:['workspace','datasets']}]}).includes(label+' · 工作区与数据集共用'));
+  }
+  assert.match(render({disks:[{mountPoint:'/fixture/ssd',media:null,roles:[]}]}),/resource-disk-label">数据盘</);
+});
 test('all cards stay inspectable with no personal quota and selected drawer contains only that card processes',()=>{
   const html=render({gpus:[gpu(0,{processes:[{pid:123,memoryUsedMiB:1024,task:{id:'peer',name:'peer task'}}]}),gpu(1)],selectedGPU:1});
-  assert.equal((html.match(/class="resource-tower /g)||[]).length,2);assert.match(html,/data-resource-card="1"/);assert.match(html,/data-resource-gpu="1"/);assert.match(html,/class="resource-gpuline"/);
+  assert.equal((html.match(/class="resource-tower /g)||[]).length,2);assert.match(html,/data-resource-card="1"/);assert.match(html,/data-resource-gpu="1"/);assert.match(html,/class="resource-card-metrics/);
   assert.doesNotMatch(html.slice(html.indexOf('<section class="resource-detail"')),/peer task/);
   assert.match(render({admin:true,management:true,selectedGPU:0,gpus:[gpu(0,{processes:[{pid:123,name:'python',owner:'fixture-user'}]}),gpu(1)]}),/系统用户/);
   assert.doesNotMatch(render({selectedGPU:0,gpus:[gpu(0,{processes:[{pid:123,name:'python',owner:'fixture-user'}]}),gpu(1)]}),/fixture-user/);
@@ -98,18 +111,31 @@ test('zero capacity and incomplete disk samples stay unknown without low-space w
 test('compute queue shows only waiting jobs as one row each, with honest empty and missing states',()=>{
   const html=render({host:{tasks:[{id:'q',name:'等待训练',state:'QUEUED',priority:2,gpuCount:2},{id:'r',name:'已运行训练',state:'RUNNING',priority:1,gpuCount:1}]}});
   assert.match(html,/data-resource-queue-row/);assert.match(html,/1\. 等待训练/);assert.match(html,/P2 · 2 张/);assert.doesNotMatch(html,/已运行训练|任务队列与近期记录|本次没有返回任务记录/);
-  assert.match(render(),/没有排队，提交即开始。/);
+  assert.match(render(),/没有排队任务。/);assert.doesNotMatch(render(),/提交即开始/);
   assert.match(render({host:{samplingStale:true}}),/队列读数未知/);
+  assert.match(render({host:{gpuq:{connected:false}}}),/队列读数未知/);
   assert.doesNotMatch(render({host:{samplingStale:true}}),/提交即开始/);
   assert.match(render({maintenance:{global:{reason:'维护',since:'2026-10-15T18:00:00Z'}}}),/维护中，不接新任务/);
 });
+test('an uncertain task does not hide confirmed waiting tasks or promise immediate admission',()=>{
+  const html=render({host:{tasks:[{id:'q',name:'确认排队任务',state:'QUEUED',priority:2,gpuCount:1},{id:'old',state:'UNKNOWN'}]}});
+  assert.match(html,/确认排队任务/);assert.match(html,/另有 1 项任务状态待核对/);
+  assert.doesNotMatch(html,/队列读数未知|提交即开始/);
+  const unknown=render({host:{tasks:[{id:'old',state:'UNKNOWN'},{id:'missing'}]}});
+  assert.match(unknown,/暂无已确认的排队任务/);assert.match(unknown,/另有 2 项任务状态待核对/);
+  assert.doesNotMatch(unknown,/没有排队任务。|队列读数未知|提交即开始/);
+});
 test('fleet summary totals free, busy and queued independently and preserves unknown observations',async()=>{
   const {resourceTotals,resourceServerView}=await import('../dist/resources-ui.js');
-  const snapshot={stale:false,hosts:[{id:machine.id,reachable:true,gpus:[gpu(0,{processes:[{pid:1}]}),gpu(1)],tasks:[{state:'QUEUED'},{state:'PENDING'},{state:'RUNNING'}]}]};
+  const snapshot={stale:false,hosts:[{id:machine.id,reachable:true,gpuq:{connected:true,health:'ok',schedulableIndices:[0,1]},gpus:[gpu(0,{processes:[{pid:1}]}),gpu(1)],tasks:[{state:'QUEUED'},{state:'PENDING'},{state:'RUNNING'}]}]};
   const view=resourceServerView(machine,{production:true,snapshot});assert.deepEqual(resourceTotals([view]),{free:1,busy:1,queued:2});
   const partial=resourceServerView(machine,{production:true,snapshot:{...snapshot,hosts:[{...snapshot.hosts[0],gpus:[gpu(0)]}]}});
-  assert.deepEqual(resourceTotals([partial]),{free:null,busy:null,queued:null});
-  assert.deepEqual(resourceTotals([view,partial]),{free:1,busy:1,queued:2},'an unread server is not counted');
-  assert.deepEqual(resourceTotals([resourceServerView(machine)]),{free:null,busy:null,queued:null});
+  // D3: only confirmed cards count; a card without a reading is counted apart, never as free.
+  assert.deepEqual(resourceTotals([partial]),{free:1,busy:0,unknown:1,queued:2});
+  assert.deepEqual(resourceTotals([view,partial]),{free:2,busy:1,unknown:1,queued:4},'a card without a reading is unknown, not free');
+  assert.deepEqual(resourceTotals([view,partial],{usable:[]}),{free:null,busy:null,queued:null},'servers not opened to the member are left out');
+  const uncertain=resourceServerView(machine,{production:true,snapshot:{...snapshot,hosts:[{...snapshot.hosts[0],tasks:[...snapshot.hosts[0].tasks,{state:'UNKNOWN'}]}]}});
+  assert.deepEqual(resourceTotals([uncertain]),{free:1,busy:1,queued:null},'partial task states are not a confirmed total or zero');
+  assert.deepEqual(resourceTotals([resourceServerView(machine)]),{free:null,busy:null,unknown:machine.cards,queued:null});
   assert.deepEqual(resourceTotals([]),{free:null,busy:null,queued:null});
 });

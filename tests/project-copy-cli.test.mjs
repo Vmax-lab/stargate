@@ -35,9 +35,24 @@ test('project copy dispatches the project environment to the named target using 
 });
 
 test('automatic training sends the selected source workspace even when target candidates exclude that server',async t=>{
-  const f=await fixture(t),result=await f.cli(['run','--machine','auto','--candidates','gpu-2','--key',key,'--','python','train.py']);
+  const f=await fixture(t),result=await f.cli(['run','-g','1','--machine','auto','--candidates','gpu-2','--key',key,'--','python','train.py']);
   assert.equal(result.code,0,result.stderr);
   const {operation,args}=f.calls.at(-1);assert.equal(operation,'jobs.submit');
   assert.equal(args.sourceMachine,'gpu-1');assert.equal(args.project,'demo');
   assert.deepEqual(args.machineSelection,{mode:'auto',candidates:['gpu-2']});
+});
+
+test('task output placement is explicit and does not change the command or default',async t=>{
+  const f=await fixture(t);
+  for(const [flag,value] of [[[],undefined],[['--output-storage','archive'],'archive']]){
+    const result=await f.cli(['run','-g','1','--machine','auto','--candidates','gpu-2',...flag,'--','python','render.py','--output','/outputs']);
+    assert.equal(result.code,0,result.stderr);
+    const {operation,args}=f.calls.at(-1);
+    assert.equal(operation,'jobs.submit');
+    assert.equal(args.outputStorage,value);
+    assert.deepEqual(args.argv,['python','render.py','--output','/outputs']);
+  }
+  const submitted=f.calls.length;
+  const result=await f.cli(['run','-g','1','--output-storage','bad','--','true']);
+  assert.notEqual(result.code,0);assert.equal(f.calls.length,submitted);
 });

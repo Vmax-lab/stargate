@@ -20,7 +20,7 @@ const picture=Buffer.concat([Buffer.from('RIFF'),Buffer.alloc(4),Buffer.from('WE
 const send=fields=>service.invoke(token(alice),'community.chat.send',{key:randomUUID(),...fields});
 const unread=async()=>(await service.invoke(token(bob),'state')).state.chatMentions;
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <body class="sb"><p><a href="#community" data-nav="community">协作</a></p><dialog id="other">别的弹窗</dialog><script type="module">
 import {createMentionPopup} from '/mention-popup-ui.js';
 const params=new URL(location.href).searchParams,get=async(path,body)=>{const r=await fetch(path,{method:body?'POST':'GET',...(body?{headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})});const value=await r.json();if(!r.ok)throw Object.assign(Error(value.error),{status:r.status});return value;};

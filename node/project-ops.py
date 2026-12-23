@@ -37,8 +37,9 @@ class ProjectOperations:
 
     def process(self,operation,args):
         user=args.get('ownerId',args.get('userId'));slug=args.get('project')
+        if operation=='projects.storage.limits.sync':return module('project-storage-limits').sync(self.config,args)
         if operation=='projects.list':
-            return self.store.list(include_usage=True) if args.get('includeUsage') is True else {'projects':self.store.list()}
+            return module('storage-usage').cached(self,self.store.list(include_usage=True)) if args.get('includeUsage') is True else {'projects':self.store.list()}
         if operation=='projects.create':
             value=self.store.create(user,slug,args.get('repo'))
             path,_=self.store._project(user,slug)
@@ -65,29 +66,27 @@ class ProjectOperations:
         if operation=='projects.quota':
             d=module('local-data');result={'volumes':[]}
             for kind,field in (('workspace','workspacesRoot'),('datasets','datasetsRoot')):
-                row={'kind':kind,'fs':None,'usedBytes':None,'availableBytes':None,'totalBytes':None}
+                row={'kind':kind,'fs':None,'usedBytes':None,'availableBytes':None,'totalBytes':None,'media':None}
                 try:row.update(d.disk_usage(d.root(self.config,field)))
                 except (OSError,ValueError):pass
                 shared=next((volume for volume in result['volumes'] if row['fs'] is not None and volume['fs']==row['fs']),None)
                 if shared is None:result['volumes'].append(row)
                 else:shared['kind']='shared'
-            if slug:
-                usage={'project':slug,'ownerId':user,'size':None,'complete':False}
-                try:usage.update(d.size(self.store._project(user,slug)[0],partial=True))
-                except OSError:pass
-                result['projectUsage']=usage
             return result
-        trash=module('project-purge').Trash(self.config)
+        purge=module('project-purge');trash=purge.Trash(self.config)
         if operation=='projects.retire.list':return trash.listing(args)
         if operation=='projects.retire.status':
-            try:return trash.find(args['key'])[1]
-            except FileNotFoundError:return {'key':args['key'],'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+            key=trash.key(args['key'])
+            try:return trash.find(key)[1]
+            except FileNotFoundError:return {'key':key,'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+            except (OSError,ValueError,RecursionError) as error:return {'key':key,'state':'STUCK','error':purge.stuck_reason(error,reading=True)}
         if operation=='projects.retire.restore':return trash.restore(args)
         if operation=='projects.retire.purge':return trash.purge(args)
-        if operation=='projects.retire.empty':return {'items':[trash.purge({**args,'key':r['key']}) for r in trash.listing()['items']]}
+        if operation=='projects.retire.empty':
+            if not args.get('actor',{}).get('isAdmin'):raise ValueError('只有管理员可以立即清空回收站。')
+            return {'items':[r if r.get('state')!='TRASHED' else trash.purge({**args,'key':r['key']}) for r in trash.listing()['items']]}
         if operation in ('projects.retire','projects.delete'):
-            path,_=self.store._project(user,slug)
-            return trash.delete(path,args['key'],'project',args.get('actor',{'userId':args['userId']}),project=slug,userId=user)
+            return trash.delete_project(self.store,user,slug,args['key'],args.get('actor',{'userId':args['userId']}))
         if operation in ('files.list','files.get','files.stat'):
             root=self.store.dev_paths(user,slug)['code']
             return module('dataset-files').process(self.config,operation,args,root=root)

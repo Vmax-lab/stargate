@@ -122,14 +122,23 @@ def read_cgroup_tree_processes(control_group: str) -> list[int]:
 
     relative = control_group.lstrip("/")
     root = Path("/sys/fs/cgroup") / relative
-    if not root.exists():
+    try:
+        root.stat()
+    except FileNotFoundError:
         return []
-    paths = [root / "cgroup.procs", *sorted(root.rglob("cgroup.procs"))]
+    except OSError as exc:
+        raise RuntimeError(f"cannot inspect cgroup: {root}") from exc
+
+    def inaccessible(exc: OSError) -> None:
+        raise RuntimeError(f"cannot scan cgroup: {root}") from exc
+
     result: set[int] = set()
-    for path in paths:
+    # Path.rglob silently skips unreadable subtrees on the node's Python.
+    for directory, _, _ in os.walk(root, onerror=inaccessible):
+        path = Path(directory) / "cgroup.procs"
         try:
             raw = path.read_text(encoding="ascii")
-        except (FileNotFoundError, PermissionError, OSError) as exc:
+        except OSError as exc:
             raise RuntimeError(f"cannot inspect cgroup process file: {path}") from exc
         for line in raw.splitlines():
             value = line.strip()
@@ -139,6 +148,15 @@ def read_cgroup_tree_processes(control_group: str) -> list[int]:
             if pid <= 0:
                 raise RuntimeError(f"invalid cgroup PID: {path}")
             result.add(pid)
+    if not result:
+        # cgroup v2 reports descendants too, including a group that became
+        # populated between reading its process list and finishing the walk.
+        try:
+            events = (root / "cgroup.events").read_text(encoding="ascii")
+        except OSError as exc:
+            raise RuntimeError(f"cannot verify empty cgroup: {root}") from exc
+        if "populated 0" not in events.splitlines():
+            raise RuntimeError(f"cgroup not confirmed empty: {root}")
     return sorted(result)
 
 

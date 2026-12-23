@@ -4,6 +4,7 @@ import {campusRetryable,retryCampusRequest} from './dist/personal-upload.js';
 const READS=new Set(['data.upload.status','state','storage.snapshot','datasets.list','projects.list','projects.status','projects.quota','projects.label.get','projects.group.get','projects.catalog','projects.retire.list','files.get','files.list','terminal.status','jobs.logs','jobs.watch','jobs.diagnostics','jobs.completion','transfers.list','transfers.status','cloud.info','cloud.import.list','cloud.import.status','cloud.files.list','cloud.files.status','community.posts.list','community.posts.get','community.comments.list']);
 const TRANSIENT=new Set([502,503,504]);
 READS.add('community.announcements.pending');
+READS.add('jobs.history.list');
 const safe=value=>String(value).replace(/[\p{Cc}\p{Cf}]/gu,' ').slice(0,600);
 const error=(message,status,code)=>Object.assign(Error(message),{status,...(code?{code}:{})});
 const transientRead=(status,data)=>campusRetryable({status,code:data?.code,message:data?.error})||status===400&&
@@ -85,6 +86,7 @@ export async function apiPost(base,path,body,{token,signal,fetchImpl=fetch,sleep
     if(!response.ok){
       const detail=decoded&&typeof data.error==='string'?safe(data.error):TRANSIENT.has(response.status)?'服务暂时不可用或正在更新':response.status===404?'API 路径不存在，请检查服务地址':'服务返回了非 JSON 错误响应';
       const failure=error(`${safe(operation)}：HTTP ${response.status} — ${detail}${!read&&TRANSIENT.has(response.status)?'；操作结果尚未确认，原请求编号保留。':''}`,response.status);
+      if(decoded&&data.code==='DATASET_DIRECTORY_LINK')Object.assign(failure,{code:data.code,datasetLink:data.datasetLink});
       if(operation==='terminal.open'&&response.status===400&&decoded&&data.code==='TERMINAL_OPEN_REJECTED')failure.code=data.code;
       if(response.status===426&&decoded&&data.code==='CLIENT_UPGRADE_REQUIRED'){failure.code=data.code;failure.message=data.error;}
       throw failure;

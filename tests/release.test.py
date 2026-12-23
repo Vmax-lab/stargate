@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tarfile
 import subprocess
@@ -58,6 +59,8 @@ class Containers:
         self.log('cli-help')
         self.resources.checkpoint('CLI help')
         if self.failure=='cli':raise RuntimeError('CLI failed')
+    def cli_check(self,limit):
+        assert limit==512*MIB;self.command(['cli'])
     def release(self,hold,identity):
         self.log('release-'+identity);hold['released']=True;self.active_hold=None
     def stop_budget(self,hold):self.log('stop-budget')
@@ -72,13 +75,66 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.root=Path(self.temp.name)
 
+    def history_backend(self, state):
+        data=self.root/'data';data.mkdir()
+        database=data/'portal.sqlite'
+        with sqlite3.connect(database) as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('CREATE TABLE portal_state_v2(id INTEGER PRIMARY KEY,data TEXT NOT NULL)')
+            db.execute('INSERT INTO portal_state_v2 VALUES(1,?)',(json.dumps(state),))
+        database.chmod(0o600)
+        (self.root/'manifest.json').write_text('{}')
+        backend=docker_backend.DockerBackend(self.root,Mock())
+        backend.old={'Mounts':[{'Source':str(data),'Destination':'/data'}],'Config':{'Env':[]}}
+        backend.budget=Mock()
+        return backend,database
+
+    def test_history_migration_backup_restores_old_schema_and_data_before_old_owner_restarts(self):
+        state={'schema':2,'users':[],'jobs':[{'id':'fixture','key':'original-key','spec':{'argv':['train']}}]}
+        backend,database=self.history_backend(state);backend.backup_job_history({})
+        backup=backend.database_snapshot[1];self.assertEqual(backup.stat().st_mode&0o777,0o600)
+        with sqlite3.connect(database) as db:
+            db.execute('CREATE TABLE portal_jobs(id TEXT,data TEXT)')
+            db.execute("UPDATE portal_state_v2 SET data='{}'")
+        backend.restore_job_history()
+        with sqlite3.connect(database) as db:
+            self.assertEqual(json.loads(db.execute('SELECT data FROM portal_state_v2').fetchone()[0]),state)
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='portal_jobs'").fetchone())
+        self.assertEqual(database.stat().st_mode&0o777,0o600)
+
+    def test_normalized_history_does_not_create_a_backup_on_every_release(self):
+        backend,_=self.history_backend({'schema':3,'users':[],'sequence':0});backend.backup_job_history({})
+        self.assertIsNone(backend.database_snapshot)
+        self.assertFalse((self.root/'portal-before-job-history.sqlite').exists())
+
+    def test_migration_backup_and_restore_run_before_the_next_database_owner_starts(self):
+        backend,database=self.history_backend({'schema':2,'jobs':[]});data=database.parent
+        backend.old.update(Id='previous');backend.old['Config']['Cmd']=['node','portal-rollout.mjs','http://unused.invalid','a'*32]
+        (data/'portal-rollout').mkdir();(data/'portal-rollout/active').write_text('b'*32)
+        backend.new='candidate';backend.running_portals=Mock(return_value=[]);backend.control=Mock(return_value={})
+        events=[];backend.command=Mock(side_effect=lambda args:events.append(args[1]))
+        backend.backup_job_history=Mock(side_effect=lambda hold:events.append('backup'))
+        backend.start('candidate',{})
+        self.assertLess(events.index('backup'),events.index('start'))
+        events.clear();backend.inspect=Mock(side_effect=lambda identity:{'Name':'/amax-console' if identity=='candidate' else '/previous'})
+        backend.restore_job_history=Mock(side_effect=lambda:events.append('restore-database'))
+        backend.restore_old()
+        self.assertLess(events.index('restore-database'),events.index('start'))
+
+    def test_interrupted_history_backup_preserves_source_and_does_not_leave_partial_recovery_data(self):
+        state={'schema':2,'jobs':[{'id':'fixture'}]};backend,database=self.history_backend(state)
+        backend.budget.side_effect=RuntimeError('handoff expired')
+        with self.assertRaisesRegex(RuntimeError,'handoff expired'):backend.backup_job_history({})
+        self.assertIsNone(backend.database_snapshot);self.assertFalse((self.root/'portal-before-job-history.sqlite').exists())
+        with sqlite3.connect(database) as db:self.assertEqual(json.loads(db.execute('SELECT data FROM portal_state_v2').fetchone()[0]),state)
+
     def test_documentation_and_tests_skip_deployment(self):
         self.assertEqual(scope.release_scope(['docs/FEATURES.md', 'README.md', 'tests/release.test.py',
                          'native/campus-http/main_test.go', '.github/workflows/gray.yml']),
                          dict(deploy=False, nodesChanged=False, portalChanged=False))
 
     def test_public_guide_and_mixed_documentation_runtime_changes_deploy_portal(self):
-        for paths in [['docs/USER_GUIDE.md'],['README.md','portal-service.mjs'],
+        for paths in [['docs/USER_GUIDE.md'],['docs/TEAM_GUIDE.md'],['README.md','portal-service.mjs'],
                       ['docs/USER_GUIDE.md','tests/release.test.py']]:
             self.assertEqual(scope.release_scope(paths),dict(deploy=True,nodesChanged=False,portalChanged=True))
 
@@ -141,8 +197,10 @@ class ReleaseTests(unittest.TestCase):
         (run/'release.json').write_text(json.dumps(dict(nodesChanged=True,portalChanged=False)))
         with patch.object(deploy,'DockerBackend') as backend,patch.object(deploy,'ResourceGuard'), \
              patch.object(deploy,'install_nodes') as install:
+            backend.return_value.prune.return_value={'containersRemoved':0,'imageTagsRemoved':0}
             deploy.main(run,'a'*40)
-        install.assert_called_once();backend.assert_not_called()
+        install.assert_called_once();backend.return_value.preflight.assert_not_called()
+        backend.return_value.prune.assert_called_once()
         self.assertEqual((self.root/'deployed-sha').read_text().strip(),'a'*40)
         self.assertEqual(json.loads((run/'result.json').read_text())['portalChanged'],False)
 
@@ -161,8 +219,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(backend.live,{'new'})
         self.assertLess(backend.calls.index('hold'),backend.calls.index('stop-old'))
         self.assertLess(backend.calls.index('stop-old'),backend.calls.index('start-new'))
-        self.assertLess(backend.calls.index('healthy-new'),backend.calls.index('cli-help'))
-        self.assertLess(backend.calls.index('cli-help'),backend.calls.index('release-new'))
+        self.assertLess(backend.calls.index('create-stopped'),backend.calls.index('cli-help'))
+        self.assertLess(backend.calls.index('cli-help'),backend.calls.index('hold'))
 
     def test_unhealthy_candidate_restores_old_before_releasing_requests(self):
         backend=self.switch('health');self.assertEqual(backend.live,{'old'})
@@ -172,7 +230,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_bad_cli_keeps_previous_portal(self):
         backend=self.switch('cli');self.assertEqual(backend.live,{'old'})
-        self.assertNotIn('release-new',backend.calls)
+        self.assertNotIn('release-new',backend.calls);self.assertNotIn('stop-old',backend.calls);self.assertNotIn('hold',backend.calls)
 
     def drain_backend(self):
         (self.root/'manifest.json').write_text(json.dumps({'revision':'a'*40}))
@@ -302,6 +360,67 @@ class ReleaseTests(unittest.TestCase):
         backend.running.return_value=False;backend.inspect.return_value={'Name':'/amax-console'}
         backend.cleanup_staged();backend.command.assert_not_called()
 
+    def test_success_retention_keeps_two_previous_and_all_in_use_images(self):
+        backend=self.drain_backend();backend.manifest.update(tag='stargate:auto-incoming',rollback='stargate:previous')
+        def container(identity,name,image,finished,running=False):
+            return dict(Id=identity,Name='/'+name,Image=image,State=dict(Running=running,FinishedAt=finished))
+        containers=[container('live','amax-console','live-image','',True),
+            container('first','amax-console-previous-first','first-image','2026-10-26'),
+            container('second','amax-console-previous-second','second-image','2026-10-25'),
+            container('old','amax-console-previous-old','old-image','2026-10-24'),
+            container('rejected','amax-console-rejected-old','rejected-image','2026-10-23'),
+            container('busy','amax-console-previous-busy','busy-image','',True),
+            container('foreign','another-service','foreign-image','2026-10-20')]
+        images=[dict(Repository=repo,Tag=tag,ID=identity)for repo,tag,identity in[
+            ('stargate','auto-live','live-image'),('stargate','auto-first','first-image'),
+            ('stargate','auto-second','second-image'),('stargate','auto-old','old-image'),
+            ('stargate','auto-rejected','rejected-image'),('stargate','auto-busy','busy-image'),
+            ('stargate','auto-foreign','foreign-image'),('stargate','auto-incoming','incoming-image'),
+            ('stargate','previous','rollback-image'),('stargate','auto-rollback','rollback-image'),
+            ('portal','identity','identity-image'),('caddy','latest','caddy-image')]]
+        calls=[]
+        def command(argv,**kwargs):
+            calls.append(argv)
+            if argv[:2]==['docker','ps']:return b'container-ids\n'
+            if argv[:2]==['docker','inspect']:return json.dumps(containers).encode()
+            if argv[:3]==['docker','image','ls']:return ('\n'.join(map(json.dumps,images))).encode()
+            return b''
+        backend.command=command
+        (self.root/'image.tar.gz').write_bytes(b'loaded image')
+        (self.root/'nodes').mkdir();(self.root/'nodes/package').write_bytes(b'installed')
+        (self.root/'release').mkdir();(self.root/'release/hold_proxy.py').write_text('active relay')
+        (self.root/'portal-image.override.json').write_text('{}')
+        self.assertEqual(backend.prune(),dict(containersRemoved=2,imageTagsRemoved=2))
+        self.assertEqual([c for c in calls if c[:2]==['docker','rm']],
+                         [['docker','rm','old'],['docker','rm','rejected']])
+        self.assertEqual([c for c in calls if c[:3]==['docker','image','rm']],
+                         [['docker','image','rm','stargate:auto-old'],['docker','image','rm','stargate:auto-rejected']])
+        self.assertIn(['docker','builder','prune','-af'],calls)
+        self.assertFalse((self.root/'image.tar.gz').exists());self.assertFalse((self.root/'nodes').exists())
+        self.assertTrue((self.root/'release/hold_proxy.py').exists())
+        self.assertTrue((self.root/'portal-image.override.json').exists())
+
+    def test_failed_deployment_does_not_prune_rollback_resources(self):
+        run=self.root/'runs'/'candidate';run.mkdir(parents=True)
+        (run/'release.json').write_text(json.dumps(dict(nodesChanged=False,portalChanged=True)))
+        with patch.object(deploy,'DockerBackend')as backend,patch.object(deploy,'ResourceGuard'), \
+             patch.object(deploy,'switch',side_effect=RuntimeError('unhealthy')):
+            backend.return_value.drain_result=None
+            with self.assertRaisesRegex(RuntimeError,'unhealthy'):deploy.main(run,'a'*40)
+        backend.return_value.prune.assert_not_called()
+        self.assertFalse((self.root/'deployed-sha').exists())
+        self.assertEqual(json.loads((run/'result.json').read_text())['status'],'FAILED')
+
+    def test_cleanup_failure_reports_warning_without_failing_live_release(self):
+        run=self.root/'runs'/'candidate';run.mkdir(parents=True)
+        (run/'release.json').write_text(json.dumps(dict(nodesChanged=False,portalChanged=False)))
+        with patch.object(deploy,'DockerBackend')as backend,patch.object(deploy,'ResourceGuard'):
+            backend.return_value.prune.side_effect=RuntimeError('cleanup failed')
+            deploy.main(run,'a'*40)
+        result=json.loads((run/'result.json').read_text())
+        self.assertEqual(result['status'],'DEPLOYED')
+        self.assertEqual(result['cleanup'],{'error':'RuntimeError'})
+
     def node_run(self):
         run=self.root/'runs'/'candidate';run.mkdir(parents=True)
         (run/'release.json').write_text(json.dumps({'nodesChanged': True}))
@@ -421,6 +540,19 @@ with journal.open('a') as output:output.write(machine+'\n')
         self.assertEqual(command[:3], [sys.executable, '-I', '-B'])
         self.assertEqual(Path(command[3]).read_bytes(), b'approved source')
         self.assertEqual(command[-1], 'a'*40)
+
+    def test_node_only_stream_without_an_image_skips_docker_load(self):
+        stream=io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w') as archive:
+            item=tarfile.TarInfo('release/deploy.py'); item.size=15; archive.addfile(item, io.BytesIO(b'approved source'))
+        stream.seek(0)
+        with patch.dict(os.environ, {'SSH_ORIGINAL_COMMAND': 'b'*40}), \
+             patch.object(entry, 'ResourceGuard'), \
+             patch.object(entry.sys, 'stdin', Mock(buffer=stream)), \
+             patch.object(entry.subprocess, 'Popen') as spawn, \
+             patch.object(entry.subprocess, 'run') as run:
+            entry.main(self.root)
+        spawn.assert_not_called();self.assertEqual(run.call_args.args[0][-1], 'b'*40)
 
     def test_archive_cannot_write_outside_release_directory(self):
         for name in ('../outside', '/outside'):

@@ -1,10 +1,89 @@
 """Fixed authenticated TLS file lane. No manifests, versions or content digests."""
-import base64,hashlib,hmac,http.client,importlib.util,json,os,re,ssl,time,uuid
+import base64,contextlib,functools,hashlib,hmac,http.client,importlib.util,json,os,re,ssl,threading,time,uuid
+from collections import OrderedDict
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import parse_qs,urlsplit
 
+TICKET_LIFETIME=300
+TICKET_RENEW_WINDOW=120
+MAX_BODY=16*1024**2
+PREDECESSOR_WAIT_SECONDS=2
+PEM_CERT_BLOCK=re.compile(r'^[ \t]*-----BEGIN CERTIFICATE-----[ \t]*\r?\n(.*?)\r?\n[ \t]*-----END CERTIFICATE-----[ \t]*$',re.DOTALL|re.MULTILINE)
 
+
+def leaf_certificate_der(pem):
+    if not isinstance(pem,str):raise ValueError('节点直连 TLS 证书缺少完整的 PEM 证书块，请联系管理员检查证书文件。')
+    match=PEM_CERT_BLOCK.search(pem.removeprefix('\ufeff'))
+    if not match:raise ValueError('节点直连 TLS 证书缺少完整的 PEM 证书块，请联系管理员检查证书文件。')
+    body=match.group(1)
+    if not re.fullmatch(r'[A-Za-z0-9+/=\r\n \t]+',body):
+        raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。')
+    try:der=ssl.PEM_cert_to_DER_cert(f'{ssl.PEM_HEADER}\n{body}\n{ssl.PEM_FOOTER}\n')
+    except ValueError:raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。') from None
+    if not der:raise ValueError('节点直连 TLS 证书内容无效，请联系管理员检查证书文件。')
+    return der
+
+
+class AdmissionError(ValueError):
+    def __init__(self, code):
+        self.code=code
+        super().__init__('上传繁忙，请稍后从原断点继续。')
+
+
+class UploadBlock:
+    def __init__(self,length):
+        self.length=length
+        self.done=threading.Event()
+        self.committed=False
+
+    def wait_for_commit(self):
+        if not self.done.wait(PREDECESSOR_WAIT_SECONDS) or not self.committed:
+            raise AdmissionError('UPLOAD_OFFSET_OUT_OF_ORDER')
+
+
+class UploadWindow:
+    # Reserve before allocating a body. At most eight bodies per listener,
+    # two consecutive requests per upload. Never queue a gap for later replay.
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.active={}
+        self.count=0
+
+    @contextlib.contextmanager
+    def reserve(self,key,offset,length,uploads):
+        # Atomic record reads do not wait for a data fsync. The locked
+        # write_request rechecks the durable prefix after the body arrives.
+        prefix=uploads.s.read_json(uploads.record(key))['offset']
+        with self.lock:
+            active=self.active.get(key,{})
+            previous=active.get(prefix) if offset!=prefix else None
+            if (len(active)>=2 or offset in active or
+                    (offset!=prefix and (offset!=prefix+MAX_BODY or not previous or previous.length!=MAX_BODY))):
+                raise AdmissionError('UPLOAD_OFFSET_OUT_OF_ORDER')
+            if self.count>=8:
+                raise AdmissionError('LISTENER_BUSY')
+            block=UploadBlock(length)
+            self.active.setdefault(key,{})[offset]=block
+            self.count+=1
+        try:
+            yield previous,block
+        finally:
+            with self.lock:
+                self.count-=1
+                del self.active[key][offset]
+                if not self.active[key]:
+                    del self.active[key]
+            block.done.set()
+
+
+
+class TicketExpired(PermissionError):
+    def __init__(self):
+        super().__init__('传输凭据已到期，请重新获取。')
+
+
+@functools.lru_cache(maxsize=None)
 def module(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
@@ -14,6 +93,7 @@ class DirectUploads:
     def __init__(self,node):
         self.n=node;self.c=node.CONFIG['directUpload'];self.s=module('project-store');self.d=module('local-data')
         self.folder=self.s.private_dir(self.d.root(node.CONFIG,'root')/'file-grants',create=True)
+        self.checked=OrderedDict();self.check_lock=threading.Lock()
 
     def root(self,args):
         if args.get('jobId') or args.get('runId'):return self.n.projects().store.workspace_output('', '',jobid=args.get('jobId',args.get('runId')),create=False)
@@ -21,27 +101,46 @@ class DirectUploads:
         return self.d.dataset_root(self.n.CONFIG,args['dataset'],create=args.get('action')=='put')
 
     def issue(self,args):
+        if not self.c:raise ValueError('这台服务器还没开直连文件通道，请联系管理员。')
+        chunk=args.get('maxChunkBytes',1024**2)
         action=args.get('action','get');key=args.get('uploadId',args.get('key')) if action=='put' else str(uuid.uuid4());root=self.root(args);path=self.d.relative(args['path']);action=args.get('action','get')
         if action not in ('get','put'):raise ValueError('请选择上传或下载。')
+        # PUT bodies already carry their size. Keep its stored v1 bound so a
+        # service/client rollback can resume this UUID with the old grant API.
+        stored_chunk=1024**2 if action=='put' else chunk
+        lock=contextlib.nullcontext()
         if action=='put':
-            module('data-uploads').Uploads(self.n.CONFIG,args['userId'],root=root).process('begin',{**args,'key':key})
+            uploads=module('data-uploads').Uploads(self.n.CONFIG,args['userId'],root=root)
+            uploads.process('begin',{**args,'key':key})
+            lock=uploads.locked(key)
         if not isinstance(key,str) or str(uuid.UUID(key))!=key:raise ValueError('请使用原传输UUID。')
         file=self.folder/(key+'.json')
         # The corresponding upload begin owns the single original-key check.
-        if file.exists():
-            row=self.s.read_json(file)
-            if action=='get' and (row['root'],row['path'],row['action'])!=(str(root),path,action):raise ValueError('原下载编号已用于不同请求。')
-            if row['expiresAt']<time.time():row.update(ticket=uuid.uuid4().hex,expiresAt=int(time.time())+300);self.s.atomic_json(file,row)
-        else:
-            row={'id':key,'ticket':uuid.uuid4().hex,'root':str(root),'path':path,'action':action,'expiresAt':int(time.time())+300,'userId':args['userId'],'chunkBytes':args.get('maxChunkBytes',1024**2)}
-            self.s.atomic_json(file,row)
-        der=ssl.PEM_cert_to_DER_cert(Path(self.c['certificate']).read_text())
+        with lock:
+            now=time.time()
+            if file.exists():
+                row=self.s.read_json(file)
+                if action=='get' and (row['root'],row['path'],row['action'])!=(str(root),path,action):raise ValueError('原下载编号已用于不同请求。')
+                changed=False
+                if row['expiresAt']<=now+TICKET_RENEW_WINDOW:
+                    row.update(ticket=uuid.uuid4().hex,expiresAt=int(now)+TICKET_LIFETIME)
+                    changed=True
+                if row['chunkBytes']!=stored_chunk:row['chunkBytes']=stored_chunk;changed=True
+                if changed:self.s.atomic_json(file,row)
+            else:
+                row={'id':key,'ticket':uuid.uuid4().hex,'root':str(root),'path':path,'action':action,'expiresAt':int(now)+TICKET_LIFETIME,'userId':args['userId'],'chunkBytes':stored_chunk}
+                self.s.atomic_json(file,row)
+        try:pem=Path(self.c['certificate']).read_text(encoding='utf-8')
+        except UnicodeDecodeError:raise ValueError('节点直连 TLS 证书不是有效的 PEM 文本，请联系管理员检查证书文件。') from None
+        der=leaf_certificate_der(pem)
         file_info={'path':row['path'],'size':args.get('totalSize')} if action=='put' else module('dataset-files').process(self.n.CONFIG,'files.stat',{'path':row['path']},root=root)
-        return {'available':True,'protocol':'campus-file','grantId':key,'action':action,'file':file_info,'chunkBytes':row['chunkBytes'],'ticket':row['ticket'],'endpoint':self.c['endpoint'],'certificateSha256':hashlib.sha256(der).hexdigest(),
+        return {'available':True,'protocol':'campus-file',**({'uploadWindow':2} if action=='put' and args.get('dataset') and chunk==MAX_BODY else {}),'grantId':key,'action':action,'file':file_info,'chunkBytes':chunk,'maxChunkBytes':chunk,'ticket':row['ticket'],'endpoint':self.c['endpoint'],'certificateSha256':hashlib.sha256(der).hexdigest(),
                 'expiresAt':row['expiresAt'],'path':row['path']}
 
     def control_check(self,token):
         c=self.c['personalFiles'];origin=urlsplit(c['portalOrigin']);pin=c.get('certificateSha256')
+        # Every portal answers at the root of its own host; a path here would send the check to another site.
+        if origin.path not in ('','/'):raise PermissionError('这台服务器文件通道的 portalOrigin 不能带路径，请联系管理员改成团队网址并重新安装节点。')
         context=ssl.create_default_context()
         if pin:context.check_hostname=False;context.verify_mode=ssl.CERT_NONE
         connection=http.client.HTTPSConnection(origin.hostname,origin.port or 443,timeout=4,context=context)
@@ -57,19 +156,34 @@ class DirectUploads:
     def authorize(self,key,token):
         if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',key):raise PermissionError('传输凭据无效，请重新登录。')
         row=self.s.read_json(self.folder/(key+'.json'))
-        if time.time()>row['expiresAt'] or not hmac.compare_digest(row['ticket'],token):raise PermissionError('传输凭据已到期，请重新获取。')
-        self.control_check(token)
-        self.d.require_data_path(self.n.CONFIG,row['root']);return row
+        if time.time()>=row['expiresAt'] or not hmac.compare_digest(row['ticket'],token):raise TicketExpired()
+        cache_key=(key,token);stamp=time.monotonic()
+        with self.check_lock:
+            for cached,expires in list(self.checked.items()):
+                if expires<=stamp:self.checked.pop(cached,None)
+            valid=self.checked.get(cache_key,0)>stamp
+            if valid:self.checked.move_to_end(cache_key)
+        if not valid:
+            self.control_check(token)
+            now=time.time()
+            if now>=row['expiresAt']:raise TicketExpired()
+            with self.check_lock:
+                self.checked[cache_key]=time.monotonic()+min(30,row['expiresAt']-now)
+                while len(self.checked)>1024:self.checked.popitem(last=False)
+        return row
 
 
 def create_server(node):
-    direct=DirectUploads(node);config=direct.c
+    direct=DirectUploads(node);config=direct.c;window=UploadWindow()
     class Handler(BaseHTTPRequestHandler):
         protocol_version='HTTP/1.1'
+        disable_nagle_algorithm=True
         def log_message(self,*args):pass
         def response(self,code,value,raw=False):
             body=value if raw else json.dumps(value).encode()
             self.send_response(code);self.send_header('Content-Length',str(len(body)))
+            if self.close_connection:self.send_header('Connection','close')
+            if code==429:self.send_header('Retry-After','1')
             self.send_header('Content-Type','application/octet-stream' if raw else 'application/json')
             origin=self.headers.get('Origin')
             if origin in config.get('allowedOrigins',[]):self.send_header('Access-Control-Allow-Origin',origin)
@@ -91,11 +205,15 @@ def create_server(node):
                 if not matched:raise ValueError('此传输地址不存在。')
                 key,action=matched.groups();row=direct.authorize(key,self.headers.get('Authorization','').removeprefix('Bearer '))
                 query=parse_qs(parsed.query);offset=int(query.get('offset',['0'])[0])
-                if action=='status':return self.response(200,{'ok':True,'result':module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root']).process('status',{'key':key})})
+                if action=='status':
+                    with direct.d.transfer_root(node.CONFIG,row['root']) as root:
+                        status=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=str(root)).process('status',{'key':key})
+                    return self.response(200,{'ok':True,'result':status})
                 if action!=row['action']:raise PermissionError('请重新获取对应上传或下载凭据。')
                 if action=='get':
-                    result=module('dataset-files').process(node.CONFIG,'files.get',{'path':row['path'],'offset':offset,'length':row['chunkBytes']},root=row['root'])
-                    body=base64.b64decode(result.pop('data'));result.update(protocol=2,path=row['path'])
+                    with direct.d.transfer_root(node.CONFIG,row['root']) as root:
+                        result=module('dataset-files').process(node.CONFIG,'files.get',{'path':row['path'],'offset':offset,'length':row['chunkBytes']},root=str(root),binary=True)
+                    body=result.pop('data');result.update(protocol=2,path=row['path'])
                     self.send_response(200);self.send_header('Content-Length',str(len(body)));self.send_header('Content-Type','application/octet-stream')
                     self.send_header('X-GPUQ-File-Metadata',base64.urlsafe_b64encode(json.dumps(result).encode()).decode().rstrip('='))
                     self.send_header('Access-Control-Expose-Headers','X-GPUQ-File-Metadata')
@@ -103,18 +221,30 @@ def create_server(node):
                     if origin in config.get('allowedOrigins',[]):self.send_header('Access-Control-Allow-Origin',origin)
                     self.end_headers();self.wfile.write(body);return
                 length=int(self.headers.get('Content-Length','0'))
-                if not 0<=length<=16*1024**2:raise ValueError('单次传输正文不能超过16MiB。')
-                uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'],root=row['root']);left=length
-                while left:
-                    raw=self.rfile.read(min(left,1024**2))
-                    if not raw:raise ValueError('传输中断，请按原编号和偏移续传。')
-                    result=uploads.process('chunk',{'key':key,'offset':offset,'data':base64.b64encode(raw).decode()});offset+=len(raw);left-=len(raw)
+                if not 0<=length<=MAX_BODY:raise ValueError('单次传输正文不能超过16MiB。')
+                # Re-resolve per disk write inside Uploads without holding the output lock across network reads.
+                uploads=module('data-uploads').Uploads(node.CONFIG,row['userId'])
+                with window.reserve(key,offset,length,uploads) as (previous,block):
+                    raw=self.rfile.read(length)
+                    try:
+                        # Both bodies can arrive concurrently. Wait only for the
+                        # admitted predecessor, outside the listener and file locks.
+                        if previous:previous.wait_for_commit()
+                        result=uploads.write_request(key,offset,raw)
+                        if len(raw)!=length:raise ValueError('传输中断，请按原编号和偏移续传。')
+                        block.committed=result['state']=='UPLOADING' and result['offset']==offset+length
+                    finally:
+                        del raw
                 if query.get('final',['false'])[0]=='true':result=uploads.process('finish',{'key':key})
-                else:result=uploads.process('status',{'key':key})
                 result.update(protocol=2,path=row['path'],size=result.get('offset'),offset=result.get('offset'))
                 self.response(200,{'ok':True,'result':result})
             except Exception as error:
-                self.close_connection=True;self.response(403 if isinstance(error,PermissionError) else 400,{'ok':False,'error':str(error)[:400]})
+                code=getattr(error,'code',None)
+                if code in ('UPLOAD_OFFSET_OUT_OF_ORDER','LISTENER_BUSY'):
+                    self.close_connection=True
+                    return self.response(409 if code=='UPLOAD_OFFSET_OUT_OF_ORDER' else 429,
+                                         {'ok':False,'code':code,'error':str(error)})
+                self.close_connection=True;self.response(403 if isinstance(error,PermissionError) else 400,{'ok':False,'error':str(error)[:400],**({'code':'FILE_TICKET_EXPIRED'} if isinstance(error,TicketExpired) else {}),**({'code':'DATASET_DIRECTORY_LINK','datasetLink':error.dataset_link} if hasattr(error,'dataset_link') else {})})
     server=ThreadingHTTPServer((config['bind'],config['port']),Handler)
     server.daemon_threads=True
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2

@@ -10,7 +10,7 @@ const FIELDS=new Set([
   'machine','cards','minVramGiB','argv','name','description','key',
   'project','priority','scheduling','elastic','placement',
   'machineSelection','interactive','memoryLimitGiB','sourceMachine',
-  'after',
+  'after','borrow','slice','cpuOnly','outputStorage',
 ]);
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 
@@ -18,14 +18,15 @@ const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});}
 // counts, not per-job physical capacity, placement, VRAM or dataset leases.
 export const personalCardQuotaExempt=user=>user.enabled===true&&user.role==='admin';
 
-export function normalizeJobSubmission(args,principal){
+export function normalizeJobSubmission(args,principal,machines=MACHINES){
   if(!args||typeof args!=='object'||Array.isArray(args))fail('提交参数无效。');
   args=selectFields(args,[...FIELDS,'ownerId']);
+  if(args.borrow!==undefined&&args.borrow!==true)fail('借用参数无效。');
   if(args.memoryLimitGiB!==undefined&&(!Number.isSafeInteger(args.memoryLimitGiB)||args.memoryLimitGiB<1||args.memoryLimitGiB>1048576))fail('内存上限须为正整数 GiB。');
   if(args.scheduling!==undefined&&args.priority!==undefined)fail('自定义调度不能与旧优先级预设混用。');
   let explicit=null;
   if(args.scheduling!==undefined){
-    try{explicit=schedulingPolicy(args.scheduling,true);}
+    try{explicit=schedulingPolicy(args.scheduling,true,args.interactive===true);}
     catch(error){fail(error.message,error.status||400);}
   }
   const priority=args.priority===undefined?'normal':args.priority;
@@ -36,16 +37,24 @@ export function normalizeJobSubmission(args,principal){
     if(!selection||typeof selection!=='object'||Array.isArray(selection)||selection.mode!=='auto'||
       Object.hasOwn(args,'machine')&&args.machine!=='auto')fail('自动选机参数无效；不要同时指定固定服务器。');
     const candidates=selection.candidates;
-    if(candidates!==undefined&&(!Array.isArray(candidates)||!candidates.length||candidates.length>MACHINES.length||candidates.some(id=>!MACHINES.some(m=>m.id===id))||new Set(candidates).size!==candidates.length))fail('候选服务器须为不重复的有效机器列表。');
+    if(candidates!==undefined&&(!Array.isArray(candidates)||!candidates.length||candidates.length>machines.length||candidates.some(id=>!machines.some(m=>m.id===id))||new Set(candidates).size!==candidates.length))fail('候选服务器须为不重复的有效机器列表。');
     machineSelection={mode:'auto',...(candidates?{candidates:[...candidates].sort()}: {})};
-  }else if(!Object.hasOwn(args,'machine')||typeof args.machine!=='string'||!MACHINES.some(m=>m.id===args.machine))fail('请选择有效的服务器，或使用 auto 自动选机。');
+  }else if(!Object.hasOwn(args,'machine')||typeof args.machine!=='string'||!machines.some(m=>m.id===args.machine))fail('请选择有效的服务器，或使用 auto 自动选机。');
   const project={...projectReference({project:args.project??'default'},{optional:false}),ownerId:args.ownerId??principal.userId,workspace:true};
-  const sourceMachine=MACHINES.some(machine=>machine.id===args.sourceMachine)?args.sourceMachine:undefined;
+  const sourceMachine=machines.some(machine=>machine.id===args.sourceMachine)?args.sourceMachine:undefined;
   if(args.interactive!==undefined&&(args.interactive!==true||!project.workspace||JSON.stringify(args.argv)!==JSON.stringify(['/bin/bash','--noprofile','--norc','-i'])))fail('GPU 交互终端需要当前项目工作区和交互 shell。');
-  if(args.interactive&&explicit?.restartPolicy==='on-preempt')fail('交互终端不能自动重放手动命令；需要自动恢复或扩卡，请直接提交训练命令。');
   if(typeof args.key!=='string'||!UUID.test(args.key))fail('需提供 UUID 提交键，重试必须复用。');
   assertArgv(args.argv);
-  if(!Number.isInteger(args.cards)||args.cards<1||args.cards>Math.max(...MACHINES.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  if(!Number.isInteger(args.cards)||args.cards<0)fail('请写明卡数。仅 CPU 填 0，一张显卡填 1。');
+  if(args.cards>Math.max(...machines.map(m=>m.cards)))fail('申请卡数超出单机容量。');
+  const cpuOnly=args.cards===0;
+  if(args.cpuOnly!==undefined&&(args.cpuOnly!==true||!cpuOnly))fail('仅 CPU 任务的卡数必须是 0，请检查仅 CPU 标记和卡数。');
+  if(cpuOnly&&(args.slice!==undefined||args.elastic!==undefined||args.placement!==undefined||args.interactive!==undefined||args.minVramGiB))
+    fail('仅 CPU 任务不能同时指定显卡、半张卡、共享、弹性卡数、显存或带显卡的终端。');
+  if(args.slice!==undefined&&args.slice!==true)fail('半张卡参数无效。');
+  if(args.slice&&(args.cards!==1||args.elastic!==undefined||args.placement!==undefined))fail('切片任务只能用一个切片；要多卡、弹性或指定显卡请用整卡。');
+  // A borrowed GPU terminal keeps whole cards, so the owning team can take them back without closing it.
+  if(args.slice&&args.borrow&&args.interactive)fail('借用的带显卡终端只能用整卡，不能用半张卡。');
   let allocation=null;
   if(args.elastic!==undefined){try{allocation=elasticAllocation(args.elastic,args.cards,explicit);}catch(error){fail(error.message);}}
   let placement=null;
@@ -58,10 +67,11 @@ export function normalizeJobSubmission(args,principal){
   if(/[\x00-\x1f]/.test(name))fail('任务名称不能包含换行或控制字符。');
   const description=taskDescription(args.description);
   const request={machine:machineSelection?'auto':args.machine,cards:args.cards,minVramGiB,argv:[...args.argv],name,description,key:args.key,
+    ...(args.outputStorage==='archive'?{outputStorage:'archive'}:{}),
     ...(sourceMachine?{sourceMachine}:{}),
     project,priority,priorityProvided:args.priority!==undefined,explicit,
-    ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),
-    ...(placement?{placement}:{}),
+    ...(machineSelection?{machineSelection}:{}),...(args.interactive?{interactive:true}:{}),...(args.borrow?{borrow:true}:{}),
+    ...(placement?{placement}:{}),...(args.slice?{slice:true}:{}),...(cpuOnly?{cpuOnly:true}:{}),
     ...(allocation?{elastic:allocation.elastic,allowedGpuCounts:allocation.allowed}:{})};
   if(args.after?.length)request.after=[...new Set(args.after)];
   if(args.memoryLimitGiB!==undefined)request.memoryLimitGiB=args.memoryLimitGiB;
@@ -70,12 +80,12 @@ export function normalizeJobSubmission(args,principal){
 
 export function createSubmittedJob(request,user,prioritySupported,{id=randomUUID(),now=new Date().toISOString()}={}){
   const {machine,cards,minVramGiB,name,key,project,priority,explicit}=request;
-  const context={...project,...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{})};
+  const context={...project,...(request.outputStorage==='archive'?{outputStorage:'archive'}:{}),...(request.sourceMachine&&request.sourceMachine!==machine?{projectCopy:id}:{}),...(request.interactive?{interactive:true}:{}),...(request.elastic?{elastic:structuredClone(request.elastic)}:{}),...(request.placement?{placement:structuredClone(request.placement)}:{}),...(request.slice?{slice:true}:{}),...(request.cpuOnly?{cpuOnly:true}:{})};
   const policy=explicit?{scheduling:structuredClone(explicit)}:prioritySupported?{priority,preemptIdleOnly:true}:{};
   const spec={id,userId:user.id,username:user.username,cards,argv:[...request.argv],name,minVramGiB,...context,...policy,...(request.memoryLimitGiB!==undefined?{memoryLimitGiB:request.memoryLimitGiB}:{})};
   return {id,key,spec,userId:user.id,username:user.username,submitterName:displayName(user.name??user.username),machine,cards,name,description:request.description,...context,
     ...(request.after?.length?{after:structuredClone(request.after)}:{}),
-    ...(request.sourceMachine?{sourceMachine:request.sourceMachine}:{}),
+    ...(request.sourceMachine?{sourceMachine:request.sourceMachine}:{}),...(request.borrow?{borrow:true}:{}),
     ...(request.machineSelection?{machineSelection:structuredClone(request.machineSelection),
       ...(request.selectionSummary?{selectionSummary:structuredClone(request.selectionSummary)}:{})}:{}),
     ...(request.elastic?{allowedGpuCounts:[...request.allowedGpuCounts]}:{}),

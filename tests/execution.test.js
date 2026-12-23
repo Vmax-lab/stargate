@@ -5,8 +5,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {PortalService} from '../portal-service.mjs';
+import {pendingJobReason} from '../execution.mjs';
 import {MACHINES} from '../dist/model.js';
-import {usage} from '../execution.mjs';
+
+import {gpuCardUsage as usage} from '../dist/gpu-allocation.js';
 const password='Only-Test-Password-Long-2026';
 async function fixture(){
   const dir=await mkdtemp(join(tmpdir(),'gpuq-execution-')),database=join(dir,'db'),bootstrap=join(dir,'bootstrap'),status=join(dir,'status');
@@ -18,6 +20,7 @@ async function fixture(){
   const admin=await s.login('admin',password);
   const member=(await s.invoke(admin.token,'users.create',{username:'alice',password})).result;
   const other=(await s.invoke(admin.token,'users.create',{username:'bob',password})).result;
+  await s.invoke(admin.token,'policy.save',{userId:other.id,total:1,limits:{'gpu-1':1}});
   const a=await s.login('alice',password),b=await s.login('bob',password);
   const grant=(total=2,limits={'gpu-1':2,'gpu-2':2})=>s.invoke(admin.token,'policy.save',{userId:member.id,policyVersion:s.store.get(member.id).policyVersion,total,limits});
   const submit=(more={})=>s.invoke(a.token,'jobs.submit',{machine:'gpu-1',project:'sample',cards:1,argv:['python','train.py'],key:randomUUID(),...more});
@@ -26,7 +29,7 @@ async function fixture(){
 }
 test('GPU quota and administrator controls remain separate',async()=>{
  const f=await fixture();try{
-   await assert.rejects(f.submit(),/总额度/);
+   await assert.rejects(f.submit(),error=>error.status===403&&error.message==='你还没有开通任何服务器，请联系管理员审批额度。');
    await assert.rejects(f.s.invoke(f.a.token,'policy.full',{userId:f.member.id,policyVersion:0}),e=>e.status===403);
    await f.grant();
    const r=await f.s.invoke(f.admin.token,'policy.full',{userId:f.member.id,policyVersion:1});assert.equal(r.result.total,30);assert.equal(r.result.role,'member');assert.equal(Object.keys(r.result.limits).length,4);
@@ -81,14 +84,18 @@ test('only a lost priority response marks an active adjustment unknown',async()=
   assert.equal(job.state,'RUNNING');assert.equal(job.priorityMutable,false);assert.match(job.error,/调整结果未知/);
  }finally{await f.close();}
 });
-test('atomic concurrent reservations and idempotency do not exceed global or per-host quota',async()=>{
+test('concurrent submissions keep their original keys and wait for physical-card quota at dispatch',async()=>{
  const f=await fixture();try{
    await f.grant(2,{'gpu-1':1,'gpu-2':2});
    const key=randomUUID();const both=await Promise.all([f.submit({key}),f.submit({key})]);assert.equal(both[0].result.id,both[1].result.id);assert.equal(f.s.store.jobs.length,1);
    assert.equal((await f.submit({key,argv:['python','different.py']})).result.id,both[0].result.id);assert.deepEqual(f.s.store.jobs[0].spec.argv,['python','train.py']);
-   await assert.rejects(f.submit(),/所选机器的用卡额度/);
-   const requests=await Promise.allSettled([f.submit({machine:'gpu-2'}),f.submit({machine:'gpu-2'})]);assert.equal(requests.filter(r=>r.status==='fulfilled').length,1);assert.equal(usage(f.s.store.jobs,f.member.id),2);
-   await assert.rejects(f.grant(1,{'gpu-1':1}),/当前预留/);
+   await f.settle();const local=(await f.submit()).result;
+   const requests=await Promise.all([f.submit({machine:'gpu-2'}),f.submit({machine:'gpu-2'})]);await f.settle();
+   assert.equal(requests.length,2);assert.equal(usage(f.s.store.jobs,f.member.id),2);
+   const localRow=f.s.store.jobs.find(job=>job.id===local.id);assert.equal(localRow.dispatchPending,true);assert.equal(localRow.queueReason,null);assert.equal(pendingJobReason(f.s,localRow),'已占用 1/1 张卡');
+   const waiting=requests.map(reply=>f.s.store.jobs.find(job=>job.id===reply.result.id)).filter(job=>job.dispatchPending);
+   assert.equal(waiting.length,1);assert.equal(waiting[0].queueReason,null);assert.equal(pendingJobReason(f.s,waiting[0]),'已占用 2/2 张卡');
+   await f.grant(1,{'gpu-1':1});assert.equal(usage(f.s.store.jobs,f.member.id),2);assert.equal(f.s.store.jobs.filter(job=>job.state==='RUNNING').length,2);
  }finally{await f.close();}
 });
 test('logged-in team members share task state, logs and controls while submit identity stays the actor',async()=>{
@@ -138,12 +145,13 @@ test('delete requires paused idle account, retains history and invalidates login
    await f.s.invoke(f.admin.token,'users.enabled',{userId:f.member.id,enabled:false});
    await assert.rejects(f.s.invoke(f.admin.token,'users.delete',{userId:f.member.id}),/只能删除/);
    f.setState('SUCCEEDED');await f.s.reconcile();await f.s.invoke(f.admin.token,'users.delete',{userId:f.member.id});
-   assert.equal(f.s.store.jobs[0].id,j.id);await assert.rejects(f.s.login('alice',password));
-   await f.reopen();assert.equal(f.s.store.jobs[0].id,j.id);assert.equal(f.s.store.users.some(u=>u.id===f.member.id),false);
+   assert.equal(f.s.job(j.id).id,j.id);await assert.rejects(f.s.login('alice',password));
+   await f.reopen();assert.equal(f.s.job(j.id).id,j.id);assert.equal(f.s.store.users.some(u=>u.id===f.member.id),false);
  }finally{await f.close();}
 });
 test('team terminal targets OCI projects and preserves the input size limit',async()=>{
  const f=await fixture();try{
+   await f.grant(1,{'gpu-4':1});
    await assert.rejects(f.s.invoke(f.a.token,'terminal.open',{machine:'gpu-4',key:randomUUID(),clientId:randomUUID()}),/选择项目/);
    await assert.rejects(f.s.invoke(f.a.token,'terminal.exchange',{machine:'gpu-4',project:'sample',id:randomUUID(),clientId:randomUUID(),writerToken:randomUUID(),input:'x'.repeat(13000)}),/输入过长/);
  }finally{await f.close();}

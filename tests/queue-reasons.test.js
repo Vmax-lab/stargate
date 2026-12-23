@@ -1,12 +1,13 @@
 import test from 'node:test';
+import {memoryJobAccess} from './fixtures/job-access.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {pendingJobReason,executionCall} from '../execution.mjs';
+import {pendingJobReason,executionCall,schedulerResult,publicJob} from '../execution.mjs';
 import {PortalService} from '../portal-service.mjs';
 import {MACHINES} from '../dist/model.js';
-import {feedbackKey,jobFeedbackText} from '../dist/job-progress.js';
+import {feedbackKey,jobFeedbackText,backfillText} from '../dist/job-progress.js';
 import {workbenchCards} from '../dist/workbench-ui.js';
 
 const machine=MACHINES[0].id,otherMachine=MACHINES[1].id;
@@ -17,12 +18,50 @@ const target=()=>({id:'pending',userId:'member',machine,state:'PENDING',cards:1,
 function fixture(){
   const job=target(),user={id:'member',role:'member',enabled:true,limits:{[machine]:4},total:4};
   const host={id:machine,reachable:true,gpus:[],gpuq:{connected:true,jobs:[]}};
-  const service={store:{jobs:[job],get:id=>{assert.equal(id,user.id);return user;}},
+  const service={machines:MACHINES,store:{jobs:[job],get:id=>{assert.equal(id,user.id);return user;}},
     gpuq:{stale:false,checkedAt:new Date(now).toISOString(),hosts:[host]},maintenanceFor:()=>null,
     bridge:()=>assert.fail('reason projection must not call a node'),save:()=>assert.fail('reason projection must not write')};
-  return {service,job,user,host,reason:()=>pendingJobReason(service,job,now)};
+  memoryJobAccess(service);return {service,job,user,host,reason:()=>pendingJobReason(service,job,now)};
 }
 const allCards=()=>Array.from({length:MACHINES[0].cards},(_,i)=>i);
+
+test('a preempted attempt still queued is waiting to restart under its original id',()=>{
+  const f=fixture();
+  const previous={id:'attempt-1',ordinal:1,state:'PREEMPTED'};
+  schedulerResult(f.job,{state:'PENDING',latestAttempt:previous,queueReason:'preempted immediately by Jother'});
+  assert.match(f.reason(),/已按原编号自动重新排队.*自动启动/);
+  assert.doesNotMatch(f.reason(),/Jother/);
+  f.job.queueReason='需要 2 张卡，当前可用 1 张';
+  assert.match(f.reason(),/自动重新排队.*需要 2 张卡/);
+  const view={...publicJob(f.job),queueReason:f.reason()};
+  assert.match(workbenchCards([view],{focusId:view.id}),/自动重新排队/);
+  assert.match(jobFeedbackText(view),/自动重新排队/);
+  f.job.queueReason='checkpointed for automatic scale-up 1->2 GPUs';
+  assert.equal(f.reason(),f.job.queueReason);
+  f.job.queueReason=null;
+  fill(f);
+  assert.match(f.reason(),/自动重新排队.*显卡已满/);
+  f.job.cancelRequested=true;
+  assert.equal(f.reason(),null);
+  f.job.cancelRequested=false;
+  schedulerResult(f.job,{state:'STARTING',latestAttempt:{id:'attempt-2',ordinal:2,state:'PLANNED'}});
+  assert.equal(f.reason(),null);
+  schedulerResult(f.job,{state:'CANCELED',latestAttempt:{...previous,ordinal:2}});
+  assert.equal(f.job.state,'CANCELED');
+  assert.equal(f.reason(),null);
+});
+
+test('backfill loan flows through native result, public jobs and CLI feedback without changing policy',()=>{
+  const job=target();job.spec.scheduling={rank:'P2',yieldPolicy:'save',restartPolicy:'on-preempt'};
+  schedulerResult(job,{state:'RUNNING',backfillFor:'native-head',assignedIndices:[0]});
+  const view=publicJob(job),before=feedbackKey(view);
+  assert.equal(view.backfillFor,'native-head');assert.match(jobFeedbackText(view),/临时借用空卡/);
+  assert.match(backfillText(view),/按约定让位/);
+  schedulerResult(job,{state:'RUNNING',assignedIndices:[0]});
+  assert.equal(job.backfillFor,null);assert.equal(backfillText(job),'');assert.notEqual(feedbackKey(job),before);
+  assert.deepEqual(job.spec.scheduling,{rank:'P2',yieldPolicy:'save',restartPolicy:'on-preempt'});
+  assert.equal(backfillText({...view,state:'SUCCEEDED'}),'');
+});
 function fill(f){f.host.gpuq.jobs=[{id:'native-running',state:'RUNNING',assigned_gpu_indices:allCards()}];}
 
 test('full GPU leases explain low utilization and count only earlier same-machine queue records',()=>{
@@ -71,7 +110,7 @@ test('derived priority is GPU fullness, maintenance, then personal quota; legacy
   assert.match(f.reason(),/^显卡已满/);
   f.host.gpuq.jobs=[];assert.equal(f.reason(),'机器维护中');
   delete f.job.dataPreparation;assert.equal(f.reason(),'机器维护中');
-  f.service.maintenanceFor=()=>null;assert.equal(f.reason(),'配额已满（本人在该机已用 4/4 张）');
+  f.service.maintenanceFor=()=>null;assert.equal(f.reason(),'已占用 4/4 张卡');
 });
 
 test('preparation and exact selected/global maintenance are displayed without another machine leaking into it',()=>{
@@ -87,7 +126,7 @@ test('quota respects admin exemption, excludes the job itself and does not expos
   f.service.store.jobs.push({...target(),id:'other-owner',userId:'secret-member',state:'RUNNING',cards:8});
   assert.equal(f.reason(),'等待调度器分配，原因未上报');
   f.service.store.jobs.push({...target(),id:'own-running',state:'RUNNING',cards:1});
-  assert.equal(f.reason(),'配额已满（本人在该机已用 1/1 张）');
+  assert.equal(f.reason(),'已占用 1/1 张卡');
   f.user.role='admin';assert.equal(f.reason(),'等待调度器分配，原因未上报');
 });
 
@@ -126,7 +165,7 @@ test('jobs and watch API projections agree without persisting the inferred queue
   const admin=await service.login('admin',password),member=(await service.invoke(admin.token,'users.create',{username:'queue-member',password})).result;
   await service.invoke(admin.token,'policy.save',{userId:member.id,policyVersion:0,total:2,limits:{[machine]:2}});
   const login=await service.login(member.username,password),job={...target(),userId:member.id,nodeJobId:'native-pending'};
-  service.store.jobs.push(job);
+  service.store.jobs.push(job);service.save(job);
   const principal={userId:member.id,username:member.username,role:'member'};
   const list=service.state(principal).jobs.find(row=>row.id===job.id);
   const watch=await executionCall(service,principal,'jobs.watch',{jobId:job.id});

@@ -19,7 +19,7 @@ class DirectoryContract(unittest.TestCase):
         original_stat=os.stat;original_read=Path.read_text
         def stat_fake(path,*args,**kwargs):
             v=original_stat(path,*args,**kwargs)
-            if os.fspath(path)=='/':v=os.stat_result([v.st_mode,v.st_ino,v.st_dev+1,v.st_nlink,v.st_uid,v.st_gid,v.st_size,v.st_atime,v.st_mtime,v.st_ctime])
+            if not isinstance(path,int) and os.fspath(path)=='/':v=os.stat_result([v.st_mode,v.st_ino,v.st_dev+1,v.st_nlink,v.st_uid,v.st_gid,v.st_size,v.st_atime,v.st_mtime,v.st_ctime])
             return v
         def read_fake(path,*args,**kwargs):
             if str(path)=='/proc/self/mountinfo':return f'1 0 0:1 / / rw - ext4 root rw\n2 1 0:2 / {self.base} rw - ext4 data rw\n'
@@ -36,6 +36,96 @@ class DirectoryContract(unittest.TestCase):
         self.uploads.process('begin',request)
         for offset in range(0,len(raw),1024**2):self.uploads.process('chunk',{'key':key,'offset':offset,'data':base64.b64encode(raw[offset:offset+1024**2]).decode()})
         return self.uploads.process('finish',{'key':key})
+
+    def test_project_upload_reports_dataset_ancestor_without_writing_through(self):
+        code=self.base/'workspaces'/'code';code.mkdir()
+        (self.base/'datasets/images/train').mkdir(parents=True)
+        (code/'data').mkdir();(code/'data'/'images').symlink_to('/datasets/images/train')
+        uploads=module('data-uploads').Uploads(self.config,'alice',root=code)
+        key=self.key()
+        with self.assertRaises(ValueError) as caught:
+            uploads.process('begin',{'project':'demo','path':'data/images/nested/new.bin','key':key,'totalSize':3})
+        self.assertEqual(caught.exception.dataset_link,{'path':'data/images','target':'/datasets/images/train'})
+        self.assertFalse(uploads.record(key).exists())
+        self.assertEqual(os.readlink(code/'data/images'),'/datasets/images/train')
+        # A host-resolving link is still refused and its target stays untouched.
+        target=self.base/'datasets'/'real';target.mkdir();(target/'keep').write_bytes(b'original')
+        (code/'other').symlink_to(target)
+        with self.assertRaises(OSError):
+            uploads.process('begin',{'project':'demo','path':'other/new.bin','key':self.key(),'totalSize':3})
+        self.assertEqual(sorted(p.name for p in target.iterdir()),['keep'])
+        self.assertEqual((target/'keep').read_bytes(),b'original')
+
+    def test_dataset_link_requires_an_existing_directory_without_links_on_the_dataset_device(self):
+        code=self.base/'workspaces'/'code';code.mkdir()
+        images=self.base/'datasets/images';images.mkdir();(images/'train').mkdir()
+        (images/'file').write_bytes(b'not a directory')
+        (self.base/'datasets/alias').symlink_to(images)
+        (images/'alias').symlink_to(images/'train')
+        uploads=module('data-uploads').Uploads(self.config,'alice',root=code)
+        for target in ('/datasets/missing','/datasets/images/missing','/datasets/images/file',
+                       '/datasets/alias/train','/datasets/images/alias'):
+            with self.subTest(target=target):
+                link=code/'link';link.symlink_to(target)
+                try:
+                    with self.assertRaises(OSError) as caught:
+                        uploads.process('begin',{'project':'demo','path':'link/new.bin','key':self.key(),'totalSize':3})
+                    self.assertFalse(hasattr(caught.exception,'dataset_link'))
+                finally:link.unlink()
+        (code/'link').symlink_to('/datasets/images/train')
+        original_fstat=os.fstat;foreign_inode=(images/'train').stat().st_ino
+        def foreign_device(fd):
+            v=original_fstat(fd)
+            if v.st_ino==foreign_inode:
+                return os.stat_result([v.st_mode,v.st_ino,v.st_dev+1,v.st_nlink,v.st_uid,v.st_gid,v.st_size,v.st_atime,v.st_mtime,v.st_ctime])
+            return v
+        with patch('os.fstat',foreign_device),self.assertRaises(OSError) as caught:
+            uploads.process('begin',{'project':'demo','path':'link/new.bin','key':self.key(),'totalSize':3})
+        self.assertFalse(hasattr(caught.exception,'dataset_link'))
+
+    def test_dataset_link_message_is_actionable_for_clients_without_skip_support(self):
+        code=self.base/'workspaces'/'code';code.mkdir()
+        (self.base/'datasets/images/train').mkdir(parents=True)
+        (code/'images').symlink_to('/datasets/images/train')
+        uploads=module('data-uploads').Uploads(self.config,'alice',root=code)
+        with self.assertRaises(ValueError) as caught:
+            uploads.process('begin',{'project':'demo','path':'images/new.bin','key':self.key(),'totalSize':3})
+        message=str(caught.exception)
+        for text in ('images','/datasets/images/train','升级 gpuctl','移出同步'):
+            self.assertIn(text,message)
+        self.assertNotIn('同步会跳过',message)
+
+    def test_dataset_target_walk_failure_preserves_the_original_path_error(self):
+        code=self.base/'workspaces'/'code';code.mkdir()
+        (self.base/'datasets/images/train').mkdir(parents=True)
+        (code/'link').symlink_to('/datasets/images/train')
+        original_open=os.open;original_error=NotADirectoryError('original project path error')
+        def blocked_target(path,*args,**kwargs):
+            if path=='link':raise original_error
+            if path=='images':raise PermissionError('dataset directory is unreadable')
+            return original_open(path,*args,**kwargs)
+        with patch('os.open',blocked_target),self.assertRaises(OSError) as caught:
+            with self.data.parent(code,'link/new.bin',datasets_root=self.config['datasetsRoot']):
+                self.fail('followed dataset link')
+        self.assertIs(caught.exception,original_error)
+
+    def test_only_absolute_dataset_links_are_skippable_and_only_for_project_uploads(self):
+        code=self.base/'workspaces'/'code';code.mkdir()
+        uploads=module('data-uploads').Uploads(self.config,'alice',root=code)
+        for target in ('/datasets','/datasets-else/images','/datasets/images/../else','/datasets//images',
+                       '/datasets/.hidden','../datasets/images','/etc','/datasets/images/'):
+            with self.subTest(target=target):
+                link=code/'link';link.symlink_to(target)
+                try:
+                    with self.assertRaises(OSError):
+                        uploads.process('begin',{'project':'demo','path':'link/new.bin','key':self.key(),'totalSize':3})
+                finally:link.unlink()
+        (code/'link').symlink_to('/datasets/images')
+        with self.assertRaises(OSError):
+            uploads.process('begin',{'path':'link/new.bin','key':self.key(),'totalSize':3})
+        # Downloads and general filesystem operations keep their existing refusal.
+        with self.assertRaises(OSError):
+            with self.data.parent(code,'link/new.bin'):self.fail('followed link')
 
     def test_upload_without_sha_same_size_new_operation_replaces_content(self):
         a=self.upload('a.txt',b'old',sha256='wrong',fingerprint='wrong');b=self.upload('a.txt',b'new')
@@ -137,8 +227,25 @@ class DirectoryContract(unittest.TestCase):
             def getheader(_,name):return '6' if name=='Content-Length' else None
             def read(_,size):jobs.process('datasets.import.cancel',{'operationId':key});return b'abc'
         with patch.object(imports,'open_download',return_value=(SimpleNamespace(close=lambda:None),Reply())):self.assertEqual(jobs.worker(key),0)
-        self.assertEqual(jobs.process('datasets.import.status',{'operationId':key})['state'],'CANCELED')
+        canceled=jobs.process('datasets.import.status',{'operationId':key})
+        self.assertEqual(canceled['state'],'CANCELED')
+        self.assertTrue(canceled['canResume'])
+        with patch.object(jobs.s,'atomic_json',wraps=jobs.s.atomic_json) as write:
+            self.assertEqual(jobs.process('datasets.import.cancel',{'operationId':key}),canceled)
+            write.assert_not_called()
         self.assertFalse(Path(self.config['datasetsRoot'],'shared/late.bin').exists())
+
+    def test_late_cancel_preserves_completed_import_and_pending_inbox_tagging(self):
+        imports=module('data-import');jobs=imports.DataImports(SimpleNamespace(CONFIG=self.config))
+        for state,source,can_resume in (('SUCCEEDED','usb',False),('TAGGING','inbox',True)):
+            with self.subTest(state=state):
+                key=self.key()
+                row={'operationId':key,'dataset':'shared','sourceKind':source,'state':state,'bytes':6,'totalBytes':6}
+                jobs.s.atomic_json(jobs.path(key),row)
+                result=jobs.process('datasets.import.cancel',{'operationId':key})
+                self.assertEqual(result,jobs.view(row))
+                self.assertEqual(result['canResume'],can_resume)
+                self.assertEqual(jobs.s.read_json(jobs.path(key)),row)
 
     def test_cloud_download_publishes_real_bytes_by_size_and_original_key(self):
         import sys
@@ -195,6 +302,79 @@ class DirectoryContract(unittest.TestCase):
         with patch.object(jobs,'launch') as launch:
             self.assertEqual(jobs.process('datasets.import.resume',{'operationId':key})['state'],'PENDING');launch.assert_called_once_with(key)
 
+    def test_ranged_import_downloads_concurrently_and_commits_original_order(self):
+        import threading
+        imports=module('data-import');jobs=imports.DataImports(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:None));key=self.key();raw=b'prefix'+bytes(range(27))
+        jobs.process('datasets.import.start',{'key':key,'url':'https://example.invalid/file','path':'parallel.bin','dataset':'shared','userId':'bob'})
+        self.uploads.process('begin',{'key':key,'path':'parallel.bin','totalSize':len(raw),'dataset':'shared'})
+        self.uploads.process('chunk',{'key':key,'offset':0,'data':base64.b64encode(raw[:6]).decode()});jobs.update(key,state='PAUSED',bytes=6,totalBytes=len(raw))
+        calls=[];barrier=threading.Barrier(4,timeout=3)
+        def opened(url,offset=0,end=None,**kwargs):
+            calls.append((offset,end));at=offset;last=len(raw)-1 if end is None else end
+            class Reply:
+                status=206
+                def getheader(_,name):return f'bytes {offset}-{last}/{len(raw)}' if name=='Content-Range' else str(last-offset+1) if name=='Content-Length' else None
+                def read(_,size):
+                    nonlocal at
+                    if end is not None:
+                        barrier.wait()
+                        if (offset-9)%12==0:time.sleep(.03)
+                    result=raw[at:min(at+size,last+1)];at+=len(result);return result
+            return SimpleNamespace(close=lambda:None),Reply()
+        jobs.process('datasets.import.resume',{'operationId':key})
+        with patch.object(imports,'BLOCK',3),patch.object(imports,'open_download',side_effect=opened):self.assertEqual(jobs.worker(key),0)
+        self.assertEqual(Path(self.config['datasetsRoot'],'shared/parallel.bin').read_bytes(),raw)
+        self.assertEqual(sorted((a,b) for a,b in calls if b is not None),[(a,a+2) for a in range(9,33,3)])
+        self.assertEqual(jobs.process('datasets.import.status',{'operationId':key})['state'],'SUCCEEDED')
+
+    def test_parallel_failure_retains_contiguous_prefix_for_original_resume(self):
+        imports=module('data-import');jobs=imports.DataImports(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:None));key=self.key();raw=b'prefix'+bytes(range(27))
+        jobs.process('datasets.import.start',{'key':key,'url':'https://example.invalid/file','path':'retry-range.bin','dataset':'shared','userId':'bob'})
+        fail=True;calls=[]
+        def opened(url,offset=0,end=None,**kwargs):
+            calls.append((offset,end));at=offset;last=len(raw)-1 if end is None else end
+            if end is not None and offset==6 and fail:raise TimeoutError('range interrupted')
+            class Reply:
+                status=206 if offset or end is not None else 200
+                def getheader(_,name):return f'bytes {offset}-{last}/{len(raw)}' if name=='Content-Range' else str(last-offset+1) if name=='Content-Length' else 'bytes' if name=='Accept-Ranges' else None
+                def read(_,size):
+                    nonlocal at
+                    result=raw[at:min(at+size,last+1)];at+=len(result);return result
+            return SimpleNamespace(close=lambda:None),Reply()
+        with patch.object(imports,'BLOCK',3),patch.object(imports,'open_download',side_effect=opened):
+            self.assertEqual(jobs.worker(key),1);self.assertEqual(self.uploads.process('status',{'key':key})['offset'],6)
+            self.assertFalse(Path(self.config['datasetsRoot'],'shared/retry-range.bin').exists())
+            self.assertEqual(jobs.process('datasets.import.status',{'operationId':key})['state'],'PAUSED')
+            fail=False;jobs.process('datasets.import.resume',{'operationId':key});self.assertEqual(jobs.worker(key),0)
+        self.assertIn((6,None),calls);self.assertEqual(Path(self.config['datasetsRoot'],'shared/retry-range.bin').read_bytes(),raw)
+
+    def test_same_node_directory_copy_needs_no_self_peer(self):
+        raw=b'same-node data';self.upload('train/data.bin',raw)
+        (Path(self.config['datasetsRoot'])/'shared/empty').mkdir()
+        self.config['transferPeers']={}
+        transfers=module('transfer-jobs')
+        jobs=transfers.TransferJobs(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:''))
+        key=self.key();source={'dataset':'shared'}
+        ticket=jobs.prepare({'key':key,'source':source})
+        jobs.start({'key':key,'sourceMachine':self.config['machine'],'ticket':ticket,'source':source,'target':{'dataset':'copy'}})
+        with patch.object(transfers,'PeerClient',side_effect=AssertionError('same-node copy must not use LAN')):
+            self.assertEqual(jobs.worker(key),0,jobs.status({'key':key}))
+        self.assertEqual(jobs.status({'key':key})['state'],'SUCCEEDED')
+        for dataset in ['shared','copy']:
+            self.assertEqual((Path(self.config['datasetsRoot'])/dataset/'train/data.bin').read_bytes(),raw)
+            self.assertTrue((Path(self.config['datasetsRoot'])/dataset/'empty').is_dir())
+
+    def test_a_copy_from_a_server_this_one_has_no_link_to_pauses_and_says_so(self):
+        self.upload('train/data.bin',b'data')
+        transfers=module('transfer-jobs');jobs=transfers.TransferJobs(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:None))
+        ticket=jobs.prepare({'key':self.key(),'source':{'dataset':'shared'}})
+        for peers in (None,{}):
+            self.config['transferPeers']=peers;key=self.key()
+            jobs.start({'key':key,'sourceMachine':'amax-elsewhere','ticket':ticket,'source':{'dataset':'shared'},'target':{'dataset':'copy'}})
+            self.assertEqual(jobs.worker(key),1)
+            status=jobs.status({'key':key})
+            self.assertEqual(status['state'],'PAUSED');self.assertIn('还没配好和 amax-elsewhere 之间的服务器传输',status['error'])
+
     def test_cross_node_directory_copy_resumes_uuid_and_keeps_empty_directories(self):
         raw=b'a'*(1024**2)+b'end';self.upload('train/data.bin',raw)
         (Path(self.config['datasetsRoot'])/'shared/empty').mkdir()
@@ -212,8 +392,11 @@ class DirectoryContract(unittest.TestCase):
         key=self.key();jobs.start({'key':key,'sourceMachine':'source','ticket':ticket,'source':{'dataset':'shared'},'target':{'dataset':'copy'}})
         with patch.object(transfers,'PeerClient',LocalPeer):
             self.assertEqual(jobs.worker(key),1);self.assertEqual(jobs.status({'key':key})['state'],'PAUSED')
-            first=jobs.s.read_json(jobs.path(key))['uploadKeys'];jobs.resume({'key':key});self.assertEqual(jobs.worker(key),0)
-            self.assertEqual(first,jobs.s.read_json(jobs.path(key))['uploadKeys'])
+            upload_key=jobs.file_key(key,'train/data.bin')
+            uploads=module('data-uploads').Uploads(self.config,'alice')
+            self.assertEqual(jobs.s.read_json(uploads.record(upload_key))['offset'],1024**2)
+            jobs.resume({'key':key});self.assertEqual(jobs.worker(key),0)
+            self.assertEqual(jobs.s.read_json(uploads.record(upload_key))['state'],'COMPLETE')
         self.assertEqual((Path(self.config['datasetsRoot'])/'copy/train/data.bin').read_bytes(),raw)
         self.assertTrue((Path(self.config['datasetsRoot'])/'copy/empty').is_dir())
         self.assertEqual(jobs.status({'key':key})['state'],'SUCCEEDED')

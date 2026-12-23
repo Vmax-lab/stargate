@@ -1,37 +1,112 @@
-/* Admin console from the approved prototype: one page, plain tables, a toggle per maintenance scope. */
+/* Admin console: one page of plain tables, dense and aligned. Members take the full width; maintenance, the cloud
+   account and the display switch share it below, so a switch never stands a whole window away from its name. */
 .sb #admin-frame{display:block}
-.sb .adm-sec{margin:0 0 48px}
-.sb .adm-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}
-.sb .adm-head h2{font-size:17px;font-weight:500;margin:0;color:#F2F2EF}
-.sb .adm-lede{margin:0 0 12px}
+.sb #admin-content{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-10) var(--s-16);align-items:start}
+.sb .adm-sec{margin:0}
+/* Opening a section stops below the sticky header, with its title in view; the first one leaves the page title too. */
+.sb .adm-sec{scroll-margin-top:92px}
+.sb #admin-section-members{scroll-margin-top:220px}
+@media (min-width:1100px){
+  .sb #admin-content{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto 1fr}
+  .sb #admin-section-members{grid-column:1/-1}
+  .sb #admin-section-maintenance{grid-row:2/span 2}
+}
+.sb .adm-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s-2) var(--s-4);flex-wrap:wrap;min-height:var(--h-touch)}
+.sb .adm-head h2{margin:0;font-size:var(--fs-h3);font-weight:var(--w-med);color:var(--ink)}
+.sb .adm-lede{margin:0 0 var(--s-2)}
+.sb .adm-head .jr-seg{gap:var(--s-2);padding:0;background:none}
+.sb .adm-head .jr-seg button{min-width:var(--h-touch);height:var(--h-touch);padding:0 var(--s-2);border-radius:0;font-variant-numeric:tabular-nums}
+.sb .adm-head .jr-seg button::after{content:"";position:absolute;left:var(--s-2);right:var(--s-2);bottom:6px;height:2px;background:var(--ink);transform:scaleX(0);transition:transform var(--t-base) var(--ease-precise)}
+.sb .adm-head .jr-seg button[aria-pressed="true"]::after{transform:none}
 .sb .adm-scroll{overflow-x:auto}
-.sb .adm-tbl{width:100%;border-collapse:collapse}
-.sb .adm-tbl th{font-weight:400;font-size:13px;color:var(--ink-3);text-align:left;padding:10px 8px;border-bottom:1px solid var(--line-2);white-space:nowrap}
-.sb .adm-tbl td{padding:14px 8px;border-bottom:1px solid var(--line-2);vertical-align:middle}
-.sb .adm-tbl tbody tr{transition:background .25s}
-.sb .adm-tbl tbody tr:hover{background:var(--bg-1)}
-.sb .adm-name{font-size:15px;color:#F2F2EF}
-.sb .adm-sub{font-size:13px;color:var(--ink-3)}
-.sb .adm-name+.adm-sub{margin-top:2px}
+.sb .adm-tbl{width:100%;border-collapse:collapse;border-top:1px solid var(--line-2)}
+.sb .adm-tbl th{padding:var(--s-2);border-bottom:1px solid var(--line);font-weight:var(--w-reg);font-size:var(--fs-small);color:var(--ink-3);text-align:left;white-space:nowrap}
+.sb .adm-tbl td{padding:var(--s-2);border-bottom:1px solid var(--line);vertical-align:middle}
+.sb .adm-tbl tbody tr{transition:none}
+@media (hover:hover){.sb .adm-tbl tbody tr:hover{background-color:color-mix(in srgb,var(--ink) 5%,transparent)}}
+/* The member a link led to: the row and the line that names them carry the same mark; hatched when nobody was found. */
+.sb .adm-tbl tbody tr[data-adm-located]{background:linear-gradient(var(--ink),var(--ink)) 0 0/2px 100% no-repeat color-mix(in srgb,var(--ink) 8%,transparent)}
+.sb .adm-lede[data-adm-locate-notice]{margin:var(--s-1) 0 var(--s-3);padding-left:var(--s-3);font-size:var(--fs-meta);line-height:1.6;color:var(--ink-2);background:linear-gradient(var(--ink),var(--ink)) 0 0/2px 100% no-repeat}
+.sb .adm-lede[data-adm-locate-state=filtered]{background-image:linear-gradient(var(--line-3),var(--line-3))}
+.sb .adm-lede[data-adm-locate-state=missing]{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px) 0 0/4px 100% no-repeat}
+.sb .adm-name{font-size:var(--fs-row);font-weight:var(--w-med);line-height:1.4;color:var(--ink)}
+.sb .adm-sub{font-size:var(--fs-meta);line-height:1.5;color:var(--ink-3)}
+.sb .adm-n{font:var(--w-reg) 17px/1.3 var(--display);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.sb .adm-n.over{color:var(--queue)}
+.sb .adm-members :is(th,td){padding-right:var(--s-6)}
+.sb .adm-members :is(th,td):first-child{width:12rem}
+.sb .adm-members :is(th,td):nth-child(2){width:6rem;white-space:nowrap}
+.sb .adm-members :is(th,td):nth-child(3){width:9rem;white-space:nowrap}
+.sb .adm-members :is(th,td):nth-child(5){width:7rem}
+.sb .adm-members :is(th,td):last-child{padding-right:var(--s-2)}
+.sb .adm-cap{display:inline-block;margin-right:var(--s-4);white-space:nowrap}
+.sb .adm-cap b{font:var(--w-reg) 15px/1.4 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
 .sb .adm-acts{text-align:right;white-space:nowrap}
-.sb .adm-acts .jr-btn{height:34px;padding:0 14px;font-size:13px}
-.sb .adm-acts .jr-link{min-height:44px;display:inline-flex;align-items:center}
-.sb .adm-acts .jr-btn+.jr-link{margin-left:12px}
+.sb .adm-acts .jr-btn{line-height:inherit;height:var(--h-sm);padding:0 var(--s-3);font-size:var(--fs-meta)}
+.sb .adm-acts .jr-link{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.sb .adm-acts .jr-btn+.jr-link{margin-left:var(--s-2)}
 .sb .adm-lede .jr-link{font-size:inherit;text-decoration:underline;text-underline-offset:3px}
-.sb .adm-tog{position:relative;width:44px;height:26px;border-radius:999px;border:0;background:var(--bg-4);cursor:pointer;transition:background .3s;vertical-align:middle}
-.sb .adm-tog::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--ink-2);transition:transform .45s cubic-bezier(.34,1.32,.5,1),background .3s}
-.sb .adm-tog[aria-checked="true"]{background:var(--queue)}
-.sb .adm-tog[aria-checked="true"]::after{transform:translateX(18px);background:#0A0B0D}
-.sb .adm-limits{display:grid;gap:4px;margin-top:6px}
-.sb .adm-limit{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"box name n" "box sub n";gap:2px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line-2);cursor:pointer}
-.sb .adm-limit input[type=checkbox]{grid-area:box;width:18px;height:18px;accent-color:#F2F2EF}
-.sb .adm-limit .adm-name{grid-area:name;font-family:var(--mono);font-size:14px}
-.sb .adm-limit .adm-sub{grid-area:sub}
-.sb .adm-limit-n{grid-area:n;font-size:13px;color:var(--ink-3);white-space:nowrap}
-.sb .adm-num{width:64px;height:36px;padding:0 10px;text-align:center;font-family:var(--mono)}
-.sb .adm-total{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:14px;color:var(--ink-2)}
-.sb .adm-field{display:grid;gap:8px;font-size:13px;color:var(--ink-3)}
-.sb .adm-qr{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:16px}
-.sb .adm-qr img{width:200px;height:200px;border-radius:8px;background:#fff}
-@media (max-width:760px){.sb .adm-tbl th:nth-child(4),.sb .adm-tbl td:nth-child(4){display:none}.sb .adm-acts .jr-btn{margin:0 0 6px}}
-@media (prefers-reduced-motion:reduce){.sb .adm-tog,.sb .adm-tog::after,.sb .adm-tbl tbody tr{transition:none}}
+.sb .adm-scopes td{height:52px;padding-block:var(--s-1)}
+.sb .adm-scopes td:nth-child(2){text-align:right;white-space:nowrap}
+.sb .adm-scopes td:last-child{width:60px}
+.sb .adm-scopes .adm-name{font-weight:var(--w-reg)}
+.sb .adm-scopes [data-adm-scope=all] .adm-name{font-weight:var(--w-med)}
+/* Keep the 26px switch centred inside a 44px button. */
+.sb .adm-tog{position:relative;width:44px;height:44px;border:0;background:none;cursor:pointer;transition:none;vertical-align:middle}
+.sb .adm-tog::before{content:"";position:absolute;inset:9px 0;border-radius:var(--r-switch);border:1px solid var(--line-ctl);background:var(--bg-2)}
+.sb .adm-tog::after{content:"";position:absolute;top:12px;left:3px;width:20px;height:20px;border-radius:var(--r-knob);background:var(--ink-2);transition:transform var(--t-base) var(--ease-precise)}
+.sb .adm-tog[aria-checked="true"]::before{background:var(--queue);border-color:var(--queue)}
+.sb .adm-tog[aria-checked="true"]::after{transform:translateX(18px);background:var(--on-primary)}
+/* Yellow means a pause; showing busy cards anonymously is just on. */
+.sb .adm-tog[data-anonymous-busy][aria-checked="true"]::before{background:var(--ink);border-color:var(--ink)}
+.sb [data-anonymous-busy],.sb [data-anonymous-busy]::after{transition-property:transform}
+
+/* Quota sheet: a row per server; the total and the two buttons stay in reach however many servers there are. */
+.sb .adm-limits{border-top:1px solid var(--line-2)}
+.sb .pr-sheet .adm-limit{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"box name n" "box sub n";gap:0 var(--s-3);align-items:center;padding:var(--s-2) 0;border-bottom:1px solid var(--line);cursor:pointer}
+.sb .adm-limit input[type=checkbox]{grid-area:box;width:18px;height:18px;accent-color:var(--ink)}
+.sb .adm-limit .adm-name{grid-area:name;font-size:var(--fs-body);overflow-wrap:anywhere}
+.sb .adm-limit .adm-sub{grid-area:sub;font-size:var(--fs-small)}
+.sb .adm-limit-n{grid-area:n;font-size:var(--fs-meta);color:var(--ink-3);white-space:nowrap}
+.sb .pr-sheet .adm-num{width:64px;height:var(--h-ctl);padding:0 var(--s-2);text-align:center;font:var(--w-reg) 17px var(--display);font-variant-numeric:tabular-nums}
+.sb .pr-sheet .adm-total{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:var(--s-2);font-size:var(--fs-body);color:var(--ink)}
+.sb .adm-hint{margin:0;font-size:var(--fs-meta);line-height:1.6;color:var(--ink-3)}
+.sb .adm-sheet .jr-error{margin:0}
+.sb .adm-sheet .pr-sheet-in>.jr-actions{position:sticky;bottom:0;margin:0 0 calc(-1 * var(--s-8));padding:var(--s-3) 0 var(--s-6);background:var(--bg);border-top:1px solid var(--line)}
+.sb .adm-sheet form{display:grid;gap:var(--s-5)}
+.sb .pr-sheet .adm-field{display:grid;gap:var(--s-2);font-size:var(--fs-meta);color:var(--ink-2)}
+.sb .adm-field textarea{min-height:88px}
+.sb .adm-qr{display:flex;align-items:center;gap:var(--s-4);flex-wrap:wrap;margin-top:var(--s-4)}
+.sb .adm-qr img{width:200px;height:200px;border-radius:var(--r-xs);background:#fff}
+.sb .adm-own .jr-link{margin-left:var(--s-2)}
+
+@media (max-width:760px){
+  .sb #admin-content{gap:var(--s-8)}
+  .sb .adm-tbl td{padding-inline:0}
+  /* A member is a small block: who, then what they may use and use now, then the servers; the actions stand on the right. */
+  .sb .adm-members,.sb .adm-members tbody{display:block}
+  .sb .adm-members thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .sb .adm-members tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:2px var(--s-4);align-items:center;padding:var(--s-3) 0;border-bottom:1px solid var(--line)}
+  .sb .adm-members tr>td:nth-child(n){width:auto;padding:0;border:0}
+  .sb .adm-members tr[data-adm-located]{padding-inline:var(--s-3)}
+  .sb .adm-members td:nth-child(1){grid-area:1/1/2/4}
+  .sb .adm-members td:nth-child(2){grid-area:2/1}
+  .sb .adm-members td:nth-child(3){grid-area:2/2}
+  .sb .adm-members td:nth-child(5){grid-area:2/3}
+  .sb .adm-members td:nth-child(4){grid-area:3/1/4/5}
+  .sb .adm-members td:nth-child(6){grid-area:1/4/3/5}
+  .sb .adm-members td[colspan]{grid-area:1/1/2/5}
+  .sb .adm-members :is(td:nth-child(3):has(.adm-n),td:nth-child(5))::before{font:var(--fs-meta) var(--sans);color:var(--ink-3)}
+  .sb .adm-members td:nth-child(3):has(.adm-n)::before{content:"最多 "}
+  .sb .adm-members td:nth-child(5)::before{content:"在用 "}
+  .sb .adm-members tr:has(.jr-btn,.adm-own)>td:nth-child(6){grid-area:4/1/5/5;margin-top:var(--s-1);text-align:left}
+  .sb .adm-own{white-space:normal}
+  .sb .adm-own .jr-link{margin:0 var(--s-2) 0 0}
+  .sb .adm-acts .jr-btn{height:var(--h-touch)}
+  .sb .adm-sheet .pr-sheet-in>.jr-actions .jr-btn{flex:1}
+}
+@media (max-width:374px){
+  .sb .pr-sheet .adm-limit{grid-template-areas:"box name name" "box sub n"}
+  .sb .pr-sheet .adm-num{width:52px}
+}
+@media (prefers-reduced-motion:reduce){.sb .adm-tog,.sb .adm-tog::after,.sb .adm-tbl tbody tr,.sb .adm-head .jr-seg button::after{transition:none}}

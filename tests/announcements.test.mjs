@@ -104,3 +104,54 @@ test('CLI styles keep lean publish/edit semantics while acknowledgement names it
   await runCommunityCommand({positionals:['community','ack','1'],options:{revision:'2'},call});
   assert.deepEqual(calls[2],['community.announcements.ack',{id:'1',revision:2}]);
 });
+
+import {updateStorageNotices} from '../storage-notices.mjs';
+
+test('北京时间月初十点提醒，重启不重复，网页与 CLI 分别确认，七天结束',async t=>{
+  const f=await fixture(t),user=f.members[0],token=f.token(user);
+  const due=Date.parse('2026-12-01T02:00:00Z');
+  const tick=now=>updateStorageNotices(f.service,now);
+  const pending=async cli=>(await f.service.invoke(token,'community.announcements.pending',{},{cli})).result.posts;
+  tick(due-1);assert.deepEqual(await pending(false),[]);
+  tick(due);tick(due+60000);
+  const posts=await pending(false);assert.equal(posts.length,1);
+  const [post]=posts;assert.equal(post.author.name,'STARGATE 系统');
+  assert.match(post.body,/未经用户明确批准/);
+  const ack={id:post.id,revision:post.revision};
+  await f.call(user,'announcements.ack',ack);
+  assert.deepEqual(await pending(false),[]);
+  const cliPosts=await pending(true);assert.equal(cliPosts.length,1);
+  assert.deepEqual(await showCLIAnnouncements(null,cliPosts,()=>{}),cliPosts);
+  await f.service.invoke(token,'community.announcements.ack',ack,{cli:true});
+  assert.deepEqual(await pending(true),[]);
+  assert.equal((await f.call(f.admin,'announcements.pending')).posts.length,1);
+  tick(due+7*86400000);assert.equal((await f.call(f.admin,'announcements.pending')).posts.length,0);
+  tick(Date.parse('2027-01-03T00:00Z'));assert.equal((await pending(true)).length,1);
+  assert.equal((await f.call(user,'posts.list',{kind:'announcement'})).posts.length,2);
+});
+
+test('数据盘按不同新鲜采样确认、升级、限频和解除，保留历史，不发布借用机器',async t=>{
+  const f=await fixture(t),s=f.service,base=Date.parse('2026-12-16T02:00Z');
+  const disk={fs:'fixture',roles:['workspace'],totalBytes:100,availableBytes:1};
+  const host={id:'test-node',reachable:true,disks:[disk,disk]};
+  s.portals=[s,{db:s.db,team:true,machines:[{id:'borrowed'}]}];
+  function tick(min,used,stale=false){
+    disk.usedBytes=used;
+    const now=base+min*60000;
+    s.gpuq={stale,checkedAt:new Date(now).toISOString(),hosts:[host,{...host,id:'borrowed'}]};
+    updateStorageNotices(s,now);
+  }
+  const posts=async()=>(await f.call(f.members[0],'announcements.pending')).posts;
+  tick(0,90);tick(0,90);tick(1,99,true);assert.deepEqual(await posts(),[]);
+  tick(2,90);const [first]=await posts();assert.equal((await posts()).length,1);
+  assert.match(first.title,/90%/);assert.equal(first.revision,1);
+  tick(3,95);assert.equal((await posts())[0].revision,1);
+  tick(4,95);assert.match((await posts())[0].title,/95%/);
+  tick(5,98);tick(6,99);assert.match((await posts())[0].title,/98%/);
+  tick(364,99);tick(365,99);assert.equal((await posts())[0].revision,3);
+  tick(366,98);assert.equal((await posts())[0].revision,4);
+  tick(367,20,true);tick(368,null);tick(369,88);
+  assert.equal((await posts())[0].id,first.id);
+  tick(370,87);assert.deepEqual(await posts(),[]);
+  assert.equal((await f.call(f.admin,'posts.get',{id:first.id})).post.status,'resolved');
+});

@@ -1,23 +1,31 @@
+import {normalProjection} from './dist/server-cap.js';
+import {withServerPreview} from './machine-selection.mjs';
 import {randomUUID} from 'node:crypto';
 import {UUID as uuid,selectFields} from './portal-request-validation.mjs';
 export {bridgeClient} from './execution-bridge.mjs';
 import {submitTask,firstDispatch,SUBMISSION_SAFE_WINDOW_MS,submissionError,submissionDelay,priorityCapable,priorityRankCapable} from './tasks/submit.mjs';
 export {SUBMISSION_SAFE_WINDOW_MS,priorityCapable,priorityRankCapable};
 import {setTimeout as readDelay} from 'node:timers/promises';
-import {MACHINES} from './dist/model.js';
 import {taskIdentity,nativeTaskDisplay} from './dist/task-metadata.js';
 import {nativeJobRequest,nativeJobSpec} from './native-task-metadata.mjs';
-import {applyJobFeedback,jobTiming,projectProgress} from './dist/job-progress.js';
+import {applyJobFeedback,jobTiming,projectProgress,JOB_TERMINAL} from './dist/job-progress.js';
 import {maintainTaskNotes} from './community.mjs';
 import {projectCall,projectReference,validateProjectFile,UUID} from './projects.mjs';
 import {personalCardQuotaExempt} from './job-submission.mjs';
+import {assertMachineAccess} from './machine-access.mjs';
+import {checkBorrowing,teamHost} from './teams.mjs';
+import {gpuCardUsage as usage,drainingResources,isCpuOnly,occupiesGpu} from './dist/gpu-allocation.js';
 import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion} from './job-observation.mjs';
+import {beginTransferUpload} from './transfers.mjs';
 
-export const TERMINAL=new Set(['SUCCEEDED','FAILED','CANCELED']);
+export const TERMINAL=JOB_TERMINAL;
 const fail=(message,status=400,code)=>{throw Object.assign(Error(message),{status,...(code?{code}:{})});};
 const RANKS={idle:0,normal:2,high:4,P0:0,P1:1,P2:2,P3:3,P4:4};
+const queueRank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriority:
+  Number.isInteger(job.priority)?job.priority:RANKS[job.priority]??RANKS[job.spec?.scheduling?.rank]??2;
 function rankValue(value){if(typeof value!=='string'||!Object.hasOwn(RANKS,value))fail('排队优先级必须为 P0–P4（或 idle/normal/high）。');return value;}
 export function schedulerResult(job,result){
+  if((result.latestAttempt?.ordinal??Infinity)<(job.latestAttempt?.ordinal??0))return;
   if(result.displaySync&&['SYNCED','PRESERVED','UNAVAILABLE'].includes(result.displaySync.state))
     job.nativeDisplay={state:result.displaySync.state,...(typeof result.displaySync.error==='string'?{error:result.displaySync.error.slice(0,200)}:{})};
   if(result.displaySync?.state==='PRESERVED'){
@@ -28,14 +36,17 @@ export function schedulerResult(job,result){
   job.nodeJobId=result.nodeJobId||job.nodeJobId;
   job.state=['PENDING','STARTING','RUNNING','PREEMPTING',...TERMINAL].includes(result.state)?result.state:'UNKNOWN';
   job.assignedIndices=Array.isArray(result.assignedIndices)?result.assignedIndices:null;job.error=result.error||null;job.checkedAt=new Date().toISOString();
-  if(result.notSubmitted===true&&job.state==='FAILED'){
+  if(result.notSubmitted===true&&['FAILED','CANCELED'].includes(job.state)){
     job.notSubmitted=true;
     job.failureCode=typeof result.failureCode==='string'?result.failureCode.slice(0,80):null;
   }
   job.actualCards=job.assignedIndices?.length??null;
   job.schedulerState=typeof result.schedulerState==='string'?result.schedulerState:result.state;
   job.queueReason=typeof result.queueReason==='string'?result.queueReason.slice(0,400):null;
+  job.backfillFor=result.backfillFor||null;
   job.schedulerCheckedAt=job.checkedAt;
+  if(result.serverCap)job.serverCap=result.serverCap;
+  else if(job.state!=='UNKNOWN')delete job.serverCap;
   job.schedulerPriority=Number.isInteger(result.schedulerPriority)?result.schedulerPriority:null;
   job.gpuMetrics=result.gpuMetrics??null;
   job.priority=typeof result.priority==='string'&&Object.hasOwn(RANKS,result.priority)?result.priority:null;
@@ -48,35 +59,51 @@ export function schedulerResult(job,result){
 }
 function persistSchedulerResult(service,job,result){
   const before=structuredClone(job);
-  try{schedulerResult(job,result);service.save();}
+  try{schedulerResult(job,result);service.save(job);}
   catch(error){
     for(const key of Object.keys(job))if(!Object.hasOwn(before,key))delete job[key];
     Object.assign(job,before);throw error;
   }
 }
+function observeTerminalResources(service,job,result){
+  // Keep the historical outcome/attempt intact. Only a terminal node report
+  // with a finished attempt can release the still-draining quota reservation.
+  if(service.closing||!TERMINAL.has(job.state)||!drainingResources(job)||!TERMINAL.has(result?.state)||
+    result.latestAttempt?.state==='DRAINING'||!Number.isFinite(result.latestAttempt?.finished_at))return;
+  job.resourcesReleased=true;
+  try{service.save(job);}catch(error){delete job.resourcesReleased;throw error;}
+}
 export function installExecution(service,bridge){
   service.bridge=bridge;service.executionEnabled=!!bridge;service.reconciling=false;
   let cycle=null;
   const kind=job=>job.cancelRequested&&!TERMINAL.has(job.state)?'cancel':job.state==='SUBMITTING'&&job.dispatchPending===true?'first':'observe';
-  const eligible=(job,maintained)=>!TERMINAL.has(job.state)&&(!maintained||job.cancelRequested)&&(job.cancelRequested||job.state!=='SUBMITTING'||job.dispatchPending===true||!(Date.parse(job.submissionReconciliation?.nextCheckAt)>Date.now()));
+  const reconsiderFirst=()=>{if(cycle)for(const job of service.store.jobs)if(kind(job)==='first')cycle.seen.delete(job.id+':first');};
+  const eligible=(job,maintained)=>(!TERMINAL.has(job.state)||drainingResources(job))&&(!maintained||kind(job)==='cancel')&&(job.cancelRequested||job.state!=='SUBMITTING'||job.dispatchPending===true||!(Date.parse(job.submissionReconciliation?.nextCheckAt)>Date.now()));
   const step=async job=>{
     let dispatched=false;
     try{
+      if(TERMINAL.has(job.state)){
+        const result=await service.bridge(job.machine,'watch',{job:nativeJobSpec(job)});
+        await service.enqueue(()=>{const current=service.job(job.id);if(current&&!service.closing)observeTerminalResources(service,current,result);});
+        return;
+      }
       if(job.cancelRequested&&job.dispatchPending===true&&job.spec.projectCopy){
         await service.bridge(job.machine,'transfers.cancel',{id:job.id,userId:job.userId});
-        await service.enqueue(()=>{job.state='CANCELED';job.finishedAt=new Date().toISOString();job.notSubmitted=true;service.save();});
+        try{await service.bridge(job.sourceMachine,'transfers.project.complete',{id:job.id,userId:job.userId});}
+        catch{} // The target may never have received its ticket; source expiry also collects this export.
+        await service.enqueue(()=>{job.state='CANCELED';job.finishedAt=new Date().toISOString();job.notSubmitted=true;service.save(job);});
         return;
       }
       if(job.state==='SUBMITTING'&&job.dispatchPending!==true&&!job.cancelRequested){
         // Watch never submits or releases resources; only definite absence allows dispatch.
         const result=await service.bridge(job.machine,'watch',{job:nativeJobSpec(job)},{rpcTimeoutMs:27000});
         await service.enqueue(()=>{
-          const current=service.store.jobs.find(j=>j.id===job.id);
+          const current=service.job(job.id);
           if(!current||service.closing||current.state!=='SUBMITTING'||current.cancelRequested)return;
           if(result?.state==='FAILED'&&result.notSubmitted===true||
             typeof result?.nodeJobId==='string'&&/^J[a-f0-9]{12}$/.test(result.nodeJobId)&&
             ['PENDING','STARTING','RUNNING','PREEMPTING','LOST','UNKNOWN',...TERMINAL].includes(result.state)){
-            persistSchedulerResult(service,current,result);delete current.submissionReconciliation;service.save();return;
+            persistSchedulerResult(service,current,result);delete current.submissionReconciliation;service.save(current);return;
           }
           const now=Date.now(),old=current.submissionReconciliation||{},attempts=(old.attempts||0)+1;
           const absent=result?.schedulerState==='NOT_SUBMITTED'&&!result.nodeJobId&&!result.latestAttempt;
@@ -89,7 +116,7 @@ export function installExecution(service,bridge){
             current.dispatchPending=true;current.submissionReconciliation.dispatchRetries=(old.dispatchRetries||0)+1;
             current.error=null;service.audit('system','jobs.submit',current.id,'auto-retry-original-dispatch');
           }else current.error=submissionError(current);
-          current.checkedAt=new Date(now).toISOString();service.save();
+          current.checkedAt=new Date(now).toISOString();service.save(current);
         });
         return;
       }
@@ -99,36 +126,51 @@ export function installExecution(service,bridge){
       dispatched=attempt.dispatched===true;
       const result=await attempt.response;
       await service.enqueue(()=>{
-        const current=service.store.jobs.find(j=>j.id===job.id);if(!current||service.closing||TERMINAL.has(current.state))return;
+        const current=service.job(job.id);if(!current||service.closing||TERMINAL.has(current.state))return;
         // LOST/unknown remains nonterminal: retain quota until confirmed.
         persistSchedulerResult(service,current,result);maintainTaskNotes(service);
       });
-    }catch(e){await service.enqueue(()=>{const current=service.store.jobs.find(j=>j.id===job.id);if(current&&!service.closing&&!TERMINAL.has(current.state)){
+    }catch(e){await service.enqueue(()=>{const current=service.job(job.id);if(current&&!service.closing&&!TERMINAL.has(current.state)){
       const pending=current.state==='SUBMITTING'&&current.dispatchPending!==true&&!current.cancelRequested;
       if(pending){const old=current.submissionReconciliation||{},attempts=(old.attempts||0)+1;
         current.submissionReconciliation={...old,state:'CHECKING',attempts,lastReason:e.code||'UNCONFIRMED',nextCheckAt:new Date(Date.now()+submissionDelay(attempts-1)).toISOString()};}
       if(current.state==='SUBMITTING'&&current.dispatchPending===true&&e.status===403){
         current.state='FAILED';current.notSubmitted=true;current.failureCode=e.code||'SUBMISSION_AUTH_REVOKED';current.finishedAt=new Date().toISOString();
       }
-      current.error=pending?submissionError(current):String(e.message).slice(0,200);current.checkedAt=new Date().toISOString();service.save();
+      current.error=pending?submissionError(current):String(e.message).slice(0,200);current.checkedAt=new Date().toISOString();service.save(current);
     }});}
-    finally{if(dispatched)await service.enqueue(()=>{const current=service.store.jobs.find(j=>j.id===job.id);if(current&&!service.closing){current.dispatchFinishedAt=new Date().toISOString();service.save();}});}
+    finally{if(dispatched)await service.enqueue(()=>{const current=service.job(job.id);if(current&&!service.closing){current.dispatchFinishedAt=new Date().toISOString();service.save(current);}});}
   };
+  function firstCandidate(candidates){
+    const active=service.store.jobs.filter(occupiesGpu);
+    let winner,best=-1;
+    for(const job of candidates){
+      const requested=queueRank(job);
+      if(requested<=best)continue;
+      const rank=!service.team&&normalProjection(active,job.userId,job)?.limited?0:requested;
+      if(rank>best){winner=job;best=rank;}
+    }
+    return winner;
+  }
   const pump=()=>{
     const current=cycle;if(!current)return;
     // Reserve one lane per machine for first dispatch/cancel and one for old
     // observations. New jobs can enter an active pass; neither a slow other
     // host nor a backlog of old polls consumes their reserved lane. There is
     // never more than one operation per job or two per configured machine.
-    try{if(!service.closing&&!current.error)for(const machine of MACHINES){
+    try{if(!service.closing&&!current.error)for(const machine of service.machines){
       if(current.slots.has(machine.id+':urgent')&&current.slots.has(machine.id+':observe'))continue;
       // Maintenance may read persistent state. Check once per available host,
       // not again for every already-seen job in each queue scan.
       const maintained=service.maintenanceFor?.(machine.id);
       for(const lane of ['urgent','observe']){
       const slot=machine.id+':'+lane;if(current.slots.has(slot))continue;
-      const job=service.store.jobs.find(job=>job.machine===machine.id&&!current.active.has(job.id)&&
+      const candidates=service.store.jobs.filter(job=>job.machine===machine.id&&!current.active.has(job.id)&&
         !current.seen.has(job.id+':'+kind(job))&&(lane==='urgent'?kind(job)!=='observe':kind(job)==='observe')&&eligible(job,maintained));
+      // First dispatch uses the node's rank contract, with append order as
+      // the FIFO tie-breaker. Cancellations keep the urgent lane available.
+      const job=lane==='observe'?candidates[0]:candidates.find(job=>kind(job)==='cancel')??
+        firstCandidate(candidates);
       if(!job)continue;
       const operationKind=kind(job);
       current.seen.add(job.id+':'+operationKind);
@@ -136,7 +178,12 @@ export function installExecution(service,bridge){
       // again in the background lane, including after a lost first reply.
       current.seen.add(job.id+':observe');
       current.active.add(job.id);current.slots.add(slot);
-      step(job).catch(error=>{current.error||=error;}).finally(()=>{
+      const before=usage(service.store.jobs,job.userId);
+      step(job).then(()=>{
+        // A higher rank may already have waited for quota earlier in this
+        // pass. Reconsider unsent work when an observation/cancel frees it.
+        if(usage(service.store.jobs,job.userId)<before)reconsiderFirst();
+      }).catch(error=>{current.error||=error;}).finally(()=>{
         current.active.delete(job.id);current.slots.delete(slot);pump();
       });
     }}}catch(error){current.error||=error;}
@@ -149,6 +196,7 @@ export function installExecution(service,bridge){
     if(!bridge||service.closing)return Promise.resolve();
     if(cycle){
       const promise=cycle.promise;
+      reconsiderFirst();
       pump();return promise;
     }
     // Preserve the explicit pause used by callers while no pass is active.
@@ -157,69 +205,50 @@ export function installExecution(service,bridge){
     current.promise=new Promise((resolve,reject)=>{current.resolve=resolve;current.reject=reject;});
     cycle=current;service.reconciling=true;pump();return current.promise;
   };
-  if(bridge){service.executionTimer=setInterval(()=>{service.reconcile().catch(()=>{});service.refreshStorage?.(true).catch(()=>{});},15000);service.executionTimer.unref();}
-}
-export function usage(jobs,userId,machine){
-  const active=jobs.filter(j=>j.userId===userId&&!TERMINAL.has(j.state)&&(!machine||j.machine===machine));
-  const total=active.reduce((sum,job)=>sum+job.cards,0);
-  if(!active.some(job=>job.after?.length))return total;
-  // Maximum concurrent card demand is the weighted antichain of this DAG.
-  // A flow matches reusable parent/child card slots; branches stay independent.
-  // Relay through other-user jobs keeps transitive dependencies intact.
-  jobs=jobs.filter(job=>!TERMINAL.has(job.state));
-  const ids=new Map(jobs.map((job,index)=>[job.id,index])),weights=new Map(active.map(job=>[job.id,job.cards]));
-  const source=jobs.length*2,sink=source+1,graph=Array.from({length:sink+1},()=>[]);
-  const edge=(from,to,capacity)=>{
-    const forward={to,capacity},backward={to:from,capacity:0};
-    forward.reverse=backward;backward.reverse=forward;graph[from].push(forward);graph[to].push(backward);
-  };
-  jobs.forEach((job,index)=>{
-    const left=index*2,right=left+1,weight=weights.get(job.id)||0;
-    edge(source,left,weight);edge(right,sink,weight);edge(right,left,total);
-    for(const dependency of job.after||[]){const parent=ids.get(dependency.id);if(parent!==undefined)edge(parent*2,right,total);}
-  });
-  let overlap=0;
-  for(;;){
-    const previous=Array(graph.length).fill(null),queue=[source];previous[source]=[];
-    for(const from of queue){
-      for(const link of graph[from])if(link.capacity>0&&previous[link.to]===null){previous[link.to]=[from,link];queue.push(link.to);}
-      if(previous[sink])break;
-    }
-    if(!previous[sink])return total-overlap;
-    let amount=total;
-    for(let at=sink;at!==source;at=previous[at][0])amount=Math.min(amount,previous[at][1].capacity);
-    for(let at=sink;at!==source;at=previous[at][0]){const link=previous[at][1];link.capacity-=amount;link.reverse.capacity+=amount;}
-    overlap+=amount;
-  }
+  if(bridge){service.executionTimer=setInterval(()=>{service.reconcile().catch(()=>{});service.refreshStorage?.(true).catch(()=>{});
+    service.retryMemberOciCleanup?.().catch(()=>{});
+    service.enqueue(()=>service.collectJobHistory()).catch(()=>{});},15000);service.executionTimer.unref();}
 }
 // Presentation only: never persist these deductions or use them for admission.
 // A node-supplied reason remains authoritative; missing observations are not
 // proof of free cards, a sharing limit, or a new dispatch opportunity.
 export function pendingJobReason(service,job,now=Date.now()){
+  const reason=queueDetail(service,job,now);
+  // The scheduler restores the requested policy on requeue. Even a job whose
+  // original policy was "never" can be back in the queue after a P0 eviction.
+  if(job.state!=='PENDING'||job.cancelRequested||job.latestAttempt?.state!=='PREEMPTED')return reason;
+  const queued='已按原编号自动重新排队，轮到且有足够空卡时会自动启动。';
+  if(reason?.startsWith('checkpointed for automatic scale-up '))return reason;
+  if(!reason||reason.startsWith('preempted immediately by ')||reason.startsWith('checkpointed and preempted by '))return queued;
+  return queued+reason;
+}
+function queueDetail(service,job,now){
   const reported=typeof job.queueReason==='string'&&job.queueReason.trim()?job.queueReason:null;
   if(!['PENDING','QUEUED','SUBMITTING'].includes(job.state)||job.cancelRequested)return reported;
   if(reported)return reported;
   if(job.after?.length){
-    const waiting=job.after.filter(item=>service.store.jobs.find(row=>row.id===item.id)?.state!=='SUCCEEDED');
+    const waiting=job.after.filter(item=>service.jobReference(item.id)?.state!=='SUCCEEDED');
     if(waiting.length)return '等待依赖：'+waiting.map(item=>item.name||item.id).join('、');
   }
-  const snapshot=service.gpuq,host=snapshot?.hosts?.find(h=>h.id===job.machine);
+  const snapshot=service.gpuq,sample=snapshot?.hosts?.find(h=>h.id===job.machine);
+  const host=service.team&&sample?teamHost(sample):sample;
   const observed=Date.parse(snapshot?.checkedAt),age=now-observed;
   const fresh=snapshot?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000&&host?.reachable===true&&host.gpuq?.connected===true;
-  const machine=MACHINES.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
+  const machine=service.machines.find(m=>m.id===job.machine),jobs=service.store.jobs||[];
   const shared=job.placement?.shared===true||job.spec?.placement?.shared===true;
-  if(fresh&&machine){
+  // A CPU-only job never waits for cards or card quota.
+  if(fresh&&machine&&!isCpuOnly(job)){
     const native=host.gpuq.jobs||[],occupied=new Set(),draining=new Set();
     const nativeReason=native.find(row=>row.id===job.nodeJobId&&row.state==='PENDING')?.state_reason;
     if(typeof nativeReason==='string'&&nativeReason.trim())return nativeReason.slice(0,400);
     const add=(indices,into=occupied)=>{for(const index of indices||[])if(Number.isSafeInteger(index)&&index>=0&&index<machine.cards)into.add(index);};
-    for(const row of native)if(['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assigned_gpu_indices);
-    for(const row of jobs)if(row.machine===job.machine&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assignedIndices);
+    for(const row of native)if(!row.gpu_release&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assigned_gpu_indices);
+    for(const row of jobs)if(!row.gpuRelease&&row.machine===job.machine&&['STARTING','RUNNING','PREEMPTING','CANCELING'].includes(row.state))add(row.assignedIndices);
     // A canceled native job can retain its allocation while descendants exit.
     // Low utilization and an empty CUDA process list do not release that lease.
     for(const row of jobs){
       const checked=Date.parse(row.schedulerCheckedAt),elapsed=now-checked;
-      if(row.machine===job.machine&&row.latestAttempt?.state==='DRAINING'&&row.latestAttempt.finishedAt==null&&
+      if(!row.gpuRelease&&row.machine===job.machine&&drainingResources(row)&&
         Number.isFinite(elapsed)&&elapsed>=-30000&&elapsed<=180000){
         add(row.assignedIndices);add(row.assignedIndices,draining);
       }
@@ -228,10 +257,8 @@ export function pendingJobReason(service,job,now=Date.now()){
     // An occupied card can still accept an explicitly shared job. In particular
     // process count is not a lease count or a declared sharing-person limit.
     if(!shared&&occupied.size===machine.cards){
-      const rank=row=>Number.isInteger(row.schedulerPriority)?row.schedulerPriority:
-        Number.isInteger(row.priority)?row.priority:RANKS[row.priority]??RANKS[row.spec?.scheduling?.rank]??2;
       const time=value=>typeof value==='number'?value*(value<1e12?1000:1):Date.parse(value);
-      const before=row=>rank(row)>rank(job)||rank(row)===rank(job)&&time(row.createdAt??row.created_at)<time(job.createdAt);
+      const before=row=>queueRank(row)>queueRank(job)||queueRank(row)===queueRank(job)&&time(row.createdAt??row.created_at)<time(job.createdAt);
       const pending=jobs.filter(row=>row.machine===job.machine&&row.id!==job.id&&row.state==='PENDING'&&!row.cancelRequested);
       const known=new Set(jobs.filter(row=>row.machine===job.machine).map(row=>row.nodeJobId).filter(Boolean));
       const other=[...new Map(native.filter(row=>row.state==='PENDING'&&row.id!==job.nodeJobId&&!known.has(row.id)).map(row=>[row.id,row])).values()];
@@ -243,11 +270,9 @@ export function pendingJobReason(service,job,now=Date.now()){
   }
   if(service.maintenanceFor?.(job.machine))return '机器维护中';
   const user=service.store.get(job.userId),limit=user.limits?.[job.machine];
-  if(!personalCardQuotaExempt(user)&&Number.isSafeInteger(limit)&&limit>=0){
-    // The current pending job already owns its reservation; counting it as
-    // its own blocker would incorrectly label an admitted one-card job full.
-    const used=Math.max(0,usage(jobs,job.userId,job.machine)-job.cards);
-    if(used>=limit)return `配额已满（本人在该机已用 ${used}/${limit} 张）`;
+  if(!isCpuOnly(job)&&!personalCardQuotaExempt(user)&&Number.isSafeInteger(limit)&&limit>=0){
+    if(usage(jobs,job.userId,job.machine,job)>limit)return `已占用 ${usage(jobs,job.userId,job.machine)}/${limit} 张卡`;
+    if(usage(jobs,job.userId,undefined,job)>user.total)return `已占用 ${usage(jobs,job.userId)}/${user.total} 张卡`;
   }
   return '等待调度器分配，原因未上报';
 }
@@ -258,7 +283,9 @@ function publicGpuMetrics(job){
   const fresh=!TERMINAL.has(job.state)&&job.state!=='UNKNOWN'&&Number.isFinite(receivedAt)&&Date.now()-receivedAt<=30000;
   return {...metrics,gpus:(metrics.gpus||[]).map(gpu=>fresh?{...gpu}:{...gpu,utilization:null,memoryUsedMiB:null})};
 }
-export function publicJob(job,users=[]){const {spec,schedulerPolicy,dispatchPending,dispatchStartedAt,dispatchFinishedAt,submissionReconciliation,nativeTaskDisplay:displayCache,...safe}=job;return {...safe,gpuMetrics:publicGpuMetrics(job),
+export function publicJob(job,users=[]){
+  if(job.historyExpired){const user=users.find(user=>user.id===job.userId);return {...job,submitter:{name:user?.name??null,username:user?.username??null},message:'任务详细记录已按保留期限清理，输出文件仍保留。'};}
+  const {spec,dingtalk,schedulerPolicy,dispatchPending,dispatchStartedAt,dispatchFinishedAt,submissionReconciliation,nativeTaskDisplay:displayCache,...safe}=job;return {...safe,dispatchPending,gpuMetrics:publicGpuMetrics(job),
   ...(job.state==='SUBMITTING'&&dispatchPending!==true?{submissionState:submissionReconciliation?.state||'CHECKING',
     canRetryDispatch:false,error:submissionError(job)}:{}),
   ...projectProgress(job),...jobTiming(job),...taskIdentity(job,users),ownerId:job.ownerId??job.userId,ownerName:users.find(user=>user.id===job.userId)?.name??null,command:spec.argv,
@@ -270,9 +297,12 @@ export async function executionCall(service,principal,operation,args,readContext
   const user=service.store.get(principal.userId);
   if(!user.enabled)fail('请重新登录。',403);
   service.assertMaintenanceAllowed?.(operation,args,principal);
-  const authorizedMachine=machine=>{if(!MACHINES.some(m=>m.id===machine))fail('请选择列表中的服务器。');};
+  const authorizedMachine=machine=>assertMachineAccess(service.store.get(principal.userId),machine,service.machines);
   const actor={userId:principal.userId,isAdmin:principal.role==='admin'};
-  const jobView=job=>({...publicJob(job,service.store.users),queueReason:pendingJobReason(service,job)});
+  const jobView=job=>{
+    const view={...publicJob(job,service.store.users),queueReason:pendingJobReason(service,job)};
+    return operation==='jobs.submit'||operation==='jobs.priority'?withServerPreview(service,user,job,view):view;
+  };
   const bridge=(machine,operation,payload)=>readContext?service.bridge(machine,operation,payload,readContext):service.bridge(machine,operation,payload);
   if(operation==='datasets.list'||operation==='datasets.delete'){
     args=selectFields(args,['machine',...(operation==='datasets.delete'?['dataset','key']:[])]);
@@ -303,20 +333,22 @@ export async function executionCall(service,principal,operation,args,readContext
     if(args.totalSize!==undefined&&(!Number.isSafeInteger(args.totalSize)||args.totalSize<0))fail('文件大小无效。');
     if(args.offset!==undefined&&(!Number.isSafeInteger(args.offset)||args.offset<0))fail('文件偏移无效。');
     if(args.data!==undefined&&(typeof args.data!=='string'||args.data.length>1398104))fail('文件分块不能超过 1 MiB。');
-    if(args.transferId&&action==='begin'){
-      const record=service.db.prepare('SELECT data FROM directory_transfers WHERE id=?').get(args.transferId);
-      if(record){const parent=JSON.parse(record.data);if(parent.state==='CANCELED')fail('原传输已取消，请查询原编号。',409);parent.uploadKeys=[...new Set([...(parent.uploadKeys||[]),args.key])];service.db.prepare('UPDATE directory_transfers SET data=? WHERE id=?').run(JSON.stringify(parent),parent.id);}
-    }
     const {machine,...request}=args;
-    return bridge(machine,operation,{...request,userId:user.id,ownerId:args.ownerId??user.id,actor});
+    const send=()=>bridge(machine,operation,{...request,userId:user.id,ownerId:args.ownerId??user.id,actor});
+    return args.transferId&&action==='begin'?beginTransferUpload(service,args.transferId,args.key,send):send();
   }
-  const jobById=id=>{const job=service.store.jobs.find(j=>j.id===id);if(!job)fail('任务不存在。',404);return job;};
+  const jobById=(id,detail=true)=>{
+    const reference=service.jobReference(id);if(!reference)fail('任务不存在。',404);
+    if(reference.machine)authorizedMachine(reference.machine);
+    if(!detail)return reference;
+    const job=service.job(id);if(!job)fail('任务详细记录已按保留期限清理，输出文件仍保留。',410,'JOB_HISTORY_EXPIRED');return job;
+  };
   if(operation==='outputs.delete'){
     args=selectFields(args,['jobId','key','path','recursive','dryRun']);
     if(args.key!==undefined&&!UUID.test(args.key))fail('删除输出请使用原 UUID 编号。');
     args.key??=randomUUID();
     if(['recursive','dryRun'].some(key=>args[key]!==undefined&&typeof args[key]!=='boolean'))fail('输出删除参数无效。');
-    const job=jobById(args.jobId);
+    const job=jobById(args.jobId,false);
     const path=args.path??'.';
     if(typeof path!=='string'||!path||path.length>4096||path.includes('\\')||/[\p{Cc}\p{Cf}]/u.test(path)||
       path!=='.'&&path.split('/').some(part=>!part||part==='.'||part==='..'))fail('只能删除本任务 outputs 内的相对路径。');
@@ -355,7 +387,7 @@ export async function executionCall(service,principal,operation,args,readContext
   if(['terminal.open','terminal.exchange','terminal.close','terminal.detach','terminal.status'].includes(operation)){
     authorizedMachine(args.machine);
     const opening=operation==='terminal.open',status=operation==='terminal.status',stoppedClose=operation==='terminal.close'&&args.writerToken===undefined,mode=args.mode||'new';
-    const allowed=['machine','id','project',...(!status?['clientId','writerToken']:[]),...(opening?['key','mode','takeover','clientLabel']:operation==='terminal.exchange'?['input','offset','rows','cols']:[])];
+    const allowed=['machine','id','project',...(!status?['clientId','writerToken']:[]),...(opening?['key','mode','takeover','clientLabel','borrow']:operation==='terminal.exchange'?['input','offset','rows','cols']:[])];
     args=selectFields(args,[...allowed,'ownerId']);
     if(!status&&!stoppedClose&&(typeof args.clientId!=='string'||!uuid.test(args.clientId)))fail('请升级客户端或刷新网页：终端需要独立会话和单写租约。');
     if(args.clientId!==undefined&&(typeof args.clientId!=='string'||!uuid.test(args.clientId)))fail('终端客户端 ID 无效。');
@@ -364,7 +396,8 @@ export async function executionCall(service,principal,operation,args,readContext
       if(args.clientLabel!==undefined&&(typeof args.clientLabel!=='string'||![...args.clientLabel].length||[...args.clientLabel].length>128||/[\p{Cc}\p{Cf}]/u.test(args.clientLabel)))fail('终端来源名称无效。');
       if(!['new','reconnect'].includes(mode)||typeof args.key!=='string'||!uuid.test(args.key))fail('需明确新建或重连，并提供 UUID 连接键。');
       if(args.takeover!==undefined&&typeof args.takeover!=='boolean'||args.takeover&&mode!=='reconnect')fail('仅显式重连可确认接管。');
-      if(mode==='new'){delete args.id;delete args.writerToken;}
+      if(mode==='new'){delete args.id;delete args.writerToken;checkBorrowing(service,user,args.machine,args.borrow,fail);}
+      else delete args.borrow;
     }
     if((!opening||mode==='reconnect')&&(typeof args.id!=='string'||!uuid.test(args.id)))fail('需指定完整终端会话 ID。');
     if(args.writerToken!==undefined&&(typeof args.writerToken!=='string'||!args.writerToken||args.writerToken.length>4096))fail('终端写入凭据无效。');
@@ -378,7 +411,7 @@ export async function executionCall(service,principal,operation,args,readContext
       fail(result.reason||'终端准入被拒绝；未创建会话。',400,'TERMINAL_OPEN_REJECTED');
     return result;
   }
-  if(operation==='jobs.submit')return submitTask(service,principal,user,args,{fail,authorizedMachine,jobView,usage});
+  if(operation==='jobs.submit')return submitTask(service,principal,user,args,{fail,authorizedMachine,jobView});
   if(operation==='jobs.priority'){
     args=selectFields(args,['jobId','priority']);
     const priority=rankValue(args.priority),job=jobById(args.jobId);
@@ -386,10 +419,10 @@ export async function executionCall(service,principal,operation,args,readContext
     service.audit(principal.username,operation,job.id,priority);
     try{
       const result=await service.bridge(job.machine,'priority',nativeJobRequest(service,job,{priority,rankOnly:true}));
-      if(!TERMINAL.has(job.state)){schedulerResult(job,result);service.save();maintainTaskNotes(service);}return jobView(job);
+      if(!TERMINAL.has(job.state)){schedulerResult(job,result);service.save(job);maintainTaskNotes(service);}return jobView(job);
     }catch(error){
       if(!TERMINAL.has(job.state)&&(['EXECUTOR_UNAVAILABLE','EXECUTOR_TIMEOUT','EXECUTOR_UNCONFIRMED','NODE_TRANSPORT_BUSY','NODE_CONNECT_FAILED','NODE_RESPONSE_TIMEOUT','NODE_SSH_AUTH_FAILED','NODE_SSH_HOSTKEY_FAILED','NODE_RESPONSE_INVALID'].includes(error.code)||!error.code&&[502,503,504].includes(error.status))){
-        job.priorityMutable=false;job.error='调整结果未知，请按原任务编号查询。';service.save();
+        job.priorityMutable=false;job.error='调整结果未知，请按原任务编号查询。';service.save(job);
         setImmediate(()=>service.reconcile().catch(()=>{}));
       }
       throw error;
@@ -402,7 +435,7 @@ export async function executionCall(service,principal,operation,args,readContext
       try{
         service.db.exec('BEGIN IMMEDIATE');transaction=true;
         job.cancelRequested=true;
-        service.save();service.audit(principal.username,operation,job.id,'requested');
+        service.save(job);service.audit(principal.username,operation,job.id,'requested');
         service.db.exec('COMMIT');transaction=false;
       }catch(error){
         try{if(transaction)service.db.exec('ROLLBACK');}
@@ -413,20 +446,25 @@ export async function executionCall(service,principal,operation,args,readContext
     }
     return jobView(job);
   }
-  if(operation==='jobs.logs'){const job=jobById(args.jobId);return observeJob(job,'logs',{job:nativeJobSpec(job)});}
+  if(operation==='jobs.logs'){
+    const job=jobById(args.jobId);
+    return observeJob(job,'logs',{job:nativeJobSpec(job),...selectFields(args,['download','attemptId','offset'])});
+  }
   if(operation==='jobs.reconcile-resources'){
     const job=jobById(args.jobId);
     service.audit(principal.username,operation,job.id,'requested');
-    return service.bridge(job.machine,operation,{job:nativeJobSpec(job),actor:{userId:principal.userId,isAdmin:principal.role==='admin'}});
+    const result=await service.bridge(job.machine,operation,{job:nativeJobSpec(job),actor:{userId:principal.userId,isAdmin:principal.role==='admin'}});
+    observeTerminalResources(service,job,result);return result;
   }
   if(operation==='jobs.completion'){
     args=selectFields(args,['jobId']);
     const job=jobById(args.jobId);authorizedMachine(job.machine);
     let result;
-    if(job.nodeJobId||['SUBMITTING','UNKNOWN'].includes(job.state)&&job.dispatchPending!==true)
-      try{result=await observeJob(job,'watch',{job:nativeJobSpec(job)});}catch{}
+    if(job.nodeJobId||!job.notSubmitted&&['SUBMITTING','UNKNOWN','CANCELED'].includes(job.state)&&job.dispatchPending!==true)
+      try{result=await observeJob(job,'watch',{job:nativeJobSpec(job)});}catch(error){if([401,403].includes(error.status))throw error;}
     readContext?.check?.();
     const completion=jobCompletion(job,result);
+    observeTerminalResources(service,job,result);
     if(!TERMINAL.has(job.state)&&result?.nodeJobId&&(completion.completed||
       ['PENDING','STARTING','RUNNING','PREEMPTING'].includes(result.state)))persistSchedulerResult(service,job,result);
     return completion.state==='PENDING'?{...completion,queueReason:pendingJobReason(service,job)}:completion;
@@ -438,16 +476,17 @@ export async function executionCall(service,principal,operation,args,readContext
     if(TERMINAL.has(job.state)){
       authorizedMachine(job.machine);
       const original=jobView(job);
-      if(!job.nodeJobId)return {...original,nativeObservation:unavailableObservation()};
+      if(!job.nodeJobId&&job.notSubmitted)return {...original,nativeObservation:jobCompletion(job).nativeObservation};
       try{
         const result=await observeJob(job,'watch',{job:nativeJobSpec(job)});
-        return {...original,nativeObservation:terminalNativeObservation(job,result)};
-      }catch{return {...original,nativeObservation:unavailableObservation()};}
+        observeTerminalResources(service,job,result);
+        return {...jobView(job),nativeObservation:terminalNativeObservation(job,result)};
+      }catch(error){if([401,403].includes(error.status))throw error;return {...original,nativeObservation:unavailableObservation()};}
     }
     authorizedMachine(job.machine);
     let result;
     try{result=await observeJob(job,'watch',{job:nativeJobSpec(job)});}
-    catch{return {...jobView(job),state:'UNKNOWN',error:'节点进度查询失败，任务状态待核对。',checkedAt:new Date().toISOString()};}
+    catch(error){if([401,403].includes(error.status))throw error;return {...jobView(job),state:'UNKNOWN',error:'节点进度查询失败，任务状态待核对。',checkedAt:new Date().toISOString()};}
     if(!result?.nodeJobId)return jobView(job);
     try{persistSchedulerResult(service,job,result);return jobView(job);}
     catch{
@@ -464,14 +503,14 @@ export async function executionCall(service,principal,operation,args,readContext
     if(!TERMINAL.has(job.state))return {...await observeJob(job,'diagnostics',{job:nativeJobSpec(job)}),...dependencies};
     try{
       const result=await observeJob(job,'diagnostics',{job:nativeJobSpec(job)});
-      const nativeObservation=terminalNativeObservation(job,result);
+      const nativeObservation=terminalNativeObservation(job,{...result,state:result.schedulerState});
       return {...result,...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation};
-    }catch{return {jobId:job.id,state:'UNAVAILABLE',...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation:unavailableObservation()};}
+    }catch(error){if([401,403].includes(error.status))throw error;return {jobId:job.id,state:'UNAVAILABLE',...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation:unavailableObservation()};}
   }
   if(['files.list','files.get'].includes(operation)){
     args=selectFields(args,['machine','ownerId','dataset','project','area','runId','path','offset','cursor','limit']);
     if(args.area==='output'){
-      const job=jobById(args.runId);args={...args,machine:job.machine,project:job.project,ownerId:job.ownerId??job.userId};
+      const job=jobById(args.runId,false);args={...args,machine:job.machine,project:job.project??job.spec?.project,ownerId:job.ownerId??job.userId};
     }
     authorizedMachine(args.machine);const context=validateProjectFile(args);
     if(context.area==='dataset')directoryName(args.dataset);else delete args.dataset;

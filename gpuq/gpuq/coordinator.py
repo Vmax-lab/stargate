@@ -8,6 +8,7 @@ import os
 import pwd
 import secrets
 import stat
+import subprocess
 import threading
 import time
 import uuid
@@ -19,6 +20,7 @@ from .backends import (
     BackendError,
     GpuDevice,
     NvidiaSmiError,
+    UnitIdentityError,
     UnitNotFoundError,
     UserSystemdBackend,
 )
@@ -47,7 +49,10 @@ from .constants import (
 from .elastic import compatible_world_sizes
 from .hami import runtime_library, runtime_environment
 from .gpu_metrics import observe as observe_gpu_metrics, read_metrics as gpu_metrics
-from .policy import VictimCandidate, victim_in_scope, preemption_mode, select_scale_target, select_victims
+from . import gpu_guard, gpu_idle, gpu_release, kept_terminals, mig, mig_auto
+from . import cap_sharing, server_cap
+from .policy import can_reclaim, forced_idle
+from .policy import VictimCandidate, borrowed_submission, is_guest, victim_in_scope, preemption_mode, select_scale_target, select_victims
 from .progress import (
     PROGRESS_FILE_NAME,
     ProgressProtocolError,
@@ -274,9 +279,13 @@ class Coordinator:
         self._dependency_waiting: set[str] = set()
         self._gpu_samples_available = False
         self._statuses: dict[str, Any] = {}
+        self._process_owners: dict[int, str | None] = {}
+        # GPU processes of borrowed terminals whose cards went back: pid -> attempt.
+        self._stray_gpu_pids: dict[int, str] = {}
         self._external: dict[str, set[int]] = {}
         self._idle_counts: dict[str, int] = {}
         self._release_counts: dict[str, int] = {}
+        self._deferred_cleanups: set[str] = set()
         # Quarantine is derived from a complete live observation and is never
         # persisted.  Durable leases remain the ownership fence; quarantine
         # only removes ambiguous capacity and affected gangs from scheduling
@@ -294,10 +303,13 @@ class Coordinator:
         self._observe_only = persisted_mode
         if store.get_setting("observe_only", None) is None:
             store.set_setting("observe_only", self._observe_only)
+        self.gpu_guard = gpu_guard.Guard()
+        self.gpu_idle = gpu_idle.Observer(self)
 
     def _invalidate_observation_history(self) -> None:
         """Reset resource observations when the current sample is unavailable."""
 
+        self.gpu_idle.interrupt()
         self._recovery_scans = 0
         self._idle_counts.clear()
         self._release_counts.clear()
@@ -305,6 +317,11 @@ class Coordinator:
         self._quarantine_affected_attempt_ids.clear()
 
     # -------------------------------------------------------------- snapshots
+
+    @property
+    def _mig_uuids(self) -> frozenset[str]:
+        """Cards in MIG mode: never whole-card capacity on any path."""
+        return frozenset(d.uuid for d in self._snapshot if d.mig_enabled)
 
     @property
     def health_name(self) -> str:
@@ -354,15 +371,21 @@ class Coordinator:
         statuses: dict[str, Any],
         leases: list[dict[str, Any]],
         reservations: list[dict[str, Any]],
+        *,
+        process_owners: dict[int, str | None] | None = None,
     ) -> tuple[
         dict[str, set[int]],
         dict[str, set[int]],
         list[CollisionFinding],
     ]:
         group_to_attempt = _control_group_owners(statuses)
+        kept: dict[str, Any] | None = None
+        self._stray_gpu_pids = {}
         managed: dict[str, set[int]] = {}
         external: dict[str, set[int]] = {}
         pid_attempt: dict[int, str | None] = {}
+        if process_owners is not None:
+            process_owners.clear()
         for device in devices:
             for pid in device.compute_pids:
                 if pid not in pid_attempt:
@@ -376,6 +399,8 @@ class Coordinator:
                             if attempt_id is not None:
                                 break
                             group = group.rpartition("/")[0]
+                        if process_owners is not None:
+                            process_owners[pid] = attempt_id
                     pid_attempt[pid] = attempt_id
                 attempt_id = pid_attempt[pid]
                 if attempt_id is None:
@@ -430,6 +455,16 @@ class Coordinator:
             for actual_attempt, actual_pids in sorted(pids_by_attempt.items()):
                 if any(holder["attempt_id"] == actual_attempt for holder in holders):
                     continue
+                if actual_attempt in self.gpu_guard.runs:
+                    for pid in actual_pids:
+                        self.gpu_guard.busy(uuid_value, pid, actual_attempt, self.gpu_guard.sampled_at)
+                    continue
+                if kept is None:
+                    kept = kept_terminals.returned(self.store)
+                if actual_attempt in kept:
+                    # A kept terminal without cards: its GPU use is stopped, not a collision.
+                    self._stray_gpu_pids.update(dict.fromkeys(actual_pids, actual_attempt))
+                    continue
                 if not holders:
                     collisions.append(
                         CollisionFinding(
@@ -463,6 +498,11 @@ class Coordinator:
         )
         return managed, external, collisions
 
+    def _cpu_only_attempt(self, attempt: dict[str, Any]) -> bool:
+        """Only explicit CPU jobs and a committed idle release can have no cards."""
+
+        return "gpu_release" in attempt or int(self.store.get_job(attempt["job_id"])["gpu_count"]) == 0
+
     def _audit_gpu_fences(
         self,
         attempts: Iterable[dict[str, Any]],
@@ -481,8 +521,16 @@ class Coordinator:
         _control_group_owners(statuses)
 
         by_uuid = {device.uuid: device for device in devices}
-        managed = set(self.config.managed_gpu_uuids)
+        managed = set(self.config.managed_gpu_uuids) | mig.slice_uuids(devices)
         attempts_by_id = {str(attempt["id"]): attempt for attempt in attempts}
+
+        def before_reboot(attempt_id: str) -> bool:
+            # GPU numbering can change across a reboot.  Work from before it
+            # has no process left, so its old card numbers fence nothing and
+            # reconciling it releases the cards.
+            attempt = attempts_by_id.get(attempt_id) or {}
+            return attempt_id not in statuses and attempt.get("boot_id") != self.boot_id
+
         leases_by_attempt: dict[str, list[dict[str, Any]]] = {}
         for lease in leases:
             attempt_id = str(lease["attempt_id"])
@@ -496,7 +544,7 @@ class Coordinator:
                     f"lease for {attempt_id} names unmanaged or missing GPU "
                     f"{uuid_value}"
                 )
-            if device.index != int(lease["gpu_index"]):
+            if device.index != int(lease["gpu_index"]) and not before_reboot(attempt_id):
                 raise GpuFenceAuditError(
                     f"lease GPU index changed for {uuid_value}: "
                     f"stored {lease['gpu_index']}, current {device.index}"
@@ -541,14 +589,21 @@ class Coordinator:
                     f"stored {reservation['gpu_index']}, current {device.index}"
                 )
 
-        active_ids = {str(attempt["id"]) for attempt in attempts}
+        # A CPU-only job (gpu_count 0) never holds a lease bundle.
+        active_ids = {
+            str(attempt["id"])
+            for attempt in attempts
+            if not self._cpu_only_attempt(attempt)
+        }
+        # A borrowed terminal keeps running after its cards went back.
+        kept = kept_terminals.returned(self.store)
         for attempt_id, attempt in attempts_by_id.items():
             uuids = attempt.get("gpu_uuids")
             indices = attempt.get("gpu_indices")
             if (
                 not isinstance(uuids, list)
                 or not isinstance(indices, list)
-                or not uuids
+                or (not uuids and not self._cpu_only_attempt(attempt))
                 or len(uuids) != len(indices)
                 or any(not isinstance(value, str) or not value for value in uuids)
                 or any(
@@ -565,7 +620,7 @@ class Coordinator:
             if any(
                 uuid_value not in managed
                 or (device := by_uuid.get(uuid_value)) is None
-                or device.index != index_value
+                or device.index != index_value and not before_reboot(attempt_id)
                 for uuid_value, index_value in expected
             ):
                 raise GpuFenceAuditError(
@@ -577,7 +632,7 @@ class Coordinator:
                 (str(lease["gpu_uuid"]), int(lease["gpu_index"]))
                 for lease in attempt_leases
             }
-            if expected != actual:
+            if expected != actual and not (attempt_id in kept and not attempt_leases):
                 raise GpuFenceAuditError(
                     f"attempt {attempt_id} has an incomplete or different "
                     "gang lease bundle"
@@ -585,7 +640,7 @@ class Coordinator:
 
         # Every active attempt must be represented above, even if a corrupt
         # database lost its complete lease bundle.
-        missing_active = active_ids - set(leases_by_attempt)
+        missing_active = active_ids - set(leases_by_attempt) - set(kept)
         if missing_active:
             raise GpuFenceAuditError(
                 "active attempt(s) have no GPU lease bundle: "
@@ -966,6 +1021,7 @@ class Coordinator:
                 )
                 self._scan_progress(attempts)
                 self._gpu_samples_available = False
+                sampled_at = self.monotonic()
                 devices = tuple(self.gpu_provider.snapshot())
                 self._gpu_samples_available = True
                 for attempt in attempts:
@@ -986,8 +1042,14 @@ class Coordinator:
                 leases = self.store.list_leases()
                 reservations = self.store.list_scale_up_reservations()
                 statuses, status_problems = self._collect_statuses(attempts)
+                tables: dict[str, Any] = {}
+                physical = devices
+                self.gpu_guard.begin(attempts, physical, sampled_at)
+                devices = mig.expand(self, devices, statuses, leases, tables=tables)
+                by_uuid = {device.uuid: device for device in devices}
                 self._snapshot = devices
                 self._statuses = statuses
+                self._process_owners.clear()
                 if status_problems:
                     self._invalidate_observation_history()
                     self._set_health("degraded", "; ".join(status_problems))
@@ -996,7 +1058,8 @@ class Coordinator:
                     attempts, leases, reservations, devices, statuses
                 )
                 managed, external, collisions = self._classify_processes(
-                    devices, statuses, leases, reservations
+                    devices, statuses, leases, reservations,
+                    process_owners=self._process_owners,
                 )
                 if collisions:
                     recovered = self._recover_cleanup_ready_external_collisions(
@@ -1012,12 +1075,14 @@ class Coordinator:
                             attempts, leases, reservations, devices, statuses
                         )
                         managed, external, collisions = self._classify_processes(
-                            devices, statuses, leases, reservations
+                            devices, statuses, leases, reservations,
+                            process_owners=self._process_owners,
                         )
                 self._external = external
                 self._update_quarantines(collisions, devices)
-                self._update_idle_counts(by_uuid, leases)
                 self._recovery_scans += 1
+                self.gpu_idle.observe(sampled_at, attempts, leases, physical, tables)
+                self._update_idle_counts(by_uuid, leases)
                 if self._recovery_scans < 2:
                     self._set_health("recovering")
                     return
@@ -1028,10 +1093,24 @@ class Coordinator:
                 self._process_actions()
                 self._dependency_waiting = self._reconcile_dependencies()
                 if not self._observe_only and self._health == "ok":
+                    self.gpu_guard.settle(self)
+                    kept_terminals.settle(self, self._stray_gpu_pids)
+                    kept_terminals.reattach(self)
                     self._schedule_scale_up_restarts()
                     self._schedule()
                     self._schedule_shared()
+                    mig.schedule(self)
                     self._schedule_scale_ups()
+                    # Stop guests in this same pass; actions go out four at a time.
+                    for _ in range(0, self._return_borrowed_cards() + mig.return_borrowed(self), 4):
+                        self._process_actions()
+                    # Existing actions, expansion and temporary team recalls have priority.
+                    if self.gpu_idle.release_enabled:
+                        for aid in self.gpu_idle.warnings:
+                            if self.store.list_leases(attempt_id=aid):
+                                kept_terminals.idle_note(self, aid, kept_terminals.IDLE_WARNING)
+                        for attempt_id in sorted(self.gpu_idle.fresh_due):
+                            gpu_release.release_due(self, attempt_id)
             except Exception as exc:
                 LOGGER.exception("scheduler tick failed")
                 self._invalidate_observation_history()
@@ -1041,10 +1120,13 @@ class Coordinator:
         self, by_uuid: dict[str, GpuDevice], leases: list[dict[str, Any]]
     ) -> None:
         leased = {item["gpu_uuid"] for item in leases}
-        for uuid_value in self.config.managed_gpu_uuids:
+        split = self._mig_uuids
+        for uuid_value in (*self.config.managed_gpu_uuids, *mig.slice_uuids(by_uuid.values())):
             device = by_uuid[uuid_value]
             idle = (
                 uuid_value not in leased
+                and uuid_value not in split
+                and uuid_value not in self.gpu_guard.blocked
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
                 and device.memory_used_mib <= self.config.max_idle_memory_mb
@@ -1100,7 +1182,8 @@ class Coordinator:
         environment.update(
             {
                 "CUDA_VISIBLE_DEVICES": indices,
-                "NVIDIA_VISIBLE_DEVICES": uuids,
+                # A CPU-only job (no GPUs) must see no card at all.
+                "NVIDIA_VISIBLE_DEVICES": uuids or "void",
                 "GPUQ_JOB_ID": job["id"],
                 "GPUQ_ATTEMPT_ID": attempt["id"],
                 "GPUQ_CONTROL_DIR": attempt["control_dir"],
@@ -1117,6 +1200,7 @@ class Coordinator:
                 "GPUQ_PREVIOUS_WORLD_SIZE": str(previous_gpu_count),
             }
         )
+        environment.update(mig.slice_environment(attempt, self._snapshot))
         target_global_batch_size = job.get("target_global_batch_size")
         per_device_micro_batch_size = job.get("per_device_micro_batch_size")
         if (
@@ -1265,6 +1349,7 @@ class Coordinator:
             and item["state"] not in ACTIVE_ATTEMPT_STATES
         ]
         with self.store.transaction() as tx:
+            job = server_cap.start(self, job, devices)
             for promised in fulfilled_promises:
                 tx.update_attempt(
                     promised["id"],
@@ -1382,8 +1467,17 @@ class Coordinator:
                         available_at=attempt["created_at"],
                     )
                 continue
-            if not attempt["gpu_uuids"] or not attempt["unit_name"]:
+            if (
+                not attempt["gpu_uuids"] and int(job["gpu_count"]) != 0
+            ) or not attempt["unit_name"]:
                 self._abort_unstarted_attempt(attempt, "incomplete start identity")
+                continue
+            # A plan made before a reboot may name cards by their old numbers.
+            if attempt.get("boot_id") != self.boot_id and any(
+                getattr(next((d for d in self._snapshot if d.uuid == uuid_value), None), "index", None) != index
+                for uuid_value, index in zip(attempt["gpu_uuids"], attempt["gpu_indices"])
+            ):
+                self._abort_unstarted_attempt(attempt, "GPU numbering changed after a restart")
                 continue
             assignments = dict(zip(attempt["gpu_uuids"], attempt["gpu_indices"]))
             try:
@@ -1819,6 +1913,19 @@ class Coordinator:
         requester: dict[str, Any],
         victims: Iterable[VictimCandidate],
     ) -> None:
+        victims = cap_sharing.expand(self, requester, victims)
+        victims = mig_auto.expand_victims(self, requester, victims)
+        # A borrowed GPU terminal gives its cards back and stays open instead of ending.
+        for candidate in list(victims):
+            attempt, job = self.store.get_attempt(candidate.attempt_id), self.store.get_job(candidate.job_id)
+            if "gpu_release" in attempt:
+                victims.remove(candidate)
+                continue
+            if attempt["state"] == AttemptState.RUNNING.value and kept_terminals.keeps_terminal(self.store, job):
+                kept_terminals.give_back(self, attempt, job)
+                victims.remove(candidate)
+        if not victims:
+            return
         now = self.clock()
         plans: list[dict[str, Any]] = []
         takeover_states = {
@@ -1829,7 +1936,7 @@ class Coordinator:
         for candidate in victims:
             attempt = self.store.get_attempt(candidate.attempt_id)
             victim_job = self.store.get_job(candidate.job_id)
-            if not victim_in_scope(requester,victim_job):
+            if not self._victim_in_scope(requester, victim_job, attempt):
                 raise StoreConflictError("requester may only interrupt explicit idle / opt-in yielding jobs in its scope")
             actual_mode = preemption_mode(requester["dispatch_mode"], candidate)
             if actual_mode is None:
@@ -2060,7 +2167,9 @@ class Coordinator:
             ) or self._attempt_has_sharing(attempt):
                 continue
             victim_job = self.store.get_job(attempt["job_id"])
-            if not victim_in_scope(requester,victim_job):
+            if not attempt["gpu_uuids"] or not self._victim_in_scope(
+                requester, victim_job, attempt
+            ):
                 continue
             if victim_job.get("yield_policy", "legacy") in {"save", "never"}:
                 continue
@@ -2125,9 +2234,11 @@ class Coordinator:
         return candidates
 
     def _preemption_is_still_needed(self, attempt: dict[str, Any]) -> bool:
-        if self._attempt_is_quarantine_affected(attempt) or self._attempt_has_sharing(
-            attempt
-        ):
+        if is_guest(self.store.get_job(attempt["job_id"])):
+            return True
+        if self._attempt_is_quarantine_affected(attempt):
+            return False
+        if self._attempt_has_sharing(attempt) and not cap_sharing.returning(self, attempt):
             return False
         if self._is_scale_request(attempt):
             return self._scale_request_is_still_needed(attempt)
@@ -2137,7 +2248,9 @@ class Coordinator:
         requester = self.store.get_job(requester_id)
         if requester["state"] != JobState.PENDING.value:
             return False
-        if not victim_in_scope(requester,self.store.get_job(attempt["job_id"])):
+        if forced_idle(server_cap.order(self, [requester])[0]):
+            return False
+        if not self._victim_in_scope(requester, self.store.get_job(attempt["job_id"]), attempt):
             return False
         return not bool(
             self._select_free_devices_for_job(requester, self._free_devices())
@@ -2468,7 +2581,23 @@ class Coordinator:
                 payload=self._scale_plan_event_payload(checkpointed),
             )
 
+    def _has_stopping_children(self, attempt: dict[str, Any], status: Any) -> bool:
+        """Keep an authorized stop alive when the launcher exits before its children."""
+        job = self.store.get_job(attempt["job_id"])
+        if job["state"] != JobState.CANCELED.value:
+            # A now request can still be withdrawn before TERM. Only a delivered
+            # signal starts the grace period, even on recovery from DRAINING.
+            if not (
+                job["state"] == JobState.PREEMPTING.value
+                and not is_guest(job)  # Recall already sent KILL instead of TERM.
+                and (attempt.get("preempt_nonce") or "").startswith("now-")
+                and attempt.get("term_deadline_at") is not None
+            ):
+                return False
+        return bool(status.control_group and read_cgroup_tree_processes(status.control_group))
+
     def _reconcile_attempts(self) -> None:
+        self._deferred_cleanups.clear()
         attempts = self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000)
         for attempt in attempts:
             self._repair_preemption_actions(attempt)
@@ -2476,6 +2605,9 @@ class Coordinator:
             if status is None and attempt["id"] not in self._statuses:
                 try:
                     status = self._verified_status(attempt)
+                    # Finalization below must see a unit missed by the first scan.
+                    if status is not None:
+                        self._statuses[attempt["id"]] = status
                 except UnitNotFoundError:
                     status = None
                 except BackendError as exc:
@@ -2483,7 +2615,8 @@ class Coordinator:
                     return
             if status is not None:
                 self._record_unit_identity(attempt, status)
-                self.store.heartbeat_leases(attempt["id"])
+                if "gpu_release" not in attempt:
+                    self.store.heartbeat_leases(attempt["id"])
             if attempt["state"] in {
                 AttemptState.PLANNED.value,
                 AttemptState.STARTING.value,
@@ -2498,7 +2631,7 @@ class Coordinator:
                         attempt, "managed systemd unit disappeared"
                     )
                 continue
-            canceled_children = False
+            stopping_children = False
             if (
                 status.is_cleanup_ready
                 and attempt["state"] in {
@@ -2506,18 +2639,21 @@ class Coordinator:
                     AttemptState.KILL_REQUESTED.value,
                     AttemptState.DRAINING.value,
                 }
-                and self.store.get_job(attempt["job_id"])["state"] == JobState.CANCELED.value
-                and status.control_group
             ):
                 try:
-                    canceled_children = bool(read_cgroup_tree_processes(status.control_group))
+                    stopping_children = self._has_stopping_children(attempt, status)
                 except RuntimeError as exc:
+                    self._deferred_cleanups.add(attempt["id"])
+                    self._release_counts[attempt["id"]] = 0
                     self._set_health("degraded", f"{attempt['id']}: {exc}")
                     continue
+                if stopping_children:
+                    self._deferred_cleanups.add(attempt["id"])
+                    self._release_counts[attempt["id"]] = 0
             if (
                 status.is_cleanup_ready
                 and attempt["state"] != AttemptState.DRAINING.value
-                and not canceled_children
+                and not stopping_children
             ):
                 self._on_unit_exited(attempt, status)
                 continue
@@ -2561,7 +2697,7 @@ class Coordinator:
                 if deadline is not None and self.clock() >= deadline:
                     self._enqueue_term_after_checkpoint(attempt)
             elif attempt["state"] == AttemptState.TERM_REQUESTED.value or (
-                attempt["state"] == AttemptState.DRAINING.value and canceled_children
+                attempt["state"] == AttemptState.DRAINING.value and stopping_children
             ):
                 deadline = attempt.get("term_deadline_at")
                 if (
@@ -2571,6 +2707,17 @@ class Coordinator:
                     self._enqueue_kill(attempt)
             elif attempt["state"] == AttemptState.KILL_REQUESTED.value:
                 deadline = attempt.get("kill_deadline_at")
+                if (
+                    stopping_children and deadline is None
+                    and (attempt.get("preempt_nonce") or "").startswith("now-")
+                    and status.invocation_id
+                    and status.invocation_id == attempt.get("invocation_id")
+                    and attempt.get("term_deadline_at") is not None
+                    and self.clock() >= attempt["term_deadline_at"]
+                ):
+                    # A launcher exit used to complete KILL as a no-op, even
+                    # when children remained. Reuse that action on recovery.
+                    self.store.retry_skipped_kill(self._kill_key(attempt))
                 if (
                     deadline is not None
                     and self.clock() >= deadline
@@ -2585,7 +2732,8 @@ class Coordinator:
 
     def _record_unit_identity(self, attempt: dict[str, Any], status: Any) -> None:
         changes: dict[str, Any] = {}
-        if not attempt.get("invocation_id"):
+        # A later service with the same name cannot identify a prior TERM target.
+        if not attempt.get("invocation_id") and attempt.get("term_deadline_at") is None:
             changes["invocation_id"] = status.invocation_id
         if status.main_pid > 0 and not attempt.get("main_pid"):
             changes["main_pid"] = status.main_pid
@@ -2740,13 +2888,16 @@ class Coordinator:
                     expected_version=plan["version"],
                 )
 
+    @staticmethod
+    def _kill_key(attempt: dict[str, Any]) -> str:
+        return f"kill:{attempt['id']}:{attempt.get('preempt_nonce') or 'cancel'}"
+
     def _enqueue_kill(self, attempt: dict[str, Any]) -> None:
         now = self.clock()
         with self.store.transaction() as tx:
             tx.update_attempt(
                 attempt["id"],
                 state=AttemptState.KILL_REQUESTED,
-                kill_deadline_at=None,
                 expected_states=[AttemptState.TERM_REQUESTED, AttemptState.DRAINING],
             )
             tx.enqueue_action(
@@ -2758,14 +2909,16 @@ class Coordinator:
                     "unit_token": attempt["unit_token"],
                     "invocation_id": attempt["invocation_id"],
                 },
-                dedupe_key=f"kill:{attempt['id']}:{attempt.get('preempt_nonce') or 'cancel'}",
+                dedupe_key=self._kill_key(attempt),
                 available_at=now,
             )
 
     def _attempt_gpus_released(self, attempt: dict[str, Any]) -> bool:
         by_uuid = {item.uuid: item for item in self._snapshot}
         status = self._statuses.get(attempt["id"])
-        if status is not None and not status.is_cleanup_ready:
+        if attempt["id"] in self._deferred_cleanups or (
+            status is not None and not status.is_cleanup_ready
+        ):
             self._release_counts[attempt["id"]] = 0
             return False
         if status is not None and status.control_group:
@@ -2798,6 +2951,8 @@ class Coordinator:
                 # physical occupancy still fence the card. Waiting for GPU
                 # idleness would strand completed/canceled sharing tasks.
                 return True
+        if not attempt["gpu_uuids"]:
+            return True  # CPU-only attempt: no GPU has to drain before release
         for uuid_value in attempt["gpu_uuids"]:
             device = by_uuid.get(uuid_value)
             if (
@@ -2809,6 +2964,10 @@ class Coordinator:
                 return False
         count = self._release_counts.get(attempt["id"], 0) + 1
         self._release_counts[attempt["id"]] = count
+        if attempt.get("preempt_nonce") and is_guest(self.store.get_job(attempt["job_id"])):
+            # The unit is gone and the card is empty: the owning team can start now.
+            self._idle_counts.update(dict.fromkeys(attempt["gpu_uuids"], self.config.idle_confirmations))
+            return True
         return count >= self.config.release_confirmations
 
     def _finalize_draining_attempts(self) -> None:
@@ -2973,13 +3132,24 @@ class Coordinator:
         return True
 
     def _finalize_attempt(self, attempt: dict[str, Any]) -> None:
+        actions = self.store.list_actions(attempt_id=attempt["id"], limit=1000)
+        # A queued unit cleanup already removes the payload record; only an
+        # attempt that never got one (a start failure) needs its own.
+        if Path(attempt["control_dir"]).with_suffix(".payload.json").exists() and not any(
+            action["action_type"] == ActionType.CLEANUP_UNIT.value for action in actions
+        ):
+            self.store.enqueue_action(
+                job_id=attempt["job_id"], attempt_id=attempt["id"],
+                action_type=ActionType.CLEANUP_UNIT, payload={},
+                dedupe_key=f"cleanup:{attempt['id']}:{attempt.get('invocation_id')}",
+                available_at=self.clock(),
+            )
         job = self.store.get_job(attempt["job_id"])
         nonce = attempt.get("preempt_nonce") or ""
         requester = attempt.get("preempt_requested_by_job_id")
         ack = self._valid_ack(attempt)
         checkpoint_path = ack.get("checkpoint_path") if ack else None
         exit_code = attempt.get("exit_code")
-        actions = self.store.list_actions(attempt_id=attempt["id"], limit=1000)
         signal_delivered = any(
             action["state"] == ActionState.DONE.value
             and action["action_type"]
@@ -3116,17 +3286,24 @@ class Coordinator:
             )
         )
 
-    def _blocked_start_action_ids(self) -> set[str]:
-        """Keep new starts off quarantined GPUs without blocking other actions."""
+    def _blocked_action_ids(self) -> set[str]:
+        """Defer unsafe starts and cleanups waiting for children to exit."""
 
         blocked: set[str] = set()
         for action in self.store.list_actions(
             states=[ActionState.PENDING], limit=100_000
         ):
-            if action["action_type"] != ActionType.START_UNIT.value:
-                continue
             attempt_id = action.get("attempt_id")
             if not isinstance(attempt_id, str):
+                continue
+            # Older cleanups must not fail during grace or hold up KILL and
+            # unrelated actions in the same batch.
+            if (
+                action["action_type"] == ActionType.CLEANUP_UNIT.value
+                and attempt_id in self._deferred_cleanups
+            ):
+                blocked.add(str(action["id"]))
+            if action["action_type"] != ActionType.START_UNIT.value:
                 continue
             attempt = self.store.get_attempt(attempt_id)
             job = self.store.get_job(str(action["job_id"]))
@@ -3145,7 +3322,7 @@ class Coordinator:
                 }
             ):
                 continue
-            if set(attempt["gpu_uuids"]).intersection(self._quarantines):
+            if any(u in self._quarantines or u in self.gpu_guard.blocked for u in attempt["gpu_uuids"]):
                 blocked.add(str(action["id"]))
             elif job.get("share_gpu") and not self._shared_devices_for_job(
                 job, exclude_attempt_id=attempt_id
@@ -3158,6 +3335,13 @@ class Coordinator:
         action: dict[str, Any],
         blocked: StartCapacityBlocked,
     ) -> None:
+        if blocked.pids and self.gpu_guard.runs:
+            owner = mig.owner_lookup(self, self._statuses)
+            if all(owner(pid) in self.gpu_guard.runs for pid in blocked.pids):
+                # Recheck on the next complete scan. Don't quarantine the new holder.
+                self.gpu_guard.busy(blocked.gpu_uuid, None, None, self.gpu_guard.sampled_at)
+                self._idle_counts[blocked.gpu_uuid] = 0
+                return
         attempt_id = str(action["attempt_id"])
         finding = CollisionFinding(
             gpu_uuid=blocked.gpu_uuid,
@@ -3185,7 +3369,7 @@ class Coordinator:
             self.worker_id,
             limit=4,
             lease_seconds=30.0,
-            exclude_action_ids=self._blocked_start_action_ids(),
+            exclude_action_ids=self._blocked_action_ids(),
         )
         for action in actions:
             claim_token = action["claim_token"]
@@ -3256,7 +3440,7 @@ class Coordinator:
     ) -> dict[str, GpuDevice]:
         if len(expected_uuids) != len(expected_indices):
             raise GpuIndexDriftError("reserved GPU UUID/index vectors differ")
-        devices = tuple(self.gpu_provider.snapshot())
+        devices = mig.expand(self, tuple(self.gpu_provider.snapshot()))
         by_uuid = {item.uuid: item for item in devices}
         for uuid_value, expected_index in zip(expected_uuids, expected_indices):
             device = by_uuid.get(uuid_value)
@@ -3536,6 +3720,13 @@ class Coordinator:
         )
         if attempt["state"] != allowed_state:
             return {"stale": True, "attempt_state": attempt["state"]}
+        # Borrowed cards go back without a grace period. Their initial
+        # TERM action delivers KILL but records the initial action's deadline.
+        hard = kill or is_guest(victim_job) and victim_job["state"] == JobState.PREEMPTING.value
+        deadline_field = "kill_deadline_at" if kill else "term_deadline_at"
+        # Delivery is committed separately from the outbox acknowledgement.
+        if hard and attempt.get(deadline_field) is not None:
+            return {"signal": "KILL", "deadline_at": attempt[deadline_field]}
         if (
             not kill
             and str(attempt.get("preempt_nonce") or "").startswith("now-")
@@ -3554,14 +3745,15 @@ class Coordinator:
             return {"already_exited": True, "unit_missing": True}
         if status is None:
             return {"already_exited": True}
-        if status.is_cleanup_ready and not (
-            victim_job["state"] == JobState.CANCELED.value
-            and status.control_group
-            and read_cgroup_tree_processes(status.control_group)
-        ):
+        if status.is_cleanup_ready and not self._has_stopping_children(attempt, status):
             return {"already_exited": True}
-        method = self.systemd.kill if kill else self.systemd.terminate
-        signal_name = "KILL" if kill else "TERM"
+        target = {"unit_name": attempt["unit_name"]}
+        if (attempt.get("preempt_nonce") or "").startswith("now-"):
+            if not status.invocation_id or status.invocation_id != attempt.get("invocation_id"):
+                raise UnitIdentityError("cannot confirm the original service before signaling")
+            target["expected_invocation_id"] = status.invocation_id
+        method = self.systemd.kill if hard else self.systemd.terminate
+        signal_name = "KILL" if hard else "TERM"
         # Commit the delivery intent immediately before the external side
         # effect.  If the daemon dies after systemd receives the signal but
         # before the outbox completion is recorded, recovery conservatively
@@ -3577,11 +3769,8 @@ class Coordinator:
                 "invocation_id": attempt.get("invocation_id"),
             },
         )
-        method(
-            unit_name=attempt["unit_name"],
-        )
+        method(**target)
         delivered_at = self.clock()
-        deadline_field = "kill_deadline_at" if kill else "term_deadline_at"
         deadline = attempt.get(deadline_field)
         if deadline is None:
             deadline = delivered_at + self.config.term_grace_seconds
@@ -3616,17 +3805,35 @@ class Coordinator:
 
     def _execute_cleanup(self, action: dict[str, Any]) -> dict[str, Any]:
         attempt = self.store.get_attempt(action["attempt_id"])
+        # The host runner saved this outside the container's control mount.
+        path = Path(attempt["control_dir"]).with_suffix(".payload.json")
+        def remove_payload() -> None:
+            try:
+                with path.open() as stream:
+                    payload = json.load(stream)
+            except FileNotFoundError:
+                return
+            try:
+                subprocess.run(payload["argv"], env=payload["env"],
+                               capture_output=True, check=True, timeout=10)
+            except (subprocess.SubprocessError, KeyError) as exc:
+                raise RuntimeError("任务容器记录暂未清理，请稍后按原编号查询。") from exc
+            path.unlink(missing_ok=True)
         try:
             self.systemd.cleanup(
                 unit_name=attempt["unit_name"],
+                **({"before_unload": remove_payload} if path.exists() else {}),
             )
         except UnitNotFoundError:
+            remove_payload()
             return {"already_unloaded": True}
         return {"cleaned": True}
 
     # -------------------------------------------------------------- scheduler
 
     def _attempt_has_sharing(self, attempt: dict[str, Any]) -> bool:
+        if not attempt["gpu_uuids"]:
+            return False
         if self.store.get_job(attempt["job_id"]).get("share_gpu"):
             return True
         return any(
@@ -3643,24 +3850,27 @@ class Coordinator:
         exclude_attempt_id: str | None = None,
         fresh: bool = False,
     ) -> list[GpuDevice]:
-        """Admit a user-chosen GPU using conservative actual+reserved memory.
-
-        External occupancy is intentional here. Reservations account for
-        sharing jobs that have not allocated memory yet; counting actual
-        allocations as well is deliberately conservative, not a hard limit.
-        """
+        """Admit using each shared holder's larger reserved/actual allocation."""
         if not job.get("share_gpu") or len(job["requested_gpu_uuids"]) != 1:
             return []
         gpu_uuid = job["requested_gpu_uuids"][0]
         snapshot = self._snapshot if devices is None else devices
         device = next((d for d in snapshot if d.uuid == gpu_uuid), None)
-        if device is None or gpu_uuid in self._quarantines:
+        if device is None or gpu_uuid in self._quarantines or gpu_uuid in self._mig_uuids:
+            return []
+        # Borrowed work never shares a card with the owning team, inside or
+        # outside the scheduler.
+        guest = is_guest(job)
+        if gpu_uuid in cap_sharing.promises(self):
+            return []
+        if (guest or forced_idle(job)) and self._external.get(gpu_uuid):
             return []
         reservations = self.store.list_scale_up_reservations()
         if any(r["gpu_uuid"] == gpu_uuid for r in reservations):
             return []
         leases = self.store.list_leases()
         statuses = self._statuses
+        process_owners = self._process_owners
         if fresh:
             attempts = self.store.list_attempts(
                 states=ACTIVE_ATTEMPT_STATES, limit=10000
@@ -3669,12 +3879,22 @@ class Coordinator:
             if problems:
                 return []
             self._audit_gpu_fences(attempts, leases, reservations, snapshot, statuses)
+            process_owners = {}
             _, _, collisions = self._classify_processes(
-                snapshot, statuses, leases, reservations
+                snapshot, statuses, leases, reservations,
+                process_owners=process_owners,
             )
             if any(c.gpu_uuid == gpu_uuid for c in collisions):
                 return []
-        reserved_mb = 0
+        if gpu_uuid in self.gpu_guard.blocked:
+            return []
+        # A START retry already holds its reservation. Migration of an
+        # exclusive neighbor must not turn it back into a new admission.
+        reserved_start = exclude_attempt_id is not None and any(
+            lease["attempt_id"] == exclude_attempt_id and lease["job_id"] == job["id"]
+            and lease["gpu_uuid"] == gpu_uuid for lease in leases
+        )
+        shared = []
         for lease in leases:
             if (
                 lease["gpu_uuid"] != gpu_uuid
@@ -3683,6 +3903,10 @@ class Coordinator:
                 continue
             holder = self.store.get_attempt(lease["attempt_id"])
             holder_job = self.store.get_job(lease["job_id"])
+            if not reserved_start and not holder_job.get("share_gpu") and (forced_idle(job) or forced_idle(holder_job)):
+                return []
+            if is_guest(holder_job) != guest:
+                return []
             if holder["state"] not in {
                 AttemptState.RUNNING.value,
                 AttemptState.PLANNED.value,
@@ -3706,11 +3930,35 @@ class Coordinator:
             ):
                 return []
             if holder_job.get("share_gpu"):
-                reserved_mb += int(holder_job["vram_mb"])
+                shared.append((lease, holder_job))
         usable_mb = device.memory_total_mib - self.config.max_idle_memory_mb
-        if device.memory_used_mib + reserved_mb + int(job["vram_mb"]) > usable_mb:
+        if self._shared_memory_used(device, shared, process_owners) + int(job["vram_mb"]) > usable_mb:
             return []
         return [device]
+
+    def _shared_memory_used(
+        self,
+        device: GpuDevice,
+        shared: list[tuple[dict[str, Any], dict[str, Any]]],
+        process_owners: dict[int, str | None],
+    ) -> int:
+        """Keep other usage actual; count each known shared job only once."""
+        attributed = committed = 0
+        # An unreadable PID cgroup could belong to any holder on this GPU.
+        owners_known = all(pid in process_owners for pid in device.compute_pids)
+        for lease, job in shared:
+            reserved = int(job["vram_mb"])
+            memory = [device.compute_memory_mib.get(pid) for pid in device.compute_pids
+                      if process_owners.get(pid) == lease["attempt_id"]]
+            if owners_known and all(value is not None for value in memory):
+                actual = sum(memory)
+                attributed += actual
+                committed += max(reserved, actual)
+            else:
+                # Unknown ownership/memory: actual stays in the physical total
+                # and the full reservation remains added, as before.
+                committed += reserved
+        return max(0, device.memory_used_mib - attributed) + committed
 
     def _free_devices(self) -> list[GpuDevice]:
         leased = {item["gpu_uuid"] for item in self.store.list_leases()}
@@ -3724,6 +3972,8 @@ class Coordinator:
             if (
                 uuid_value not in leased
                 and uuid_value not in reserved
+                and uuid_value not in self.gpu_guard.blocked
+                and not device.mig_enabled
                 and uuid_value not in self._quarantines
                 and not device.compute_pids
                 and device.memory_used_mib <= self.config.max_idle_memory_mb
@@ -3733,16 +3983,21 @@ class Coordinator:
                 result.append(device)
         return sorted(result, key=lambda item: item.index)
 
-    def _running_candidates(self) -> list[VictimCandidate]:
+    def _running_candidates(self, requester: dict[str, Any] | None = None) -> list[VictimCandidate]:
         result: list[VictimCandidate] = []
+        kept = kept_terminals.returned(self.store)
         for attempt in self.store.list_attempts(
             states=[AttemptState.RUNNING], limit=10_000
         ):
+            if attempt["id"] in kept or not attempt["gpu_uuids"]:
+                continue  # a CPU-only attempt frees no GPU, so it is never a victim
             if self._attempt_is_quarantine_affected(
                 attempt
-            ) or self._attempt_has_sharing(attempt):
+            ) or self._attempt_has_sharing(attempt) or mig.holds_slice(attempt):
                 continue
             job = self.store.get_job(attempt["job_id"])
+            if job["id"] in getattr(self, "_cap_migrated", ()) or requester and not can_reclaim(requester, job):
+                continue
             result.append(
                 VictimCandidate(
                     attempt_id=attempt["id"],
@@ -3757,6 +4012,7 @@ class Coordinator:
                     gpu_uuids=tuple(attempt["gpu_uuids"]),
                 )
             )
+        result.extend(cap_sharing.candidates(self, requester))
         return result
 
     def _scale_up_in_cooldown(
@@ -3859,6 +4115,7 @@ class Coordinator:
             attempt = attempts.get(job["id"])
             if (
                 attempt is None
+                or not attempt["gpu_uuids"]
                 or self._attempt_is_quarantine_affected(attempt)
                 or self._attempt_has_sharing(attempt)
             ):
@@ -3895,6 +4152,9 @@ class Coordinator:
         if not checkpoint_path:
             raise RuntimeError("scale-up restart has no durable checkpoint")
         with self.store.transaction() as tx:
+            if server_cap.applies(job):
+                target = set(plan["target_gpu_uuids"])
+                job = server_cap.start(self, job, [d for d in self._snapshot if d.uuid in target])
             attempt = tx.create_attempt(
                 job["id"],
                 attempt_id=attempt_id,
@@ -4182,7 +4442,10 @@ class Coordinator:
             limit=10_000,
         )
         for attempt in attempts:
-            if not victim_in_scope(requester,self.store.get_job(attempt["job_id"])):
+            if not attempt["gpu_uuids"]:
+                continue
+            returned_loan = attempt["state"] in terminal_promise_states and attempt.get("preempt_requested_by_job_id") == requester["id"]
+            if not returned_loan and not self._victim_in_scope(requester, self.store.get_job(attempt["job_id"]), attempt):
                 continue
             if self._attempt_is_quarantine_affected(
                 attempt
@@ -4238,7 +4501,7 @@ class Coordinator:
                     and device.memory_used_mib <= self.config.max_idle_memory_mb
                 ):
                     promised.add(uuid_value)
-        return promised
+        return promised | mig_auto.promised(self, requester) | cap_sharing.promises(self, requester["id"])
 
     def _has_quarantined_active_preemption_for(self, requester_id: str) -> bool:
         """Keep an ambiguous in-flight victim from widening the blast radius."""
@@ -4254,8 +4517,64 @@ class Coordinator:
         return False
 
     def _ready_pending_jobs(self) -> list[dict[str, Any]]:
-        return [job for job in self.store.list_jobs(states=[JobState.PENDING], limit=10_000)
-                if job["id"] not in self._dependency_waiting]
+        ready = [job for job in self.store.list_jobs(states=[JobState.PENDING], limit=10_000)
+                 if job["id"] not in self._dependency_waiting]
+        # Borrowed cards are only for when the server's own team has nothing waiting.
+        return server_cap.order(self, [job for job in ready if not is_guest(job)] or ready)
+
+    def _return_borrowed_cards(self) -> int:
+        """Guests leave at once, as many as the server's own team needs."""
+        waiting = [job for job in self._ready_pending_jobs()
+                   if not is_guest(job) and int(job["gpu_count"]) > 0]
+        pinned = {uuid for job in waiting for uuid in job["requested_gpu_uuids"]}
+        holders: dict[str, set[str]] = {}
+        for lease in self.store.list_leases():
+            holders.setdefault(lease["gpu_uuid"], set()).add(lease["attempt_id"])
+        # A MIG-mode card is no room for the team, so guests never leave for it.
+        split = self._mig_uuids
+        usable = {uuid for uuid in self.config.managed_gpu_uuids
+                  if uuid not in self._quarantines and uuid not in split
+                  and not self._external.get(uuid)}
+        demand = sum(job["gpu_count"] for job in waiting if not job["requested_gpu_uuids"] and not job.get("slice"))
+        guests, gone, kept = [], set(), kept_terminals.returned(self.store)
+        for attempt in self.store.list_attempts(states=ACTIVE_ATTEMPT_STATES, limit=10_000):
+            job = self.store.get_job(attempt["job_id"])
+            if (not is_guest(job) or attempt["id"] in kept or mig.holds_slice(attempt)
+                    or not attempt["gpu_uuids"]):
+                continue
+            if attempt["state"] == AttemptState.RUNNING.value:
+                guests.append((attempt, job))
+            elif attempt.get("preempt_nonce"):
+                gone.add(attempt["id"])
+
+        # Borrowed work may share a card; the card is free only once all of it has left.
+        def emptied(leaving: set[str]) -> set[str]:
+            return {uuid for uuid in usable if holders.get(uuid, set()) <= leaving}
+
+        def must_leave(attempt: dict[str, Any]) -> bool:
+            return any(uuid in pinned or self._external.get(uuid) for uuid in attempt["gpu_uuids"])
+
+        # The latest start loses the least work; prefer work whose leaving frees a card.
+        pending = sorted(guests, key=lambda item: item[0].get("started_at") or 0, reverse=True)
+        leaving = 0
+        while pending:
+            forced = [item for item in pending if must_leave(item[0])]
+            if forced:
+                attempt, job = forced[0]
+            elif demand > len(emptied(gone) - pinned):
+                frees = [item for item in pending if emptied(gone | {item[0]["id"]}) - emptied(gone)]
+                attempt, job = (frees or pending)[0]
+            else:
+                break
+            pending.remove((attempt, job))
+            gone.add(attempt["id"])
+            cards = set(attempt["gpu_uuids"])
+            self._plan_preemption({**(waiting[0] if waiting else job), "dispatch_mode": DispatchMode.QUEUE.value}, [
+                VictimCandidate(attempt_id=attempt["id"], job_id=job["id"], priority=job["priority"],
+                                gpu_count=len(cards), checkpoint_capability=job["checkpoint_capability"],
+                                yield_policy="now")])
+            leaving += 1
+        return leaving
 
     def _reconcile_dependencies(self) -> set[str]:
         waiting = set()
@@ -4285,12 +4604,83 @@ class Coordinator:
                 self.store.update_job(job["id"], state_reason=None)
         return waiting
 
+    def _borrowed_for(self, job: dict[str, Any], attempt: dict[str, Any] | None) -> str | None:
+        loan = self.store.get_setting("borrowed-for:" + job["id"])
+        if loan and attempt and loan["attempt"] == attempt["id"]:
+            head = self.store.get_job(loan["head"])
+            if head["state"] == JobState.PENDING.value:
+                return head["id"]
+        return None
+
+    def _victim_in_scope(self, requester: dict[str, Any], victim: dict[str, Any], attempt: dict[str, Any]) -> bool:
+        if is_guest(victim):
+            return True
+        if victim["id"] in getattr(self, "_cap_migrated", ()) or not can_reclaim(requester, victim):
+            return False
+        # A loan may be reclaimed by its own earlier queue entry, including
+        # equal priority. Ordinary jobs still obey the unchanged victim policy.
+        if (self._borrowed_for(victim, attempt) == requester["id"]
+                and victim["priority"] <= requester["priority"]
+                and victim.get("yield_policy") in {"now", "save"}):
+            return True
+        return victim_in_scope(requester, victim)
+
+    def _waiting_reason(self, job: dict[str, Any], reason: str) -> None:
+        reason = reason[:400]
+        if job.get("state_reason") != reason:
+            self.store.update_job(job["id"], state_reason=reason)
+
+    def _mig_waiting_reason(self, job: dict[str, Any], uuids: Iterable[str]) -> bool:
+        named = self._mig_uuids.intersection(uuids)
+        split = sorted(d.index for d in self._snapshot if d.uuid in named)
+        if split:
+            self._waiting_reason(job, "指定的 GPU " + ",".join(map(str, split)) +
+                                 " 已切分（MIG），暂不参与整卡调度；恢复整卡后才会开始，也可以取消后换卡提交")
+        return bool(split)
+
+    def _backfill(self, head: dict[str, Any], later: list[dict[str, Any]], free: list[GpuDevice]) -> None:
+        batch_key = "queue-backfill:" + head["id"]
+        allow_batch = not self.store.get_setting(batch_key, False)
+        for job in server_cap.ordered(self, later):
+            if self.store.get_active_scale_up_plan(job["id"]) or self._pending_scale_fallback_plan(job):
+                continue
+            borrowed = (can_reclaim(head, job) and job.get("yield_policy") in {"now", "save"}
+                        and (head["dispatch_mode"] != DispatchMode.PREEMPT_SAVE.value
+                             or job["checkpoint_capability"] == CheckpointCapability.EPOCH_V1.value))
+            selected = self._select_free_devices_for_job(job, free)
+            if selected and (borrowed or allow_batch):
+                # The batch grant and loan belong to the allocation decision;
+                # a daemon crash cannot turn one batch into unlimited bypasses.
+                with self.store.transaction() as tx:
+                    attempt = self._plan_start(job, selected)
+                    if borrowed:
+                        tx.set_setting("borrowed-for:" + job["id"], {"head": head["id"], "attempt": attempt["id"]})
+                    else:
+                        tx.set_setting(batch_key, True)
+                assigned = {device.uuid for device in selected}
+                free = [device for device in free if device.uuid not in assigned]
+            elif not self._mig_waiting_reason(job, job["requested_gpu_uuids"]):
+                self._waiting_reason(job, "等待前序多卡任务凑齐显卡" + ("；本轮不可打断补位已用完" if not allow_batch and not borrowed else ""))
+        counts = self._allowed_gpu_counts(head)
+        minimum = counts[0] if counts else self._minimum_gpu_count(head)
+        split = len(self._mig_uuids.intersection(self.config.managed_gpu_uuids))
+        self._waiting_reason(head, f"需要 {minimum} 张卡，当前可用 {len(free)} 张；等待凑齐" +
+                             ("（已放行一批补位）" if self.store.get_setting(batch_key, False) else "") +
+                             (f"；另有 {split} 张已切分（MIG），暂不参与整卡调度" if split else ""))
+
     def _schedule(self) -> None:
+        self._cap_migrated = server_cap.refresh(self)
         pending = [
             job
             for job in self._ready_pending_jobs()
-            if not job.get("share_gpu")
+            if not job.get("share_gpu") and not job.get("slice")
         ]
+        # CPU-only jobs (gpu_count 0) need no GPU: start them in queue order
+        # even while GPU jobs ahead of them wait, and keep them out of the
+        # GPU capacity / preemption logic below.
+        for job in [item for item in pending if int(item["gpu_count"]) == 0]:
+            self._plan_start(job, [])
+        pending = [job for job in pending if int(job["gpu_count"]) > 0]
         fallback_plans = {
             job["id"]: self._pending_scale_fallback_plan(job) for job in pending
         }
@@ -4302,7 +4692,7 @@ class Coordinator:
         pending.sort(key=lambda job: fallback_plans[job["id"]] is not None)
         free = self._free_devices()
         backfill_only = False
-        for job in pending:
+        for index, job in enumerate(server_cap.ordered(self, pending, fallback_plans)):
             fallback_plan = fallback_plans[job["id"]]
             scale_plan = self.store.get_active_scale_up_plan(job["id"])
             if (
@@ -4327,6 +4717,7 @@ class Coordinator:
                 selected_uuids = {device.uuid for device in selected}
                 free = [device for device in free if device.uuid not in selected_uuids]
                 continue
+            self._mig_waiting_reason(job, job["requested_gpu_uuids"])
             free_uuids = {device.uuid for device in free}
             required_uuids = (
                 frozenset(job["requested_gpu_uuids"])
@@ -4336,9 +4727,9 @@ class Coordinator:
 
             if backfill_only:
                 if required_uuids is None:
-                    # A flexible job which cannot start immediately ends
-                    # backfill.  In particular, it may not preempt work on
-                    # behalf of a lower-ranked queue entry.
+                    # Bounded fill uses only capacity left by earlier pinned
+                    # reservations; it never preempts on a later job's behalf.
+                    self._backfill(job, pending[index + 1:], free)
                     break
                 # Preserve every currently-free member of this pinned
                 # request.  Later jobs may use only GPUs irrelevant to all
@@ -4366,13 +4757,18 @@ class Coordinator:
             has_quarantined_preemption = self._has_quarantined_active_preemption_for(
                 str(job["id"])
             )
+            victims = ()
             if (
                 not promised_capacity_ready
                 and launch_floor is not None
                 and not has_quarantined_preemption
             ):
-                candidates = self._running_candidates()
+                candidates = self._running_candidates(job)
                 candidates.extend(self._save_takeover_candidates(job))
+                candidates.extend(mig_auto.card_candidates(self, job))
+                borrowed = frozenset(candidate.attempt_id for candidate in candidates
+                    if self._borrowed_for(self.store.get_job(candidate.job_id),
+                                          self.store.get_attempt(candidate.attempt_id)) == job["id"])
                 victims = select_victims(
                     requester_priority=job["priority"],
                     requester_gpu_count=job["gpu_count"],
@@ -4384,6 +4780,7 @@ class Coordinator:
                     free_gpu_uuids=frozenset(available_uuids),
                     preempt_idle_only=bool(job.get("preempt_idle_only", False)),
                     preempt_opt_in_only=bool(job.get("preempt_opt_in_only", False)),
+                    borrowed_attempt_ids=borrowed,
                 )
                 if victims:
                     self._plan_preemption(job, victims)
@@ -4398,13 +4795,13 @@ class Coordinator:
                 backfill_only = True
                 continue
 
-            if promised_capacity_ready:
+            if promised_capacity_ready or victims or has_quarantined_preemption:
                 # Earlier ticks already committed enough victim capacity for
                 # this requester. Do not expand the blast radius while those
                 # exact attempts save/terminate/drain.
                 break
-            # Conservative head-of-line scheduling.  A lower-ranked job never
-            # starts while an earlier flexible job is blocked.
+            if fallback_plan is None:
+                self._backfill(job, pending[index + 1:], free)
             break
 
     # ------------------------------------------------------------------- API
@@ -4412,7 +4809,7 @@ class Coordinator:
     def _schedule_shared(self) -> None:
         # Explicit sharing can use an occupied card even while ordinary work
         # waits for idle cards. It never initiates preemption.
-        for job in self._ready_pending_jobs():
+        for job in server_cap.ordered(self, self._ready_pending_jobs()):
             if not job.get("share_gpu"):
                 continue
             if job.get("hami_core"):
@@ -4435,6 +4832,8 @@ class Coordinator:
             selected = self._shared_devices_for_job(job)
             if selected:
                 self._plan_start(job, selected)
+            else:
+                self._mig_waiting_reason(job, job["requested_gpu_uuids"])
 
     def handle_api(self, operation: str, arguments: dict[str, Any]) -> Any:
         with self._lock:
@@ -4468,6 +4867,8 @@ class Coordinator:
                 return self._health_payload()
             if operation == "set_observe_only":
                 return self._api_set_observe(arguments)
+            if operation == "mig":
+                return mig_auto.api(self, arguments)
             raise ApiError("NOT_FOUND", f"unknown operation: {operation}")
 
     def _new_job_id(self) -> str:
@@ -4482,11 +4883,12 @@ class Coordinator:
     def _api_submit(self, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
             submission = validate_submission(
-                arguments,
+                borrowed_submission(arguments),
                 len(self.config.managed_gpu_uuids),
                 max_request_bytes=self.config.max_request_bytes,
                 managed_gpu_uuids=self.config.managed_gpu_uuids,
             )
+            mig.check_submission(self, submission, arguments)
             submission["id"] = self._new_job_id()
             if submission.get("hami_core"):
                 runtime_library(self.config.archive_path)
@@ -4507,6 +4909,11 @@ class Coordinator:
                     raise ValueError("shared VRAM budget exceeds this GPU's capacity")
             with self.store.transaction() as tx:
                 job = tx.submit_job(submission)
+                if (job["id"] == submission["id"] and server_cap.applies(job)
+                        and arguments.get("console_kind") in ("interactive", "batch")):
+                    tx.set_setting("console-kind:" + job["id"], arguments["console_kind"])
+                if arguments.get("keep_terminal") is True and is_guest(job):
+                    tx.set_setting(kept_terminals.KEEPS + job["id"], True)
                 tx.append_event(
                     "JOB_SUBMITTED",
                     job_id=job["id"],
@@ -4535,6 +4942,7 @@ class Coordinator:
         return {
             "job_id": job["id"],
             "state": job["state"],
+            **({"server_cap": job["server_cap"]} if "server_cap" in job else {}),
             "priority": f"P{job['priority']}",
             "dispatch_mode": job["dispatch_mode"],
             "preempt_idle_only": job.get("preempt_idle_only", False),
@@ -4603,6 +5011,7 @@ class Coordinator:
             "per_device_micro_batch_size",
             "placement",
             "requested_gpu_uuids",
+            "slice",
             "state",
             "state_reason",
             "created_at",
@@ -4622,7 +5031,10 @@ class Coordinator:
         jobs = []
         for job in full_jobs:
             summary = {key: job.get(key) for key in summary_fields}
+            if "server_cap" in job:
+                summary["server_cap"] = job["server_cap"]
             summary["allowed_gpu_counts"] = list(self._allowed_gpu_counts(job))
+            summary["cpu_only"] = int(job["gpu_count"]) == 0
             active_attempt = active_attempts.get(str(job["id"]))
             active_scale_plan = self.store.get_active_scale_up_plan(str(job["id"]))
             summary.update(
@@ -4630,6 +5042,7 @@ class Coordinator:
                     "active_attempt_id": (
                         active_attempt["id"] if active_attempt is not None else None
                     ),
+                    "backfill_for": self._borrowed_for(job, active_attempt),
                     "assigned_gpu_count": (
                         len(active_attempt["gpu_uuids"])
                         if active_attempt is not None
@@ -4665,6 +5078,7 @@ class Coordinator:
                     "gpuMetrics": gpu_metrics(active_attempt, self.clock(), available=self._gpu_samples_available),
                 }
             )
+            summary.update(gpu_release.allocation_status(self.store, job, active_attempt))
             jobs.append(summary)
         by_uuid = {item.uuid: item for item in self._snapshot}
         managed_indices = [
@@ -4689,31 +5103,32 @@ class Coordinator:
                         "managed_pool": device.uuid in self.config.managed_gpu_uuids,
                     }
                 )
-        return {
+        return mig.public_status(self, {
             "daemon": {
                 **self._health_payload(),
-                "capabilities": ["job-display-v1", "priority-policy-v1", "preempt-idle-only-v1", "priority-rank-v1", "preempt-opt-in-only-v1", "elastic-batch-v1", "gpu-placement-v1", "gpu-sharing-v1"],
+                "capabilities": ["job-display-v1", "priority-policy-v1", "preempt-idle-only-v1", "priority-rank-v1", "preempt-opt-in-only-v1", "elastic-batch-v1", "gpu-placement-v1", "gpu-sharing-v1", "cpu-only-jobs-v1"],
                 "observe_only": self._observe_only,
                 "managed_indices": managed_indices,
                 "managed_gpus": managed_gpus,
                 "managed_gpu_uuids": list(self.config.managed_gpu_uuids),
+                "mig_gpus": [{"index": d.index, "uuid": d.uuid} for d in self._snapshot if d.mig_enabled],
             },
             "jobs": jobs,
             "external": external,
             "gpu_usage": self._gpu_usage(),
-        }
+        })
 
     def _gpu_usage(self) -> list[dict[str, Any]]:
         leases = self.store.list_leases()
         result = []
         for device in self._snapshot:
             holders = [lease for lease in leases if lease["gpu_uuid"] == device.uuid]
-            shared = [
-                self.store.get_job(lease["job_id"])
-                for lease in holders
-                if self.store.get_job(lease["job_id"]).get("share_gpu")
-            ]
-            budget = sum(int(job["vram_mb"]) for job in shared)
+            shared = []
+            for lease in holders:
+                job = self.store.get_job(lease["job_id"])
+                if job.get("share_gpu"):
+                    shared.append((lease, job))
+            budget = sum(int(job["vram_mb"]) for _, job in shared)
             result.append(
                 {
                     "index": device.index,
@@ -4721,12 +5136,11 @@ class Coordinator:
                     "memory_total_mb": device.memory_total_mib,
                     "shared_reserved_mb": budget,
                     "shared_jobs": len(shared),
-                    "sharing_headroom_mb": max(
+                    "sharing_headroom_mb": 0 if device.uuid in self.gpu_guard.blocked else max(
                         0,
                         device.memory_total_mib
                         - self.config.max_idle_memory_mb
-                        - device.memory_used_mib
-                        - budget,
+                        - self._shared_memory_used(device, shared, self._process_owners),
                     ),
                 }
             )
@@ -4743,6 +5157,7 @@ class Coordinator:
             raise ApiError("NOT_FOUND", str(exc)) from exc
         plans = self.store.list_scale_up_plans(job_id=job["id"], limit=1000)
         attempts = self.store.list_attempts(job_id=job["id"], limit=1000)
+        kept = kept_terminals.returned(self.store)
         try:
             history = self.store.list_allocation_history(job_id=job["id"],
                 before_id=arguments.get("history_before_id"), limit=history_limit + 1)
@@ -4750,15 +5165,18 @@ class Coordinator:
             raise ApiError("BAD_REQUEST", str(exc)) from exc
         more_history = len(history) > history_limit
         history = history[:history_limit]
-        return {
+        return mig.public_show({
             "job": {
                 **job,
+                **gpu_release.allocation_status(self.store, job, attempts[0] if attempts else None,
+                                                history if arguments.get("history_before_id") is None else None),
+                "backfill_for": self._borrowed_for(job, attempts[0] if attempts else None),
                 "allowed_gpu_counts": list(self._allowed_gpu_counts(job)),
                 "scale_up_plan": self._scale_plan_status(
                     self.store.get_active_scale_up_plan(job["id"])
                 ),
             },
-            "attempts": attempts,
+            "attempts": [{**item, "gpus_returned": True} if item["id"] in kept else item for item in attempts],
             "progress": self._progress_status(attempts[0] if attempts else None),
             "gpuMetrics": gpu_metrics(attempts[0] if attempts else None, self.clock(), available=self._gpu_samples_available),
             "leases": self.store.list_leases(job_id=job["id"]),
@@ -4770,7 +5188,7 @@ class Coordinator:
             "scale_up_reservations": self.store.list_scale_up_reservations(
                 job_id=job["id"]
             ),
-        }
+        })
 
     def _progress_status(self, attempt: dict[str, Any] | None) -> dict[str, Any] | None:
         if attempt is None:
@@ -4847,7 +5265,7 @@ class Coordinator:
             "failure_reason",
         )
         return {
-            "job": {key: job.get(key) for key in job_fields},
+            "job": {**{key: job.get(key) for key in job_fields}, **gpu_release.allocation_status(self.store, job, attempt)},
             "latest_attempt": (
                 {key: attempt.get(key) for key in attempt_fields}
                 if attempt is not None
@@ -4858,6 +5276,15 @@ class Coordinator:
         }
 
     def _api_cancel(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if "submit_key" in arguments:
+            try:
+                key = str(uuid.UUID(str(arguments["submit_key"])))
+                job = self.store.cancel_unsubmitted(key)
+            except ValueError as exc:
+                raise ApiError("BAD_REQUEST", str(exc)) from exc
+            if job is None:
+                return {"job_id": None, "state": "CANCELED", "not_submitted": True}
+            return self._api_cancel({"job_id": job["id"]})
         _request_fields(arguments, allowed={"job_id"}, required={"job_id"})
         try:
             job = self.store.get_job(str(arguments["job_id"]))
@@ -4944,6 +5371,8 @@ class Coordinator:
         if not isinstance(arguments["job_id"], str) or not arguments["job_id"]:
             raise ApiError("BAD_REQUEST", "job_id must be a non-empty string")
         try:
+            if is_guest(self.store.get_job(arguments["job_id"])):
+                raise ApiError("CONFLICT", "borrowed work keeps the lowest priority")
             method = self.store.set_pending_priority_rank if rank_only else self.store.set_pending_priority_class
             updated = method(arguments["job_id"], arguments[field])
         except StoreNotFoundError as exc:
@@ -4957,6 +5386,7 @@ class Coordinator:
             **({} if rank_only else {"priority_class": arguments["priority_class"]}),
             **{key: updated[key] for key in ("priority", "priority_name", "yield_policy", "restart_policy", "dispatch_mode")},
             "preempt_idle_only": updated["preempt_idle_only"],
+            **({"server_cap": updated["server_cap"]} if "server_cap" in updated else {}),
         }
 
     def _api_retry(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -5039,8 +5469,11 @@ class Coordinator:
         value = arguments["observe_only"]
         if not isinstance(value, bool):
             raise ApiError("BAD_REQUEST", "observe_only must be boolean")
+        was_enabled = self.gpu_idle.release_enabled
         self.store.set_setting("observe_only", value)
         self._observe_only = value
+        if self.gpu_idle.release_enabled != was_enabled:
+            self.gpu_idle.interrupt(discard_saved=True)
         self.store.append_event("DAEMON_MODE_CHANGED", payload={"observe_only": value})
         return {"observe_only": value}
 
@@ -5092,6 +5525,7 @@ class Coordinator:
             "health": self._health,
             "error": self._last_error,
             "recovery_scans": self._recovery_scans,
+            "release_idle_gpus": self.gpu_idle.release_enabled,
             "boot_id": self.boot_id,
             "capacity_health": capacity_health,
             "quarantined_gpus": self._quarantine_payloads(),

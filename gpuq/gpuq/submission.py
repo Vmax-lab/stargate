@@ -19,6 +19,7 @@ from .util import validate_env, validate_label
 from .sharing import validate_sharing
 from .hami import validate_hami_request
 from .policy import validate_yield_policy
+from . import mig
 
 
 RESERVED_ENV = {
@@ -42,6 +43,7 @@ RESERVED_ENV = {
     "GPUQ_PER_DEVICE_MICRO_BATCH_SIZE",
     "GPUQ_ALLOWED_GPU_COUNTS",
     "GPUQ_RESUME_CHECKPOINT",
+    *mig.RESERVED_ENV,
 }
 UNSUPPORTED_EXECUTABLES = {
     "docker",
@@ -54,6 +56,7 @@ UNSUPPORTED_EXECUTABLES = {
 }
 SUBMISSION_KEYS = {
     "after",
+    "slice",
     "preempt_idle_only",
     "preempt_opt_in_only",
     "yield_policy",
@@ -82,6 +85,7 @@ SUBMISSION_KEYS = {
 }
 OPTIONAL_SUBMISSION_KEYS = {
     "after",
+    "slice",
     "preempt_idle_only",
     "preempt_opt_in_only",
     "yield_policy",
@@ -156,13 +160,18 @@ def validate_submission(
     gpu_count = raw["gpu_count"]
     if isinstance(gpu_count, bool) or not isinstance(gpu_count, int):
         raise ValueError("gpu_count must be an integer")
-    if not 1 <= gpu_count <= pool_size:
-        raise ValueError(f"gpu_count must be between 1 and {pool_size}")
+    # gpu_count 0 is a CPU-only job: queued like any other, but no GPU is used.
+    if not 0 <= gpu_count <= pool_size:
+        raise ValueError(f"gpu_count must be between 0 and {pool_size}")
     min_gpu_count = raw.get("min_gpu_count", gpu_count)
     if isinstance(min_gpu_count, bool) or not isinstance(min_gpu_count, int):
         raise ValueError("min_gpu_count must be an integer")
-    if not 1 <= min_gpu_count <= gpu_count:
-        raise ValueError("min_gpu_count must be between 1 and gpu_count")
+    if not (1 if gpu_count else 0) <= min_gpu_count <= gpu_count:
+        raise ValueError(
+            "min_gpu_count must be between 1 and gpu_count"
+            if gpu_count
+            else "a CPU-only job must have min_gpu_count 0"
+        )
     elastic_gpu_count = raw.get("elastic_gpu_count", False)
     if not isinstance(elastic_gpu_count, bool):
         raise ValueError("elastic_gpu_count must be a boolean")
@@ -182,6 +191,11 @@ def validate_submission(
     )
     if elastic_gpu_count and placement != "any":
         raise ValueError("elastic GPU count requires 'any' placement")
+    if gpu_count == 0 and (elastic_gpu_count or placement != "any"):
+        raise ValueError("a CPU-only job cannot choose GPUs or use elastic GPUs")
+    slice_request = mig.request(raw.get("slice"))
+    mig.validate_submission(slice_request, gpu_count=gpu_count, elastic=elastic_gpu_count,
+                            share_gpu=share_gpu, placement=placement)
     if not elastic_gpu_count and min_gpu_count != gpu_count:
         raise ValueError(
             "min_gpu_count must equal gpu_count unless elastic_gpu_count is true"
@@ -303,6 +317,7 @@ def validate_submission(
         raise ValueError("env is too large")
     clean = {
         "after": list(dict.fromkeys(item for item in raw.get("after", []) if isinstance(item, str))),
+        **({"slice": slice_request} if slice_request else {}),
         "preempt_idle_only": preempt_idle_only,
         **({"preempt_opt_in_only": True} if preempt_opt_in_only else {}),
         "yield_policy": validate_yield_policy(raw.get("yield_policy", "legacy"), checkpoint_capability, share_gpu),

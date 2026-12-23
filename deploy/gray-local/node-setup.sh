@@ -3,6 +3,31 @@
 set -eu
 /usr/bin/python3 --version > /run/gray-node-python
 mount --make-rshared /
+# 数据盘与生产一致开启项目配额：/data1 用 ext4（project,quota），/data2 用 XFS（prjquota）。
+# 回环镜像是本轮卷里的稀疏文件，挂在原卷之上；宿主内核没有 XFS 时 /data2 也用 ext4，并在日志里写明。
+[ -e /dev/loop-control ] || mknod -m 660 /dev/loop-control c 10 237
+i=0
+while [ "$i" -lt 64 ]; do [ -e "/dev/loop$i" ] || mknod -m 660 "/dev/loop$i" b 7 "$i"; i=$((i+1)); done
+quota_disk() {
+  # 每 64KiB 一个 inode：一份 Python 镜像约三万个文件，需容纳多份镜像和项目。
+  image="$1/.gray-quota.img"; kind="$1/.gray-quota.type"
+  ext4='-q -F -O project,quota -E quotatype=prjquota,lazy_itable_init=1,lazy_journal_init=1 -i 65536'
+  if [ ! -s "$kind" ]; then
+    truncate -s 160G "$image"
+    if [ "$2" = xfs ] && mkfs.xfs -q -f "$image"; then echo xfs > "$kind"
+    else mkfs.ext4 $ext4 "$image"; echo ext4 > "$kind"
+    fi
+  fi
+  type=$(cat "$kind")  # 挂载后原卷里的记录文件被遮住，先读出
+  if [ "$type" = xfs ] && ! mount -o loop,prjquota "$image" "$1"; then
+    echo "gray-node-quota: $1 无法挂载 XFS，改用 ext4" >&2
+    mkfs.ext4 $ext4 "$image"; echo ext4 > "$kind"; type=ext4
+  fi
+  [ "$type" = xfs ] || mount -o loop "$image" "$1"
+  echo "$1 $type" >> /run/gray-node-quota
+}
+quota_disk /data1 ext4
+quota_disk /data2 xfs
 # Keep one complete proc view: the simulated driver and systemd add submounts to /proc.
 install -d /run/gray-proc
 mount -t proc proc /run/gray-proc
@@ -36,7 +61,8 @@ os.umask(0o077)
 gpus=json.loads(Path('/etc/gray-sim/gpus.json').read_text())
 uid=pwd.getpwnam('gpuops').pw_uid
 scheduler=dict(root='/data1/stargate/scheduler',db_path='/data1/stargate/scheduler/state/gpuq.db',log_dir='/data1/stargate/scheduler/logs',control_dir='/data1/stargate/gpuq-control',socket_path=f'/run/user/{uid}/gpuq/gpuq.sock',managed_gpu_uuids=[g['uuid'] for g in gpus],allowed_uid=uid,observe_only=False)
-config=dict(machine='gray-node-1',cards=2,root='/data1/stargate/state',datasetsRoot='/data2/datasets',workspacesRoot='/data1/stargate/workspaces',jobMemoryGiBPerCard=2,memoryPool=None,personalOci=dict(baseImage='172.30.77.30:5000/gray/python:3',cdiSpec='/etc/gpuq-console/cdi/gpuq-nvidia.json'),directUpload=None,transferPeer=None,transferPeers=None,cloudFiles=None)
+pool=dict(cgroup=f'/user.slice/user-{uid}.slice/user@{uid}.service/gpuq.slice/gpuq-workloads.slice',maxBytes=4*1024**3)
+config=dict(machine='gray-node-1',cards=2,root='/data1/stargate/state',datasetsRoot='/data2/datasets',workspacesRoot='/data1/stargate/workspaces',memoryPool=pool,personalOci=dict(baseImage='172.30.77.30:5000/gray/python:3',cdiSpec='/etc/gpuq-console/cdi/gpuq-nvidia.json'),directUpload=None,transferPeer=None,transferPeers=None,cloudFiles=None)
 keys=[dict(publicKey=Path('/keys',role+'.pub').read_text().strip(),profile='7IM',collector=role=='collector') for role in ('executor','collector')]
 private=dict(account='gpuops',releaseRoot='/data1/stargate/releases',dataMountPoints=['/data1','/data2'],gpuq=scheduler,profiles={'7IM':config,'R6t':config},authorizedKeys=keys,services=[dict(name='stargate-storage-collect.service',profile='7IM',seconds=3600),dict(name='storage-container-observer.service',profile='R6t',seconds=60)])
 Path('/etc/gpuq-console/node-install.json').write_text(json.dumps(private))

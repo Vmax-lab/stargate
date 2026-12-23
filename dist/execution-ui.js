@@ -1,15 +1,18 @@
-import {transferBytes} from './data-route.js';
-import {uploadBrowserFile} from './personal-upload.js';
+import {projectHint,showCapHint} from './server-cap-ui.js';
+import {projectUsage,usageText,usagePartsText} from './storage-usage.js';
+import {diskLabel} from './disk-media.js';
+import {uploadBrowserFile,datasetDirectorySkip,datasetSkipMessage} from './personal-upload.js';
 import {downloadBrowserPath} from './file-transfer-ui.js';
 import {createJobDiagnostics} from './job-diagnostics-ui.js';
 import {formatTimestamp} from './time-format.js';
 import {createJobResultAccess,resultFilesHTML,resultPullCommand,deletableResultJob,deleteJobOutputs} from './job-results-ui.js';
 import {schedulingFields,schedulingFromForm,schedulingSummary} from './scheduling-ui.js';
-import {elasticFields,elasticFromForm,allocationSummary,placementFields,placementFromForm,placementSummary} from './gpu-allocation-ui.js';
+import {cardPrompt,cardRequest,elasticFields,elasticFromForm,allocationSummary,placementFields,placementFromForm,placementSummary} from './gpu-allocation-ui.js';
 import {taskDescription} from './task-metadata.js';
+import {offersSlices,sliceMiB} from './gpu-allocation.js';
 import {installTaskLabelEditor,taskLabelEditorHTML} from './task-display-ui.js';
 import {createProjectManagement,projectSelectHTML} from './project-management-ui.js';
-import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
+import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,borrowedMachine,BORROWED_NOTE,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
 import {trainingStorageMessage,trainingSelectionHTML} from './training-storage-ui.js';
 import {revealSheet,dismissSheet,sharedObject} from './motion-ui.js';
 import {openSheet,closeSheet} from './sheet-ui.js';
@@ -19,14 +22,14 @@ const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}
 export function trainingUnavailable(snapshot,hosts=[]){
   return snapshot?.stale===false&&hosts.length>0&&hosts.every(host=>host.reachable===false||host.gpuq?.connected===false||host.gpuq?.observeOnly===true||host.gpuq?.health==='degraded');
 }
-const priorities={normal:{label:'普通',description:'默认排队，不会因新任务自动中断。'},idle:{label:'最低 · 可中断',description:'只适合可丢弃或自行保存进度的任务；让位时结束进程，已写入的输出保留。'},high:{label:'高',description:'优先排队，可让最低任务让位；不自动中断普通任务。'}};
+const priorities={normal:{label:'普通',description:'默认排队，不会因新任务自动中断。'},idle:{label:'最低 · 可中断',description:'让位后自动重排并从头运行，可能覆盖同名输出；交互终端只结束、不自动重开。'},high:{label:'高',description:'优先排队，可让最低任务让位；不自动中断普通任务。'}};
 export function priorityLabel(value){return priorities[value]?.label||(Number.isInteger(value)&&value>=0&&value<=4?`P${value}（原队列）`:'未标注');}
 export function priorityOptions(selected='normal'){return ['normal','idle','high'].map(value=>`<option value="${value}" ${value===selected?'selected':''}>${priorities[value].label}</option>`).join('');}
 export function trainingPriority(value){if(!Object.hasOwn(priorities,value))throw Error('请选择任务优先级。');return value;}
 export function priorityDescription(value){return priorities[value]?.description||'优先级尚未确认。';}
 const rankLabels=['P0 最低','P1 低','P2 普通','P3 较高','P4 最高'];
-export function priorityRankLabel(job){return job.priority!=null&&Number.isInteger(job.schedulerPriority)&&job.schedulerPriority>=0&&job.schedulerPriority<=4?rankLabels[job.schedulerPriority]:priorityLabel(job.priority);}
-export function schedulingContractLabel(policy){if(!policy)return '让位/恢复策略未确认';return `${({never:'不让位',now:'允许立即让位',save:'保存后让位'})[policy.yield_policy]||'让位方式未知'} · ${policy.restart_policy==='on-preempt'?'被抢占后重新排队':policy.restart_policy==='never'?'被抢占后不重排':'重启方式未知'}`;}
+export function priorityRankLabel(job){return job.serverCap?.limited&&!job.gpuRelease?'本机超额 · P0':job.priority!=null&&Number.isInteger(job.schedulerPriority)&&job.schedulerPriority>=0&&job.schedulerPriority<=4?rankLabels[job.schedulerPriority]:priorityLabel(job.priority);}
+export function schedulingContractLabel(policy){if(!policy)return '让位/恢复策略未确认';return `${({never:'不让位',now:'允许立即让位',save:'保存后让位'})[policy.yield_policy]||'让位方式未知'} · ${policy.restart_policy==='on-preempt'?(policy.yield_policy==='save'?'自动重排，从 checkpoint 恢复':'自动重排，从头运行'):policy.restart_policy==='never'?'被抢占后不重排':'重启方式未知'}`;}
 export function sampleTime(value){
   return formatTimestamp(value);
 }
@@ -60,7 +63,7 @@ export function trainingTarget(mode,machine,project,candidates,machines){
   if(mode==='current')return {machine};
   if(mode!=='auto')throw Error('请选择服务器或自动选机。');
   const ids=String(candidates||'').trim().split(/[\s,，]+/).filter(Boolean);
-  if(new Set(ids).size!==ids.length||ids.some(id=>!machines.some(m=>m.id===id)))throw Error('候选服务器需填写清单中的完整名称，不要重复。');
+  if(new Set(ids).size!==ids.length||ids.some(id=>!machines.some(m=>m.id===id)))throw Error('候选服务器需填写你可用的服务器完整名称，不要重复。');
   return {machine:'auto',machineSelection:{mode:'auto',...(ids.length?{candidates:ids.sort()}: {})}};
 }
 export function trainingReceiptMatches(job,args,userId,machines){
@@ -78,18 +81,24 @@ export function createSubmitSelectionGuard(){
 }
 export function projectDiskQuotaHTML(value){
   const bytes=n=>Number.isFinite(n)?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}).format(n/1024**3)+' GiB':'未知';
-  const usage=value?.projectUsage,volumes=value?.volumes||[];
-  return (usage?`<p>项目文件用量：${usage.complete===false&&Number.isFinite(usage.size)?'至少 ':''}${Number.isFinite(usage.size)?transferBytes(usage.size):'未知'}</p>`:'')+'<ul class="disk-quota-volumes">'+volumes.map(row=>`<li><strong>${row.kind==='shared'?'SSD · 工作区与数据集共用':row.kind==='workspace'?'工作区盘（SSD）':'数据集盘（HDD）'}</strong><dl><dt>已用 / 总量</dt><dd>${bytes(row.usedBytes)} / ${bytes(row.totalBytes)}</dd><dt>可用</dt><dd>${bytes(row.availableBytes)}</dd></dl></li>`).join('')+'</ul>';
+  // Same snapshot row and formatter as the data page, so both show one number.
+  const usage=value?.projectUsage?projectUsage(value.projectUsage):null,volumes=value?.volumes||[];
+  return (usage?`<p>项目用量：${usageText(usage.total)}</p><p class="disk-quota-parts">${usagePartsText(usage)}</p>`:'')+'<ul class="disk-quota-volumes">'+volumes.map(row=>`<li><strong>${diskLabel(row)}</strong><dl><dt>已用 / 总量</dt><dd>${bytes(row.usedBytes)} / ${bytes(row.totalBytes)}</dd><dt>可用</dt><dd>${bytes(row.availableBytes)}</dd></dl></li>`).join('')+'</ul>';
 }
-export async function uploadProjectFile(file,context,call,progress=()=>{},{signal,key,route,onRoute,current=()=>true,onRecoverySupport=()=>{}}={}){
+export async function uploadProjectFile(file,context,call,progress=()=>{},{signal,key,route,onRoute,current=()=>true,onRecoverySupport=()=>{},skipped=new Map(),onSkip=()=>{}}={}){
   const check=()=>{signal?.throwIfAborted();if(!current())throw new DOMException('项目或账号已改变，上传已暂停。','AbortError');};
   check();
   if(context.area!=='code')throw Error('请选择项目代码目录。');
   if(!Number.isSafeInteger(file.size)||file.size<0)throw Error('文件大小无效。');
+  const previous=[...skipped.values()].find(link=>context.path.startsWith(link.path+'/'));if(previous)return {state:'SKIPPED',datasetLink:previous};
   check();onRecoverySupport(true);
-  return uploadBrowserFile(file,{machine:context.machine,project:context.project,ownerId:context.ownerId,area:'code',path:context.path,key,route,onRoute,
+  try{return await uploadBrowserFile(file,{machine:context.machine,project:context.project,ownerId:context.ownerId,area:'code',path:context.path,key,route,onRoute,
     overwrite:true,signal,call:async(operation,args)=>{check();const result=await call(operation,args);check();return result;},
     onProgress:row=>{check();progress(row.offset,file.size,row);}});
+  }catch(error){
+    check();const link=datasetDirectorySkip(error,context.path);if(!link)throw error;
+    skipped.set(link.path,link);onSkip(datasetSkipMessage(link));return {state:'SKIPPED',datasetLink:link};
+  }
 }
 
 export function executionUI(store,refresh,toast){
@@ -119,7 +128,7 @@ export function executionUI(store,refresh,toast){
   const call=(operation,args)=>store.call(operation,{...(projectOwner?{ownerId:projectOwner}:{}),...args}),query=selector=>section?.querySelector(selector)||submitDialog?.querySelector(selector)||settingsDialog?.querySelector(selector)||log?.querySelector(selector);
   const context=()=>({machine,...(project?{project,...(projectOwner?{ownerId:projectOwner}:{})}:{})}),currentProject=()=>catalog.find(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner));
   const projectReadKey=()=>JSON.stringify([store.authGeneration,actor,machine,projectOwner,project]);
-  const projectMachines=()=>store.principal?(store.data?.machines||[]):[];
+  const projectMachines=()=>usableMachines(store);
   const directoryEntries=()=>projectDirectoryEntries(directory,projectMachines());
   const executionActive=()=>store.production&&!!store.principal&&store.data?.executionEnabled===true;
   const creationMachine=()=>projectCreationMachine('oci',focusMachine,project?machine:'',directory,projectMachines());
@@ -127,10 +136,13 @@ export function executionUI(store,refresh,toast){
   const currentToken=()=>JSON.stringify([actor,machine,projectOwner,project,epoch,projectActivity.generation,store.principal?.userId,store.principal?.role,store.authGeneration]),ownJobs=()=>store.jobs;
   const submitSelection=createSubmitSelectionGuard(),submitIdentity=()=>JSON.stringify([currentToken(),store.principal?.userId,store.principal?.role,store.authGeneration,document.body.dataset.room]);
   const automaticTraining=()=>query('[name=training-target]')?.value==='auto';
+  const borrowedTarget=()=>!automaticTraining()&&borrowedMachine(store,machine);
+  // Automatic choice is for our own servers; borrowing is chosen by picking the server.
+  const ownMachines=()=>projectMachines().filter(item=>!borrowedMachine(store,item.id));
   const interactiveTraining=()=>query('[name=interactive]').checked;
   const trainingHosts=()=>{
-    const candidates=String(query('[name=training-candidates]')?.value||'').trim().split(/[\s,，]+/).filter(Boolean),user=store.users.find(u=>u.id===actor);
-    return (store.data?.gpuq?.hosts||[]).filter(h=>automaticTraining()?user?.limits?.[h.id]>0&&(!candidates.length||candidates.includes(h.id))&&!maintenanceFor(store.data?.operationalMaintenance,h.id):h.id===machine);
+    const candidates=String(query('[name=training-candidates]')?.value||'').trim().split(/[\s,，]+/).filter(Boolean),usable=ownMachines().map(m=>m.id);
+    return (store.data?.gpuq?.hosts||[]).filter(h=>automaticTraining()?usable.includes(h.id)&&(!candidates.length||candidates.includes(h.id))&&!maintenanceFor(store.data?.operationalMaintenance,h.id):h.id===machine);
   };
   const priorityAvailable=()=>enabled();
   const customAvailable=()=>enabled();
@@ -173,7 +185,7 @@ export function executionUI(store,refresh,toast){
       const value=await projectActivity.run(signal=>store.call('storage.snapshot',{machine:target},{signal:AbortSignal.any([signal,controller.signal])}));
       if(!current())return;
       const sample=value.machines?.find(row=>row.machine===target),usage=sample?.projects?.error?null:sample?.projects?.projects?.find(row=>row.project===project&&row.ownerId===(projectOwner||actor));
-      quotaResult=projectDiskQuotaHTML({volumes:sample?.quota?.error?[]:sample?.quota?.volumes,projectUsage:project?{size:usage?.size??null,complete:usage?.complete}:null});
+      quotaResult=projectDiskQuotaHTML({volumes:sample?.quota?.error?[]:sample?.quota?.volumes,projectUsage:project?usage||{}:null});
       quotaCheckedAt=(project?sample?.projects?.checkedAt:sample?.quota?.checkedAt)||null;quotaAt=Date.now();quotaState='ready';
     }catch(error){if(!current()||error.name==='AbortError')return;quotaState='unknown';quotaResult=null;quotaError=error.message||'磁盘用量未知，请稍后刷新。';}
     finally{if(current()){quotaController=null;renderDiskQuota();}}
@@ -199,10 +211,16 @@ export function executionUI(store,refresh,toast){
     submitDialog=document.createElement('dialog');submitDialog.id='work-submit';submitDialog.className='work-sheet submit-sheet';submitDialog.setAttribute('aria-labelledby','submit-title');
     submitDialog.innerHTML='<header class="sheet-header glass"><div><p id="submit-context" class="mono"></p><h2 id="submit-title">提交训练</h2></div><button class="button quiet" type="button" id="close-submit" aria-label="关闭提交抽屉">关闭</button></header>';
     submitDialog.append(panel);document.body.append(submitDialog);
+    train.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.isComposing&&event.target.matches('input:not([type=checkbox])')&&trainingCards()===null){
+        event.preventDefault();query('[name=cards]').focus();
+      }
+    });
     const scroll=document.createElement('div');scroll.className='sheet-scroll';const submit=train.querySelector('[type=submit]');for(const child of [...train.children])if(child!==submit)scroll.append(child);train.append(scroll);
     const checks=document.createElement('section');checks.className='submit-checks';checks.innerHTML='<div class="spread"><h3>提交设置</h3><button class="button quiet" type="button" id="submit-check-refresh">刷新状态</button></div><ul id="submit-check-list" class="checks"></ul>';
     const cli=document.createElement('details');cli.className='submit-cli';cli.innerHTML='<summary>等价命令 · 你的电脑</summary><pre id="submit-command" tabindex="0"></pre><button class="button quiet" type="button" id="copy-submit-command">复制完整命令</button><p class="muted">命令包含当前项目与服务器；请先在自己的电脑登录 gpuctl。</p>';
-    scroll.append(checks,cli);const footer=document.createElement('div');footer.className='sheet-footer glass';footer.innerHTML='<div><p id="submit-summary" class="muted">提交到所选服务器</p><div id="submit-receipt-actions"></div></div>';footer.append(submit);train.append(footer);
+    const capHint=document.createElement('div');capHint.id='training-server-cap';capHint.setAttribute('role','status');capHint.hidden=true;
+    scroll.append(capHint,checks,cli);const footer=document.createElement('div');footer.className='sheet-footer glass';footer.innerHTML='<div><p id="submit-summary" class="muted">提交到所选服务器</p><div id="submit-receipt-actions"></div></div>';footer.append(submit);train.append(footer);
     panel.addEventListener('toggle',()=>{if(panel.open){updatePreflight();showSheet(submitDialog);}else submitDialog.close();});
     submitDialog.addEventListener('close',()=>{if(submitDialog.open)return;submitSelection.invalidate();closeSettings();panel.open=false;});
     submitDialog.addEventListener('cancel',event=>{event.preventDefault();submitSelection.invalidate();closeSettings();dismissSheet(submitDialog);});
@@ -212,10 +230,10 @@ export function executionUI(store,refresh,toast){
     const jobs=document.createElement('section');jobs.className='wb-jobs';jobs.hidden=true;jobs.setAttribute('aria-label','我的训练');
     // Approved project room: the project name and switch on top, then 终端 / 文件 / 设置.
     const room=document.createElement('div');room.className='pr-room';
-    room.innerHTML='<div class="pr-head"><div><div class="page-eyebrow">容器工作区 · /workspace</div><h2 class="pr-name" id="pr-name">选择项目</h2></div><button type="button" class="pr-switch" id="pr-switch"><span class="pr-srv mono" id="pr-srv"></span><span>切换项目</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>'
+    room.innerHTML='<div class="pr-head"><div><div class="page-eyebrow">容器工作区 · /workspace</div><h2 class="pr-name" id="pr-name">选择项目</h2></div><button type="button" class="pr-switch" id="pr-switch"><span class="pr-srv mono" id="pr-srv"></span><span>切换项目</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><p class="pr-no-server" id="pr-no-server" hidden>请联系管理员审批额度后，再新建项目和终端。</p>'
       +'<div class="jr-tabs pr-tabs" role="tablist" aria-label="项目"><button type="button" role="tab" data-pt="term" aria-selected="true">终端</button><button type="button" role="tab" data-pt="files" aria-selected="false">文件</button><button type="button" role="tab" data-pt="settings" aria-selected="false">设置</button><span class="jr-ul" aria-hidden="true"></span></div>'
       +'<div class="pr-pane" data-pp="term"><div id="project-terminal-host"></div></div><div class="pr-pane" data-pp="files" hidden></div><div class="pr-pane" data-pp="settings" hidden></div>'
-      +'<dialog class="pr-sheet" id="pr-switch-sheet" aria-labelledby="pr-switch-title"><div class="pr-sheet-in"><div class="pr-sheet-head"><div><div class="page-eyebrow">切换项目</div><div class="pr-sheet-title" id="pr-switch-title">选择服务器和项目</div></div><button type="button" class="jr-x" id="pr-switch-close" aria-label="关闭">✕</button></div></div></dialog>';
+      +'<dialog class="pr-sheet" id="pr-switch-sheet" aria-labelledby="pr-switch-title"><div class="pr-sheet-in"><div class="pr-sheet-head"><div><div class="page-eyebrow">切换项目</div><div class="pr-sheet-title" id="pr-switch-title">选择服务器和项目</div></div><button type="button" class="jr-x" id="pr-switch-close" aria-label="关闭">✕</button></div><p class="pr-usable" id="pr-usable" hidden></p></div></dialog>';
     const pane=key=>room.querySelector(`[data-pp=${key}]`),sheet=room.querySelector('#pr-switch-sheet'),files=query('#workspace-files');
     pane('term').prepend(query('.personal-terminal'));
     // Terminal header as in the approved design: where it runs, then plain links.
@@ -247,7 +265,7 @@ export function executionUI(store,refresh,toast){
     const contextInfo=query('#workspace-mode-note').closest('.ui-info'),statusInfo=query('#project-status-detail').closest('.ui-info'),contextCopy=document.createElement('div');contextCopy.className='ui-info-content';
     for(const id of ['workspace-mode-note','project-status-detail']){const note=query('#'+id);note.classList.remove('ui-info-content');contextCopy.append(note);}contextInfo.append(contextCopy);statusInfo.remove();contextInfo.querySelector('summary').setAttribute('aria-label','项目与 Git 说明');query('.workspace-context-heading>div').append(contextInfo);
     const disk=document.createElement('details');disk.id='project-disk-quota';disk.className='execution-panel';
-    disk.innerHTML='<summary>磁盘用量<span id="disk-quota-state"></span></summary><div class="disk-quota-head"><span id="disk-quota-machine" class="server-id mono"></span>'+infoHTML('项目文件用量不分摊共享容器镜像。盘容量包含同盘其他内容；至少表示有目录读不到，未知不代表零用量。','磁盘用量说明')+'<button id="disk-quota-refresh" class="button quiet" type="button">刷新</button></div><div id="disk-quota-result" role="status" aria-live="polite"></div>';
+    disk.innerHTML='<summary>磁盘用量<span id="disk-quota-state"></span></summary><div class="disk-quota-head"><span id="disk-quota-machine" class="server-id mono"></span>'+infoHTML('项目用量是项目文件、它在这台服务器上的任务输出和容器环境之和，与数据页同一份统计；镜像与容器引擎按人计在数据页。至少表示有部分读不到，未知不代表零用量。','磁盘用量说明')+'<button id="disk-quota-refresh" class="button quiet" type="button">刷新</button></div><div id="disk-quota-result" role="status" aria-live="polite"></div>';
     query('[data-pp=settings]').append(disk);disk.addEventListener('toggle',()=>{if(disk.open){activateProjectActivity();syncDiskQuota();}else cancelDiskQuota();});query('#disk-quota-refresh').addEventListener('click',()=>void loadDiskQuota(true));
   }
   const receiptActor=()=>JSON.stringify([store.principal?.userId,store.principal?.role,store.authGeneration]);
@@ -266,16 +284,38 @@ export function executionUI(store,refresh,toast){
     try{
       const job=await call('jobs.submit',args);if(owner!==receiptActor())return;
       if(!trainingReceiptMatches(job,args))throw Error('提交结果未知，请按原编号查询：'+args.key);
-      submitReceipt={actor:owner,args:structuredClone(args),status:'confirmed',job};acceptedDraft=true;submitKey=crypto.randomUUID();refresh();renderReceipt();toast('已提交。');
+      submitReceipt={actor:owner,args:structuredClone(args),status:'confirmed',job};acceptedDraft=true;resetTrainingCards();refresh();renderReceipt();toast('已提交。');
     }catch(error){
       if(owner!==receiptActor())return;
       // A refused retry cannot disprove acceptance of an earlier lost reply.
       submitReceipt={actor:owner,args:structuredClone(args),status:!previouslyUnknown&&(['MAINTENANCE_ACTIVE','SUBMISSION_REJECTED'].includes(error.code)||[400,401,403,409,422,429].includes(error.status))?'rejected':'unknown',maintenance:error.code==='MAINTENANCE_ACTIVE',error:trainingStorageMessage(error)};renderReceipt();throw error;
     }
   }
+  function trainingCards(){
+    if(query('[name=slice]').checked)return 'slice';
+    const input=query('[name=cards]'),count=input.valueAsNumber;
+    return input.value!==''&&Number.isSafeInteger(count)&&count>=0&&count<=Number(input.max)?count:null;
+  }
+  function setTrainingCards(choice){
+    const input=query('[name=cards]');if(!input)return;
+    input.value=choice==='slice'?'1':choice??'';
+    query('[name=slice]').checked=choice==='slice';
+    query('[name=cpu-only]').checked=choice===0;
+    submitKey=crypto.randomUUID();
+  }
+  function resetTrainingCards(choice=null){
+    if(!query('[name=cards]'))return;
+    setTrainingCards(choice);
+    query('[name=gpu-placement]').value='any';query('[name=gpu-indices]').value='';
+    for(const name of ['hami','elastic','auto-expand','interactive','notify-dingtalk'])query('[name='+name+']').checked=false;
+    query('[name=memory]').value='0';
+  }
   function updatePreflight(){
     if(!submitDialog||!actor)return;query('#submit-context').textContent=(machine||'未选择服务器')+' · '+(project||'选择项目');
     query('.submit-cli').hidden=false;
+    const notify=query('[name=notify-dingtalk]');
+    notify.closest('label').hidden=notify.disabled=store.data?.dingtalkTask!==true;
+    if(notify.disabled)notify.checked=false;
     const user=store.users.find(item=>item.id===actor),used=store.usage(actor),quota=user?.total,info=currentProject(),host=store.data?.gpuq?.hosts?.find(item=>item.id===machine),fresh=store.production&&!store.data?.gpuq?.stale&&host?.reachable===true;
     const quotaReadout=personalQuotaReadout(user,used,quota);
     const authorized=enabled(),automatic=automaticTraining();
@@ -288,14 +328,26 @@ export function executionUI(store,refresh,toast){
     const entry=maintenanceFor(store.data?.operationalMaintenance,machine);
     let maintenance=query('#submit-maintenance');if(!maintenance){maintenance=document.createElement('div');maintenance.id='submit-maintenance';query('#train-form .sheet-scroll').prepend(maintenance);}
     maintenance.hidden=!entry;
-    if(entry){const alternatives=(store.data?.machines||[]).filter(item=>user?.limits?.[item.id]>0&&!maintenanceFor(store.data?.operationalMaintenance,item.id));maintenance.innerHTML=`<p><span class="maintenance-pause" aria-hidden="true"></span> ${escape(store.data.operationalMaintenance.global?'全平台':machine)}维护中 · 自 ${escape(maintenanceTime(entry.since))}</p><p>${escape(entry.reason)}</p>${maintenanceInfoHTML("换机后请检查代码、环境和数据。不会自动提交。","换机说明")}${alternatives.length?`<label>改用其他服务器<select id="submit-maintenance-machine" aria-label="选择其他服务器">${alternatives.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('')}</select></label><button type="button" class="button" id="submit-maintenance-switch">改用其他服务器</button>`:'<p>没有其他可用服务器。</p>'}`;}
+    if(entry){const alternatives=projectMachines().filter(item=>!maintenanceFor(store.data?.operationalMaintenance,item.id));maintenance.innerHTML=`<p><span class="maintenance-pause" aria-hidden="true"></span> ${escape(store.data.operationalMaintenance.global?'全平台':machine)}维护中 · 自 ${escape(maintenanceTime(entry.since))}</p><p>${escape(entry.reason)}</p>${maintenanceInfoHTML("换机后请检查代码、环境和数据。不会自动提交。","换机说明")}${alternatives.length?`<label>改用其他服务器<select id="submit-maintenance-machine" aria-label="选择其他服务器">${alternatives.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('')}</select></label><button type="button" class="button" id="submit-maintenance-switch">改用其他服务器</button>`:'<p>没有其他可用服务器。</p>'}`;}
     query('#submit-summary').textContent=submitReceipt?.actor===receiptActor()&&submitReceipt.status==='rejected'?'未提交':entry?'维护中，暂停提交':unavailable?'等待调度':submitReceipt?.actor===receiptActor()&&['pending','unknown'].includes(submitReceipt.status)?(submitReceipt.status==='pending'?'正在提交':'提交结果待确认'):acceptedDraft&&submitReceipt?.job?'已提交 · '+submitReceipt.job.machine+' · '+submitReceipt.job.id.slice(0,8):automatic?'自动选机 · 排队':'提交到 '+machine;
     const prefill=query('#submit-prefill');prefill.hidden=!parsedTarget;if(parsedTarget)prefill.innerHTML=`<span>已预填 · ${escape(parsedTarget.machine)} / ${escape(parsedTarget.project||'选择项目')}</span>${infoHTML('识别只预填配置，不会提交训练。目标改变后，需明确改用当前目标。','预填说明')}<button type="button" class="button quiet" id="clear-training-prefill">改用当前目标</button>`;
     const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'",get=name=>query(`[name=${name}]`).value;
-    const args=['gpuctl run',...(automatic?['--machine auto']:[quote(machine||'SERVER')]),'-g',get('cards'),'--min-vram',get('memory'),'--name',quote(get('name'))];
+    const choice=trainingCards();
+    showCapHint(query('#training-server-cap'),projectHint(store,query('#train-form'),choice,automatic?'auto':machine,borrowedTarget(),acceptedDraft&&submitReceipt?.job));
+    query('#copy-submit-command').disabled=choice===null;
+    if(choice===null){
+      if(!acceptedDraft)query('#submit-summary').textContent=cardPrompt;
+      query('#submit-command').textContent='';return;
+    }
+    const {cards,slice}=cardRequest(choice);
+    const args=['gpuctl run',...(automatic?['--machine auto']:[quote(machine||'SERVER')]),'-g',String(cards)];
+    if(slice)args.push('--slice');
+    if(notify.checked)args.push('--dingtalk');
+    if(cards>0)args.push('--min-vram',get('memory'));
+    args.push('--name',quote(get('name')));
     if(automatic&&get('training-candidates').trim())args.push('--candidates',quote(get('training-candidates').trim().split(/[\s,，]+/).join(',')));
     if(project)args.push('--project',quote(project));if(get('task-description').trim())args.push('--description',quote(get('task-description')));
-    if(query('[name=custom-policy]').checked){args.push('--rank',get('queue-rank'),'--yield',get('yield-policy'),'--restart-policy',get('restart-policy'));if(query('[name=checkpointable]').checked)args.push('--checkpointable');if(get('request-mode'))args.push('--mode',get('request-mode'));}else if(priorityAvailable())args.push('--priority',get('priority'));
+    if(query('[name=custom-policy]').checked){args.push('--rank',get('queue-rank'),'--yield',get('yield-policy'));const restart=query('[name=restart-policy]');if(!restart.disabled&&restart.value)args.push('--restart-policy',restart.value);if(query('[name=checkpointable]').checked)args.push('--checkpointable');if(get('request-mode'))args.push('--mode',get('request-mode'));}else if(priorityAvailable())args.push('--priority',get('priority'));
     if(query('[name=elastic]').checked){args.push('--min-cards',get('min-cards'),'--global-batch',get('global-batch'),'--micro-batch',get('micro-batch'));if(query('[name=auto-expand]').checked)args.push('--auto-expand');}
     if(get('gpu-placement')!=='any'){args.push('--gpu',quote(get('gpu-indices')));if(get('gpu-placement')==='shared')args.push('--share','--vram-mib',get('vram-mib'));if(query('[name=hami]').checked)args.push('--hami','--sm-percent',get('sm-percent'));}
     if(interactiveTraining())args.push('--interactive');else args.push('-- /bin/bash -c',quote(get('command')));
@@ -321,7 +373,15 @@ export function executionUI(store,refresh,toast){
     query('#project-network-check').disabled=!available||locked;
     query('#projects-refresh').disabled=!active||locked;query('#project-create-form [type=submit]').disabled=!active||!createTarget||locked||!validateProjectName()||!!maintenanceFor(store.data?.operationalMaintenance,createTarget);
     for(const field of query('#project-create-form').querySelectorAll('input,select'))field.disabled=!active||locked;
-    query('[name=interactive]').disabled=locked;
+    const cardInput=query('[name=cards]'),cpuOnly=query('[name=cpu-only]');
+    const cpu=cardInput.valueAsNumber===0;
+    cpuOnly.checked=cpu;
+    if(cpu){
+      query('[name=interactive]').checked=false;
+      query('[name=memory]').value='0';
+    }
+    query('[name=interactive]').disabled=locked||cpu;
+    query('[name=memory]').disabled=locked||cpu;
     const command=query('[name=command]');command.disabled=interactiveTraining();command.required=!interactiveTraining();command.closest('label').hidden=interactiveTraining();
     for(const id of ['terminal-open','terminal-reconnect'])query('#'+id).disabled=!available||locked;
     const target=query('[name=training-target]');
@@ -330,14 +390,16 @@ export function executionUI(store,refresh,toast){
     query('[name=training-candidates]').disabled=!automatic||locked;query('#training-candidates-field').hidden=!automatic;
     query('#training-target-note').textContent=automatic?'自动选择服务器；使用目标服务器上的项目或默认容器，不自动复制文件。':'在当前服务器自动分配显卡；不搬运项目或切换服务器。';
     const capacity=automatic?Math.max(1,...(store.data?.machines||[]).filter(m=>trainingHosts().some(h=>h.id===m.id)).map(m=>m.cards||1)):(store.data?.machines||[]).find(m=>m.id===machine)?.cards||1;
-    query('[name=cards]').max=String(capacity);
+    cardInput.max=String(capacity);
+    const borrowed=borrowedTarget();if(borrowed)query('[name=custom-policy]').checked=false;
     const custom=query('[name=custom-policy]'),customOn=custom.checked;
-    custom.disabled=!available||locked;
+    custom.disabled=!available||locked||borrowed;
     for(const name of ['queue-rank','yield-policy','restart-policy','checkpointable','request-mode'])query(`[name=${name}]`).disabled=!available||locked||!customOn;
+    query('[name=restart-policy]').disabled||=query('[name=yield-policy]').value==='never';
     query('#custom-policy-note').textContent=customAvailable()?'等级与让位独立。只抢占严格低等级且明确允许让位的任务；保存失败或超时不会强制杀掉保存任务。':'服务器尚未确认训练控制通道，不能提交自定义策略；不会自动降级。';
     const elastic=query('[name=elastic]'),elasticOn=elastic.checked;
     elastic.disabled=!available||locked;
-    for(const name of ['min-cards','global-batch','micro-batch','auto-expand'])query(`[name=${name}]`).disabled=!available||locked||!elasticOn;
+    for(const name of ['min-cards','global-batch','micro-batch','auto-expand'])query(`[name=${name}]`).disabled=!available||locked||!elasticOn||name==='auto-expand'&&borrowed;
     query('#elastic-note').textContent='卡数按 global batch 整除分配；最大卡数计入额度。自动扩卡使用 checkpoint 恢复。';
     const placementMode=query('[name=gpu-placement]'),shared=placementMode.value==='shared',hami=query('[name=hami]');
     placementMode.disabled=!available||locked;
@@ -345,12 +407,26 @@ export function executionUI(store,refresh,toast){
     for(const name of ['vram-mib','hami'])query(`[name=${name}]`).disabled=!available||locked||!shared;
     query('[name=sm-percent]').disabled=!available||locked||!shared||!hami.checked;
     query('#placement-note').textContent='指定 GPU 编号或共享显存预算；HAMi 只限制当前任务。';
-    const priority=query('[name=priority]');priority.disabled=!available||locked||customOn;
+    // Half a card only where the server offers MIG slices; it is one slice and nothing else.
+    const sliceHosts=trainingHosts().filter(host=>offersSlices(host)),slice=query('[name=slice]');
+    const sliceOff=!sliceHosts.length||borrowed&&interactiveTraining();
+    query('#slice-field').hidden=!sliceHosts.length;
+    if(sliceOff&&slice.checked)setTrainingCards(null);
+    slice.disabled=!available||locked||sliceOff;
+    if(sliceHosts.length)query('#slice-label').textContent='半张卡（约 '+Math.floor(Math.min(...sliceHosts.map(sliceMiB))/1024)+' GiB）';
+    cardInput.disabled=!available||locked||slice.checked;
+    cpuOnly.disabled=!available||locked;
+    if(cpu||slice.checked){
+      elastic.checked=false;placementMode.value='any';hami.checked=false;
+      query('[name=gpu-indices]').value='';query('[name=auto-expand]').checked=false;
+      for(const name of ['elastic','min-cards','global-batch','micro-batch','auto-expand','gpu-placement','gpu-indices','vram-mib','hami','sm-percent'])query('[name='+name+']').disabled=true;
+    }
+    const priority=query('[name=priority]');if(borrowed)priority.value='idle';priority.disabled=!available||locked||customOn||borrowed;
     for(const option of priority.options){option.disabled=option.value!=='normal'&&!priorityAvailable();if(option.value==='normal')option.textContent=machine&&!priorityAvailable()?'默认（旧策略未确认）':'普通';}
-    query('#priority-note').textContent=(!machine?'选择服务器后确认优先级能力。':!priorityAvailable()?'这台服务器尚未确认支持优先级控制。':'')+' '+(machine&&!priorityAvailable()&&priority.value==='normal'?'暂按服务器原有策略提交。':priorityDescription(priority.value));
+    query('#priority-note').textContent=borrowed?BORROWED_NOTE:(!machine?'选择服务器后确认优先级能力。':!priorityAvailable()?'这台服务器尚未确认支持优先级控制。':'')+' '+(machine&&!priorityAvailable()&&priority.value==='normal'?'暂按服务器原有策略提交。':priorityDescription(priority.value));
     query('#priority-note').classList.toggle('priority-warning',priority.value==='idle'||priority.value!=='normal'&&!priorityAvailable());
     query('[name=task-description]').disabled=locked;
-    query('#train-form [type=submit]').disabled=!available||locked||acceptedDraft;
+    query('#train-form [type=submit]').disabled=!available||locked||acceptedDraft||trainingCards()===null;
     const output=query('[name=file-area]').value==='output';
     const deleteOutputs=query('#workspace-delete-outputs');deleteOutputs.hidden=!output||!deletableResultJob(store,outputSelectionJob());deleteOutputs.disabled=locked||!available;
     const resultCopy=query('#workspace-pull-command');resultCopy.hidden=!output||!resultJob();resultCopy.disabled=!resultFilePath||query('[name=file-path]').value!==resultFilePath||locked||!available;
@@ -360,7 +436,7 @@ export function executionUI(store,refresh,toast){
     query('#workspace-upload').disabled=!available||locked||output;query('[name=files]').disabled=!available||locked||output;
     query('#workspace-upload').hidden=!!output;query('[name=files]').hidden=!!output;
     query('[name=file-area]').disabled=locked;query('.output-run-fields').hidden=!output;
-    query('#workspace-mode-note').textContent='工作区在 SSD，数据集在 HDD；容器内使用 /workspace、/datasets 和 /outputs。';
+    query('#workspace-mode-note').textContent='容器内使用 /workspace、/datasets 和 /outputs。';
     query('#terminal-mode-note').textContent='容器终端没有 GPU；可管理 /workspace、/datasets，容器内 root 不接触系统盘。';
     if(maintenanceFor(store.data?.operationalMaintenance,machine)){
       for(const selector of ['#terminal-open','#terminal-reconnect','#train-form [type=submit]','#workspace-upload','[name=files]'])query(selector).disabled=true;
@@ -373,7 +449,9 @@ export function executionUI(store,refresh,toast){
     if(!section||!actor)return;
     const entries=directoryEntries(),selected=entries.find(item=>item.machine===machine&&item.info.project===project&&(!projectOwner||item.info.ownerId===projectOwner));
     const value=selected?projectDirectoryValue(selected,entries,machine):'';
-    const title=query('#pr-name');if(title){title.textContent=selected?(selected.info.displayName||selected.info.project):'选择项目';query('#pr-srv').textContent=selected?selected.machine.replace(/^amax-/,''):'';const where=query('#personal-terminal-title');if(where)where.textContent=selected?selected.machine.replace(/^amax-/,'')+' · '+selected.info.project:'开发终端';}
+    const usable=projectMachines(),limits=store.users.find(user=>user.id===actor)?.limits||{},list=query('#pr-usable');
+    if(list){query('.pr-room').classList.toggle('pr-none',!usable.length);query('#pr-no-server').hidden=!!usable.length;list.hidden=!usable.length||store.principal.role==='admin';list.innerHTML='<span>可用服务器</span>'+usable.map(item=>`<span><span class="mono">${escape(item.id)}</span> ${escape(limits[item.id])} 张</span>`).join('');}
+    const title=query('#pr-name');if(title){title.textContent=selected?(selected.info.displayName||selected.info.project):usable.length?'选择项目':'还没有开通服务器';query('#pr-srv').textContent=selected?selected.machine.replace(/^amax-/,''):'';const where=query('#personal-terminal-title');if(where)where.textContent=selected?selected.machine.replace(/^amax-/,'')+' · '+selected.info.project:'开发终端';}
     query('[name=workspace-project]').innerHTML=projectSelectHTML(entries.map(entry=>({...entry.info,machine:entry.machine,selectionValue:projectDirectoryValue(entry,entries,machine)})),value,projectManagement?.includeArchived(),projectEnvironmentLabel);
     query('[name=workspace-project]').value=value;
     const info=currentProject(),environment=query('#project-environment');environment.hidden=!info;environment.textContent=info?'OCI 容器':'';
@@ -384,11 +462,18 @@ export function executionUI(store,refresh,toast){
     renderRuns();updateControls();updatePreflight();syncDiskQuota();document.dispatchEvent(new Event('gpuq-workspace-rendered'));
   }
   function renderRuns(){
-    const select=query('[name=file-run]');if(!select)return;const previous=select.value,jobs=ownJobs().filter(job=>job.machine===machine&&(job.project||'')===project);
-    select.innerHTML='<option value="">选择任务，或输入任务 ID</option>'+jobs.map(job=>`<option value="${escape(job.id)}">${escape(job.name)} · ${escape(job.id.slice(0,8))} · ${escape(job.state)}</option>`).join('');
+    const select=query('[name=file-run]');if(!select)return;
+    const previous=select.value,term=query('[name=file-run-search]').value.trim().toLowerCase();
+    const jobs=ownJobs().filter(job=>job.machine===machine&&job.project===project&&(!projectOwner||(job.ownerId||job.userId)===projectOwner))
+      .filter(job=>!term||[job.id,job.name,job.state,formatTimestamp(job.createdAt)].some(field=>String(field||'').toLowerCase().includes(term)))
+      .sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+    select.innerHTML='<option value="">选择任务，或输入任务 ID</option>'+jobs.map(job=>`<option value="${escape(job.id)}">${escape(job.name)} · ${escape(job.id.slice(0,8))} · ${escape(formatTimestamp(job.createdAt))} · ${escape(job.state)}</option>`).join('');
     if(jobs.some(job=>job.id===previous))select.value=previous;
   }
-  function clearFileContext(){stopFileRead();query('#project-network-result').hidden=true;query('#project-network-result').textContent='';query('[name=file-path]').value='.';query('[name=file-area]').value='code';query('[name=file-run-id]').value='';query('[name=file-run]').value='';query('[name=files]').value='';query('#workspace-result').textContent='选择目录或文件。';const list=query('#workspace-output-files');if(list){list.hidden=true;list.replaceChildren();}if(query('[data-pp=files]')&&!query('[data-pp=files]').hidden)listWhenReady();}
+  function clearWorkspaceContext(){
+    // All changes of project or server, including creation, removal and loss of access, end the card selection.
+    resetTrainingCards();acceptedDraft=false;
+    stopFileRead();query('#project-network-result').hidden=true;query('#project-network-result').textContent='';query('[name=file-path]').value='.';query('[name=file-area]').value='code';query('[name=file-run-id]').value='';query('[name=file-run]').value='';query('[name=file-run-search]').value='';query('[name=files]').value='';query('#workspace-result').textContent='选择目录或文件。';const list=query('#workspace-output-files');if(list){list.hidden=true;list.replaceChildren();}if(query('[data-pp=files]')&&!query('[data-pp=files]').hidden)listWhenReady();}
   // Opens the listing as soon as the project allows file reads (it may still be loading or busy).
   function listWhenReady(attempt=0){const button=query('#workspace-list');if(!button||query('[data-pp=files]')?.hidden)return;if(!button.disabled){button.click();return;}if(attempt<40)setTimeout(()=>listWhenReady(attempt+1),250);}
   function syncMachineFields(){for(const name of ['workspace-machine','machine','terminal-machine','file-machine']){const field=query(`[name=${name}]`),selected=name==='workspace-machine'?focusMachine:machine;field.value=selected;field.title=selected;}const selected=(store.data?.machines||[]).find(item=>item.id===machine);query('[name=cards]').max=String(selected?.cards||1);}
@@ -399,7 +484,7 @@ export function executionUI(store,refresh,toast){
     cancelProjectActivity();projectStatusRead=null;activateProjectActivity();machine=focusMachine;project='';projectOwner='';catalog=directory.get(machine)?.projects||[];catalogError='';epoch++;projectBusy=false;
     query('[name=environment-mode]').value='oci';
 
-    query('[name=training-target]').value='current';query('[name=training-candidates]').value='';syncMachineFields();clearFileContext();renderProject();notifyContext();submitKey=crypto.randomUUID();if(machine)await explicitProjectRead(loadProjects);
+    query('[name=training-target]').value='current';query('[name=training-candidates]').value='';syncMachineFields();clearWorkspaceContext();renderProject();notifyContext();if(machine)await explicitProjectRead(loadProjects);
   }
   async function selectProject(value){
     const entry=value?projectDirectorySelection(value,directoryEntries(),machine):null;
@@ -407,7 +492,7 @@ export function executionUI(store,refresh,toast){
     if(entry?.machine===machine&&entry?.info.project===project&&(entry?.info.ownerId||'')===projectOwner){activateProjectActivity();if(project)void explicitProjectRead(loadProjectStatus);return;}
     cancelProjectActivity();projectStatusRead=null;activateProjectActivity();machine=entry?.machine||focusMachine;project=entry?.info.project||'';projectOwner=entry?.info.ownerId||'';catalog=directory.get(machine)?.projects||[];
     if(entry&&entry.info.environmentMode!=='oci')focusMachine=machine;
-    epoch++;projectBusy=false;catalogError='';query('[name=training-target]').value='current';syncMachineFields();clearFileContext();renderProject();notifyContext();submitKey=crypto.randomUUID();if(project)void explicitProjectRead(loadProjectStatus);
+    epoch++;projectBusy=false;catalogError='';query('[name=training-target]').value='current';syncMachineFields();clearWorkspaceContext();renderProject();notifyContext();if(project)void explicitProjectRead(loadProjectStatus);
   }
   function ensureDirectory(){
     const owner=JSON.stringify([receiptActor(),projectMachines().map(item=>item.id)]);
@@ -430,14 +515,14 @@ export function executionUI(store,refresh,toast){
     const failures=[];
     results.forEach((result,index)=>{if(result.status==='fulfilled')directory.set(result.value.machine,result.value);else{const id=machines[index].id;directory.set(id,{projects:directory.get(id)?.projects||[],environmentModes:[],error:result.reason.message});failures.push(id+'：'+result.reason.message);}});
     directoryError=failures.join('；');catalog=directory.get(machine)?.projects||[];catalogError=directory.get(machine)?.error||'';
-    if(project&&!catalogError&&!catalog.some(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner))){project='';clearFileContext();notifyContext();}
+    if(project&&!catalogError&&!catalog.some(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner))){project='';clearWorkspaceContext();notifyContext();}
     directoryLoading=false;projectBusy=false;renderProject();
   }
   async function loadProjects(){
     if(!projectReadable()||!enabled()||projectBusy||operationBusy)return;let token=currentToken();const selected=machine;projectBusy=true;updateControls();status('正在读取这台服务器的项目…');
     try{const result=await projectCall('projects.list',{machine:selected});if(token!==currentToken())return;
       const listing=projectDirectoryListing(result);catalog=listing.projects;directory.set(selected,listing);catalogError='';
-      if(project&&!catalog.some(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner))){project='';epoch++;clearFileContext();notifyContext();token=currentToken();}
+      if(project&&!catalog.some(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner))){project='';epoch++;clearWorkspaceContext();notifyContext();token=currentToken();}
     }catch(error){if(token===currentToken()){catalogError=error.message;directory.set(selected,{projects:catalog,environmentModes:[],error:error.message});}}
     finally{if(token===currentToken()){projectBusy=false;renderProject();}}
   }
@@ -479,7 +564,7 @@ export function executionUI(store,refresh,toast){
     if((button.id==='submission-retry'||button.hasAttribute('data-receipt-retry'))&&submitReceipt?.status==='unknown'&&submitReceipt.actor===receiptActor()){const args=structuredClone(submitReceipt.args);guarded(button,()=>submitRequest(args));return;}
     if((button.id==='submission-refresh'||button.hasAttribute('data-receipt-refresh'))&&submitReceipt?.actor===receiptActor()){const receipt=submitReceipt;guarded(button,async()=>{await store.refresh();if(receipt.actor!==receiptActor()||submitReceipt!==receipt)return;const job=store.jobs.find(job=>job.userId===store.principal.userId&&job.key===receipt.args.key);if(job&&trainingReceiptMatches(job,receipt.args,store.principal.userId,store.data?.machines||[])){submitReceipt={...receipt,status:'confirmed',job,error:''};acceptedDraft=true;submitKey=crypto.randomUUID();}refresh();renderReceipt();});return;}
     if(button.id==='open-submit'){if(!submissionMode())return;submitSelection.invalidate();if(submitDialog)query('#train-panel').open=true;return;}
-    if(button.id==='submit-maintenance-switch'){const target=query('#submit-maintenance-machine')?.value;if(target&&(store.data?.machines||[]).some(item=>item.id===target)&&!maintenanceFor(store.data?.operationalMaintenance,target))guarded(button,async()=>{await selectMachine(target);updatePreflight();toast('已按你的选择换机。请检查项目和训练参数后提交。');});return;}
+    if(button.id==='submit-maintenance-switch'){const target=query('#submit-maintenance-machine')?.value;if(target&&projectMachines().some(item=>item.id===target)&&!maintenanceFor(store.data?.operationalMaintenance,target))guarded(button,async()=>{await selectMachine(target);updatePreflight();toast('已按你的选择换机。请检查项目和训练参数后提交。');});return;}
     if(button.id==='close-submit'){submitSelection.invalidate();dismissSheet(submitDialog);return;}
     if(button.id==='close-submit-panel'){dismissSheet(settingsDialog,{drilldown:true});closeSettings();updatePreflight();return;}
     if(button.id==='submit-check-refresh'){document.querySelector('#refresh-state').click();if(project)loadProjectStatus();updatePreflight();return;}
@@ -497,12 +582,13 @@ export function executionUI(store,refresh,toast){
       const target=fileContext(),token=currentToken(),dir=query('[name=file-path]').value||'.',files=[...query('[name=files]').files];if(target.area==='output')throw Error('任务输出只支持查看和下载。');if(!files.length)throw Error('先选择文件。');
       query('#workspace-result').textContent='正在上传…';
       const keys=uploadRecovery?.scope===uploadScope()?uploadRecovery.keys||new Map():new Map(),route=uploadRecovery?.scope===uploadScope()?uploadRecovery.route||{}:{};uploadRecovery={scope:uploadScope(),supported:true,keys,route};
+      const skipped=new Map(),notices=[];let uploaded=0;
       for(const file of files){const path=dir==='.'?file.name:dir+'/'+file.name,progress=(offset,total,info)=>{if(info?.key)keys.set(path,info.key);if(token===currentToken())query('#workspace-result').textContent=`${info?.resumed?'接着上传':'正在上传'} ${file.name}：${offset} / ${total??file.size} B`;const bar=query('#pr-upload-bar');if(bar&&token===currentToken()){bar.hidden=false;bar.firstChild.style.width=Math.min(100,offset/((total??file.size)||1)*100)+'%';}};
-          try{await projectActivity.run(signal=>uploadProjectFile(file,{...target,path},(operation,args)=>store.call(operation,{...(projectOwner&&args?.project===project?{ownerId:projectOwner}:{}),...args},{signal}),progress,{signal,key:keys.get(path),route,onRoute:toast,current:()=>token===currentToken(),onRecoverySupport:supported=>{if(token===currentToken()){uploadRecovery={scope:uploadScope(),supported,keys,route};updateControls();}}}));}
+          try{const result=await projectActivity.run(signal=>uploadProjectFile(file,{...target,path},(operation,args)=>store.call(operation,{...(projectOwner&&args?.project===project?{ownerId:projectOwner}:{}),...args},{signal}),progress,{signal,key:keys.get(path),route,skipped,onSkip:message=>{notices.push(message);toast(message);},onRoute:toast,current:()=>token===currentToken(),onRecoverySupport:supported=>{if(token===currentToken()){uploadRecovery={scope:uploadScope(),supported,keys,route};updateControls();}}}));if(result.state!=='SKIPPED')uploaded++;}
           catch(error){if(token===currentToken())query('#workspace-result').textContent=error.message;throw error;}
       }
       if(token!==currentToken())return;
-      keys.clear();query('[name=files]').value='';const bar=query('#pr-upload-bar');if(bar)bar.hidden=true;renderProject();toast('文件上传完成。');await listFiles().catch(()=>{});query('#workspace-result').textContent=`已上传 ${files.length} 个文件，可直接运行。`;
+      keys.clear();query('[name=files]').value='';const bar=query('#pr-upload-bar');if(bar)bar.hidden=true;renderProject();toast('文件上传完成。');await listFiles().catch(()=>{});query('#workspace-result').textContent=[`已上传 ${uploaded} 个文件，可直接运行。`,...notices].join('\n');
     },true);
     if(button.hasAttribute('data-result-delete')||button.id==='workspace-delete-outputs'){
       const job=outputSelectionJob();if(!deletableResultJob(store,job))return;
@@ -530,23 +616,27 @@ export function executionUI(store,refresh,toast){
   document.addEventListener('submit',event=>{
     if(event.target.id==='project-create-form'){event.preventDefault();const slug=query('[name=new-project]').value;guarded(event.target.querySelector('[type=submit]'),async()=>{
       const selected=creationMachine(),token=currentToken();if(!selected)throw Error('请选择服务器。');if(!validProject(slug))throw Error('项目名需小写字母开头，使用字母、数字、下划线或短横线，最多 48 位。');
-      const environmentMode='oci',repo=query('[name=new-project-repo]').value.trim();
+      const environmentMode='oci',repo=query('[name=new-project-repo]').value.trim(),shared=query('[name=new-project-shared]').checked;
       query('#project-create-error').hidden=true;
-      let result;try{result=await store.call('projects.create',{machine:selected,project:slug,ownerId:actor,environmentMode,...(repo?{repo}:{})});if(token!==currentToken())return;}catch(error){if(token===currentToken()){query('#project-create-error').hidden=false;query('#project-create-error').textContent=error.message;}throw error;}
-      machine=selected;projectOwner=result.ownerId||actor;catalog=[...(directory.get(selected)?.projects||[]).filter(item=>item.project!==slug||item.ownerId&&item.ownerId!==projectOwner),{...result,ownerId:projectOwner}];rememberCatalog(selected);project=slug;epoch++;query('[name=training-target]').value='current';syncMachineFields();clearFileContext();catalogError='';renderProject();notifyContext();query('[name=new-project]').value='';query('#project-create').open=false;submitKey=crypto.randomUUID();toast('项目已创建。');
+      let result;try{result=await store.call('projects.create',{machine:selected,project:slug,ownerId:actor,environmentMode,...(repo?{repo}:{}),...(shared?{shared}:{})});if(token!==currentToken())return;}catch(error){if(token===currentToken()){query('#project-create-error').hidden=false;query('#project-create-error').textContent=error.message;}throw error;}
+      machine=selected;projectOwner=result.ownerId||actor;catalog=[...(directory.get(selected)?.projects||[]).filter(item=>item.project!==slug||item.ownerId&&item.ownerId!==projectOwner),{...result,ownerId:projectOwner}];rememberCatalog(selected);project=slug;epoch++;query('[name=training-target]').value='current';syncMachineFields();clearWorkspaceContext();catalogError='';renderProject();notifyContext();query('[name=new-project]').value='';query('[name=new-project-shared]').checked=false;query('#project-create').open=false;toast('项目已创建。');
     },true);return;}
-    if(event.target.id!=='train-form')return;event.preventDefault();const form=new FormData(event.target);
+    if(event.target.id!=='train-form')return;event.preventDefault();
+    const choice=trainingCards();
+    if(choice===null){query('[name=cards]').focus();updatePreflight();return;}
+    const form=new FormData(event.target);
     guarded(event.target.querySelector('[type=submit]'),async()=>{if(acceptedDraft)throw Error('此配置已提交，请先选择再次使用配置。');const target=assertContext();
       const customOn=query('[name=custom-policy]').checked;
       const scheduling=customOn?schedulingFromForm(form):null;
-      const elastic=elasticFromForm(form,Number(form.get('cards')),scheduling);
+      const allocation=cardRequest(choice),{cards,slice,cpuOnly}=allocation;
+      const elastic=slice||cpuOnly?null:elasticFromForm(form,cards,scheduling);
       if(customOn&&!scheduling)throw Error('请刷新状态自定义调度选项。');
-      const priority=customOn?'normal':trainingPriority(form.get('priority'));
-      const placement=placementFromForm(form,Number(form.get('cards')),elastic,scheduling,priority);
-      const selection=trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),store.data?.machines||[]);
+      const priority=customOn?'normal':borrowedTarget()?'idle':trainingPriority(form.get('priority'));
+      const placement=slice||cpuOnly?null:placementFromForm(form,cards,elastic,scheduling,priority);
+      const selection={...trainingTarget(form.get('training-target'),target.machine,currentProject(),form.get('training-candidates'),ownMachines()),...(borrowedTarget()?{borrow:true}:{})};
       if(selection.machine==='auto'&&placement)throw Error('跨服务器选机请使用自动分卡；固定卡号或共享请使用当前服务器。');
-      const interactive=form.get('interactive')==='on';
-      await submitRequest({...selection,cards:Number(form.get('cards')),minVramGiB:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
+      const interactive=!cpuOnly&&form.get('interactive')==='on';
+      await submitRequest({...selection,...allocation,...(form.has('notify-dingtalk')?{dingtalk:true}:{}),minVramGiB:cpuOnly?0:Number(form.get('memory')),name:form.get('name')||'train',description:taskDescription(form.get('task-description')||''),...(scheduling?{scheduling}:priorityAvailable()?{priority}:{}),...(elastic?{elastic}:{}),...(placement?{placement}:{}),...(interactive?{interactive:true}:{}),argv:interactive?['/bin/bash','--noprofile','--norc','-i']:['/bin/bash','-c',String(form.get('command'))],key:submitKey,...(project?trainingProject({...currentProject(),machine}):{})});
     });
   });
   document.addEventListener('change',event=>{
@@ -557,14 +647,38 @@ export function executionUI(store,refresh,toast){
       selectMachine(event.target.value,{keepContainer});
     }
     if(name==='workspace-project')selectProject(event.target.value);
-        if(['priority','interactive'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
-    if(['training-target','training-candidates','gpu-placement'].includes(name)){submitSelection.invalidate();parsedTarget=null;submitKey=crypto.randomUUID();updateControls();}
+    if(name==='cpu-only'||name==='slice'){
+      setTrainingCards(event.target.checked?(name==='slice'?'slice':0):null);
+      updateControls();
+    }
+    if(['priority','interactive'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
+    if(['training-target','training-candidates','gpu-placement'].includes(name)){
+      submitSelection.invalidate();parsedTarget=null;submitKey=crypto.randomUUID();
+      if(name!=='gpu-placement'&&query('[name=gpu-placement]').value!=='any')resetTrainingCards();
+      updateControls();
+      if(name!=='gpu-placement'&&query('[name=cards]').validity.rangeOverflow){resetTrainingCards();updateControls();}
+    }
     if(['custom-policy','queue-rank','yield-policy','restart-policy','checkpointable','request-mode','elastic','auto-expand'].includes(name)){submitKey=crypto.randomUUID();updateControls();}
     if(name==='file-area'){stopFileRead();query('[name=file-path]').value='.';query('[name=file-run-id]').value='';query('[name=file-run]').value='';query('#workspace-result').textContent='已切换文件区域。';updateControls();}
     if(name==='file-run'){stopFileRead();query('[name=file-run-id]').value=event.target.value;updateControls();}
     updatePreflight();
   });
-  document.addEventListener('input',event=>{if(['file-path','file-run-id'].includes(event.target.name)){stopFileRead();updateControls();return;}if(event.target.name==='new-project'){query('#project-create-error').hidden=true;updateControls();return;}if(!event.target.closest('#train-form,#work-submit-panel'))return;submitSelection.invalidate();acceptedDraft=false;submitKey=crypto.randomUUID();const selected=query('[name=machine]').value;if(selected!==machine)selectMachine(selected);if(['sm-percent','training-candidates'].includes(event.target.name))updateControls();updatePreflight();});
+  document.addEventListener('input',event=>{
+    const name=event.target.name;
+    if(name==='file-run-search'){
+      stopFileRead();query('[name=file-run-id]').value='';query('[name=file-run]').value='';
+      query('[name=file-path]').value='.';renderRuns();updateControls();return;
+    }
+    if(['file-path','file-run-id'].includes(name)){stopFileRead();updateControls();return;}
+    if(name==='new-project'){query('#project-create-error').hidden=true;updateControls();return;}
+    if(!event.target.closest('#train-form,#work-submit-panel'))return;
+    submitSelection.invalidate();acceptedDraft=false;
+    if(name==='slice'||name==='cpu-only')return; // The change handler synchronizes both controls.
+    submitKey=crypto.randomUUID();
+    const selected=query('[name=machine]').value;if(selected!==machine)selectMachine(selected);
+    if(['cards','sm-percent','training-candidates'].includes(name))updateControls();
+    updatePreflight();
+  });
   document.addEventListener('gpuq-open-submit',async event=>{
     if(!submitDialog||!actor)return;
     flushClosedProjectDialogs();
@@ -576,17 +690,17 @@ export function executionUI(store,refresh,toast){
       await pending;if(!valid())return;
       if(config){
         const target=(store.data?.machines||[]).find(row=>row.id===machine);
-        if(!Number.isSafeInteger(config.cards)||config.cards<1||config.cards>target?.cards||typeof config.command!=='string'||!config.command.trim())throw Error('训练配置待确认，请重新预填。');
+        if((config.cards!==undefined&&(!Number.isSafeInteger(config.cards)||config.cards<0||config.cards>target?.cards))||typeof config.command!=='string'||!config.command.trim())throw Error('训练配置待确认，请重新预填。');
 
       }
-      if(config){query('[name=training-target]').value='current';query('[name=training-candidates]').value='';query('[name=cards]').value=String(config.cards);query('[name=command]').value=config.command;parsedTarget={machine,project};acceptedDraft=false;submitKey=crypto.randomUUID();updateControls();}
+      if(config){query('[name=training-target]').value='current';query('[name=training-candidates]').value='';resetTrainingCards(config.cards??null);query('[name=command]').value=config.command;parsedTarget={machine,project};acceptedDraft=false;updateControls();}
       query('#train-panel').open=true;updatePreflight();
       if(origin)requestAnimationFrame(()=>{if(valid()&&submitDialog?.open)sharedObject(origin,query('#training-data-field'));});
       if(machine)loadProjectStatus();
     }catch(error){if(valid())toast(error.message);}
   });
   document.addEventListener('gpuq-open-job',event=>{if(!log||!store.principal)return;const {id,view,origin}=event.detail||{};if(!store.jobs.some(job=>job.id===id)){toast('任务暂未出现在当前账号的状态中，请刷新核对。');return;}focusedJob=id;diagnostics.openLogs(id,view||'overview',origin).catch(error=>toast(error.message));});
-  store.onAuthChange?.(()=>{stopFileRead();cancelProjectActivity();directory.clear();directoryOwner='';submitReceipt=null;parsedTarget=null;acceptedDraft=false;query('#submission-receipt')?.replaceChildren();});
+  store.onAuthChange?.(()=>{resetTrainingCards();stopFileRead();cancelProjectActivity();directory.clear();directoryOwner='';submitReceipt=null;parsedTarget=null;acceptedDraft=false;query('#submission-receipt')?.replaceChildren();});
   const workRoom=document.querySelector('[data-page=work]');
   let wasVisible=isVisible();
   function visibilityChanged(){
@@ -617,28 +731,35 @@ export function executionUI(store,refresh,toast){
       diagnostics.reset();
       submitDialog?.close();submitDialog?.remove();settingsDialog?.close();settingsDialog?.remove();submitDialog=null;settingsDialog=null;settingsSource=null;focusedJob=null;deepLinkHandled=false;
       submitReceipt=null;parsedTarget=null;acceptedDraft=false;actor=store.principal.userId;machine='';focusMachine='';project='';catalog=[];directory.clear();directoryOwner='';directoryError='';catalogError='';epoch++;machineIdentity='';submitKey=crypto.randomUUID();operationBusy=false;projectBusy=false;
-      section.innerHTML=`<section class="workspace-context" aria-labelledby="workspace-context-title"><div class="workspace-context-heading"><div><div class="eyebrow">WORKSPACE</div><h2 id="workspace-context-title">选择服务器与项目</h2><span id="project-environment" class="project-environment" hidden></span></div><div class="file-actions"><button class="button" id="projects-refresh">刷新项目</button><button class="button quiet" id="project-network-check">网络诊断</button></div></div><div class="workspace-context-grid"><label>服务器<select name="workspace-machine" aria-describedby="workspace-mode-note"></select></label><label>项目<select name="workspace-project"><option value="">选择项目</option></select></label></div><p id="workspace-mode-note" class="muted"></p><p id="project-status" class="workspace-status" role="status" aria-live="polite"></p><pre id="project-network-result" class="file-result" hidden></pre><details id="project-create"><summary>新建项目</summary><form id="project-create-form"><label>项目名称<input name="new-project" pattern="[a-z][a-z0-9_-]{0,47}" maxlength="48" required placeholder="例如 vision-baseline" aria-describedby="project-name-error" spellcheck="false" autocomplete="off"><span id="project-name-error" class="form-error project-name-error" hidden></span></label><label>Git 仓库（可选）<input name="new-project-repo" type="text" placeholder="https://github.com/team/project.git" autocomplete="off"><small>创建时克隆到 /workspace；Git 凭据请在容器里配置。</small></label><fieldset class="project-environment-choice"><legend>个人容器</legend><select name="environment-mode" hidden aria-hidden="true" tabindex="-1"><option value="oci">个人容器</option></select></fieldset><button type="submit" class="button">创建项目</button><p id="project-create-error" class="form-error" role="alert" hidden></p></form></details></section>
+      section.innerHTML=`<section class="workspace-context" aria-labelledby="workspace-context-title"><div class="workspace-context-heading"><div><div class="eyebrow">WORKSPACE</div><h2 id="workspace-context-title">选择服务器与项目</h2><span id="project-environment" class="project-environment" hidden></span></div><div class="file-actions"><button class="button" id="projects-refresh">刷新项目</button><button class="button quiet" id="project-network-check">网络诊断</button></div></div><div class="workspace-context-grid"><label>服务器<select name="workspace-machine" aria-describedby="workspace-mode-note"></select></label><label>项目<select name="workspace-project"><option value="">选择项目</option></select></label></div><p id="workspace-mode-note" class="muted"></p><p id="project-status" class="workspace-status" role="status" aria-live="polite"></p><pre id="project-network-result" class="file-result" hidden></pre><details id="project-create"><summary>新建项目</summary><form id="project-create-form"><label>项目名称<input name="new-project" pattern="[a-z][a-z0-9_-]{0,47}" maxlength="48" required placeholder="例如 vision-baseline" aria-describedby="project-name-error" spellcheck="false" autocomplete="off"><span id="project-name-error" class="form-error project-name-error" hidden></span></label><label>Git 仓库（可选）<input name="new-project-repo" type="text" placeholder="https://github.com/team/project.git" autocomplete="off"><small>创建时克隆到 /workspace；Git 凭据请在容器里配置。</small></label><label class="project-shared-choice"><input type="checkbox" name="new-project-shared">共用<small>列表里显示为共用，不显示创建人；以后可在项目设置里改。</small></label><fieldset class="project-environment-choice"><legend>个人容器</legend><select name="environment-mode" hidden aria-hidden="true" tabindex="-1"><option value="oci">个人容器</option></select></fieldset><button type="submit" class="button">创建项目</button><p id="project-create-error" class="form-error" role="alert" hidden></p></form></details></section>
       <section class="personal-terminal" aria-labelledby="personal-terminal-title"><div class="terminal-heading"><h3 id="personal-terminal-title">个人开发终端</h3><span class="terminal-scope">日常开发 · 不占 GPU</span></div><p id="terminal-mode-note" class="muted"></p><div class="terminal-controls"><select name="terminal-machine" hidden aria-label="终端服务器"></select><button id="terminal-open" class="button primary">新建开发终端</button><button id="terminal-reconnect" class="button">重连开发会话</button></div></section>
-      <details class="execution-panel" id="workspace-files"><summary>项目材料与训练结果 · 上传 / 下载</summary><select name="file-machine" hidden aria-label="文件服务器"></select><div class="file-location-grid"><label>文件区域<select name="file-area"><option value="code">工作区</option><option value="output">任务输出</option></select></label><label>目录或文件的相对路径<input name="file-path" value="." spellcheck="false"></label></div><div class="output-run-fields"><label>本项目任务<select name="file-run"></select></label><label>完整任务 ID<input name="file-run-id" spellcheck="false" placeholder="选择上面的任务或输入完整 UUID"></label></div><div class="file-actions"><button class="button" id="workspace-list">列目录</button><button class="button" id="workspace-download">下载文件</button><input type="file" name="files" multiple aria-label="选择上传文件"><button class="button" id="workspace-upload">上传</button></div><div id="workspace-output-files" class="job-result-files" hidden></div><button class="button danger" id="workspace-delete-outputs" type="button" hidden>删除全部输出</button><button class="button quiet" id="workspace-pull-command" type="button" hidden disabled>复制 CLI 命令</button><pre id="workspace-result" class="file-result" aria-live="polite">选择目录或文件。</pre></details>
+      <details class="execution-panel" id="workspace-files"><summary>项目材料与训练结果 · 上传 / 下载</summary><select name="file-machine" hidden aria-label="文件服务器"></select><div class="file-location-grid"><label>文件区域<select name="file-area"><option value="code">工作区</option><option value="output">任务输出</option></select></label><label>目录或文件的相对路径<input name="file-path" value="." spellcheck="false"></label></div><div class="output-run-fields"><label>筛选任务<input type="search" name="file-run-search" placeholder="名称、日期或任务 ID"></label><label>本项目任务<select name="file-run"></select></label><label>完整任务 ID<input name="file-run-id" spellcheck="false" placeholder="选择上面的任务或输入完整 UUID"></label></div><div class="file-actions"><button class="button" id="workspace-list">列目录</button><button class="button" id="workspace-download">下载文件</button><input type="file" name="files" multiple aria-label="选择上传文件"><button class="button" id="workspace-upload">上传</button></div><div id="workspace-output-files" class="job-result-files" hidden></div><button class="button danger" id="workspace-delete-outputs" type="button" hidden>删除全部输出</button><button class="button quiet" id="workspace-pull-command" type="button" hidden disabled>复制 CLI 命令</button><pre id="workspace-result" class="file-result" aria-live="polite">选择目录或文件。</pre></details>
       <details class="execution-panel"><summary>提交训练</summary><form id="train-form">
         <select name="machine" hidden aria-label="训练服务器"></select>
         <label>训练位置<select name="training-target"><option value="current">当前服务器 · 自动分卡</option><option value="auto">自动选择</option></select></label>
         <p id="training-target-note" class="muted"></p><label id="training-candidates-field" hidden>候选服务器（可选）<input name="training-candidates" placeholder="留空使用全部授权机器；多个完整名称以逗号分隔" spellcheck="false"><small>自编 CUDA 扩展不一定兼容其他显卡型号；不确定时只填写已验证的服务器。</small></label>
-        <div class="train-grid"><label>卡数<input name="cards" type="number" min="1" max="1" value="1" required></label><label>每卡显存下限（GiB）<input name="memory" type="number" min="0" max="128" value="0" step="0.5"></label><label>任务名称<input name="name" maxlength="64" value="train" required></label></div>
+        <label id="slice-field" hidden><input type="checkbox" name="slice"><span id="slice-label">半张卡</span> ${infoHTML('一张卡按 MIG 硬件切成两半，显存和算力互不影响；一个任务只用一个切片，算 0.5 张额度。多卡、弹性、指定显卡请用整卡。','半张卡')}</label>
+        <label id="cpu-only-field"><input type="checkbox" name="cpu-only"><span>仅 CPU（不用显卡）</span> ${infoHTML('不占显卡，也不计入卡数额度；适合数据处理、评测和准备工作。不能同时选半张卡、弹性、指定显卡或带显卡的终端。','仅 CPU')}</label>
+        <div class="train-grid"><label>卡数<input name="cards" type="number" min="0" max="1" placeholder="0 仅 CPU" required></label><label>每卡显存下限（GiB）<input name="memory" type="number" min="0" max="128" value="0" step="0.5"></label><label>任务名称<input name="name" maxlength="64" value="train" required></label></div>
         <label>任务描述 ${infoHTML('同一服务器获授权的成员可以看到描述。请勿填写口令或令牌。','描述可见范围')}<textarea name="task-description" rows="3" maxlength="2000" placeholder="例如：验证新数据集上的 baseline，预计运行约两小时。不要填写密码或令牌。"></textarea></label>
         <div class="priority-choice"><label>任务优先级<select name="priority" aria-describedby="priority-note">${priorityOptions()}</select></label><p id="priority-note" class="priority-note"></p></div>
+        <label class="ding-task" hidden><input type="checkbox" name="notify-dingtalk">结束时在钉钉群通知我</label>
         <label><input type="checkbox" name="interactive">GPU 交互终端（申请一次卡，连续运行多个命令）</label>
         <label>训练命令<textarea name="command" rows="3" required spellcheck="false">python train.py</textarea></label>
         <p class="muted">代码、环境、HOME 和输出持续保留；目录自行组织。断开 GPU 终端不释放卡，退出 shell 或取消任务才释放。</p>
-        <div id="training-data-field">训练直接读取共享 HDD <code>/datasets</code>（只读）；终端可在该目录整理数据。</div>
+        <div id="training-data-field">训练直接读取共享 <code>/datasets</code>（只读）；终端可在该目录整理数据。</div>
         <div class="training-advanced">${schedulingFields()}${elasticFields()}${placementFields()}</div><button type="submit" class="button primary">提交训练</button>
       </form></details>`;
       adaptWorkspace();
-      projectManagement=createProjectManagement({getContext:()=>({owner:actor,ownerId:projectOwner,isAdmin:store.principal?.role==='admin',machine,project,info:currentProject(),token:currentToken(),enabled:enabled(),locked:operationBusy||projectBusy,maintenance:!!maintenanceFor(store.data?.operationalMaintenance,machine)}),call:projectCall,run:(button,fn)=>guarded(button,fn,true),refresh:async options=>{if(options?.retired&&options.retired.machine===machine&&options.retired.project===project){catalog=catalog.filter(x=>x.project!==project||projectOwner&&x.ownerId!==projectOwner);rememberCatalog();project='';epoch++;clearFileContext();renderProject();notifyContext();return;}if(options?.presentationOnly){renderProject();return;}if(options?.restored){const token=currentToken(),listing=projectDirectoryListing(await projectCall('projects.list',{machine}));if(token!==currentToken())return;directory.set(machine,listing);catalog=listing.projects;renderProject();return;}const token=currentToken();await readProjectStatus(context(),token);if(token===currentToken())renderProject();},select:async(server,id,ownerId)=>{await selectMachine(server);const entries=directoryEntries(),entry=entries.find(row=>row.machine===server&&row.info.project===id&&(!ownerId||row.info.ownerId===ownerId));await selectProject(entry?projectDirectoryValue(entry,entries,machine):id);}});
+      projectManagement=createProjectManagement({getContext:()=>({owner:actor,ownerId:projectOwner,isAdmin:store.principal?.role==='admin',machine,project,info:currentProject(),token:currentToken(),enabled:enabled(),locked:operationBusy||projectBusy,maintenance:!!maintenanceFor(store.data?.operationalMaintenance,machine)}),call:projectCall,run:(button,fn)=>guarded(button,fn,true),refresh:async options=>{if(options?.retired&&options.retired.machine===machine&&options.retired.project===project){catalog=catalog.filter(x=>x.project!==project||projectOwner&&x.ownerId!==projectOwner);rememberCatalog();project='';epoch++;clearWorkspaceContext();renderProject();notifyContext();return;}if(options?.presentationOnly){renderProject();return;}if(options?.restored){const token=currentToken(),listing=projectDirectoryListing(await projectCall('projects.list',{machine}));if(token!==currentToken())return;directory.set(machine,listing);catalog=listing.projects;renderProject();return;}const token=currentToken();await readProjectStatus(context(),token);if(token===currentToken())renderProject();},select:async(server,id,ownerId)=>{await selectMachine(server);const entries=directoryEntries(),entry=entries.find(row=>row.machine===server&&row.info.project===id&&(!ownerId||row.info.ownerId===ownerId));await selectProject(entry?projectDirectoryValue(entry,entries,machine):id);}});
       query('.workspace-context').append(projectManagement.element);notifyContext();
     }
-    const machines=store.data?.machines||[],next=JSON.stringify(machines);
-    if(machineIdentity!==next){machineIdentity=next;const options='<option value="">请选择服务器</option>'+machines.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('');for(const name of ['workspace-machine','machine','terminal-machine','file-machine'])query(`[name=${name}]`).innerHTML=options;if(!machines.some(item=>item.id===machine)){machine='';project='';projectOwner='';catalog=[];epoch++;clearFileContext();notifyContext();}syncMachineFields();}
+    const machines=projectMachines(),next=JSON.stringify(machines);
+    if(machineIdentity!==next){machineIdentity=next;const option=item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`,borrowed=machines.filter(item=>borrowedMachine(store,item.id));
+      const options='<option value="">请选择服务器</option>'+machines.filter(item=>!borrowed.includes(item)).map(option).join('')+(borrowed.length?`<optgroup label="其他团队（借用）">${borrowed.map(option).join('')}</optgroup>`:'');for(const name of ['workspace-machine','machine','terminal-machine','file-machine'])query(`[name=${name}]`).innerHTML=options;if(!machines.some(item=>item.id===machine)){machine='';project='';projectOwner='';catalog=[];epoch++;clearWorkspaceContext();notifyContext();}
+      // A single usable server is the only choice: preselect it as if the member had picked it.
+      if(machines.length===1){focusMachine=machines[0].id;if(!machine){machine=focusMachine;catalog=directory.get(machine)?.projects||[];notifyContext();}}
+      syncMachineFields();}
     ensureDirectory();
     resultAccess.sync();renderProject();
     if(!deepLinkHandled){deepLinkHandled=true;const id=new URL(location.href).searchParams.get('job');if(id&&store.jobs.some(job=>job.id===id))diagnostics.openLogs(id,'overview');}
@@ -649,10 +770,13 @@ export function executionUI(store,refresh,toast){
     if(directoryRead)await directoryRead;
     if(!matches()||token!==currentToken()||!pageActive||!isVisible())return;
     if(projectBusy||operationBusy){toast('当前项目正在处理中，请稍后。');return;}
-    const entries=directoryEntries(),entry=entries.find(row=>row.machine===detail.machine&&row.info.project===detail.project&&(!detail.ownerId||row.info.ownerId===detail.ownerId)&&row.info.environmentMode==='oci');
+    const requested=row=>row.machine===detail.machine&&row.info.project===detail.project&&(!detail.ownerId||row.info.ownerId===detail.ownerId)&&row.info.environmentMode==='oci';
+    let entries=directoryEntries(),entry=entries.find(requested);
+    if(!entry&&detail.refresh){activateProjectActivity();await loadDirectory();if(!matches())return;entries=directoryEntries();entry=entries.find(requested);}
     if(!entry){toast('项目暂不可用，请刷新。');return;}
     await selectProject(projectDirectoryValue(entry,entries,machine));
     if(matches()&&detail.view==='trash'&&machine===detail.machine&&project===detail.project){const trash=projectManagement.element.querySelector('.project-trash');if(trash){projectManagement.element.open=true;trash.open=true;trash.scrollIntoView({block:'nearest'});}else toast('回收站暂不可用');}
+    return context();
   };
   return render;
 }
@@ -664,6 +788,7 @@ export function nativeOwnerLabel(job){
   return typeof owner==='string'&&owner?`原生用户 ${owner}`:null;
 }
 export function taskIdentityHTML(job){
+  if(job.source==='borrowed')return `<strong>${escape(job.name)}</strong> <small>借用 · ${escape(job.submitter.name)}</small>`;
   const nativeOwner=nativeOwnerLabel(job),name=nativeOwner||job.submitter?.name||job.submitterName||job.username||'未知提交者',username=nativeOwner?null:job.submitter?.username||job.username;
   return `<strong>${escape(job.name)}</strong><small>${escape(name)}${username&&username!==name?'（'+escape(username)+'）':''} · ${escape(job.id)}</small>
     <p class="task-description">${escape(job.description||'未填写描述')}</p>${job.source==='native'?'<small>未关联平台提交记录</small>':''}`;

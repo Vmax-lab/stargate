@@ -1,10 +1,15 @@
 """One original-key upload; size + durable offset + same-directory rename."""
-import base64,contextlib,fcntl,importlib.util,os,stat,time,uuid
+import base64,contextlib,errno,fcntl,functools,importlib.util,os,stat,time,uuid
 from pathlib import Path
 
+@functools.lru_cache(maxsize=None)
 def module(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
+
+class OffsetOutOfOrder(ValueError):
+    code='UPLOAD_OFFSET_OUT_OF_ORDER'
+
 
 class Uploads:
     def __init__(self,config,user,*,root=None,config_path=None):
@@ -30,46 +35,79 @@ class Uploads:
         return self.d.dataset_root(self.config,args['dataset'],create=True)
 
     def process(self,action,args):
+        try:return self._process(action,args)
+        except OSError as error:
+            if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
+            raise ValueError(self.s.storage_error(self.config,error,self.root)) from None
+
+    def write_chunk(self,row,root,fd,raw,offset,limit):
+        if type(offset) is not int or offset<0 or offset+len(raw)>row['totalSize'] or len(raw)>limit:raise ValueError('上传分块大小或偏移超出范围。')
+        part=os.open(row['temp'],os.O_RDWR|os.O_NOFOLLOW,dir_fd=fd)
+        try:
+            current=os.fstat(part).st_size
+            # A process can die after pwrite but before the durable offset record.
+            # Discard only that unacknowledged tail before accepting a retry.
+            if current>row['offset']:os.ftruncate(part,row['offset']);current=row['offset']
+            if offset>current or current<row['offset']:raise ValueError('上传偏移不连续，请查询原编号后续传。')
+            if offset+len(raw)>current:
+                self.s.require_workspace_space(root,needed=offset+len(raw)-current,target_fd=fd)
+                at=max(0,current-offset)
+                while at<len(raw):at+=os.pwrite(part,raw[at:],offset+at)
+                os.fsync(part)
+            row['offset']=os.fstat(part).st_size
+        finally:os.close(part)
+
+    def write_request(self,key,offset,raw):
+        """One direct HTTP body, with one data sync and one durable offset update."""
+        try:
+            with self.locked(key) as record, contextlib.ExitStack() as transfer:
+                row=self.s.read_json(record)
+                root=transfer.enter_context(self.d.transfer_root(self.config,row['root']))
+                if row['state'] in ('COMPLETE','CANCELED','COMMITTING'):return self.view(row)
+                if offset!=row['offset']:
+                    raise OffsetOutOfOrder('前一块尚未写完或偏移已改变，请查询原上传进度。')
+                with self.d.parent(root,row['path'],datasets_root=self.config['datasetsRoot'] if row.get('project') else None) as (fd,name):
+                    self.write_chunk(row,root,fd,raw,offset,16*1024**2)
+                self.s.atomic_json(record,row)
+                return self.view(row)
+        except OSError as error:
+            if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
+            raise ValueError(self.s.storage_error(self.config,error,self.root)) from None
+
+    def _process(self,action,args):
         key=args['key']
-        with self.locked(key) as record:
+        with self.locked(key) as record, contextlib.ExitStack() as transfer:
             if action=='begin':
                 root=self.target(args);path=self.d.relative(args['path']);size=args['totalSize']
                 if type(size) is not int or size<0:raise ValueError('上传大小必须为非负字节数。')
                 request={'root':str(root),'path':path,'totalSize':size,'executable':bool(args.get('executable',False))}
                 if record.exists():
                     row=self.s.read_json(record)
-                    if row['request']!=request:raise ValueError('原上传编号已用于不同请求，请恢复原请求或开始新上传。')
+                    original=row['request']
+                    if original['root']!=str(root):
+                        current=transfer.enter_context(self.d.transfer_root(self.config,original['root']))
+                        original={**original,'root':str(current)}
+                    if original!=request:raise ValueError('原上传编号已用于不同请求，请恢复原请求或开始新上传。')
                     return self.view(row)
-                with self.d.parent(root,path,create=True) as (fd,name):
+                with self.d.parent(root,path,create=True,datasets_root=self.config['datasetsRoot'] if args.get('project') else None) as (fd,name):
                     self.s.require_workspace_space(root,needed=size,target_fd=fd)
                     temp='.upload-'+key;part=os.open(temp,os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600,dir_fd=fd);os.close(part);os.fsync(fd)
                 row={**request,'request':request,'key':key,'state':'UPLOADING','offset':0,'temp':temp,
-                     'dataset':args.get('dataset'),'actor':args.get('actor',{'userId':self.user}),'createdAt':time.time()}
+                     'dataset':args.get('dataset'),'project':args.get('project'),'actor':args.get('actor',{'userId':self.user}),'createdAt':time.time()}
                 self.s.atomic_json(record,row);return self.view(row)
             if action=='status' and not record.exists():return {'key':key,'state':'ABSENT','offset':0,'totalSize':None}
-            row=self.s.read_json(record);root=self.d.require_data_path(self.config,row['root'])
+            row=self.s.read_json(record)
+            root=transfer.enter_context(self.d.transfer_root(self.config,row['root']))
             if action in ('status','resume','routes'):return self.view(row)
             if row['state'] in ('COMPLETE','CANCELED'):return self.view(row)
-            with self.d.parent(root,row['path']) as (fd,name):
+            with self.d.parent(root,row['path'],datasets_root=self.config['datasetsRoot'] if row.get('project') else None) as (fd,name):
                 if action in ('cancel','discard'):
                     try:os.unlink(row['temp'],dir_fd=fd)
                     except FileNotFoundError:pass
                     os.fsync(fd);row['state']='CANCELED'
                 elif action=='chunk':
                     raw=base64.b64decode(args['data'],validate=True);offset=args['offset']
-                    if type(offset) is not int or offset<0 or offset+len(raw)>row['totalSize'] or len(raw)>1024**2:raise ValueError('上传分块大小或偏移超出范围。')
-                    part=os.open(row['temp'],os.O_RDWR|os.O_NOFOLLOW,dir_fd=fd)
-                    try:
-                        current=os.fstat(part).st_size
-                        if offset>current:raise ValueError('上传偏移不连续，请查询原编号后续传。')
-                        if offset+len(raw)>current:
-                            self.s.require_workspace_space(root,needed=offset+len(raw)-current,target_fd=fd)
-                            # A retry may overwrite an unacknowledged tail at the same offset.
-                            at=0
-                            while at<len(raw):at+=os.pwrite(part,raw[at:],offset+at)
-                            os.fsync(part)
-                        row['offset']=os.fstat(part).st_size
-                    finally:os.close(part)
+                    self.write_chunk(row,root,fd,raw,offset,1024**2)
                 elif action=='finish':
                     if 'executable' in args:row['executable']=bool(args['executable'])
                     try:part=os.open(row['temp'],os.O_RDWR|os.O_NOFOLLOW,dir_fd=fd)

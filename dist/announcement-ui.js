@@ -6,6 +6,14 @@ export function createAnnouncementUI(store){
   dialog.setAttribute('aria-labelledby','announcement-title');dialog.setAttribute('aria-describedby','announcement-body');
   dialog.innerHTML='<header><span id="announcement-type">公告</span><h2 id="announcement-title">公告</h2><p id="announcement-meta"></p></header><div id="announcement-body" tabindex="0"></div><p id="announcement-error" role="status"></p><footer><button class="button" id="announcement-later" type="button">稍后再看</button><button class="button primary" id="announcement-ack" type="button">我知道了</button></footer>';
   document.body.append(dialog);
+  const banner=document.createElement('aside');
+  banner.id='storage-alerts';banner.hidden=true;banner.setAttribute('role','status');
+  document.querySelector('main')?.prepend(banner);
+  function renderAlerts(alerts=[]){
+    const text=alerts.length?'数据盘预警 · 请及时备份并清理个人文件　'+alerts.map(a=>a.summary).join('；'):'';
+    if(banner.textContent!==text)banner.textContent=text;
+    banner.hidden=!text;banner.classList.toggle('urgent',alerts.some(a=>a.level>=95));
+  }
   const q=selector=>dialog.querySelector(selector),deferred=new Set();
   let identity='',current=null,request=0,loading=false;
   const actor=()=>store.principal?`${store.principal.userId}:${store.authGeneration||0}`:'';
@@ -32,12 +40,13 @@ export function createAnnouncementUI(store){
   }
   function sync(){
     if(identity!==actor()){identity=actor();deferred.clear();clear();}
+    renderAlerts(identity?store.data?.announcements?.alerts:[]);
     if(!identity){clear();return;}
     if(current){
       const fresh=pending().find(item=>item.id===current.id);
       if(!fresh||fresh.revision!==current.revision)clear();else return;
     }
-    if(document.hidden||document.querySelector('dialog[open]'))return;
+    if(document.hidden||document.querySelector('dialog[open],#startup-wordmark:not([hidden])'))return;
     const next=pending().find(item=>!deferred.has(key(item)));
     if(next)void show(next);
   }
@@ -56,10 +65,10 @@ export function createAnnouncementUI(store){
       q('#announcement-ack').disabled=false;
     }
   });
-  // Login and unrelated editors may already own the top layer. Open as soon as
+  // Login, unrelated editors and the opening may already own the screen. Open as soon as
   // they close, rather than hiding or interrupting their unfinished controls.
   document.addEventListener('close',()=>queueMicrotask(sync),true);
   document.addEventListener('visibilitychange',sync);
-  store.onAuthChange(()=>{identity='';deferred.clear();clear();});
+  store.onAuthChange(()=>{identity='';renderAlerts();deferred.clear();clear();});
   return ()=>queueMicrotask(sync);
 }

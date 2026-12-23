@@ -1,6 +1,7 @@
-FROM fedora:42
+# 官方镜像从 ECR Public 的 Docker 官方镜像库拉（与 Docker Hub 同一内容、同一 digest）：Docker Hub 对匿名拉取按 IP 限次，CI 共享出口常被 429。
+FROM public.ecr.aws/docker/library/fedora:42
 ENV container=docker
-RUN dnf -y -q install systemd openssh-server openssh-clients python3 python3.10 bubblewrap slirp4netns podman crun shadow-utils skopeo procps-ng psmisc iproute util-linux findutils git e2fsprogs \
+RUN dnf -y -q install systemd openssh-server openssh-clients python3 python3.10 bubblewrap slirp4netns podman crun shadow-utils skopeo procps-ng psmisc iproute util-linux findutils git e2fsprogs xfsprogs \
  && dnf clean all \
  && systemctl mask systemd-firstboot.service console-getty.service getty.target systemd-udevd.service \
  && useradd --create-home --shell /bin/bash --uid 1001 gpuops \

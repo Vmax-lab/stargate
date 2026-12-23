@@ -3,17 +3,20 @@ import {open} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {isAbsolute} from 'node:path';
 import {JOB_TERMINAL,jobFeedbackText} from './dist/job-progress.js';
+import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const CAPACITY=10000,MAX_KEYS=128,RETENTION=7*86400;
 const ownerId=value=>typeof value==='string'&&/^(builtin-admin|demo-user-[0-9]+)$/.test(value);
 const eventHash=JSON.stringify;
+const visibleTo=(user,job)=>!job.machine||canUseMachine(user,job.machine);
 
-async function privateFile(path,limit){
+export async function privateFile(path,limit,{mode}={}){
   if(typeof path!=='string'||!isAbsolute(path))throw Error('Notification files require absolute paths');
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const info=await file.stat();
+    if(mode!==undefined&&(info.mode&0o7777)!==mode)throw Error('Invalid notification file permissions');
     if(!info.isFile()||info.mode&0o077||info.size>limit)throw Error('Notification file must be a private regular file within its size limit');
     const raw=await file.readFile('utf8');if(Buffer.byteLength(raw)>limit)throw Error('Notification file exceeds its size limit');return raw;
   }finally{await file.close();}
@@ -48,6 +51,8 @@ export async function loadTelegramNotifications(path,{fetchImpl=fetch}={}){
 function notificationEvents(job){
   const events=[],attempt=job.latestAttempt?.id||job.nodeJobId||'unassigned';
   if(JOB_TERMINAL.has(job.state))events.push({key:eventHash(['terminal',job.state]),kind:'任务已完成／结束',terminal:true});
+  // Borrowed work: the other team took its card back and the job waits for another idle card.
+  if(job.borrow&&job.state==='PENDING'&&job.latestAttempt?.state==='PREEMPTED')events.push({key:eventHash(['preempted',attempt]),kind:'对方团队收回了显卡，任务已自动重新排队'});
   const progress=job.progress,s=progress?.snapshot;
   if(!JOB_TERMINAL.has(job.state)&&progress?.reported&&s){
     if(['warning','error'].includes(s.severity))events.push({key:eventHash(['problem',attempt,s.severity,s.phase,s.message]),kind:'训练报告'+(s.severity==='error'?'异常':'警告')});
@@ -64,6 +69,7 @@ export function installJobNotifications(service,config,{clock=()=>Date.now()/100
     clearInterval(service.notificationTimer);
     service.jobNotificationState=(job,userId)=>({configured:!!config?.chatByUserId?.[userId],enabled:false,pending:null,failed:null,degraded:true});
     service.configureJobNotification=()=>fail('通知存储暂不可用；训练状态不受影响。',503);
+    service.notifyGpuRelease=()=>{};
     service.captureJobNotifications=()=>{};service.flushJobNotifications=async()=>{};
   }
 }
@@ -87,27 +93,41 @@ function installNotificationStore(service,config,{clock,timer}){
   service.configureJobNotification=(principal,args)=>{
     args=selectFields(args,['jobId','enabled']);
     if(Object.hasOwn(args,'enabled')&&typeof args.enabled!=='boolean')fail('通知参数无效。');
-    const user=service.store.get(principal.userId),job=service.store.jobs.find(j=>j.id===args.jobId);
+    const user=service.store.get(principal.userId),job=service.job(args.jobId);
     if(!user.enabled)fail('请重新登录。',403);
     if(!job)fail('任务不存在。',404);
+    if(job.machine)assertMachineAccess(user,job.machine,service.machines);
     if(!Object.hasOwn(args,'enabled'))return service.jobNotificationState(job,user.id);
     if(args.enabled&&(!config?.chatByUserId?.[user.id]||JOB_TERMINAL.has(job.state)))fail('请先由管理员配置你的 Telegram 收件人；只能开启待完成任务通知。',409);
     db.exec('BEGIN IMMEDIATE');
     try{
       db.prepare("INSERT INTO job_notification_subscriptions_v2(job_id,user_id,enabled) VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET user_id=excluded.user_id,enabled=excluded.enabled,generation=generation+(enabled<>excluded.enabled),seen_keys=CASE WHEN enabled=excluded.enabled THEN seen_keys ELSE '[]' END").run(job.id,user.id,args.enabled?1:0);
-      if(!args.enabled)db.prepare("DELETE FROM job_notification_outbox_v2 WHERE job_id=? AND state IN ('QUEUED','SENDING')").run(job.id);
+      if(!args.enabled)db.prepare("DELETE FROM job_notification_outbox_v2 WHERE job_id=? AND generation>0 AND state IN ('QUEUED','SENDING')").run(job.id);
       service.audit(principal.username,'notifications.job',job.id,args.enabled?'enabled':'disabled');db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
     return service.jobNotificationState(job,user.id);
+  };
+  // Generation zero belongs to the submitter, independent of progress subscriptions.
+  const recipient=(job,id)=>job?.userId===id&&config?.chatByUserId?.[id]&&
+    service.store.users.some(user=>user.id===id&&user.enabled&&visibleTo(user,job));
+  service.notifyGpuRelease=job=>{
+    if(!recipient(job,job.userId)||db.prepare('SELECT count(*) n FROM job_notification_outbox_v2').get().n>=CAPACITY)return;
+    const key=eventHash(['gpu-idle-release',job.gpuRelease.attemptId]),now=clock();
+    const message='任务 '+job.id+' 已释放显卡。连续 30 分钟没有使用显卡，本次运行改用 CPU。需要显卡请另提任务。';
+    db.prepare('INSERT OR IGNORE INTO job_notification_outbox_v2(job_id,user_id,generation,event_key,payload,next_at,created_at) VALUES(?,?,0,?,?,?,?)').run(job.id,job.userId,key,message,now,now);
   };
   service.captureJobNotifications=()=>{
     if(service.globalMaintenanceActive?.())return;
     const now=clock();
     db.prepare('DELETE FROM job_notification_outbox_v2 WHERE created_at<?').run(now-RETENTION);
+    if(!config)db.prepare("DELETE FROM job_notification_outbox_v2 WHERE generation=0 AND state IN ('QUEUED','SENDING')").run();
+    // Borrowed work notifies its submitter without asking; turning it off stays off.
+    for(const job of service.store.jobs)if(job.borrow&&!JOB_TERMINAL.has(job.state)&&config?.chatByUserId?.[job.userId])
+      db.prepare('INSERT OR IGNORE INTO job_notification_subscriptions_v2(job_id,user_id,enabled) VALUES(?,?,1)').run(job.id,job.userId);
     for(const sub of db.prepare('SELECT * FROM job_notification_subscriptions_v2').all()){
-      const job=service.store.jobs.find(j=>j.id===sub.job_id),user=service.store.users.find(u=>u.id===sub.user_id);
-      if(!job||!user?.enabled||!config?.chatByUserId?.[sub.user_id]||!sub.enabled){
-        db.prepare("DELETE FROM job_notification_outbox_v2 WHERE job_id=? AND state IN ('QUEUED','SENDING')").run(sub.job_id);
+      const job=service.job(sub.job_id),user=service.store.users.find(u=>u.id===sub.user_id);
+      if(!job||!user?.enabled||!visibleTo(user,job)||!config?.chatByUserId?.[sub.user_id]||!sub.enabled){
+        db.prepare("DELETE FROM job_notification_outbox_v2 WHERE job_id=? AND generation>0 AND state IN ('QUEUED','SENDING')").run(sub.job_id);
         if(!job||!user)db.prepare('DELETE FROM job_notification_subscriptions_v2 WHERE job_id=?').run(sub.job_id);
         continue;
       }
@@ -145,9 +165,11 @@ function installNotificationStore(service,config,{clock,timer}){
           if(service.closing||service.globalMaintenanceActive?.())return null;
           const candidate=db.prepare("SELECT * FROM job_notification_outbox_v2 WHERE state='QUEUED' AND next_at<=? ORDER BY id LIMIT 1").get(clock());
           if(candidate){
-            const user=service.store.users.find(u=>u.id===candidate.user_id),job=service.store.jobs.find(j=>j.id===candidate.job_id);
+            const user=service.store.users.find(u=>u.id===candidate.user_id),job=service.job(candidate.job_id);
             const subscription=db.prepare('SELECT enabled,generation FROM job_notification_subscriptions_v2 WHERE job_id=? AND user_id=?').get(candidate.job_id,candidate.user_id);
-            if(!user?.enabled||!job||subscription?.enabled!==1||subscription.generation!==candidate.generation||!config.chatByUserId[candidate.user_id]){
+            const allowed=candidate.generation===0?recipient(job,candidate.user_id):
+              subscription?.enabled===1&&subscription.generation===candidate.generation;
+            if(!user?.enabled||!job||!visibleTo(user,job)||!allowed||!config.chatByUserId[candidate.user_id]){
               db.prepare('DELETE FROM job_notification_outbox_v2 WHERE id=?').run(candidate.id);return {discarded:true};
             }
             if(candidate.attempts>=10){
@@ -159,6 +181,10 @@ function installNotificationStore(service,config,{clock,timer}){
         });
         if(!row)break;
         if(row.discarded)continue;
+        const user=service.store.users.find(user=>user.id===row.user_id),job=service.job(row.job_id);
+        if(!user?.enabled||!job||!visibleTo(user,job)||(row.generation===0&&!recipient(job,row.user_id))){
+          await service.enqueue(()=>db.prepare('DELETE FROM job_notification_outbox_v2 WHERE id=?').run(row.id));continue;
+        }
         let error;
         try{await config.send(config.chatByUserId[row.user_id],row.payload);}catch(value){error=value;}
         if(service.closing)return;

@@ -20,7 +20,7 @@ for(const width of [1440,390,320])for(const name of ['alice','bob']){
 for(let n=1;n<=8;n++)seedAccounts(service,{...admin,id:'demo-user-crew-'+n,username:'crew-'+n,name:'组员 '+n,role:'member'});
 const token=user=>service.issueSession({userId:user.id,username:user.username,role:user.role});
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','copy-help','community','collab-room'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{padding:16px;max-width:1280px;margin:auto;box-sizing:border-box}</style>
 <body class="sb"><p id="fake-nav"><a href="#community" data-nav="community">协作</a></p><main><section id="page-community"></section></main><script type="module">
 import {createCommunityUI,renderChatMentionBadge} from '/community-ui.js';
@@ -28,7 +28,11 @@ const actor=new URL(location.href).searchParams.get('actor'),get=async(path,body
 window.calls=[];const initial=await get('/state');
 const store={...initial,authGeneration:1,jobs:[],onAuthChange(){},async call(op,args={}){calls.push({op,args});return get('/call',{op,args});},async refresh(){}};
 window.store=store;const renderCommunity=createCommunityUI(store,()=>{});
-renderCommunity(true);renderChatMentionBadge(store);window.ready=true;
+renderCommunity(true);renderChatMentionBadge(store);
+// The community view picks its wide or narrow layout (tabs hidden or shown) in its first ResizeObserver callback, which the
+// browser delivers in the first rendering update, after this script. A task queued from that frame's animation callback runs
+// once the whole update (layout and resize observers included) is done, so "ready" means rendered and laid out.
+requestAnimationFrame(()=>setTimeout(()=>{window.ready=true;}));
 </script></html>`;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'),user=actors[url.searchParams.get('actor')];
@@ -76,11 +80,16 @@ try{
     await input.press('Escape');await input.fill('mail@b');assert.equal(await page.locator('.chat-mention-list').isVisible(),false,'an e-mail address is not a mention');await input.fill('');
     // @ suggests members; Enter picks one instead of sending.
     await input.pressSequentially('@bob-'+width);const list=page.locator('.chat-mention-list');await list.waitFor({state:'visible'});
-    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
+    assert.match(await list.textContent(),new RegExp('鲍勃 '+width));if(width<760)assert.ok(await page.locator('.chat-mention-option').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44)),'mention rows are 44px targets on phones');assert.doesNotMatch(await list.textContent(),/alice/,'no self-mention');
     await input.press('Enter');assert.equal(await input.inputValue(),`@bob-${width} `);assert.equal(await list.isVisible(),false);
     await input.pressSequentially('看下');
     await page.locator('.chat-tool[aria-label="插入表情"]').click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     const box=await page.locator('.chat-emoji-panel').boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width,'emoji panel stays on screen');
+    if(width<760)assert.ok(await page.locator('.chat-emoji').evaluateAll(nodes=>nodes.every(n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;})),'emoji are 44px targets on phones');
+    // The emoji button toggles the panel wherever it is hit, the icon inside it included.
+    const emojiIcon=page.locator('.chat-tool[aria-label="插入表情"] svg');await emojiIcon.click();
+    assert.equal(await page.locator('.chat-emoji-panel').isVisible(),false,'tapping the emoji icon closes the panel');assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').getAttribute('aria-expanded'),'false');
+    await emojiIcon.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
     await page.locator('.chat-emoji',{hasText:'👍'}).click();assert.equal(await input.inputValue(),`@bob-${width} 看下👍`);
     await input.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.chat-message').length===2);
     assert.equal(service.db.prepare('SELECT count(*) AS n FROM community_chat_mentions_v2 WHERE user_id=?').get(actors['bob-'+width].id).n,1);
@@ -89,8 +98,12 @@ try{
       const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=1200;const c=canvas.getContext('2d');c.fillStyle='#3a6';c.fillRect(0,0,2400,1200);c.fillStyle='#fff';c.fillRect(200,200,800,400);
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),files=new DataTransfer();files.items.add(new File([blob],'shot.png',{type:'image/png'}));
       input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+      // Move before the asynchronous decoder can resume.
+      input.closest('.chat-tools').querySelector('[aria-label="插入表情"]').focus();
     });
-    await page.locator('.chat-attachment img').waitFor({state:'visible'});await input.press('Enter');
+    await page.locator('.chat-attachment img').waitFor({state:'visible'});
+    assert.equal(await page.locator('.chat-tool[aria-label="插入表情"]').evaluate(el=>el.matches(':focus')),true);
+    if(width<760)assert.ok((await page.locator('.chat-attachment button').boundingBox()).height>=44,'the remove-picture button is a 44px target on phones');await input.press('Enter');
     await page.waitForFunction(()=>document.querySelector('.chat-message:last-child .chat-image img')?.naturalWidth>0);
     const picture=(await sent(page)).at(-1).image;assert.equal(picture.width,1600);assert.equal(picture.height,800);assert.ok(['image/webp','image/jpeg'].includes(picture.type));
     assert.equal(await page.locator('.chat-attachment').isVisible(),false);

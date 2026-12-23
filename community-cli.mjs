@@ -6,7 +6,8 @@ export const communityHelp=`gpuctl community announcements
 gpuctl community ack ID --revision N
 gpuctl community posts [--kind feedback|discussion|announcement]
 gpuctl community show ID
-gpuctl community post --title TITLE --body-file FILE [--kind feedback|discussion|announcement] [--pin] [--key UUID]
+gpuctl community post --title TITLE --body-file FILE [--kind feedback|discussion|announcement] [--pin] [--dingtalk on|off] [--key UUID]
+公告默认同步至本站已配置的钉钉群。编辑和删除不会更新群消息。
 gpuctl community edit ID [--title TITLE] [--body-file FILE] [--status open|investigating|resolved|closed]
 gpuctl community pin ID on|off
 gpuctl community comment ID --body TEXT [--key UUID]
@@ -26,6 +27,7 @@ export async function showCLIAnnouncements(call,pending,write=message=>process.s
       write(`\n========== 未读重要公告 ${visible(post.id)} · 第 ${post.revision} 版 ==========\n${visible(post.title)}\n\n${visible(post.body)}\n\n阅读处理后明确确认：gpuctl community ack ${visible(post.id)} --revision ${post.revision}\n未确认将继续提醒；公告不会被自动执行或标记已读。\n================================================\n`);
     }catch(error){write('未读公告读取失败，请运行 gpuctl community announcements：'+visible(error.message)+'\n');}
   }
+  return pending?.filter(post=>post.author?.id==='system:storage');
 }
 const common=['url','session-file','json','machines'];
 const fail=message=>{throw Error(message);};
@@ -47,7 +49,7 @@ export async function runCommunityCommand({positionals,options={},training=[],ca
   if(positionals[0]!=='community'||training.length)fail(communityHelp);
   if(options.machines?.length)fail('Community commands do not take a machine.');
   const command=positionals[1]||'posts',tail=positionals.slice(2);
-  const spec={announcements:{n:0,opts:[]},ack:{n:1,opts:['revision']},posts:{n:0,opts:['kind','status','cursor','limit']},show:{n:1,opts:[]},post:{n:0,opts:['kind','title','body','body-file','pin','key','announcement-type',...appearanceOptions]},edit:{n:1,opts:['title','body','body-file','status',...appearanceOptions]},pin:{n:2,opts:[]},comment:{n:1,opts:['body','body-file','key']},comments:{n:1,opts:['cursor','limit']},chat:{n:0,opts:['body','body-file','key','cursor','limit']}}[command];
+  const spec={announcements:{n:0,opts:[]},ack:{n:1,opts:['revision']},posts:{n:0,opts:['kind','status','cursor','limit']},show:{n:1,opts:[]},post:{n:0,opts:['kind','title','body','body-file','pin','key','announcement-type','dingtalk',...appearanceOptions]},edit:{n:1,opts:['title','body','body-file','status',...appearanceOptions]},pin:{n:2,opts:[]},comment:{n:1,opts:['body','body-file','key']},comments:{n:1,opts:['cursor','limit']},chat:{n:0,opts:['body','body-file','key','cursor','limit']}}[command];
   if(!spec||tail.length!==spec.n||Object.keys(options).some(key=>![...common,...spec.opts].includes(key)))fail(communityHelp);
   const request=async(op,args)=>(await call('community.'+op,args)).result;
   const paging=()=>({...((options.limit!==undefined)?{limit:integer(options.limit,'--limit',command==='posts'?50:100)}:{}),...(options.cursor?{cursor:options.cursor}:{})});
@@ -65,9 +67,10 @@ export async function runCommunityCommand({positionals,options={},training=[],ca
   if(command==='post'){
     const kind=options.kind||'feedback';if(!['feedback','discussion','announcement'].includes(kind))fail('Use --kind feedback|discussion|announcement.');
     if(kind!=='announcement'&&(options.pin!==undefined||options['announcement-type']!==undefined))fail('--pin and --announcement-type require --kind announcement.');
+    if(options.dingtalk!==undefined&&(kind!=='announcement'||!['on','off'].includes(options.dingtalk)))fail('--dingtalk on|off 只用于 --kind announcement。');
     const title=content(options.title,120,'Title'),text=await body(options,8000);
     if(kind!=='announcement'&&appearanceOptions.some(k=>options[k]!==undefined))fail('公告布局和颜色只用于 --kind announcement。');
-    return create('posts.create',{kind,title,body:text,...appearanceArgs(options),...(kind==='announcement'?{announcementType:options['announcement-type']||'notice',...(options.pin?{pinned:true}:{})}:{})});
+    return create('posts.create',{kind,title,body:text,...appearanceArgs(options),...(options.dingtalk===undefined?{}:{dingtalk:options.dingtalk==='on'}),...(kind==='announcement'?{announcementType:options['announcement-type']||'notice',...(options.pin?{pinned:true}:{})}:{})});
   }
   if(command==='edit'){
     if(options.status!==undefined&&!['open','investigating','resolved','closed'].includes(options.status))fail('Use --status open|investigating|resolved|closed for feedback posts.');
@@ -82,7 +85,7 @@ export async function runCommunityCommand({positionals,options={},training=[],ca
 
 export function formatCommunityResult(result){
   if(result.acknowledged)return `公告 ${visible(result.id)} 第 ${result.revision} 版已确认。`;
-  const row=item=>`${item.id} · ${item.kind||'消息'}${item.pinned?' · 置顶':''}${item.kind==='announcement'&&item.revision?' · 第 '+item.revision+' 版':''}${item.title?' · '+item.title:''}\n${item.body||''}${item.image?(item.body?' ':'')+'[图片，请在网页查看]':''}`;
+  const row=item=>`${item.id} · ${item.kind||'消息'}${item.pinned?' · 置顶':''}${item.kind==='announcement'&&item.revision?' · 第 '+item.revision+' 版':''}${item.dingtalk?' · 钉钉群 '+item.dingtalk:''}${item.title?' · '+item.title:''}\n${item.body||''}${item.image?(item.body?' ':'')+'[图片，请在网页查看]':''}`;
   if(result.deleted)return visible(`内容 ${result.id} 已删除或过期；没有重新发布。`);
   const items=result.posts||result.comments||result.messages||[result.post||result.comment||result.message].filter(Boolean);
   return visible((items.length?items.map(row).join('\n\n'):'暂无内容。')+(result.duplicate?'\n已确认此前提交，未重复发布。':'')+(result.nextCursor?'\n下一页：--cursor '+result.nextCursor:'')+(result.submissionKey?'\n提交键：'+result.submissionKey:''));

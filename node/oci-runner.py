@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """GPUQ-owned OCI process. All persistent mounts live on configured data disks."""
-import importlib.util,json,os,re,select,subprocess,sys,time,tempfile
+import contextlib,importlib.util,json,os,re,select,subprocess,sys,time,tempfile
 sys.dont_write_bytecode=True  # Native retries retain the immutable cohort, not a bytecode side tree.
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -84,6 +84,12 @@ def main():
         if capture.runtimefd is not None:os.close(capture.runtimefd)
 
 
+def unit_properties(requested,cfg):
+    """On another team's server our work takes CPU and disk time only when that team leaves it unused."""
+    return [f'MemoryMax={requested["memory"]}',*(['MemorySwapMax=0'] if cfg.get('memoryPool') else []),
+            f'CPUQuota={requested["cpu"]*100}%','TasksMax=2048',*(['CPUWeight=1','IOWeight=1'] if cfg.get('guest') else [])]
+
+
 def run_job(capture,*,resource_module):
     jid=sys.argv[1]
     if not re.fullmatch(r'[a-f0-9-]{36}',jid):raise ValueError('Invalid job ID')
@@ -92,8 +98,9 @@ def run_job(capture,*,resource_module):
     terminal=len(sys.argv)>2 and sys.argv[2]=='terminal'
     spec=json.loads((root/('terminals' if terminal else 'jobs')/f'{jid}.json').read_text())
     interactive=terminal or spec.get('interactive') is True
-    indices=os.environ.get('GPUQ_ASSIGNED_GPU_INDICES','').split(',')
-    uuids=os.environ.get('GPUQ_ASSIGNED_GPU_UUIDS','').split(',')
+    # A CPU-only job has empty lists, not [''].
+    indices=[v for v in os.environ.get('GPUQ_ASSIGNED_GPU_INDICES','').split(',') if v]
+    uuids=[v for v in os.environ.get('GPUQ_ASSIGNED_GPU_UUIDS','').split(',') if v]
     group=next(line.split(':',2)[2].strip() for line in Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
     unit=group.rsplit('/',1)[-1]
     if not unit.startswith('amax-term-' if terminal else 'gpuq-') or not unit.endswith('.service'):raise ValueError('Not running inside an authorized job unit')
@@ -103,17 +110,25 @@ def run_job(capture,*,resource_module):
     capture.phase='GPU_ALLOCATION'
     if terminal:indices=[];uuids=[]
     else:runtime_spec=local_module('gpuq_allocation','scheduling-policy.py').allocated_spec(spec,indices,uuids,cfg,os.environ)
-    if not terminal:
-        devices=local_module('gpuq_gpu_devices','gpu-devices.py').device_paths(uuids)
-        memory=subprocess.check_output(['/usr/bin/nvidia-smi','--id',','.join(uuids),'--query-gpu=memory.total','--format=csv,noheader,nounits'],text=True)
-        sizes=[int(line.strip()) for line in memory.splitlines()]
+    if not terminal and uuids:
+        gpu_devices=local_module('gpuq_gpu_devices','gpu-devices.py')
+        if spec.get('slice') is True:
+            # A MIG slice has no --query-gpu row: check its nodes, take its size from the scheduler.
+            gpu_devices.slice_paths(os.environ.get('GPUQ_MIG_PARENT_UUID',''),os.environ.get('GPUQ_MIG_GI',''),os.environ.get('GPUQ_MIG_CI',''))
+            sizes=[int(os.environ.get('GPUQ_MIG_MEMORY_MIB') or 0)]
+        else:
+            devices=gpu_devices.device_paths(uuids)
+            memory=subprocess.check_output(['/usr/bin/nvidia-smi','--id',','.join(uuids),'--query-gpu=memory.total','--format=csv,noheader,nounits'],text=True)
+            sizes=[int(line.strip()) for line in memory.splitlines()]
         if len(sizes)!=len(indices) or any(size<spec.get('minVramGiB',0)*1024-512 for size in sizes):raise ValueError('Allocated GPU memory does not meet request')
     # Apply limits BEFORE any untrusted code runs, inside the original GPUQ unit.
     capture.phase='RESOURCE_BUDGET'
     resources=local_module('gpuq_job_resources',resource_module)
     requested=resources.requested_limits(spec if terminal else runtime_spec,terminal,cfg)
     resources.verify_memory_pool(group,cfg)
-    subprocess.run(['/usr/bin/systemctl','--user','set-property','--runtime',unit,f'MemoryMax={requested["memory"]}',*(['MemorySwapMax=0'] if cfg.get('memoryPool') else []),f'CPUQuota={requested["cpu"]*100}%','TasksMax=2048'],env=env,check=True)
+    subprocess.run(['/usr/bin/systemctl','--user','set-property','--runtime',unit,*unit_properties(requested,cfg)],env=env,check=True)
+    # When memory runs out, the kernel ends borrowed work first; the container inherits this.
+    if cfg.get('guest'):Path('/proc/self/oom_score_adj').write_text('1000')
     # The same job UUID addresses the scheduler, controls and output directory.
     budget=resources.read_budget({**(spec if terminal else runtime_spec),'id':jid},group,uuids,terminal,config=cfg)
     cgroupfd=os.open(resources.cgroup_path(group),os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -121,21 +136,31 @@ def run_job(capture,*,resource_module):
     capture.phase='PROJECT_PREPARATION'
     store_module=local_module('gpuq_project_store','project-store.py')
     store=store_module.ProjectStore(root,config=cfg)
-    project=store.runtime_paths(spec,jid,interactive)
-    workspace=project['code']
-    # Mount by open FD to pin the directory and avoid a path replacement race.
-    workfd=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-    project_fds={name:os.open(project[name],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW) for name in ('home','output')} if project else {}
-    data=local_module('gpuq_local_data','local-data.py')
-    dataset_fds=[(data.open_directory(data.root(cfg,'datasetsRoot')),'/datasets')]
-    datafd=datalock=None
-    if project and project['environmentMode']=='oci':
-        capture.phase='OCI_EXECUTION'
-        try:
-            code=local_module('gpuq_personal_oci','personal-oci.py').run_project(cfg,{**spec,"id":jid},project,interactive,uuids,workfd,project_fds,dataset_fds,datafd,runtimefd,resourcefd,cgroupfd,stderr_sink=None if terminal else capture.stderr)
-            return code
-        finally:
-            for fd in [workfd,cgroupfd,resourcefd,*project_fds.values(),*(fd for fd,_ in dataset_fds),*([datafd] if datafd is not None else []),*([datalock] if datalock is not None else [])]:os.close(fd)
+    return execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture)
+
+
+def execute_project(store,spec,jid,interactive,cfg,uuids,runtimefd,resourcefd,cgroupfd,terminal,capture):
+    output_store=local_module('output_store','output-store.py')
+    prep_lock=contextlib.ExitStack()
+    try:
+        prep_lock.enter_context(output_store.io_lock(cfg))
+        project=store.runtime_paths(spec,jid,interactive)
+        workspace=project['code']
+        # Mount by open FD to pin the directory and avoid a path replacement race.
+        workfd=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        project_fds={name:os.open(project[name],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW) for name in ('home','output')} if project else {}
+        data=local_module('gpuq_local_data','local-data.py')
+        dataset_fds=[(data.open_directory(data.root(cfg,'datasetsRoot')),'/datasets')]
+        datafd=datalock=None
+        if project and project['environmentMode']=='oci':
+            capture.phase='OCI_EXECUTION'
+            try:
+                code=local_module('gpuq_personal_oci','personal-oci.py').run_project(cfg,{**spec,"id":jid},project,interactive,uuids,workfd,project_fds,dataset_fds,datafd,runtimefd,resourcefd,cgroupfd,stderr_sink=None if terminal else capture.stderr,on_ready=prep_lock.close)
+                return code
+            finally:
+                for fd in [workfd,cgroupfd,resourcefd,*project_fds.values(),*(fd for fd,_ in dataset_fds),*([datafd] if datafd is not None else []),*([datalock] if datalock is not None else [])]:os.close(fd)
+    finally:
+        prep_lock.close()
 
 
 if __name__ == "__main__":sys.exit(main())

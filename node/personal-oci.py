@@ -1,8 +1,25 @@
 """Rootless mutable OCI workspaces on the SSD data disk."""
-import contextlib,fcntl,importlib.util,json,os,re,select,shutil,stat,subprocess,time,uuid
+import contextlib,fcntl,importlib.util,json,os,re,select,shutil,stat,subprocess,sys,time,uuid
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 STDERR_LIMIT=65536
+PULL_TIMEOUT=1800
+PULL_RETRIES=6
+PULL_RETRY_BASE_DELAY=2
+PREPARE_UUID=re.compile(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+
+class PrepareError(ValueError):
+    def __init__(self,message,*,step,retryable=True,summary=None):
+        self.code='oci_prepare'
+        self.step=step
+        self.retryable=retryable
+        self.summary=summary or message
+        self.details={'step':step,'retryable':retryable}
+        super().__init__(message)
+
+def _is_space_error(text):
+    lower=str(text).lower()
+    return 'no space left on device' in lower or 'disk quota exceeded' in lower or '空间不足' in str(text) or '配额不足' in str(text)
 
 def module(name):
     s=importlib.util.spec_from_file_location(name,HERE/(name+'.py'))
@@ -10,6 +27,38 @@ def module(name):
 
 def need(condition,message):
     if not condition:raise ValueError(message)
+
+def engine_command(config,folder,*args):
+    return ['/usr/bin/podman','--root='+str(folder/'graph'),'--runroot='+str(folder/'run'),
+            '--tmpdir='+str(folder/'tmp'),'--storage-driver=overlay','--cgroup-manager=cgroupfs',
+            '--runtime=/usr/bin/crun','--hooks-dir='+str(folder/'empty-hooks'),
+            '--cdi-spec-dir='+str(Path(config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json')).parent),'--events-backend=file',*args]
+
+def engine_environment(folder):
+    return {'PATH':'/usr/bin:/bin','HOME':str(folder/'home'),'TMPDIR':str(folder/'tmp'),
+            'XDG_RUNTIME_DIR':'/run/user/'+str(os.getuid()),'LANG':'C.UTF-8',
+            'REGISTRY_AUTH_FILE':str(folder/'auth.json'),
+            'CONTAINERS_REGISTRIES_CONF':str(folder/'registries.conf'),
+            'CONTAINERS_CONF':str(folder/'containers.conf')}
+
+def recover_runtime(folder,*,initialize=False):
+    store=module('project-store')
+    lock=os.open(folder/'runtime.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    try:
+        store.wait_project_lock(lock,fcntl.LOCK_EX,'个人容器正在恢复，请稍后重试。')
+        if initialize:
+            for name in ('graph','run','tmp','home'):store.private_dir(folder/name,create=True)
+        try:
+            with os.fdopen(os.open(folder/'tmp/alive',os.O_RDONLY|os.O_NOFOLLOW),'rb') as alive:
+                cached_boot=alive.read(128).strip()
+        except FileNotFoundError:cached_boot=b''
+        if cached_boot and cached_boot!=Path('/proc/sys/kernel/random/boot_id').read_bytes().strip():
+            # Podman normally keeps these in tmpfs. Data-disk runtimes need
+            # the same reboot cleanup; graph and project files persist.
+            for name in ('run','tmp'):
+                shutil.rmtree(folder/name)
+                store.private_dir(folder/name,create=True)
+    finally:os.close(lock)
 
 def translate_control(arguments, sources=None):
     """Translate only the trusted training-control module's narrow bwrap DSL."""
@@ -36,10 +85,26 @@ def translate_control(arguments, sources=None):
             raise ValueError('Unsupported OCI training-control mount operation')
     return result
 
-def cdi_selection(config,uuids):
+def slice_cdi(config,uuids,environ=os.environ):
+    """A MIG slice is not in the installed CDI spec: each slice has a new UUID.
+    This task's own entry copies its card's trusted entry (driver mounts, hooks)
+    and adds the slice's two access nodes; the name stays the slice UUID."""
+    if not any(gpu.startswith('MIG-') for gpu in uuids):return []
+    if len(uuids)!=1:raise ValueError('切片任务只能用一个切片。')
+    path=Path(config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
+    parent=environ.get('GPUQ_MIG_PARENT_UUID','')
+    card=next((d for d in json.loads(path.read_text()).get('devices',[]) if d.get('name')==parent),None)
+    if card is None:raise ValueError('所选GPU的CDI尚未配置，请联系安装者。')
+    nodes=module('gpu-devices').slice_paths(parent,environ.get('GPUQ_MIG_GI',''),environ.get('GPUQ_MIG_CI',''))
+    edits=json.loads(json.dumps(card.get('containerEdits',{})))
+    edits['deviceNodes']=[*edits.get('deviceNodes',[]),*({'path':node} for node in nodes[1:])]
+    return [{'name':uuids[0],'containerEdits':edits}]
+
+
+def cdi_selection(config,uuids,extra=()):
     path=Path(config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
     value=json.loads(path.read_text())
-    selected=[d for d in value.get('devices',[]) if d.get('name') in uuids]
+    selected=[d for d in [*value.get('devices',[]),*extra] if d.get('name') in uuids]
     if any(gpu not in {d.get('name') for d in selected} for gpu in uuids):raise ValueError('所选GPU的CDI尚未配置，请联系安装者。')
     # The installer generates this trusted NVIDIA CDI from the installed driver.
     # Let the engine apply its read-only driver mounts; select only allocated GPUs.
@@ -52,28 +117,12 @@ class PersonalOCI:
         self.config,self.user=config,user;self.s=module('project-store');self.d=module('local-data')
         self.root=self.d.root(config,'root');self.owner=self.d.name(user)
         self.policy=config['personalOci'];self.folder=self.s.private_dir(self.d.root(config,'workspacesRoot')/'.oci',create=True)
-        self.folder=self.s.private_dir(self.folder/self.owner,create=True)
-        lock=os.open(self.folder/'runtime.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
-        try:
-            self.s.wait_project_lock(lock,fcntl.LOCK_EX,'个人容器正在恢复，请稍后重试。')
-            for name in ('graph','run','tmp','home'):self.s.private_dir(self.folder/name,create=True)
-            try:
-                with os.fdopen(os.open(self.folder/'tmp/alive',os.O_RDONLY|os.O_NOFOLLOW),'rb') as alive:
-                    cached_boot=alive.read(128).strip()
-            except FileNotFoundError:cached_boot=b''
-            if cached_boot and cached_boot!=Path('/proc/sys/kernel/random/boot_id').read_bytes().strip():
-                # Podman normally keeps these in tmpfs. Data-disk runtimes need
-                # the same reboot cleanup; graph and project files persist.
-                for name in ('run','tmp'):
-                    shutil.rmtree(self.folder/name)
-                    self.s.private_dir(self.folder/name,create=True)
-        finally:os.close(lock)
+        self.folder=self.folder/self.owner
+        if self.s.created_dir(self.folder):
+            q=module('quota-ids');q.assign(config,q.images_key(self.owner),self.folder)
+        recover_runtime(self.folder,initialize=True)
         self.runtime_tmp=self.folder/'run'
-        self.env={'PATH':'/usr/bin:/bin','HOME':str(self.folder/'home'),'TMPDIR':str(self.folder/'tmp'),
-                  'XDG_RUNTIME_DIR':'/run/user/'+str(os.getuid()),'LANG':'C.UTF-8',
-                  'REGISTRY_AUTH_FILE':str(self.folder/'auth.json'),
-                  'CONTAINERS_REGISTRIES_CONF':str(self.folder/'registries.conf'),
-                  'CONTAINERS_CONF':str(self.folder/'containers.conf')}
+        self.env=engine_environment(self.folder)
         # The node's outbound proxy serves image pulls and every container (git, pip, conda).
         proxy=config.get('proxy')
         self.proxy={} if not proxy else {name:value for key,value in (('http_proxy',proxy),('https_proxy',proxy),
@@ -91,10 +140,7 @@ class PersonalOCI:
     def registry_auth(self):yield dict(self.env),None
 
     def command(self,*args):
-        return ['/usr/bin/podman','--root='+str(self.folder/'graph'),'--runroot='+str(self.folder/'run'),
-                '--tmpdir='+str(self.folder/'tmp'),'--storage-driver=overlay','--cgroup-manager=cgroupfs',
-                '--runtime=/usr/bin/crun','--hooks-dir='+str(self.folder/'empty-hooks'),
-                '--cdi-spec-dir='+str(Path(self.config.get('personalOci',{}).get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json')).parent),'--events-backend=file',*args]
+        return engine_command(self.config,self.folder,*args)
 
     def run(self,*args,timeout=30):
         self.s.private_dir(self.folder/'empty-hooks',create=True);self.s.private_dir(self.folder/'empty-cdi',create=True)
@@ -111,25 +157,152 @@ class PersonalOCI:
         return folder/'oci.json'
 
     @contextlib.contextmanager
-    def locked(self,slug,wait=True):
+    def locked(self,slug,wait=False):
         import fcntl
         fd=os.open(self.state_path(slug).with_suffix('.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
-        try:self.s.wait_project_lock(fd,fcntl.LOCK_EX,'容器忙，请稍后重试。');yield
+        try:
+            if wait:fcntl.flock(fd,fcntl.LOCK_EX)
+            else:self.s.wait_project_lock(fd,fcntl.LOCK_EX,'容器忙，请稍后重试。')
+            yield
         finally:os.close(fd)
 
     def load(self,slug):
         try:return self.s.read_json(self.state_path(slug))
         except FileNotFoundError:return {'image':self.policy['baseImage'],'container':None}
 
-    def workspace_container(self,slug):
-        with self.locked(slug):
+    def _prepare_path(self,job_id):
+        root=getattr(self,'root',None)
+        if not isinstance(job_id,str) or not PREPARE_UUID.fullmatch(job_id) or root is None or getattr(self,'s',None) is None:
+            return None
+        jobs=Path(root)/'jobs'
+        return jobs/(job_id+'.prepare.json') if jobs.is_dir() else None
+
+    def _set_prepare(self,job_id,state,step,message,*,retryable=None,attempt=None,max_attempts=None,started_at=None):
+        path=self._prepare_path(job_id)
+        if path is None:return
+        now=time.time()
+        payload={'state':state,'step':step,'message':message,'updatedAt':now}
+        if started_at is not None:payload['startedAt']=started_at
+        if retryable is not None:payload['retryable']=bool(retryable)
+        if attempt is not None:payload['attempt']=attempt
+        if max_attempts is not None:payload['maxAttempts']=max_attempts
+        attempt_id=os.environ.get('GPUQ_ATTEMPT_ID')
+        if attempt_id:payload['attemptId']=attempt_id
+        try:self.s.atomic_json(path,payload)
+        except OSError:pass
+
+    def _clear_prepare(self,job_id):
+        path=self._prepare_path(job_id)
+        if path is None:return
+        try:path.unlink(missing_ok=True)
+        except OSError:pass
+
+    def pull_base_image(self,image,*,job_id=None,started_at=None,timeout=PULL_TIMEOUT,retries=PULL_RETRIES,base_delay=PULL_RETRY_BASE_DELAY):
+        clock=getattr(self,'monotonic',time.monotonic)
+        wait=getattr(self,'sleep',time.sleep)
+        deadline=clock()+timeout
+        last_error=None;retries_done=0;timed_out=False
+        for attempt in range(retries+1):
+            remaining=deadline-clock()
+            if remaining<=0:timed_out=True;break
+            suffix=f'（下载基础镜像，第 {attempt+1} 次尝试）' if attempt else '（下载基础镜像）'
+            self._set_prepare(job_id,'PREPARING','pull_image','正在准备运行环境，第一次可能要十几分钟'+suffix,
+                              attempt=attempt+1,max_attempts=retries+1,started_at=started_at)
+            try:
+                self.run('pull','--tls-verify=true',image,timeout=remaining)
+                return image
+            except ValueError as error:
+                last_error=error
+                if _is_space_error(error):break
+                if '容器操作超时' in str(error) or deadline-clock()<=0:timed_out=True;break
+                if attempt>=retries:break
+                delay=base_delay*(2**attempt)
+                if deadline-clock()<=delay:timed_out=True;break
+                retries_done=attempt+1
+                wait(delay)
+        if _is_space_error(last_error):
+            summary='下载基础镜像失败：数据盘空间或配额不足，请清理空间后再重试。'
+            self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=False,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+            raise PrepareError(f'{summary}{last_error}',step='pull_image',retryable=False,summary=summary) from None
+        if timed_out:
+            summary=f'下载基础镜像超时（已达 {int(timeout)} 秒上限），可直接重试，已下载的镜像层会复用。'
+            self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=True,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+            detail=f'：{last_error}' if last_error is not None else ''
+            raise PrepareError(summary+detail,step='pull_image',retryable=True,summary=summary) from None
+        tried=f'（已重试 {retries_done} 次）' if retries_done else ''
+        summary=f'下载基础镜像失败{tried}，可直接重试。'
+        self._set_prepare(job_id,'FAILED','pull_image',summary,retryable=True,attempt=retries_done+1,max_attempts=retries+1,started_at=started_at)
+        raise PrepareError(f'{summary}{last_error}',step='pull_image',retryable=True,summary=summary) from None
+
+    def workspace_container(self,slug,*,job_id=None):
+        job_id=job_id or getattr(self,'_active_job_id',None)
+        head=self.load(slug)
+        if head.get('container') is not None:
+            self._clear_prepare(job_id)
+            return head
+        started_at=time.time()
+        self._set_prepare(job_id,'PREPARING','wait','正在准备运行环境，第一次可能要十几分钟（等待同项目运行环境准备）',started_at=started_at)
+        # Pull/create is shared initialization, not a reason to fail another
+        # admitted job after the short metadata-lock timeout.
+        with self.locked(slug,wait=True):
             head=self.load(slug)
             if head.get('container') is None:
-                self.run('pull','--tls-verify=true',head['image'],timeout=1800)
+                # The record keeps the pinned reference; a local import only changes where the first container is built from.
+                source=self.preload_base_image(head['image'],job_id=job_id,started_at=started_at)
+                if source is None:
+                    source=self.pull_base_image(head['image'],job_id=job_id,started_at=started_at)
+                self._set_prepare(job_id,'PREPARING','create_container','正在准备运行环境，第一次可能要十几分钟（创建项目运行环境）',started_at=started_at)
                 head['container']='gpuq-dev-'+uuid.uuid4().hex
-                self.run('create','--name',head['container'],'--network=none','--entrypoint','/bin/sh',head['image'])
+                try:head.update(self.create_container(head['container'],source,slug))
+                except ValueError as error:
+                    space=_is_space_error(error)
+                    summary='创建项目运行环境失败：数据盘空间或配额不足，请清理空间后再重试。' if space else '创建项目运行环境失败，可直接重试。'
+                    self._set_prepare(job_id,'FAILED','create_container',summary,retryable=not space,started_at=started_at)
+                    raise PrepareError(f'{summary}{error}',step='create_container',retryable=not space,summary=summary) from None
                 self.s.atomic_json(self.state_path(slug),head)
+            self._clear_prepare(job_id)
             return head
+
+    def has_image(self,image):
+        try:self.run('image','exists',image);return True
+        except ValueError:return False
+
+    def preload_base_image(self,image,*,job_id=None,started_at=None):
+        """Import the node's own copy of the base image instead of downloading it again.
+        Returns the local name to build the container from, or None to use the normal pull.
+        The archive's image carries its own local name (baseImageLocal), not the pinned digest."""
+        archive,local=self.policy.get('baseImageArchive'),self.policy.get('baseImageLocal')
+        if not archive or not local or image!=self.policy.get('baseImage') or not Path(archive).is_file():return None
+        if self.has_image(local):return local
+        self._set_prepare(job_id,'PREPARING','load_image','正在准备运行环境，第一次可能要十几分钟（从节点本地导入基础镜像）',started_at=started_at)
+        try:self.run('load','-i',archive,timeout=900)
+        except ValueError:return None
+        return local if self.has_image(local) else None
+
+    def create_container(self,name,image,project):
+        """Create a development container and put its layer on the project's env ID before first start."""
+        self.run('create','--name',name,'--network=none','--entrypoint','/bin/sh',image)
+        q=module('quota-ids');key=project
+        try:
+            key=q.env_key(self.owner,project)
+            layer=Path(self.run('container','inspect','--format','{{.GraphDriver.Data.UpperDir}}',name)).parent
+            ids=q.allocate(q.folder(self.config),[key,q.images_key(self.owner)])
+            counts=q.tag_layer(self.d.require_data_path(self.config,layer),ids[key],ids[q.images_key(self.owner)])
+            if counts['errors']:q.note(key,layer,counts['errors'])
+            return {'layer':str(layer)}
+        except Exception as error:
+            q.note(key,name,error);return {}
+
+    def heal_layer(self,head,project):
+        """Self-repair only: if diff or work lost the layer's env ID, put it back. Never refuses."""
+        q=module('quota-ids');key=project
+        try:
+            key=q.env_key(self.owner,project)
+            value=q.read(q.folder(self.config))['ids'].get(key)
+            if value is None:return
+            layer=head.get('layer') or str(Path(self.run('container','inspect','--format','{{.GraphDriver.Data.UpperDir}}',head['container'])).parent)
+            q.heal_layer(self.d.require_data_path(self.config,layer),value)
+        except Exception as error:q.note(key,head.get('container'),error)
 
     def execute(self,spec,project,terminal,uuids,mounts,*,control=(),pass_fds=()):
         if os.getuid()==0:raise ValueError('容器只能以非宿主root身份运行。')
@@ -149,7 +322,7 @@ class PersonalOCI:
                 *['--env='+k+'='+v for k,v in self.proxy.items()]]
             if archive is not None:flags+=['--volume',str(self.d.require_data_path(self.config,archive))+':/run/gpuq/project-copy.tar:ro']
             # Git executes in the same writable project rootfs, never as a host command.
-            head=self.workspace_container(project)
+            head=self.workspace_container(project);self.heal_layer(head,project)
             request={'engine':self.command(),'graph':str(self.folder/'graph'),'hostUid':os.getuid(),
                      'container':head['container'],'execution':'gpuq-git-'+uuid.uuid4().hex,
                      'workspaceLock':str(self.folder/('use-'+self.d.name(project)+'.lock')),
@@ -172,7 +345,7 @@ class PersonalOCI:
         try:
             try:result=subprocess.run(self.command('unshare','/usr/bin/python3','-I','-B',str(HERE/'workspace-rootfs.py'),str(path)),env=self.env,capture_output=True,text=True,timeout=3600)
             except subprocess.TimeoutExpired:raise ValueError('项目文件同步超时（3600 秒未完成），请稍后按原编号重试。') from None
-            if result.returncode:raise ValueError('项目文件同步失败：'+result.stderr[-1200:])
+            if result.returncode:raise ValueError(self.s.storage_error(self.config,ValueError('项目文件同步失败：'+result.stderr[-1200:]),paths.get('code'))) from None
             return json.loads(result.stdout)
         finally:path.unlink(missing_ok=True)
 
@@ -262,7 +435,9 @@ print(json.dumps(result))
                 '--env=GPUQ_MACHINE='+self.config.get('machine', ''),
                 '--env=GPUQ_CONSOLE_JOB_ID='+spec.get('id', ''), '--env=NCCL_CUMEM_HOST_ENABLE=0',
                 '--env=LANG=C.UTF-8', '--env=PYTHONUNBUFFERED=1',
-                '--env=NVIDIA_VISIBLE_DEVICES=void', '--unsetenv=CUDA_VISIBLE_DEVICES']
+                '--env=NVIDIA_VISIBLE_DEVICES=void',
+                # A slice is named by its UUID so programs and nvidia-smi agree; a card needs nothing.
+                *(['--env=CUDA_VISIBLE_DEVICES='+uuids[0]] if uuids and uuids[0].startswith('MIG-') else ['--env=CUDA_VISIBLE_DEVICES='] if not terminal and spec.get('cards')==0 else ['--unsetenv=CUDA_VISIBLE_DEVICES'])]
         args += ['--unsetenv=GPUQ_PROJECT_RELEASE']
         for fd, target, readonly in mounts:
             need(type(fd) is int and fd >= 0 and isinstance(target, str) and target.startswith('/')
@@ -272,8 +447,8 @@ print(json.dumps(result))
         if terminal:
             args += ['--interactive', '--tty', '--env=TERM=xterm-256color']
         if uuids:
-            for device in cdi_selection(self.config,uuids):args += ['--device',device]
-            if getattr(self,'cpu_set',[]):args += ['--cpuset-cpus='+','.join(map(str,self.cpu_set))]
+            self.cdi_devices=slice_cdi(self.config,uuids)
+            for device in cdi_selection(self.config,uuids,self.cdi_devices):args += ['--device',device]
         if not terminal and spec.get('interactive'):args+=['--interactive','--tty','--env=TERM=xterm-256color']
         args += translate_control(list(control), getattr(self, '_mount_sources', {}))
         return args
@@ -379,16 +554,33 @@ print(json.dumps(result))
                 for fd in reversed(held): os.close(fd)
 
     def execute_workspace(self, spec, flags, registry_env):
-        head=self.workspace_container(spec['project'])
+        prev_job_id=getattr(self,'_active_job_id',None)
+        self._active_job_id=spec.get('id')
+        try:head=self.workspace_container(spec['project'])
+        finally:self._active_job_id=prev_job_id
+        self.heal_layer(head,spec['project'])
         request={'engine':self.command(),'graph':str(self.folder/'graph'),'hostUid':os.getuid(),
                  'container':head['container'],'owner':self.owner,'project':spec['project'],
                  'workspaceLock':str(self.folder/('use-'+('copy-'+spec['projectCopy'] if spec.get('projectCopy') else self.d.name(spec['project']))+'.lock')),
                  'execution':'gpuq-live-'+uuid.uuid4().hex,'flags':flags,'argv':spec['argv'],
                  'threadDefaults':getattr(self,'thread_defaults',{})}
+        control=os.environ.get('GPUQ_CONTROL_DIR')
+        if control:
+            # Sibling of the writable container mount: only the host runner
+            # records the exact payload name for the attempt's existing cleanup.
+            # The removal goes through this file so a reboot's leftover runtime
+            # is recovered first.
+            self.s.atomic_json(Path(control).with_suffix('.payload.json'),
+                               {'argv':[sys.executable,'-I','-B',str(HERE/'personal-oci.py'),str(self.folder),
+                                        *self.command('rm','--force','--ignore',request['execution'])],'env':registry_env})
+        if '--device' in flags:
+            request['cdiSpec']=str(self.policy.get('cdiSpec','/etc/gpuq-console/cdi/gpuq-nvidia.json'))
+            if getattr(self,'cdi_devices',None):request['cdiDevices']=self.cdi_devices
         if spec.get('interactive'):
             request['terminalSocket']=str(self.root/'terminals'/(spec['id']+'.sock'))
         path=self.folder/'tmp'/('live-'+uuid.uuid4().hex+'.json')
         self.s.atomic_json(path,request)
+        if callable(getattr(self,'on_ready',None)):self.on_ready()
         try:
             return self.call(self.command('unshare','/usr/bin/python3','-I','-B',str(HERE/'workspace-rootfs.py'),str(path)),
                              env=registry_env,pass_fds=())
@@ -396,11 +588,11 @@ print(json.dumps(result))
 
 
 def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
-                dataset_fds, datafd=None, runtimefd=None, resourcefd=None, cgroupfd=None, *, stderr_sink=None):
+                dataset_fds, datafd=None, runtimefd=None, resourcefd=None, cgroupfd=None, *, stderr_sink=None, on_ready=None):
     """Both existing scheduler profiles enter here after allocation/limits."""
     owner = PersonalOCI(config, spec.get('ownerId') or spec['userId'])
+    if on_ready is not None:owner.on_ready=on_ready
     resources = module('job-resources')
-    owner.cpu_set = resources.allocated_cpus(uuids) if uuids and resources.cpuset_available() else []
     if spec.get('projectCopy'):owner.state_folder=module('project-copy').runtime_folder(config,spec['projectCopy'])
     owner.stderr_sink = stderr_sink
     mounts = [(workfd, '/workspace', False), (project_fds['home'], '/home/gpuq', False),
@@ -419,6 +611,17 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
         fd=os.open(Path(config['root'])/'outputs',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         extra.append(fd)
         mounts.append((fd,'/job-outputs',False))
+        storage=module('output-store')
+        try:
+            history=storage.content(config)
+            if history is not None:
+                fd=storage.d.open_directory(history)
+                extra.append(fd)
+                mounts.append((fd,str(storage.MOUNT),False))
+        except (OSError,ValueError):
+            if not terminal and spec.get('outputStorage')=='archive':
+                raise ValueError('无法挂载归档目录，请检查数据盘和目录权限。') from None
+            print('归档盘暂时不可用，本次无法访问已归档的输出。',file=sys.stderr)
         # Add helpers without hiding an image's own Conda/venv PATH. No host
         # environment forwarding: the immutable image supplies its base PATH.
         image_path='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
@@ -427,7 +630,7 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
             budget = json.loads(os.pread(resourcefd, 65536, 0))
             for key, value in resources.resource_environment(budget).items():
                 control += ['--setenv', key, value]
-            owner.thread_defaults = resources.thread_defaults(budget,owner.cpu_set)
+            owner.thread_defaults = resources.thread_defaults(budget)
             for key in owner.thread_defaults:
                 if key in os.environ: control += ['--setenv', key, os.environ[key]]
         if runtimefd is not None:
@@ -446,3 +649,11 @@ def run_project(config, spec, project, terminal, uuids, workfd, project_fds,
     finally:
         for fd in extra:
             os.close(fd)
+
+
+if __name__=='__main__':
+    # The scheduler replays a finished task's saved container removal, often
+    # right after a reboot before anyone opens this account's workspace.
+    folder=Path(sys.argv[1])
+    if folder.is_dir():recover_runtime(folder)
+    os.execv(sys.argv[2],sys.argv[2:])

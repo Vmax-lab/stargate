@@ -1,3 +1,4 @@
+import {renderAnnouncement} from '../announcement-notifications.mjs';
 import {seedAccounts} from './fixtures/accounts.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -6,6 +7,7 @@ import {join,resolve,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
+import {installDingTalk} from '../dingtalk.mjs';
 import {PortalService} from '../portal-service.mjs';
 
 const temporary=await mkdtemp(join(tmpdir(),'announcement-ui-')),root=resolve(import.meta.dirname,'../dist');
@@ -13,14 +15,17 @@ const shots=process.env.ANNOUNCEMENT_SHOTS||temporary;await mkdir(shots,{recursi
 const bootstrap=join(temporary,'bootstrap');await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Local-Announcement-UI!'}));
 const service=await PortalService.open(join(temporary,'db'),bootstrap);
 for(const name of ['executionTimer','notificationTimer','maintenanceTimer','transferTimer','storageArchiveTimer','projectCopyTimer'])clearInterval(service[name]);
+const robot={events:{announcement:true},origin:'https://portal.example.org',send:async()=>'unknown'};
+installDingTalk(service,robot,{announcement:renderAnnouncement},{timer:false});
 const admin=service.store.users[0],actors=Object.fromEntries(['admin','member'].flatMap((role,r)=>[1440,390,320].map((width,i)=>{
   const user={...admin,id:'demo-user-'+(100+r*10+i),username:'fixture-'+role+'-'+width,name:'Fixture '+role,role};seedAccounts(service,user);
   return [role+'-'+width,user];
 })));
 const token=user=>service.issueSession({userId:user.id,username:user.username,role:user.role});
 const post=(await service.invoke(token(admin),'community.posts.create',{key:randomUUID(),kind:'announcement',title:'Scheduled notice',body:'Plain text <script>window.bodyExecuted=true</script>',popup:true,appearance:{background:'#112233',text:'#ffffff',accent:'#ff8800'}})).result.post;
+await service.dingTalk.flush();
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workbench','copy-help','community','announcements'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','copy-help','community','announcements'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{padding:16px;max-width:1280px;margin:auto;box-sizing:border-box}</style>
 <body class="sb"><main><section id="page-community"></section></main><script type="module">
 import {createAnnouncementUI} from '/announcement-ui.js';import {createCommunityUI} from '/community-ui.js';
@@ -29,6 +34,8 @@ window.calls=[];window.toasts=[];window.refreshes=0;const callbacks=[],initial=a
 const store={...initial,authGeneration:1,jobs:[],onAuthChange(fn){callbacks.push(fn);},async call(op,args={}){calls.push({op,args});return get('/call',{op,args});},async refresh(){refreshes++;const value=await get('/state');this.data=value.data;this.users=value.users;renderAnnouncements();}};
 window.store=store;window.logout=()=>{store.principal=null;store.authGeneration++;for(const fn of callbacks)fn();};
 const renderAnnouncements=createAnnouncementUI(store,{toast:text=>toasts.push(text)}),renderCommunity=createCommunityUI(store,text=>toasts.push(text));
+window.renderAnnouncements=renderAnnouncements;
+if(new URL(location.href).searchParams.has('opening')){document.body.insertAdjacentHTML('beforeend','<button id="startup-wordmark">开场</button>');window.finishOpening=(await import('/startup-ui.js')).installWordmark;}
 renderCommunity(true);renderAnnouncements();window.ready=true;
 </script></html>`;
 const server=createServer(async(req,res)=>{
@@ -53,7 +60,11 @@ try{
   for(const role of ['member','admin'])for(const width of [1440,390,320]){
     const page=await browser.newPage({viewport:{width,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
     const url='http://127.0.0.1:'+server.address().port+'/?actor='+role+'-'+width;
-    await page.goto(url);await page.waitForFunction(()=>window.ready);const dialog=page.locator('#announcement-dialog');await dialog.waitFor({state:'visible'});await page.evaluate(()=>document.fonts.ready);
+    // The opening plays first: a waiting announcement opens once the cover is gone, not over it.
+    const dialog=page.locator('#announcement-dialog');
+    await page.goto(url+'&opening');await page.waitForFunction(()=>window.ready);await page.waitForTimeout(100);assert.equal(await dialog.isVisible(),false);
+    await page.evaluate(()=>finishOpening());await dialog.waitFor({state:'visible'});assert.equal(await page.locator('#startup-wordmark').isVisible(),false);
+    await page.goto(url);await page.waitForFunction(()=>window.ready);await dialog.waitFor({state:'visible'});await page.evaluate(()=>document.fonts.ready);
     assert.match(await page.locator('#announcement-body').textContent(),/<script>/);assert.equal(await page.evaluate(()=>window.bodyExecuted),undefined);
     assert.equal(await dialog.evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(17, 34, 51)');
     for(const button of ['#announcement-later','#announcement-ack'])assert.ok(await page.locator(button).evaluate(n=>n.getBoundingClientRect().height>=44));
@@ -79,17 +90,45 @@ try{
     await page.waitForFunction(()=>!document.querySelector('#community-refresh').disabled);
     await page.locator('#community-announcements').click();await page.waitForFunction(()=>document.querySelectorAll('.community-post').length>0);
     assert.equal(await page.locator('#community-publish-announcement').isVisible(),role==='admin');
+    const status=page.locator('.community-post .community-sync');
+    if(role==='member')assert.equal(await status.count(),0);
     if(role==='admin'){
+      assert.match((await status.allTextContents()).join(' '),/未知/);
       await page.locator('#community-publish-announcement').click();const form=page.locator('#community-compose-form');
+      const sync=form.locator('[name=dingtalk]'),note=form.locator('#community-dingtalk-note');
+      assert.ok(await sync.isVisible()&&await sync.isChecked());
+      assert.equal(await note.textContent(),'全文将发到钉钉群。');
+      assert.ok(await form.locator('#community-dingtalk').evaluate(n=>n.getBoundingClientRect().height>=44));
+      await sync.focus();await page.keyboard.press('Space');assert.equal(await sync.isChecked(),false);
+      assert.equal(await note.textContent(),'仅在站内发布。');
+      await sync.check();
+      assert.equal(await note.textContent(),'全文将发到钉钉群。');
       await form.locator('[name=title]').fill('Targeted '+width);await form.locator('[name=body]').fill('Local editor notice');
       await form.locator('[name=audience]').selectOption('users');await form.locator('[name=audienceUser][value="demo-user-110"]').check();
+      assert.equal(await sync.isVisible(),false);
+      assert.equal(await note.textContent(),'定向公告仅在站内发布。');
       await page.locator('#announcement-appearance-editor summary').click();await form.locator('[name=layout]').selectOption('centered');
       await page.screenshot({path:join(shots,`announcement-editor-${width}.png`),fullPage:true});
       await form.locator('[type=submit]').click();await page.locator('.community-composer').waitFor({state:'hidden'});
       const created=await page.evaluate(()=>calls.find(c=>c.op==='community.posts.create'));
-      assert.deepEqual(created.args.audience,{type:'users',userIds:['demo-user-110']});assert.equal(created.args.appearance.layout,'centered');assert.equal(created.args.popup,true);
+      assert.deepEqual(created.args.audience,{type:'users',userIds:['demo-user-110']});assert.equal(created.args.appearance.layout,'centered');assert.equal(created.args.popup,true);assert.equal(created.args.dingtalk,false);
+      installDingTalk(service,{reason:'钉钉配置无效'},{announcement:renderAnnouncement},{timer:false});
+      await page.reload();await page.waitForFunction(()=>window.ready);
+      await page.waitForFunction(()=>document.querySelectorAll('.community-post').length>0);
+      await page.locator('#community-publish-announcement').click();
+      assert.equal(await sync.isVisible(),false);
+      assert.match(await form.locator('#community-dingtalk-note').textContent(),/配置无效/);
+      assert.ok(await form.evaluate(n=>n.scrollWidth<=n.clientWidth));
+      await page.keyboard.press('Escape');await page.locator('.community-composer').waitFor({state:'hidden'});
+      installDingTalk(service,robot,{announcement:renderAnnouncement},{timer:false});
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await page.evaluate(()=>{store.data.announcements.alerts=[{level:98,summary:'test-'+'x'.repeat(80)+' 严重不足'},{level:90,summary:'test-b 空间不足'}];renderAnnouncements();});
+    const banner=page.locator('#storage-alerts.urgent');await banner.waitFor();
+    assert.match(await banner.textContent(),/严重不足；test-b 空间不足/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.evaluate(()=>{store.data.announcements.alerts=[];renderAnnouncements();});
+    await page.locator('#storage-alerts').waitFor({state:'hidden'});
     await page.evaluate(()=>{logout();});assert.equal(await dialog.isVisible(),false);assert.equal(await page.locator('#announcement-body').textContent(),'');
     assert.deepEqual(errors,[]);await page.close();console.log('PASS announcement '+role+'/'+width+': native dialog, defer/ack, older edition ack shows updated edition without error or refresh, plain text, targeting/editor, account isolation');
   }

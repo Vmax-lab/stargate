@@ -10,17 +10,24 @@ import re
 from pathlib import Path
 import stat
 import sys
+import uuid
 
 sys.dont_write_bytecode = True
 CORE = Path(__file__).resolve().parent
 RELEASE = CORE.parent
 PROFILE_ENV = 'STARGATE_CORE_PROFILE'
 PROFILES = frozenset({'R6t', 'FGK', '7IM', '1zz', 'fiJU', 'peer'})
+# Each additional team has its own key, profile and data folders on the node.
+TEAM = re.compile(r'team-[a-z0-9][a-z0-9-]{0,31}')
+
+
+def known(value):
+    return value in PROFILES or isinstance(value, str) and TEAM.fullmatch(value) is not None
 
 
 def profile(value=None):
     value = os.environ.get(PROFILE_ENV) if value is None else value
-    if value is not None and value not in PROFILES:
+    if value is not None and not known(value):
         raise ValueError('Invalid fixed node profile')
     return value
 
@@ -45,8 +52,54 @@ def read_private(path):
         os.close(fd)
 
 
+def console_kind(job):
+    return 'interactive' if job.get('interactive') else 'batch'
+
+
+def saved_console_kind(release, selected, submit_key, owner):
+    """Look up pre-flag jobs using the executor's private records only.
+
+    Installed submissions have a fixed profile. Older submissions lacking
+    that binding must match one main-site data root unambiguously.
+    """
+    key = str(uuid.UUID(submit_key))
+    if selected is not None:
+        if selected not in PROFILES or selected == 'peer':
+            return None
+        folders = [release/'profiles'/selected]
+    else:
+        folders = [release/'node', *(release/'profiles'/p for p in PROFILES if p != 'peer')]
+    roots = set()
+    for folder in folders:
+        try:
+            config = json.loads(read_private(folder/'node-config.json'))
+        except FileNotFoundError:
+            continue
+        if not config.get('guest'):
+            roots.add(Path(config['root']))
+    found = []
+    for root in roots:
+        # Terminal admission writes these before GPUQ submission. Even if
+        # the job file is gone, never replay a recorded terminal session.
+        for suffix in ('.json', '.session.json'):
+            try:
+                read_private(root/'terminals'/(key + suffix))
+            except FileNotFoundError:
+                continue
+            return 'interactive'
+        try:
+            job = json.loads(read_private(root/'jobs'/(key + '.json')))
+        except FileNotFoundError:
+            continue
+        if (job['id'] != key or 'portal:' + job['userId'] != owner
+                or type(job.get('interactive', False)) is not bool):
+            return None
+        found.append(console_kind(job))
+    return found[0] if len(found) == 1 else None
+
+
 def activate(selected):
-    if selected not in PROFILES:
+    if not known(selected):
         raise ValueError('Fixed node profile required')
     os.environ[PROFILE_ENV] = selected
     os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
@@ -58,7 +111,7 @@ def activate(selected):
 
 
 def check_directories(selected):
-    if selected not in PROFILES:
+    if not known(selected):
         raise ValueError('Fixed node profile required')
     for directory in (RELEASE, CORE, RELEASE/'profiles', RELEASE/'profiles'/selected):
         info = directory.lstat()

@@ -4,6 +4,9 @@ export const reducedMotion=()=>matchMedia('(prefers-reduced-motion:reduce)').mat
 export const openDialogs=()=>[...document.querySelectorAll('dialog[open]')].filter(dialog=>!dialog.closest('[inert],[hidden]'));
 const phone=()=>matchMedia('(max-width:759px)').matches;
 const standard='cubic-bezier(.2,0,0,1)';
+// The site's physics, in three verbs. Things that gain or lose their place RISE and SETTLE along the local vertical,
+// quickly at first; things that travel FLY a curve; news is LIGHT, quick on and slow to fade.
+export const RISE={duration:420,easing:'cubic-bezier(.16,1,.3,1)'},GLOW={duration:900,easing:'cubic-bezier(.2,0,0,1)'};
 const underLayers=new Map(),entrances=new WeakMap(),boundDialogs=new WeakSet();
 const snapshotProperties=['display','position','box-sizing','width','height','min-width','min-height','max-width','max-height','top','right','bottom','left','padding','margin','border','border-radius','background-color','background-image','color','opacity','overflow','overflow-wrap','white-space','font-family','font-size','font-weight','font-stretch','font-variation-settings','font-variant-numeric','text-overflow','line-height','letter-spacing','text-align','text-decoration','flex','flex-direction','flex-wrap','align-items','align-content','justify-content','gap','grid-template-columns','grid-template-rows','grid-column','grid-row','list-style','box-shadow','backdrop-filter'];
 
@@ -11,6 +14,7 @@ function cleanClone(element){
   const clone=element.cloneNode(true);
   const originals=[element,...element.querySelectorAll('*')],copies=[clone,...clone.querySelectorAll('*')];
   for(const [index,node] of copies.entries()){
+    if(node.tagName==='IFRAME'){node.remove();continue;}
     if(node.tagName==='DIALOG')node.removeAttribute('open');
     // cloneNode copies serialized style attributes, which strict CSP rejects.
     // Reapply only through the CSSOM, as with the actual application controls.
@@ -84,12 +88,6 @@ export function fadeOutDialog(dialog){
   clone.style.position='absolute';clone.style.left=rect.left+'px';clone.style.top=rect.top+'px';clone.style.width=rect.width+'px';clone.style.height=rect.height+'px';clone.style.margin='0';layer.append(clone);dialog.close();
   const animation=clone.animate([{opacity:1},{opacity:0,transform:'translateY(2%) scale(.98)'}],{duration:180,easing:'cubic-bezier(.4,0,1,1)'});retire(layer,animation);return animation;
 }
-export function dismissReveal(dialog,element=dialog){
-  if(!dialog?.open)return null;
-  const rect=element.getBoundingClientRect(),clone=cleanClone(element),layer=animationLayer();
-  clone.style.position='absolute';clone.style.left=rect.left+'px';clone.style.top=rect.top+'px';clone.style.width=rect.width+'px';clone.style.height=rect.height+'px';clone.style.margin='0';layer.append(clone);dialog.close();
-  const animation=clone.animate(reducedMotion()?[{opacity:1},{opacity:0}]:[{clipPath:'inset(0)'},{clipPath:'inset(100% 0 0 0)'}],{duration:reducedMotion()?0:220,easing:'cubic-bezier(.4,0,1,1)'});retire(layer,animation);return animation;
-}
 export function sharedObject(source,target,{uniformScale=false}={}){
   if(!source||!target)return;
   const saved=source.element?source:captureObject(source);if(!saved)return;
@@ -102,4 +100,29 @@ export function sharedObject(source,target,{uniformScale=false}={}){
   const scaleY=to.height/from.height,scaleX=uniformScale?scaleY:to.width/from.width;
   retire(layer,clone.animate([{transform:'none',opacity:1},{transform:`translate(${to.left-from.left}px,${to.top-from.top}px) scale(${scaleX},${scaleY})`,opacity:0}],{duration:320,easing:standard}));
   target.animate([{opacity:.4},{opacity:1}],{duration:320,easing:standard});
+}
+
+// A count that changed: every digit that differs rolls in, from below for more, from above for less. The text is the
+// new value from the first frame; the old digit is only drawn (data-was), so nothing ever reads half a number.
+export function rollNumber(node,text,was=node.textContent){
+  const numbers=/^\d+$/.test(was)&&/^\d+$/.test(text);
+  node.textContent=text;if(was===text||!numbers||reducedMotion()||!node.getClientRects().length)return;
+  const up=Number(text)>Number(was),old=was.padStart(text.length,'\u2007').slice(-text.length),rolls=[];
+  node.replaceChildren(...[...text].map((digit,index)=>{
+    const cell=document.createElement('span'),roll=document.createElement('span');cell.className='roll'+(up?'':' down');roll.textContent=digit;cell.append(roll);
+    if(digit!==old[index]){roll.dataset.was=old[index];rolls.push(roll);}return cell;
+  }));
+  const moves=rolls.map((roll,index)=>roll.animate([{transform:`translateY(${up?100:-100}%)`},{transform:'none'}],{duration:520,delay:(rolls.length-1-index)*60,easing:RISE.easing,fill:'backwards'}).finished);
+  Promise.allSettled(moves).then(()=>{if(node.textContent===text)node.textContent=text;});
+}
+// A point of light from one place to another. Across and up move on their own curves, so the way is bent like a real
+// flight. It only draws; callers fly it to a place they know, and what it lights there is theirs to do.
+export function flyLight(from,to){
+  if(reducedMotion()||document.hidden||!from||!to)return Promise.resolve(false);
+  const dx=to.x-from.x,dy=to.y-from.y,duration=Math.max(560,Math.min(860,420+Math.hypot(dx,dy)*.45)),layer=animationLayer();
+  const across=document.createElement('span'),up=document.createElement('i');across.className='light-flight';across.append(up);layer.append(across);
+  across.style.left=from.x+'px';across.style.top=from.y+'px';
+  up.animate([{transform:'translateY(0) scale(.4)',opacity:0},{opacity:1,offset:.15},{transform:`translateY(${dy}px) scale(1)`,opacity:1}],{duration,easing:'cubic-bezier(.16,.8,.3,1)',fill:'forwards'});
+  const flight=across.animate([{transform:'none'},{transform:`translateX(${dx}px)`}],{duration,easing:'cubic-bezier(.5,0,.7,.6)',fill:'forwards'});
+  retire(layer,flight);return flight.finished.then(()=>true,()=>false);
 }

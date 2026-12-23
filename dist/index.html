@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="STARGATE 研究计算工作台：项目、数据、训练与团队协作。独立开源项目。" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#0A0B0D" />
+  <meta name="theme-color" content="#000000" />
   <title>STARGATE · Research Computing</title>
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=stargate-2">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=stargate-2">
@@ -16,15 +16,14 @@
 </head>
 <body class="sb root">
   <div class="shell-grain" aria-hidden="true"></div>
-  <!-- The opening paints first; the platform's stylesheets load after it, so a slow network sees the lift-off, not a blank page. -->
-  <button id="startup-wordmark" class="startup-wordmark" type="button" aria-label="跳过开场动画"><span class="lift" aria-hidden="true"><span class="lift-ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="46"/></svg><b class="r"><i></i></b><b class="l"><i></i></b></span><span class="lift-rocket"><svg viewBox="0 0 40 48"><path d="M7 44 20 5 33 44"/></svg><i class="lift-flame"></i></span><span class="lift-sparks"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="lift-word"><svg class="auth-r5-wordmark" viewBox="0 0 9753 711"><path class="r5-mark-letter" d="M432 711Q354 711 286.0 701.5Q218 692 167.0 667.5Q116 643 87.5 599.0Q59 555 59 486Q59 484 59.0 481.0Q59 478 60 476H210Q209 480 208.5 485.5Q208 491 208 498Q208 529 235.0 548.5Q262 568 312.0 577.0Q362 586 429 586Q458 586 487.5 583.5Q517 581 544.0 576.0Q571 571 592.5 562.0Q614 553 626.5 539.5Q639 526 639 508Q639 482 615.5 466.5Q592 451 552.0 441.0Q512 431 462.0 424.0Q412 417 358.5 408.5Q305 400 255.0 385.5Q205 371 165.0 348.0Q125 325 101.5 288.5Q78 252 78 199Q78 151 101.0 114.0Q124 77 169.0 51.5Q214 26 279.5 13.0Q345 0 430 0Q516 0 580.0 14.0Q644 28 686.0 54.0Q728 80 748.5 116.5Q769 153 769 198V214H621V201Q621 179 597.0 162.0Q573 145 532.0 135.0Q491 125 439 125Q367 125 322.0 134.0Q277 143 256.0 158.5Q235 174 235 193Q235 216 258.5 230.0Q282 244 322.0 252.5Q362 261 412.0 268.0Q462 275 515.5 284.0Q569 293 619.0 307.0Q669 321 709.0 344.5Q749 368 772.5 403.5Q796 439 796 491Q796 571 750.0 619.5Q704 668 622.0 689.5Q540 711 432 711ZM1561 699V146H1256V12H2018V146H1713V699ZM3809 699V12H4353Q4426 12 4472.5 41.5Q4519 71 4542.0 119.5Q4565 168 4565 227Q4565 288 4533.5 341.5Q4502 395 4436 425L4582 699H4411L4285 454H3961V699ZM3961 328H4311Q4358 328 4383.5 300.5Q4409 273 4409 230Q4409 201 4398.0 180.5Q4387 160 4365.0 149.5Q4343 139 4311 139H3961ZM5495 711Q5287 711 5183.0 623.0Q5079 535 5079 356Q5079 239 5132.0 159.5Q5185 80 5285.5 40.0Q5386 0 5526 0Q5617 0 5692.0 15.5Q5767 31 5821.5 62.5Q5876 94 5905.5 142.0Q5935 190 5935 255H5787Q5787 219 5766.0 194.0Q5745 169 5709.0 154.5Q5673 140 5627.5 133.5Q5582 127 5532 127Q5468 127 5413.5 139.5Q5359 152 5319.0 178.5Q5279 205 5257.0 246.0Q5235 287 5235 343V367Q5235 445 5269.0 492.5Q5303 540 5365.5 562.0Q5428 584 5513 584Q5607 584 5667.5 567.0Q5728 550 5757.5 518.0Q5787 486 5787 443V435H5509V315H5936V699H5842L5826 609Q5789 645 5737.5 667.5Q5686 690 5624.5 700.5Q5563 711 5495 711ZM8024 699V146H7719V12H8481V146H8176V699ZM8984 699V12H9679V139H9136V286H9619V413H9136V572H9687V699Z"></path></svg><svg class="auth-r5-wordmark auth-lambda" viewBox="0 0 9753 711"><path d="M2448 699L2792 12L2964 12L3308 699L3141 699L2873 150L2604 699ZM6429 699L6773 12L6945 12L7289 699L7122 699L6854 150L6585 699Z"></path></svg><i class="lift-shut"></i><i class="lift-shut"></i><i class="lift-veil"></i><i class="lift-veil"></i></span></span><span class="startup-hold" aria-hidden="true"><i></i></span><span class="startup-status">正在载入算力与任务</span></button>
-  <link rel="stylesheet" href="./styles.css" />
-  <link rel="stylesheet" href="./workspace.css" />
+  <!-- The opening paints first; the platform's stylesheets load after it, so a slow network sees the sunrise, not a blank page. -->
+  <button id="startup-wordmark" class="startup-wordmark" type="button" aria-label="跳过开场动画"><span class="lift-limb" aria-hidden="true"><i class="lift-air"></i><i class="lift-edge"></i><i class="lift-dusk"></i><i class="lift-dusk"></i></span><span class="lift" aria-hidden="true"><span class="lift-beam"></span><span class="lift-word"><svg class="auth-r5-wordmark" viewBox="0 0 9753 711"><path class="r5-mark-letter" d="M432 711Q354 711 286.0 701.5Q218 692 167.0 667.5Q116 643 87.5 599.0Q59 555 59 486Q59 484 59.0 481.0Q59 478 60 476H210Q209 480 208.5 485.5Q208 491 208 498Q208 529 235.0 548.5Q262 568 312.0 577.0Q362 586 429 586Q458 586 487.5 583.5Q517 581 544.0 576.0Q571 571 592.5 562.0Q614 553 626.5 539.5Q639 526 639 508Q639 482 615.5 466.5Q592 451 552.0 441.0Q512 431 462.0 424.0Q412 417 358.5 408.5Q305 400 255.0 385.5Q205 371 165.0 348.0Q125 325 101.5 288.5Q78 252 78 199Q78 151 101.0 114.0Q124 77 169.0 51.5Q214 26 279.5 13.0Q345 0 430 0Q516 0 580.0 14.0Q644 28 686.0 54.0Q728 80 748.5 116.5Q769 153 769 198V214H621V201Q621 179 597.0 162.0Q573 145 532.0 135.0Q491 125 439 125Q367 125 322.0 134.0Q277 143 256.0 158.5Q235 174 235 193Q235 216 258.5 230.0Q282 244 322.0 252.5Q362 261 412.0 268.0Q462 275 515.5 284.0Q569 293 619.0 307.0Q669 321 709.0 344.5Q749 368 772.5 403.5Q796 439 796 491Q796 571 750.0 619.5Q704 668 622.0 689.5Q540 711 432 711ZM1561 699V146H1256V12H2018V146H1713V699ZM3809 699V12H4353Q4426 12 4472.5 41.5Q4519 71 4542.0 119.5Q4565 168 4565 227Q4565 288 4533.5 341.5Q4502 395 4436 425L4582 699H4411L4285 454H3961V699ZM3961 328H4311Q4358 328 4383.5 300.5Q4409 273 4409 230Q4409 201 4398.0 180.5Q4387 160 4365.0 149.5Q4343 139 4311 139H3961ZM5495 711Q5287 711 5183.0 623.0Q5079 535 5079 356Q5079 239 5132.0 159.5Q5185 80 5285.5 40.0Q5386 0 5526 0Q5617 0 5692.0 15.5Q5767 31 5821.5 62.5Q5876 94 5905.5 142.0Q5935 190 5935 255H5787Q5787 219 5766.0 194.0Q5745 169 5709.0 154.5Q5673 140 5627.5 133.5Q5582 127 5532 127Q5468 127 5413.5 139.5Q5359 152 5319.0 178.5Q5279 205 5257.0 246.0Q5235 287 5235 343V367Q5235 445 5269.0 492.5Q5303 540 5365.5 562.0Q5428 584 5513 584Q5607 584 5667.5 567.0Q5728 550 5757.5 518.0Q5787 486 5787 443V435H5509V315H5936V699H5842L5826 609Q5789 645 5737.5 667.5Q5686 690 5624.5 700.5Q5563 711 5495 711ZM8024 699V146H7719V12H8481V146H8176V699ZM8984 699V12H9679V139H9136V286H9619V413H9136V572H9687V699Z"></path></svg><svg class="auth-r5-wordmark auth-lambda" viewBox="0 0 9753 711"><path d="M2448 699L2792 12L2964 12L3308 699L3141 699L2873 150L2604 699ZM6429 699L6773 12L6945 12L7289 699L7122 699L6854 150L6585 699Z"></path></svg><i class="lift-shut"></i><i class="lift-shut"></i><i class="lift-veil"></i><i class="lift-veil"></i></span></span><span class="startup-hold" aria-hidden="true"><i></i></span><span class="startup-status">正在载入算力与任务</span></button>
   <link rel="stylesheet" href="./datasets.css" />
   <link rel="stylesheet" href="./community.css" />
   <link rel="stylesheet" href="./announcements.css" />
   <link rel="stylesheet" href="./maintenance.css" />
   <link rel="stylesheet" href="./fonts.css" />
+  <link rel="stylesheet" href="./fonts-sc.css" media="print" data-chinese-fonts />
   <link rel="stylesheet" href="./starbase-tokens.css" />
   <link rel="stylesheet" href="./starbase-shell.css" />
   <link rel="stylesheet" href="./starbase-controls.css" />
@@ -48,21 +47,24 @@
   <link rel="stylesheet" href="./admin.css" />
   <link rel="stylesheet" href="./admin-room.css" />
   <link rel="stylesheet" href="./portal-shell.css" />
+  <link rel="stylesheet" href="./workshop.css" />
+  <link rel="stylesheet" href="./themes/aispace.css" />
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <div class="shell">
     <header class="topbar glass" id="app-topbar">
-      <a class="brand" href="#resources" aria-label="STARGATE 算力"><svg class="brand-ring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8.2 16.4 12 6.6l3.8 9.8"/></svg><span class="wordmark brand-wordmark" aria-hidden="true">STARGATE</span></a>
+      <nav class="sites" id="sites" aria-label="站点"><a class="brand" href="#resources" aria-label="STARGATE 算力"><svg class="brand-ring" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8.2 16.4 12 6.6l3.8 9.8"/></svg><span class="brand-name"><span class="wordmark brand-wordmark" aria-hidden="true">STARGATE</span><span class="brand-site" id="brand-site" hidden></span></span></a></nav>
       <nav class="nav" id="room-nav" aria-label="主导航">
 <a class="nav-item" href="#resources" data-nav="resources"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h4M12 17.5h4"/></svg>算力</a>
 <a class="nav-item" href="#work" data-nav="work"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11"/></svg>项目</a>
 <a class="nav-item" href="#jobs" data-nav="jobs"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 17 4-4m2-6c3-3 6-3 9-3 0 3 0 6-3 9l-5 5-6-6Z"/><path d="m6 12-3 1 2-5 6-1m1 11 1 3 5-2-1-6"/></svg>任务</a>
 <a class="nav-item" href="#datasets" data-nav="datasets"><svg aria-hidden="true" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg>数据</a>
 <a class="nav-item" href="#community" data-nav="community"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 1-8 8H5l-3 3V11a9 9 0 0 1 18 0Z"/><path d="M7 10h8M7 14h5"/></svg>协作</a>
+<a class="nav-item" href="#workshop" data-nav="workshop"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h18v14H3zM2 7l3-4h14l3 4M8 21v-8h8v8"/></svg>工坊</a>
       </nav>
       <div class="topbar-right">
         <button class="command-trigger" type="button" data-shell-action="control" aria-label="打开命令面板"><svg class="command-glass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>搜索或跳转</span><kbd>⌘K</kbd></button><a class="guide-top" href="/guide">指南</a>
         <button class="sync" id="refresh-state" type="button" aria-label="刷新已确认的状态"><span class="sync-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17"/></svg></span><span id="sync-label">正在连接</span></button>
-        <details class="account-menu" id="account-menu"><summary class="acct" id="account-menu-toggle" aria-label="账号菜单"><span class="av" id="account-avatar" aria-hidden="true">S</span><span class="sr-only"><strong id="profile-name">未登录</strong><small id="profile-role">成员</small></span></summary><div class="account-popover glass"><span id="current-account" class="muted">未登录</span><button class="button quiet" data-shell-action="quota" type="button" hidden>我的额度</button><button class="button quiet" id="edit-profile" hidden type="button">账号资料</button><a href="/guide" class="guide-link button quiet" target="_blank" rel="noopener">指南与命令行</a><button class="button quiet" type="button" data-shell-action="admin" data-admin-only data-admin-entry hidden>管理台</button><button class="button quiet" id="switch-account" type="button">登录</button></div></details>
+        <details class="account-menu" id="account-menu"><summary class="acct" id="account-menu-toggle" aria-label="账号菜单"><span class="av" id="account-avatar" aria-hidden="true"></span><span class="acct-name" id="acct-name" aria-hidden="true"></span><span class="sr-only"><strong id="profile-name">未登录</strong><small id="profile-role">成员</small></span></summary><div class="account-popover glass"><div class="pass-id"><span class="av pass-av" id="pass-avatar" aria-hidden="true"></span><span id="current-account" class="muted">未登录</span></div><span class="pass-rule" aria-hidden="true"></span><a class="button quiet pass-two" id="edit-profile" href="/" hidden><span>账号与安全</span><small>资料、密码和我的服务</small></a><a class="button quiet pass-two" id="pass-devices" href="/" hidden><span>我的设备</span><small>查看 Tail 资格</small></a><p class="pass-group" id="pass-local" hidden>本站</p><button class="button quiet" data-shell-action="quota" type="button" hidden>我的额度</button><a href="/guide" class="button quiet pass-row" id="pass-guide" target="_blank" rel="noopener">指南与命令行<span class="pass-ext" aria-hidden="true">↗</span></a><button class="button quiet" type="button" data-shell-action="admin" data-admin-only data-admin-entry hidden>管理台</button><div id="site-links" class="site-links" hidden></div><span class="pass-rule" aria-hidden="true"></span><button class="button quiet pass-two" id="switch-account" type="button" aria-labelledby="switch-label" aria-describedby="pass-scope"><span id="switch-label">登录</span><small id="pass-scope" hidden></small></button></div></details>
       </div>
       <span id="breadcrumb" class="sr-only">工作台</span>
     </header>
@@ -70,7 +72,7 @@
 <div class="page-heading"><div><h1 id="page-title">算力</h1><p id="page-description" hidden></p></div><div class="heading-actions"><button class="button primary" type="button" id="open-submit" hidden>新建任务</button></div></div>
 <div class="demo-note glass"><span id="mode-note">正在连接…</span></div>
 <div id="operational-maintenance"></div>
-<section data-page="work" id="page-work"><div id="execution-host"></div></section>
+<section data-page="work" id="page-work"><div id="workshop-widgets" aria-label="工坊组件"></div><div id="execution-host"></div></section>
 <section data-page="jobs" id="page-jobs" hidden><div id="jobs-room"></div></section>
 <section data-page="me" id="page-me" hidden><div id="me-content"></div></section>
 <section data-page="admin" id="page-admin" hidden>
@@ -82,13 +84,16 @@
 <section data-page="datasets" id="page-datasets" hidden></section>
 <section data-page="transfers" id="page-transfers" hidden></section>
 <section data-page="community" id="page-community" hidden></section>
+<section data-page="workshop" id="page-workshop" hidden></section>
 <section data-page="resources" id="page-resources" hidden><div class="section-kicker"><span>实验室服务器</span><span id="resource-summary">服务器列表</span></div><p id="monitor-status" class="monitor-status" role="status"></p><div class="resource-grid" id="machine-grid"></div></section>
+<aside id="workshop-recovery" aria-label="工坊恢复" hidden><span data-workshop-recovery-status></span><button type="button">恢复默认外观与插件</button><a href="?workshop=off#workshop">停用扩展打开</a></aside>
 <div class="help-links copy-caption" aria-label="使用帮助"><span>首次使用</span><span>从第一次登录，到一次完整训练。</span></div>
 <footer class="sky-footer"><span class="wordmark footer-wordmark" role="img" aria-label="STARGATE">STARGATE</span><div class="sky-readouts"><time id="sky-utc" aria-label="UTC 时间"></time><span class="sky-moon" title="近似月相"><svg viewBox="-7 -7 14 14" aria-hidden="true"><circle r="6"/><path id="sky-moon-path"/></svg><span id="sky-moon-label"></span></span><span id="sky-mars" title="按约 780 天的地火会合周期估算"></span></div></footer>
 </main>
   </div>
   <dialog id="mission-control" class="mc" aria-labelledby="mission-control-title"><div id="mission-control-content"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="session-expired" class="session-expired" role="alert" hidden><p>登录已过期，你填的内容还在。在新标签页登录后回到这里继续。</p><div class="session-expired-actions"><a class="button primary" href="/auth/login" target="_blank" rel="noopener">在新标签页登录</a><button type="button" class="button quiet" data-expired-here>不保留，直接登录</button></div></div>
   <script>globalThis.GPUQ_LOCAL_API=false;</script>
   <script src="./guide.js" defer></script>
   <script type="module" src="./app.js"></script>

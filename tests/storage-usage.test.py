@@ -1,8 +1,8 @@
-"""Disk readings are independent of partial directory-size observations."""
-import importlib.util,os,unittest
+"""Disk usage comes from the root quota sample; project requests never scan."""
+import importlib.util,json,os,shutil,subprocess,tempfile,unittest,uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 s=importlib.util.spec_from_file_location('directory_fixture',Path(__file__).with_name('node-friction.test.py'))
 f=importlib.util.module_from_spec(s);s.loader.exec_module(f)
 
@@ -11,6 +11,8 @@ class StorageUsage(unittest.TestCase):
 
     def ops(self):
         return f.module('project-ops').ProjectOperations(SimpleNamespace(CONFIG=self.config,ROOT=Path(self.config['root'])))
+
+    def refresh(self,ops):return f.module('storage-usage').refresh(ops)
 
     def deny(self,name):
         original=os.open
@@ -24,7 +26,7 @@ class StorageUsage(unittest.TestCase):
         with patch('os.statvfs',return_value=v) as read,patch('os.scandir',side_effect=AssertionError('quota scanned files')):
             result=ops.process('projects.quota',{'userId':'alice'})
         self.assertEqual([str(c.args[0]) for c in read.call_args_list],[self.config['workspacesRoot'],self.config['datasetsRoot']])
-        self.assertEqual(result,{'volumes':[{'kind':'shared','fs':str(v.f_fsid),'totalBytes':4096000,'usedBytes':2457600,'availableBytes':1433600}]})
+        self.assertEqual(result,{'volumes':[{'kind':'shared','fs':str(v.f_fsid),'totalBytes':4096000,'usedBytes':2457600,'availableBytes':1433600,'media':self.data.disk_media(self.config['workspacesRoot'])}]})
 
     def test_equal_capacity_disks_keep_distinct_filesystem_ids(self):
         ops=self.ops();disks=[SimpleNamespace(f_blocks=100,f_bfree=50,f_bavail=40,f_frsize=4096,f_fsid=fs) for fs in (11,12)]
@@ -44,7 +46,15 @@ class StorageUsage(unittest.TestCase):
         with patch('os.statvfs',return_value=v):result=ops.process('projects.quota',{'userId':'alice'})
         self.assertEqual([(row['kind'],row['fs']) for row in result['volumes']],[('shared','0')])
         with patch('os.statvfs',side_effect=OSError('offline')):result=ops.process('projects.quota',{'userId':'alice'})
-        self.assertEqual(result['volumes'],[{'kind':kind,'fs':None,'totalBytes':None,'usedBytes':None,'availableBytes':None} for kind in ('workspace','datasets')])
+        self.assertEqual(result['volumes'],[{'kind':kind,'fs':None,'totalBytes':None,'usedBytes':None,'availableBytes':None,'media':self.data.disk_media(self.config[field])} for kind,field in (('workspace','workspacesRoot'),('datasets','datasetsRoot'))])
+
+    def test_quota_carries_measured_media_for_separate_and_shared_volumes(self):
+        ops=self.ops();data=f.module('local-data');original=ops.process.__globals__['module']
+        with patch.dict(ops.process.__globals__,module=lambda name:data if name=='local-data' else original(name)),patch.object(data,'disk_media',side_effect=['ssd','hdd']):
+            with patch('os.statvfs',side_effect=[SimpleNamespace(f_blocks=100,f_bfree=50,f_bavail=40,f_frsize=4096,f_fsid=fs) for fs in (11,12)]):
+                self.assertEqual([row['media'] for row in ops.process('projects.quota',{})['volumes']],['ssd','hdd'])
+            with patch.object(data,'disk_media',return_value='hdd'):
+                self.assertEqual(ops.process('projects.quota',{})['volumes'][0]['media'],'hdd')
 
     def test_one_unavailable_disk_keeps_the_other_reading(self):
         ops=self.ops();v=SimpleNamespace(f_blocks=100,f_bfree=50,f_bavail=40,f_frsize=4096,f_fsid=12)
@@ -52,11 +62,11 @@ class StorageUsage(unittest.TestCase):
         self.assertIsNone(result['volumes'][0]['usedBytes']);self.assertEqual(result['volumes'][1]['availableBytes'],40*4096)
         self.assertEqual([row['fs'] for row in result['volumes']],[None,'12'])
 
-    def test_unreadable_project_keeps_disk_readings_and_an_unknown_project_size(self):
-        ops=self.ops()
-        with patch.object(ops.store,'_project',side_effect=PermissionError('project unavailable')):
+    def test_quota_returns_disk_volumes_only_without_measuring_the_project(self):
+        ops=self.ops();ops.store.create('alice','demo')
+        with patch('os.scandir',side_effect=AssertionError('quota measured project files')):
             result=ops.process('projects.quota',{'userId':'alice','project':'demo'})
-        self.assertEqual(result['projectUsage'],{'project':'demo','ownerId':'alice','size':None,'complete':False})
+        self.assertEqual(set(result),{'volumes'})
         self.assertTrue(all(row['totalBytes'] is not None for row in result['volumes']))
 
     def test_missing_project_status_explains_next_step_instead_of_errno(self):
@@ -84,21 +94,6 @@ class StorageUsage(unittest.TestCase):
         self.assertEqual([(r['dataset'],r['size'],r['complete']) for r in rows],[('images',3,False),('motion',4,True)])
         self.assertTrue(all('uploadedBy' in r and 'modifiedAt' in r for r in rows))
 
-    def test_projects_only_scan_on_request_and_never_walk_shared_engine_storage(self):
-        ops=self.ops();ops.store.create('alice','demo');ops.store.create('bob','demo')
-        path=ops.store._project('alice','demo')[0];(path/'code'/'ok').write_bytes(b'abc');(path/'code'/'partial').mkdir()
-        engine=ops.store.path/'.oci';engine.mkdir();(engine/'partial').mkdir()
-        with patch('os.scandir',side_effect=AssertionError('ordinary project list scanned bytes')):
-            rows=ops.process('projects.list',{'userId':'alice'})['projects']
-        self.assertEqual(len(rows),2);self.assertTrue(all('size' not in row for row in rows))
-        with self.deny('partial'):
-            result=ops.process('projects.list',{'userId':'alice','includeUsage':True})
-            quota=ops.process('projects.quota',{'userId':'alice','project':'demo'})
-        rows={r['ownerId']:r for r in result['projects']}
-        self.assertFalse(rows['alice']['complete']);self.assertGreaterEqual(rows['alice']['size'],3);self.assertTrue(rows['bob']['complete'])
-        self.assertEqual(quota['projectUsage'],{'project':'demo','ownerId':'alice','size':rows['alice']['size'],'complete':False})
-        self.assertTrue(all(r['usedBytes'] is not None for r in quota['volumes']))
-
     def test_unreadable_list_root_is_unknown_instead_of_an_empty_success(self):
         original=Path.iterdir
         def listed(path):
@@ -107,15 +102,241 @@ class StorageUsage(unittest.TestCase):
         with patch.object(Path,'iterdir',listed):
             with self.assertRaises(PermissionError):self.files.datasets(self.config)
 
-    def test_unreadable_container_remains_in_project_list_with_unknown_size(self):
-        ops=self.ops();ops.store.create('alice','unreadable');ops.store.create('bob','healthy')
-        (ops.store.dev_paths('bob','healthy')['code']/'file').write_bytes(b'abc')
-        with self.deny('unreadable'):result=ops.process('projects.list',{'userId':'alice','includeUsage':True})
-        rows={row['project']:row for row in result['projects']}
-        self.assertEqual(rows['unreadable'],{'project':'unreadable','ownerId':'alice','size':None,'complete':False})
-        self.assertFalse(result['complete']);self.assertGreaterEqual(rows['healthy']['size'],3)
+    def write_sample(self,ops,filesystems,keys=(),checked='2026-11-07T00:00:00+00:00',migrated=True,next_id=None):
+        """The root sampler's file plus registry keys allocated in order (IDs from 1000)."""
+        q=f.module('quota-ids');folder=q.folder(self.config)
+        if keys:q.allocate(folder,list(keys))
+        if migrated:(folder/'migrated.json').write_text('{}')
+        samples=ops.store.root/'samples';samples.mkdir(mode=0o700,exist_ok=True)
+        (samples/'quota.json').write_text(json.dumps({'checkedAt':checked,'filesystems':filesystems,'next':next_id}))
+        return q.read(folder)['ids']
 
-    def test_scan_processes_use_idle_io_and_nice_19_without_lowering_ordinary_reads(self):
+    def fs(self,ids,used,mounts=None,quota=True):
+        return {'mountPoints':mounts or [str(self.base)],'device':'/dev/fixture','quota':quota,'ids':ids if quota else {},
+                'totalBytes':10**6,'usedBytes':used,'availableBytes':10**6-used}
+
+    def test_upload_newer_than_sample_does_not_use_partial_dataset_size(self):
+        ops=self.ops();q=f.module('quota-ids');key=q.dataset_key('trial')
+        dataset=Path(self.config['datasetsRoot'])/'trial'
+        dataset.mkdir(mode=0o700)
+        (dataset/'images').mkdir()
+        (dataset/'images'/'one').write_bytes(b'first')
+        (dataset/'images'/'two').write_bytes(b'new')
+        os.utime(dataset,(1,1))
+        folder=ops.store.root/'dataset-uploaders'
+        folder.mkdir(mode=0o700,exist_ok=True)
+        (folder/'trial.json').write_text(json.dumps({'userId':'member','modifiedAt':200}))
+        snapshot=[self.fs({'1000':{'bytes':5}},5)]
+        self.write_sample(ops,snapshot,[key],checked='1970-01-01T00:01:40+00:00')
+        row=self.files.datasets(self.config)['datasets'][0]
+        self.assertEqual((row['size'],row['complete'],row['uploadedBy'],row['modifiedAt']),(8,True,'member',200))
+        self.write_sample(ops,[self.fs({'1000':{'bytes':4096}},4096)],checked='1970-01-01T00:05:00+00:00')
+        os.utime(dataset,(400,400))  # A directory timestamp alone is not a completed upload.
+        with patch.object(self.files.data(),'size',side_effect=AssertionError('fresh quota must not scan')):
+            row=self.files.datasets(self.config)['datasets'][0]
+            self.assertEqual((row['size'],row['modifiedAt']),(4096,400))
+
+    def test_limits_publish_processed_clamp_and_block_size_but_newer_request_is_pending(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo');key=q.files_key('alice','demo')
+        raw=500_000_000;target=1_000_000_000;applied=((target+4095)//4096)*4096
+        number=q.read(ops.store.root/'quota')['ids'][key]
+        fs=self.fs({str(number):{'bytes':1024,'limitBytes':applied}},1024);fs.update(enforced=True,blockBytes=4096)
+        self.write_sample(ops,[fs]);folder=ops.store.root/'quota'
+        (folder/'limits.json').write_text(json.dumps({'limits':[{'ownerId':'alice','project':'demo','bytes':raw}]}))
+        (ops.store.root/'samples/quota-limits.json').write_text(json.dumps({'defaultLimitBytes':100_000_000_000,'projects':{key:{'requestedLimitBytes':raw,'desiredLimitBytes':target,'effectiveLimitBytes':applied,'graceUntil':None}}}))
+        sample=f.module('storage-usage').Sample(self.config);row=sample.limit(key,ops.store.path)
+        self.assertEqual((row['requestedLimitBytes'],row['desiredLimitBytes'],row['limitBytes'],row['limitBlockBytes']),(raw,target,applied,4096))
+        (folder/'limits.json').write_text(json.dumps({'limits':[None,{'ownerId':'alice','project':'demo','bytes':2_000_000_000}]}))
+        row=f.module('storage-usage').Sample(self.config).limit(key,ops.store.path)
+        self.assertEqual(row['desiredLimitBytes'],2_000_000_000);self.assertIsNone(row['effectiveLimitBytes'])
+
+    def test_projects_read_the_quota_sample_and_registry_without_scanning(self):
+        ops=self.ops();q=f.module('quota-ids')
+        for owner in ('alice','bob'):ops.store.create(owner,'demo')
+        keys=[q.outputs_key('alice','demo'),q.env_key('alice','demo'),q.images_key('alice'),q.dataset_key('images'),
+              q.PLATFORM,q.external_key('/data1/cyx'),q.UNASSIGNED]
+        ids=self.write_sample(ops,[],keys)
+        usage={ids[q.files_key('alice','demo')]:100,ids[q.outputs_key('alice','demo')]:30,ids[q.env_key('alice','demo')]:50,
+               ids[q.files_key('bob','demo')]:5,ids[q.images_key('alice')]:400,ids[q.dataset_key('images')]:1000,ids[q.PLATFORM]:20,
+               ids[q.external_key('/data1/cyx')]:9,ids[q.UNASSIGNED]:3,0:7,99999:11}
+        used=sum(usage.values())+25
+        self.write_sample(ops,[self.fs({str(k):{'bytes':v,'inodes':1} for k,v in usage.items()},used)])
+        with patch('os.scandir',side_effect=AssertionError('usage scanned files')),patch('subprocess.run',side_effect=AssertionError('usage ran a command')):
+            result=ops.process('projects.list',{'includeUsage':True})
+        self.assertEqual(result['checkedAt'],'2026-11-07T00:00:00+00:00');self.assertNotIn('areas',result)
+        rows={row['ownerId']:row for row in result['projects']}
+        self.assertEqual({k:rows['alice'][k] for k in ('size','complete','outputs','environment')},
+                         {'size':100,'complete':True,'outputs':{'size':30,'complete':True,'count':None},'environment':{'size':50,'complete':True}})
+        self.assertEqual((rows['bob']['size'],rows['bob']['outputs']['size'],rows['bob']['environment']),(5,0,{'size':0,'complete':True}))
+        [disk]=result['disks']
+        self.assertEqual({k:disk[k] for k in ('mountPoint','totalBytes','usedBytes','availableBytes','roles','accounting','trashBytes')},
+                         {'mountPoint':str(self.base),'totalBytes':10**6,'usedBytes':used,'availableBytes':10**6-used,
+                          'roles':['workspace','datasets'],'accounting':'quota','trashBytes':None})
+        self.assertEqual(disk['items'],[
+            {'kind':'project','ownerId':'alice','project':'demo','files':100,'outputs':30,'environment':50},
+            {'kind':'project','ownerId':'bob','project':'demo','files':5,'outputs':0,'environment':0},
+            {'kind':'images','ownerId':'alice','bytes':400},{'kind':'dataset','name':'images','bytes':1000},
+            {'kind':'platform','bytes':20},{'kind':'external','path':'/data1/cyx','bytes':9},
+            {'kind':'unassignedOutputs','bytes':3},{'kind':'untracked','bytes':18},{'kind':'filesystem','bytes':25}])
+        total=sum(row.get('bytes',0)+row.get('files',0)+row.get('outputs',0)+row.get('environment',0) for row in disk['items'])
+        self.assertEqual(total,used)
+
+    def test_unavailable_or_missing_quota_is_unknown_not_zero(self):
+        ops=self.ops();ops.store.create('alice','demo')
+        for sample in (None,[self.fs({},500,quota=False)]):
+            with self.subTest(sample=sample):
+                if sample is not None:self.write_sample(ops,sample)
+                result=ops.process('projects.list',{'includeUsage':True})
+                row=result['projects'][0];[disk]=result['disks']
+                self.assertEqual((row['size'],row['complete']),(None,False))
+                self.assertEqual(row['outputs'],{'size':None,'complete':False,'count':None})
+                self.assertEqual(row['environment'],{'size':None,'complete':False})
+                self.assertEqual((disk['accounting'],disk['items']),('unavailable',[]))
+                self.assertIsNotNone(disk['totalBytes'])
+                self.assertEqual(result['checkedAt'],None if sample is None else '2026-11-07T00:00:00+00:00')
+
+    def test_bind_alias_mount_points_are_one_disk_listed_under_the_first(self):
+        alias=self.base/'alias';alias.mkdir();self.config['dataMountPoints']=[str(self.base),str(alias)]
+        ops=self.ops();self.write_sample(ops,[self.fs({'0':{'bytes':10,'inodes':1}},10,mounts=[str(self.base),str(alias)])])
+        disks=ops.process('projects.list',{'includeUsage':True})['disks']
+        self.assertEqual([d['mountPoint'] for d in disks],[str(self.base)])
+        self.assertEqual(disks[0]['items'],[{'kind':'untracked','bytes':10},{'kind':'filesystem','bytes':0}])
+
+    def test_symlinked_configured_mount_reads_the_sample_under_its_real_path(self):
+        alias=self.base/'mount-alias';alias.symlink_to(self.base,target_is_directory=True)
+        self.config['dataMountPoints']=[str(alias)];ops=self.ops()
+        self.write_sample(ops,[self.fs({'0':{'bytes':10,'inodes':1}},10)])
+        [disk]=ops.process('projects.list',{'includeUsage':True})['disks']
+        self.assertEqual((disk['mountPoint'],disk['accounting']),(str(self.base),'quota'))
+
+    def test_unregistered_project_files_are_unknown_and_filesystem_overhead_may_be_negative(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo')
+        registry=ops.store.root/'quota'/'ids.json';registry.unlink()
+        self.write_sample(ops,[self.fs({'0':{'bytes':30,'inodes':1}},28)])
+        result=ops.process('projects.list',{'includeUsage':True});row=result['projects'][0]
+        self.assertEqual((row['size'],row['complete']),(None,False))
+        self.assertEqual(row['outputs']['size'],0);self.assertEqual(row['environment'],{'size':0,'complete':True})
+        self.assertEqual(result['disks'][0]['items'][-1],{'kind':'filesystem','bytes':-2})
+
+    def test_registered_ids_newer_than_the_sample_are_unknown_and_new_datasets_are_measured(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo')
+        ids=self.write_sample(ops,[],[q.outputs_key('alice','demo'),q.env_key('alice','demo'),q.dataset_key('fresh')])
+        self.write_sample(ops,[self.fs({'0':{'bytes':5,'inodes':1}},5)])
+        row=ops.process('projects.list',{'includeUsage':True})['projects'][0]
+        self.assertEqual((row['size'],row['complete']),(None,False))
+        self.assertEqual((row['outputs']['size'],row['outputs']['complete']),(None,False))
+        self.assertEqual(row['environment'],{'size':None,'complete':False})
+        folder=Path(self.config['datasetsRoot'])/'fresh';folder.mkdir();(folder/'f').write_bytes(b'12345')
+        dataset=self.files.datasets(self.config)['datasets'][0]
+        self.assertEqual((dataset['size'],dataset['complete']),(5,True),'a dataset newer than the sample is measured, not zero')
+
+    def test_absent_registered_ids_before_sample_next_are_zero_but_later_ids_are_unknown(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo')
+        keys=[q.outputs_key('alice','demo'),q.env_key('alice','demo'),q.dataset_key('walking')]
+        self.write_sample(ops,[],keys)
+        next_id=q.read(q.folder(self.config))['next']
+        self.write_sample(ops,[self.fs({'0':{'bytes':1,'inodes':1}},1)],next_id=next_id)
+        row=ops.process('projects.list',{'includeUsage':True})['projects'][0]
+        # Outputs and environments can lose their last inode; files and datasets keep a directory, so absent means untagged.
+        self.assertEqual((row['size'],row['outputs']['size'],row['environment']['size']),(None,0,0))
+        sample=f.module('storage-usage').Sample(self.config)
+        self.assertIsNone(sample.size(q.dataset_key('walking'),ops.store.path))
+        self.assertEqual(sample.size(q.dataset_key('walking'),ops.store.path,may_vanish=True),{'size':0,'complete':True})
+        late=q.allocate(q.folder(self.config),['d:late'])['d:late']
+        self.assertEqual(late,next_id)
+        sample=f.module('storage-usage').Sample(self.config)
+        self.assertIsNone(sample.size('d:late',ops.store.path))
+
+    def test_outputs_and_environment_remain_unknown_until_platform_migration(self):
+        ops=self.ops();ops.store.create('alice','demo');q=f.module('quota-ids')
+        keys=[q.outputs_key('alice','demo'),q.env_key('alice','demo')]
+        ids=self.write_sample(ops,[],keys,migrated=False)
+        self.write_sample(ops,[self.fs({str(value):{'bytes':20,'inodes':1} for value in ids.values()},60)],migrated=False)
+        row=ops.process('projects.list',{'includeUsage':True})['projects'][0]
+        self.assertEqual(row['size'],20)
+        self.assertEqual(row['environment'],{'size':None,'complete':False})
+        self.assertEqual((row['outputs']['size'],row['outputs']['complete']),(None,False))
+
+    def test_hourly_collect_measures_trash_and_counts_outputs_but_never_sizes_projects(self):
+        ops=self.ops();ops.store.create('alice','demo');jobs=ops.store.root/'jobs';jobs.mkdir()
+        (ops.store.dev_paths('alice','demo')['code']/'big').write_bytes(b'x'*4096)
+        for owner in ('alice','alice',None):
+            key=str(uuid.uuid4());folder=ops.store.root/'outputs'/key;folder.mkdir(parents=True);(folder/'out').write_bytes(b'y'*999)
+            if owner:(jobs/(key+'.json')).write_text(json.dumps({'ownerId':owner,'userId':'bob','project':'demo'}))
+        for base in (ops.store.root,ops.store.path):(base/'.trash').mkdir();(base/'.trash'/'payload').write_bytes(b'zz')
+        old=ops.store.root/'samples'/'storage-areas.json';old.parent.mkdir(mode=0o700,exist_ok=True);old.write_text('{}')
+        saved=self.refresh(ops)
+        self.assertEqual(saved['trash'],{str(self.base):{'size':4,'complete':True}})
+        self.assertEqual(saved['outputs'],{'alice/demo':2});self.assertFalse(old.exists())
+        self.write_sample(ops,[self.fs({},0)])
+        result=ops.process('projects.list',{'includeUsage':True})
+        self.assertEqual(result['projects'][0]['outputs']['count'],2);self.assertEqual(result['disks'][0]['trashBytes'],4)
+
+    def test_tagged_datasets_read_the_sample_and_untagged_ones_are_measured(self):
+        ops=self.ops();q=f.module('quota-ids');root=Path(self.config['datasetsRoot'])
+        for name in ('tagged','plain'):(root/name).mkdir();(root/name/'f').write_bytes(b'abc')
+        ids=self.write_sample(ops,[],[q.dataset_key('tagged')])
+        self.write_sample(ops,[self.fs({str(ids[q.dataset_key('tagged')]):{'bytes':12345,'inodes':2}},12345)])
+        rows={row['dataset']:row for row in self.files.datasets(self.config)['datasets']}
+        self.assertEqual((rows['tagged']['size'],rows['tagged']['complete']),(12345,True))
+        self.assertEqual((rows['plain']['size'],rows['plain']['complete']),(3,True))
+
+    def test_expired_trash_with_container_user_files_is_removed_in_the_rootless_namespace(self):
+        purge=f.module('project-purge');trash=purge.Trash(self.config);calls=[];original=purge.module;rmtree=shutil.rmtree
+        class Engine:
+            def __init__(self,config,owner):calls.append(('engine',owner))
+            def run(self,*args,timeout=30):
+                calls.append(args)
+                if rows[1]['key'] in args[-1]:raise ValueError('rm failed')
+                rmtree(args[-1])
+        (Path(self.config['workspacesRoot'])/'.oci'/'alice').mkdir(parents=True)
+        rows=[]
+        for name in ('subuid','blocked','plain'):
+            folder=Path(self.config['datasetsRoot'])/name;(folder/'inner').mkdir(parents=True);(folder/'inner'/'f').write_bytes(b'x')
+            rows.append(trash.delete(folder,str(uuid.uuid4()),'dataset',{'userId':'alice'},dataset=name,retainUntil=0))
+        def denied(path,*args,**kwargs):
+            if not str(path).endswith(rows[2]['key']+'.data'):raise PermissionError(13,'Permission denied')
+            # The real call is anchored at /proc/self/fd (Linux); remove the same entry by name here.
+            return rmtree(Path(self.config['datasetsRoot'])/'.trash'/Path(path).name,*args,**kwargs)
+        with patch.object(purge,'module',side_effect=lambda name:SimpleNamespace(PersonalOCI=Engine) if name=='personal-oci' else original(name)),\
+             patch.object(purge.shutil,'rmtree',side_effect=denied),patch.object(trash,'namespace_owner',return_value='alice'):
+            result={row['key']:row for row in trash.collect()}
+        self.assertEqual(result[rows[0]['key']]['state'],'PURGED');self.assertEqual(result[rows[2]['key']]['state'],'PURGED')
+        self.assertEqual((result[rows[1]['key']]['state'],result[rows[1]['key']]['error']),('UNKNOWN','rm failed'))
+        unshare=[c for c in calls if c[0]=='unshare']
+        self.assertEqual([c[:5] for c in unshare],[('unshare','/usr/bin/rm','-rf','--one-file-system','--')]*2)
+        self.assertFalse((Path(self.config['datasetsRoot'])/'.trash'/(rows[0]['key']+'.data')).exists())
+
+    def test_namespace_owner_reuses_an_existing_engine_without_creating_one(self):
+        trash=f.module('project-purge').Trash(self.config);oci=Path(self.config['workspacesRoot'])/'.oci'
+        row={'kind':'dataset','originalPath':str(Path(self.config['datasetsRoot'])/'d')}
+        with self.assertRaises(FileNotFoundError):trash.namespace_owner(row)
+        self.assertFalse(oci.exists())
+        (oci/'bob').mkdir(parents=True);self.assertEqual(trash.namespace_owner(row),'bob')
+        (oci/'alice').mkdir();self.assertEqual(trash.namespace_owner({**row,'kind':'project','originalPath':str(Path(self.config['workspacesRoot'])/'alice'/'p')}),'alice')
+
+    def test_storage_collect_still_samples_when_trash_cleanup_fails(self):
+        spec=importlib.util.spec_from_file_location('security_fixture',Path(__file__).with_name('project-security.test.py'))
+        security=importlib.util.module_from_spec(spec);spec.loader.exec_module(security);node=security.ProjectContract.node(self)
+        broken=SimpleNamespace(Trash=lambda config:SimpleNamespace(collect=Mock(side_effect=OSError('trash unreadable'))))
+        original=node.module
+        with patch.object(node,'module',side_effect=lambda name:broken if name=='project-purge' else original(name)),\
+             patch.object(node,'transfers',return_value=SimpleNamespace(collect=Mock(return_value=[]))),patch.object(node,'low_priority_scan'):
+            result=node.storage_collect()
+        self.assertEqual(result,[{'kind':'trash','state':'UNKNOWN','error':'trash unreadable'}])
+        self.assertTrue((Path(self.config['root'])/'samples'/'storage-usage.json').is_file())
+    def test_installed_collect_service_calls_the_common_collector(self):
+        spec=importlib.util.spec_from_file_location('security_fixture',Path(__file__).with_name('project-security.test.py'))
+        security=importlib.util.module_from_spec(spec);spec.loader.exec_module(security);node=security.ProjectContract.node(self)
+        service=f.module('core-service');runtime=SimpleNamespace(activate=Mock(),check_directories=Mock(),TEAM=f.module('runtime-profile').TEAM)
+        transfers=SimpleNamespace(collect=Mock(return_value=[{'kind':'copy-export','state':'COMPLETE'}]))
+        with patch.object(service,'load',side_effect=lambda name,file:runtime if file=='runtime-profile.py' else node),patch.object(node,'transfers',return_value=transfers),patch.object(node.os,'setpriority') as nice,patch.object(node.subprocess,'run') as io:
+            result=service.main(['core-service.py','--profile','7IM','--storage-collect'])
+        self.assertEqual(result,[{'kind':'copy-export','state':'COMPLETE'}]);transfers.collect.assert_called_once()
+        nice.assert_called_once_with(os.PRIO_PROCESS,0,19);self.assertEqual(io.call_args.args[0][:2],['/usr/bin/ionice','-c3'])
+        self.assertTrue(json.loads((Path(self.config['root'])/'samples'/'storage-usage.json').read_text())['checkedAt'])
+
+    def test_collect_and_dataset_scan_use_idle_io_but_cached_project_requests_do_not(self):
         import json,subprocess,sys
         program=r'''
 import importlib.util,json,os,runpy,subprocess,sys
@@ -124,15 +345,139 @@ spec=importlib.util.spec_from_file_location('priority_fixture',Path(sys.argv[1])
 f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 case=f.ProjectContract();case.setUp()
 try:
-    node=case.node();sys.argv=[str(node.HERE/'node-executor.py')]
-    runpy.run_path(sys.argv[0],run_name='__main__')
-    print(json.dumps({'nice':os.getpriority(os.PRIO_PROCESS,0),'io':subprocess.run(['/usr/bin/ionice','-p',str(os.getpid())],capture_output=True,text=True,check=True).stdout.strip()}))
+    node=case.node();sys.argv=[str(node.HERE/'node-executor.py')]+(['--storage-collect'] if sys.argv[2]=='collect' else [])
+    try:runpy.run_path(sys.argv[0],run_name='__main__')
+    except SystemExit as error:
+        if error.code:raise
+    print(json.dumps({'nice':os.getpriority(os.PRIO_PROCESS,0),'io':subprocess.run(['/usr/bin/ionice','-p',str(os.getpid())],capture_output=True,text=True,check=True).stdout.strip(),
+                      'sample':(node.ROOT/'samples'/'storage-usage.json').exists()}))
 finally:case.doCleanups()
 '''
-        for operation,args,scan in [('datasets.list',{},True),('projects.list',{'includeUsage':True},True),('projects.list',{},False)]:
-            result=subprocess.run([sys.executable,'-c',program,str(Path(__file__).parents[1])],input=json.dumps({'operation':operation,'args':args}),capture_output=True,text=True,check=True)
-            reply,priority=map(json.loads,result.stdout.splitlines());self.assertTrue(reply['ok'],reply)
+        for operation,args,scan in [('datasets.list',{},True),('projects.list',{'includeUsage':True},False),('projects.list',{},False),('collect',{},True)]:
+            result=subprocess.run([sys.executable,'-c',program,str(Path(__file__).parents[1]),operation],input=json.dumps({'operation':operation,'args':args}),capture_output=True,text=True,check=True)
+            reply,priority=map(json.loads,result.stdout.splitlines())
+            if operation=='collect':self.assertIsInstance(reply,list);self.assertTrue(priority['sample'])
+            else:self.assertTrue(reply['ok'],reply)
             self.assertEqual(priority['nice'],19 if scan else os.getpriority(os.PRIO_PROCESS,0))
             if scan:self.assertEqual(priority['io'],'idle')
+
+    def test_storage_collect_runs_maintenance_and_usage_before_archive(self):
+        spec=importlib.util.spec_from_file_location('security_fixture',Path(__file__).with_name('project-security.test.py'))
+        security=importlib.util.module_from_spec(spec);spec.loader.exec_module(security);node=security.ProjectContract.node(self)
+        node.CONFIG['archiveOutputs']=True
+        order=[]
+        fake_purge=SimpleNamespace(Trash=lambda cfg:SimpleNamespace(collect=lambda:(order.append('trash'),[])[1]))
+        fake_term=SimpleNamespace(Terminals=lambda n:SimpleNamespace(collect=lambda:(order.append('terminals'),[])[1]))
+        fake_usage=SimpleNamespace(refresh=lambda ops:(order.append('usage'),{})[1])
+        fake_archive=SimpleNamespace(collect=lambda cfg:(order.append('archive'),[{'state':'ARCHIVED'}])[1])
+        fake_transfers=SimpleNamespace(collect=lambda:(order.append('transfers'),[])[1])
+        original=node.module
+        mapping={'project-purge':fake_purge,'terminal-lifecycle':fake_term,'storage-usage':fake_usage,'output-archive':fake_archive}
+        with patch.object(node,'module',side_effect=lambda name:mapping.get(name) or original(name)), \
+             patch.object(node,'transfers',return_value=fake_transfers),patch.object(node,'low_priority_scan'):
+            rows=node.storage_collect()
+        self.assertEqual(order,['trash','transfers','terminals','usage','archive','usage'])
+        self.assertEqual(rows,[{'state':'ARCHIVED'}])
+
+    def test_archive_retention_deducts_old_hot_copy_and_flags_cross_switch_sample(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo')
+        out_key=q.outputs_key('alice','demo')
+        ids=self.write_sample(ops,[],[out_key])
+        out_id=str(ids[out_key])
+        cold_dir=self.base/'datasets-outputs';cold_dir.mkdir(mode=0o700)
+        hot_mount=str(ops.store.root);cold_mount=str(self.base)
+        self.config['dataMountPoints']=[hot_mount,cold_mount]
+        real_stat=os.stat
+        def dual_stat(path,*args,**kwargs):
+            info=real_stat(path,*args,**kwargs)
+            if str(path) in (hot_mount,self.config['workspacesRoot']):
+                fields=list(info);fields[2]+=3
+                return os.stat_result(fields)
+            return info
+        jid=str(uuid.uuid4())
+        tx_dir=ops.store.root/'.output-switch'/'v3'/jid
+        (tx_dir/'swap').mkdir(parents=True)
+        def write_tx(tx):
+            (tx_dir/'tx.json').write_text(json.dumps(tx))
+        def run_usage(checked,hot_bytes,cold_bytes):
+            fs_hot=self.fs({out_id:{'bytes':hot_bytes}},hot_bytes+10,mounts=[hot_mount])
+            fs_cold=self.fs({out_id:{'bytes':cold_bytes}},cold_bytes+5,mounts=[cold_mount])
+            self.write_sample(ops,[fs_hot,fs_cold],checked=checked)
+            usage=f.module('storage-usage')
+            with patch('os.stat',dual_stat),patch('pathlib.Path.stat',dual_stat), \
+                 patch.object(usage,'archive_root',return_value=(cold_dir,True)):
+                res=usage.cached(ops,{'projects':[{'ownerId':'alice','project':'demo'}]})
+            return res['projects'][0]['outputs'],res['disks']
+        # 1. Sample taken BEFORE tagStartedAt: no deduction, complete=True.
+        write_tx({'version':3,'jobId':jid,'ownerId':'alice','project':'demo','state':'HOLD',
+                  'tagStartedAt':2000.0,'switchedAt':2010.0,'hotBytes':4096})
+        out,disks=run_usage('1970-01-01T00:30:00+00:00',4096,0)  # ts=1800 < 2000
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(4096,0,True))
+        # 2. Sample crossing [tagStartedAt, switchedAt]: marked complete=False.
+        out,_=run_usage('1970-01-01T00:33:25+00:00',4096,4096)  # ts=2005 in [2000, 2010]
+        self.assertFalse(out['complete'])
+        # 3. Sample in HOLD after switchedAt: hot copy deducted once, disk usedBytes untouched.
+        out,disks=run_usage('1970-01-01T00:35:00+00:00',5096,4096)  # ts=2100 > 2010
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(5096,4096,True))
+        self.assertEqual(disks[0]['usedBytes'],5106)
+        # 4. State PREPARED or GC: marked complete=False.
+        for st in ('PREPARED','GC'):
+            write_tx({'version':3,'jobId':jid,'ownerId':'alice','project':'demo','state':st,
+                      'tagStartedAt':2000.0,'switchedAt':2010.0,'hotBytes':4096})
+            out,_=run_usage('1970-01-01T00:36:00+00:00',5096,4096)
+            self.assertFalse(out['complete'])
+        # 5. After RELEASED (tx.json gone): zero deduction, complete=True.
+        shutil.rmtree(tx_dir)
+        out,_=run_usage('1970-01-01T00:40:00+00:00',1000,4096)
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(5096,4096,True))
+
+class DiskMedia(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.base=Path(self.tmp.name)
+        self.data=f.module('local-data');self.sys=self.base/'sys/dev/block';self.sys.mkdir(parents=True)
+        self.data.SYS_DEV_BLOCK=self.sys
+        device=os.stat(self.base).st_dev;self.link=self.sys/f'{os.major(device)}:{os.minor(device)}'
+
+    def disk(self,name,rotational):
+        disk=self.base/'sys/devices'/name;(disk/'slaves').mkdir(parents=True);(disk/'queue').mkdir()
+        (disk/'queue/rotational').write_text(str(rotational));return disk
+
+    def mounted(self,disk):
+        self.link.unlink(missing_ok=True);self.link.symlink_to(disk,target_is_directory=True)
+        return self.data.disk_usage(self.base)['media']
+
+    def test_sata_nvme_and_partition_use_physical_rotation(self):
+        for name,rotation,media in [('sda',1,'hdd'),('nvme0n1',0,'ssd')]:
+            with self.subTest(name=name):
+                disk=self.disk(name,rotation);self.assertEqual(self.mounted(disk),media)
+                partition=disk/(name+'p1');partition.mkdir();(partition/'partition').write_text('1')
+                self.assertEqual(self.mounted(partition),media)
+
+    def test_lvm_and_md_follow_all_slaves_and_report_mixed_media(self):
+        a=self.disk('sda',0);b=self.disk('sdb',0);md=self.disk('md0',0);lvm=self.disk('dm-0',0)
+        (md/'slaves/sda1').symlink_to(a);(md/'slaves/sdb1').symlink_to(b);(lvm/'slaves/md0').symlink_to(md)
+        self.assertEqual(self.mounted(lvm),'ssd')
+        (b/'queue/rotational').write_text('1');self.assertEqual(self.mounted(lvm),'mixed')
+        (a/'queue/rotational').write_text('1');self.assertEqual(self.mounted(lvm),'hdd')
+        (b/'queue/rotational').unlink();self.assertIsNone(self.mounted(lvm))
+
+    def test_unavailable_device_or_rotation_stays_unknown(self):
+        self.assertIsNone(self.data.disk_usage(self.base)['media'])
+        disk=self.disk('unknown','?');self.assertIsNone(self.mounted(disk))
+        (disk/'queue/rotational').unlink();self.assertIsNone(self.mounted(disk))
+
+    def test_samples_assign_roles_to_configured_mounts_without_path_name_guesses(self):
+        workspace=self.base/'hdd-named';dataset=self.base/'ssd-named';other=self.base/'other'
+        for mount in (workspace,dataset,other):mount.mkdir()
+        self.mounted(self.disk('sda',1))
+        config={'dataMountPoints':[str(self.base),str(workspace),str(dataset),str(other)],'workspacesRoot':str(workspace/'projects'),'datasetsRoot':str(dataset/'data')}
+        with patch.object(self.data,'require_data_path',side_effect=lambda _,path:path):
+            samples=self.data.disk_samples(config)
+            self.assertEqual([row['roles'] for row in samples],[[],['workspace'],['datasets'],[]])
+            self.assertTrue(all(row['media']=='hdd' for row in samples))
+            config['datasetsRoot']=str(workspace/'data')
+            self.assertEqual(self.data.disk_samples(config)[1]['roles'],['workspace','datasets'])
+            with patch('os.statvfs',side_effect=OSError('offline')):
+                self.assertTrue(all(row['availableBytes'] is None for row in self.data.disk_samples(config)))
 
 if __name__=='__main__':unittest.main()

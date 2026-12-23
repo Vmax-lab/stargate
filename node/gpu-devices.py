@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 
 UUID = re.compile(r'GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
 PCI = re.compile(r'[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]\Z')
@@ -82,3 +83,51 @@ def device_paths(uuids, *, proc_root=Path('/proc/driver/nvidia/gpus'), dev_root=
         return result
     except (OSError, UnicodeError) as error:
         raise ValueError('Cannot verify allocated GPU device mapping') from error
+
+
+def slice_paths(parent, gi, ci, *, proc_root=Path('/proc/driver/nvidia/gpus'), dev_root=Path('/dev'),
+                minors=Path('/proc/driver/nvidia-caps/mig-minors'), caps=Path('/proc/driver/nvidia/capabilities'),
+                create=None):
+    """A MIG slice: its card's /dev/nvidiaN plus the GPU-instance and compute-instance
+    access nodes /dev/nvidia-caps/nvidia-cap<minor>, minors from the driver's list.
+
+    A missing access node is made by nvidia-modprobe, as the NVIDIA container
+    toolkit does; nothing else is created or changed.
+    """
+    if not re.fullmatch(r'[0-9]{1,2}', str(gi)) or not re.fullmatch(r'[0-9]{1,2}', str(ci)):
+        raise ValueError('切片编号无效，请重新提交')
+    card = device_paths([parent], proc_root=proc_root, dev_root=dev_root)[0]
+    minor = int(card.rsplit('nvidia', 1)[1])
+    wanted = {f'gpu{minor}/gi{int(gi)}/access': None, f'gpu{minor}/gi{int(gi)}/ci{int(ci)}/access': None}
+    try:
+        with open(minors, 'rb') as stream:
+            content = stream.read(1 << 20).decode('ascii')
+    except (OSError, UnicodeError) as error:
+        raise ValueError('读不到切片的设备编号，请联系管理员') from error
+    for line in content.splitlines():
+        name, _, value = line.strip().partition(' ')
+        if name in wanted and re.fullmatch(r'[0-9]{1,7}', value):
+            wanted[name] = int(value)
+    if None in wanted.values():
+        raise ValueError('读不到切片的设备编号，请联系管理员')
+    result = [card]
+    for name, cap in wanted.items():
+        path = Path(dev_root) / 'nvidia-caps' / ('nvidia-cap' + str(cap))
+        if not os.path.lexists(path):
+            (create or _create_cap)(Path(caps) / name.replace('/gi', '/mig/gi', 1))
+        try:
+            info = path.lstat()
+        except OSError as error:
+            raise ValueError('切片的设备节点还没建好，请联系管理员') from error
+        if not stat.S_ISCHR(info.st_mode) or info.st_uid != 0 or os.minor(info.st_rdev) != cap:
+            raise ValueError('切片的设备节点不对，请联系管理员')
+        result.append(str(path))
+    return result
+
+
+def _create_cap(path):
+    try:
+        subprocess.run(['/usr/bin/nvidia-modprobe', '-f', str(path)], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass

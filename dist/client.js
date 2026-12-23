@@ -1,3 +1,4 @@
+import {gpuCardUsage} from './gpu-allocation.js';
 const readOperation=operation=>operation==='state'||operation==='storage.snapshot'||/\.(?:get|list|status|plan|capabilities|overview|catalog|quota|info|logs|watch|completion|diagnostics|routes)$/.test(operation);
 export class DemoClient{
   constructor(){this.authGeneration=0;this.authPending=0;this.authTail=Promise.resolve();this.inflight=new Set();this.authListeners=new Set();this.sessionToken=null;this.requestTimeoutMs=45000;}
@@ -16,7 +17,7 @@ export class DemoClient{
         if(controller.signal.aborted)throw cause;
         throw Object.assign(Error([502,503,504].includes(response.status)?'服务暂时不可用，稍后重试':'服务响应无法确认，请稍后重试。'),{status:response.status});
       }
-      if(!response.ok){const e=Error(typeof data?.error==='string'?data.error:[502,503,504].includes(response.status)?'服务暂时不可用，稍后重试':'请求失败');e.status=response.status;if(/^[A-Z][A-Z0-9_]{1,63}$/.test(data?.code||''))e.code=data.code;const retryAfter=response.headers?.get('Retry-After');if(retryAfter&&/^\d+$/.test(retryAfter))e.retryAfterMs=Number(retryAfter)*1000;if([409,503].includes(response.status)&&e.code==='SUBMISSION_REJECTED')e.storage=data.storage;throw e;}
+      if(!response.ok){const e=Error(typeof data?.error==='string'?data.error:[502,503,504].includes(response.status)?'服务暂时不可用，稍后重试':'请求失败');e.status=response.status;if(data?.code==='DATASET_DIRECTORY_LINK')e.datasetLink=data.datasetLink;if(/^[A-Z][A-Z0-9_]{1,63}$/.test(data?.code||''))e.code=data.code;const retryAfter=response.headers?.get('Retry-After');if(retryAfter&&/^\d+$/.test(retryAfter))e.retryAfterMs=Number(retryAfter)*1000;if([409,503].includes(response.status)&&e.code==='SUBMISSION_REJECTED')e.storage=data.storage;throw e;}
       return data;
     })(),timeout,cancelled]);}finally{clearTimeout(timer);if(onAbort)signal.removeEventListener('abort',onAbort);}
   }
@@ -44,7 +45,7 @@ export class DemoClient{
     const generation=++this.authGeneration,token=this.token;
 
     if(!this.authPending){this.sessionToken=token;for(const listener of this.authListeners)this.track(Promise.resolve().then(()=>listener((operation,args)=>this.invoke(operation,args,token))).catch(()=>{}));}
-    this.authPending++;this.token=null;this.principal=null;this.data=null;this.maintenanceStatusUnknown=false;
+    this.authPending++;this.logoutTogether=false;this.token=null;this.principal=null;this.data=null;this.maintenanceStatusUnknown=false;
     // Only identity changes are queued. Drain old requests (including bounded
     // terminal cleanup) before a new cookie can be installed or cleared.
     const pending=this.authTail.catch(()=>{}).then(async()=>{await Promise.allSettled([...this.inflight]);return action(generation);});
@@ -69,6 +70,7 @@ export class DemoClient{
         throw this.stale();
       }
       options.signal?.throwIfAborted();
+      if(operation==='state')this.logoutTogether=data.logoutTogether===true;
       if(data.state)this.data=data.state;if(data.principal)this.principal=data.principal;
       if(data.state?.operationalMaintenance!==undefined||operation==='maintenance.status')this.maintenanceObservation(!(operation==='maintenance.status'?data.result:this.data.operationalMaintenance));
       // Register resources synchronously inside the generation fence, before
@@ -76,12 +78,26 @@ export class DemoClient{
       options.accept?.(data.result);return data.result;
     })());
   }
-  logout(){return this.changeAuth(async generation=>{try{return (await this.invoke('logout',{},this.sessionToken)).result;}catch(error){if(generation!==this.authGeneration)throw this.stale();throw error;}finally{this.sessionToken=null;}});}
+  logout(){
+    const previous=this.production&&globalThis.GPUQ_CENTRAL_IDENTITY&&{
+      principal:this.principal,data:this.data,logoutTogether:this.logoutTogether,
+    };
+    return this.changeAuth(async generation=>{
+      try{return (await this.invoke('logout',{},this.sessionToken)).result;}
+      catch(error){
+        if(generation!==this.authGeneration)throw this.stale();
+        // Keep the menu usable on an unconfirmed sign-out. Never restore an
+        // expired identity or replace a newer login.
+        if(previous&&![401,403].includes(error.status))Object.assign(this,previous);
+        throw error;
+      }finally{this.sessionToken=null;}
+    });
+  }
   async refresh(){await this.call('state');}
   get users(){return this.data?.users||[];}
   get jobs(){return this.data?.jobs||[];}
   get(id){const user=this.users.find(u=>u.id===id);if(!user)throw Error('找不到用户。');return structuredClone(user);}
-  usage(id,machine){return this.jobs.filter(j=>j.userId===id&&!['SUCCEEDED','FAILED','CANCELED'].includes(j.state)&&(!machine||j.machine===machine)).reduce((n,j)=>n+j.cards,0);}
+  usage(id,machine){return gpuCardUsage(this.jobs,id,machine);}
   setRole(id,role){return this.call('users.role',{userId:id,role});}
   reset(id,password){return this.call('users.reset',{userId:id,password});}
   save(id,policy){return this.call('policy.save',{...policy,userId:id});}

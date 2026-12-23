@@ -21,7 +21,7 @@ import math
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping, Sequence
 
@@ -30,6 +30,8 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 CgroupReader = Callable[[Path], str]
 
 _GPU_UUID_RE = re.compile(r"^GPU-[A-Za-z0-9][A-Za-z0-9-]*$")
+# A MIG device (slice); old drivers name it MIG-GPU-<card>/<GI>/<CI>.
+_MIG_UUID_RE = re.compile(r"^MIG-[A-Za-z0-9][A-Za-z0-9/-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _UNIT_STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _DESCRIPTION_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
@@ -147,8 +149,15 @@ class GpuDevice:
     memory_total_mib: int
     memory_used_mib: int
     memory_free_mib: int
-    utilization_percent: int
+    # None only on a card in MIG mode: it reports no whole-card utilization.
+    utilization_percent: int | None
     compute_pids: tuple[int, ...]
+    compute_memory_mib: dict[int, int | None] = field(default_factory=dict)
+    # MIG mode splits the card into instances; it is never a whole card to
+    # schedule, whether or not any instance exists yet.
+    mig_enabled: bool = False
+    # Set only on a MIG slice that gpuq.mig adds to the snapshot: its card's UUID.
+    mig_parent: str | None = None
 
     # Compatibility aliases retain explicit MiB storage while keeping callers
     # that use the shorter names readable.
@@ -169,9 +178,10 @@ class NvidiaSmiProvider:
     """Strict, fail-closed NVIDIA GPU/process discovery."""
 
     GPU_QUERY = (
-        "index,uuid,memory.total,memory.used,memory.free,utilization.gpu"
+        "index,uuid,memory.total,memory.used,memory.free,utilization.gpu,"
+        "mig.mode.current"
     )
-    COMPUTE_QUERY = "gpu_uuid,pid"
+    COMPUTE_QUERY = "gpu_uuid,pid,used_gpu_memory"
 
     def __init__(
         self,
@@ -185,6 +195,13 @@ class NvidiaSmiProvider:
         self._runner = runner
         self._binary = binary
         self._timeout = _validate_timeout(timeout)
+        # Compute rows that name a MIG slice instead of a card, by MIG UUID.
+        self.mig_processes: dict[str, dict[int, int | None]] = {}
+
+    def read_text(self, arguments: list[str], operation: str) -> str:
+        """Read MIG or full process information with the same nvidia-smi limits."""
+        return _run_checked(self._runner, [self._binary, *arguments],
+                            timeout=self._timeout, operation=operation).stdout
 
     def snapshot(self) -> tuple[GpuDevice, ...]:
         """Return a complete host snapshot or raise ``NvidiaSmiError``.
@@ -227,6 +244,7 @@ class NvidiaSmiProvider:
         ) as exc:
             raise NvidiaSmiError(f"GPU state is unavailable: {exc}") from exc
 
+        self.mig_processes = {key: value for key, value in pids.items() if key.startswith("MIG-")}
         devices = [
             GpuDevice(
                 index=index,
@@ -236,8 +254,10 @@ class NvidiaSmiProvider:
                 memory_free_mib=free,
                 utilization_percent=utilization,
                 compute_pids=tuple(sorted(pids[uuid])),
+                compute_memory_mib=pids[uuid],
+                mig_enabled=mig,
             )
-            for index, uuid, total, used, free, utilization in rows
+            for index, uuid, total, used, free, utilization, mig in rows
         ]
         return tuple(sorted(devices, key=lambda device: device.index))
 
@@ -247,17 +267,20 @@ class NvidiaSmiProvider:
     @staticmethod
     def _parse_gpu_rows(
         text: str,
-    ) -> list[tuple[int, str, int, int, int, int]]:
+    ) -> list[tuple[int, str, int, int, int, int | None, bool]]:
         parsed = _csv_rows(text, empty_allowed=False, operation="GPU query")
-        result: list[tuple[int, str, int, int, int, int]] = []
+        result: list[tuple[int, str, int, int, int, int | None, bool]] = []
         seen_indices: set[int] = set()
         seen_uuids: set[str] = set()
 
         for row_number, row in enumerate(parsed, start=1):
-            if len(row) != 6:
+            if len(row) != 7:
                 raise BackendProtocolError(
-                    f"GPU query row {row_number} has {len(row)} fields, expected 6"
+                    f"GPU query row {row_number} has {len(row)} fields, expected 7"
                 )
+            # "Enabled"/"Disabled"; cards or drivers without MIG answer
+            # "[N/A]" or "[Not Supported]", which means a whole card.
+            mig = row[6].strip() == "Enabled"
             index = _parse_nonnegative_int(row[0], f"GPU row {row_number} index")
             uuid = row[1].strip()
             total = _parse_nonnegative_int(
@@ -269,8 +292,14 @@ class NvidiaSmiProvider:
             free = _parse_nonnegative_int(
                 row[4], f"GPU row {row_number} free memory"
             )
-            utilization = _parse_nonnegative_int(
-                row[5], f"GPU row {row_number} utilization"
+            # A MIG-mode card reports utilization only per instance ("[N/A]"
+            # here).  Every other card keeps the strict reading.
+            utilization = (
+                None
+                if mig and not row[5].strip().isdecimal()
+                else _parse_nonnegative_int(
+                    row[5], f"GPU row {row_number} utilization"
+                )
             )
 
             if not _GPU_UUID_RE.fullmatch(uuid):
@@ -283,14 +312,14 @@ class NvidiaSmiProvider:
                 raise BackendProtocolError(
                     f"GPU query row {row_number} has inconsistent memory values"
                 )
-            if utilization > 100:
+            if utilization is not None and utilization > 100:
                 raise BackendProtocolError(
                     f"GPU query row {row_number} has invalid utilization"
                 )
 
             seen_indices.add(index)
             seen_uuids.add(uuid)
-            result.append((index, uuid, total, used, free, utilization))
+            result.append((index, uuid, total, used, free, utilization, mig))
         return result
 
     @staticmethod
@@ -298,9 +327,9 @@ class NvidiaSmiProvider:
         text: str,
         *,
         known_uuids: set[str],
-    ) -> dict[str, set[int]]:
-        result: dict[str, set[int]] = {
-            uuid: set() for uuid in known_uuids
+    ) -> dict[str, dict[int, int | None]]:
+        result: dict[str, dict[int, int | None]] = {
+            uuid: {} for uuid in known_uuids
         }
         for row_number, row in enumerate(
             _csv_rows(
@@ -310,12 +339,14 @@ class NvidiaSmiProvider:
             ),
             start=1,
         ):
-            if len(row) != 2:
+            if len(row) < 2:
                 raise BackendProtocolError(
                     "compute-process query row "
-                    f"{row_number} has {len(row)} fields, expected 2"
+                    f"{row_number} is missing the GPU UUID or PID"
                 )
             uuid = row[0].strip()
+            if uuid not in result and _MIG_UUID_RE.fullmatch(uuid):
+                result[uuid] = {}
             if uuid not in result:
                 raise BackendProtocolError(
                     f"compute-process row {row_number} references an unknown GPU"
@@ -327,7 +358,9 @@ class NvidiaSmiProvider:
                 raise BackendProtocolError(
                     f"compute-process row {row_number} has an invalid PID"
                 )
-            result[uuid].add(pid)
+            try:memory = _parse_nonnegative_int(row[2], "process memory")
+            except (BackendProtocolError, IndexError):memory = None
+            result[uuid][pid] = memory
         return result
 
 
@@ -540,30 +573,35 @@ class UserSystemdBackend:
         self,
         *,
         unit_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         """Send TERM to the current managed unit control group."""
 
         return self._signal(
             unit_name=unit_name,
             signal_name="TERM",
+            expected_invocation_id=expected_invocation_id,
         )
 
     def kill(
         self,
         *,
         unit_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         """Send KILL to the current managed unit control group."""
 
         return self._signal(
             unit_name=unit_name,
             signal_name="KILL",
+            expected_invocation_id=expected_invocation_id,
         )
 
     def cleanup(
         self,
         *,
         unit_name: str,
+        before_unload: Callable[[], None] | None = None,
     ) -> SystemdUnitStatus:
         """Unload a finished transient unit after its cgroup is empty.
 
@@ -588,6 +626,8 @@ class UserSystemdBackend:
                 f"systemd unit {unit} has terminal state with nonzero MainPID"
             )
         self._assert_cgroup_empty(status.control_group)
+        if before_unload is not None:
+            before_unload()
         lifecycle_command = (
             "reset-failed" if status.active_state == "failed" else "stop"
         )
@@ -609,6 +649,11 @@ class UserSystemdBackend:
             )
         except UnitNotFoundError:
             return status
+        # systemd may keep a stopped unit loaded while something still refers
+        # to it.  It runs nothing and each attempt has its own unit name, so a
+        # stopped unit with no main process counts as cleaned up.
+        if remaining.active_state == "inactive" and remaining.main_pid == 0:
+            return status
         raise UnitNotReadyError(
             f"systemd unit {unit} remained loaded after cleanup "
             f"({remaining.active_state}/{remaining.sub_state})"
@@ -619,11 +664,14 @@ class UserSystemdBackend:
         *,
         unit_name: str,
         signal_name: str,
+        expected_invocation_id: str | None = None,
     ) -> SystemdUnitStatus:
         unit = self._canonical_unit_name(unit_name)
         status = self.status(
             unit_name=unit,
         )
+        if expected_invocation_id is not None and status.invocation_id != expected_invocation_id:
+            raise UnitIdentityError(f"systemd service changed before {signal_name}")
         _run_checked(
             self._runner,
             [

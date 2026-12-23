@@ -58,6 +58,7 @@ async function fixture(t){
  const service=await PortalService.open(database,bootstrap,undefined,bridge);clearInterval(service.executionTimer);
  const admin=await service.login('admin',password);
  const aliceUser=(await service.invoke(admin.token,'users.create',{username:'alice',password})).result,bobUser=(await service.invoke(admin.token,'users.create',{username:'bob',password})).result;
+ for(const user of [aliceUser,bobUser])await service.invoke(admin.token,'policy.save',{userId:user.id,total:1,limits:{[machine]:1}});
  const alice=await service.login('alice',password),bob=await service.login('bob',password);
  const call=async(op,args={},actor=bob)=>(await service.invoke(actor.token,op,{machine,...args})).result;
  const upload=async(dataset,path,bytes,key=randomUUID())=>{
@@ -133,6 +134,7 @@ test('parent upload records share progress and cancel every original child key, 
 });
 test('directory copy performs one source authorization and starts the target with the same UUID',async t=>{
  const f=await fixture(t),target=MACHINES[1].id,key=randomUUID();let launched=0;
+ for(const user of [f.aliceUser,f.bobUser])await f.call('policy.save',{userId:user.id,total:2,limits:{[machine]:1,[target]:1}},f.admin);
  f.setHandler((host,op,args)=>{if(op==='transfers.prepare'){assert.equal(host,machine);return {id:key,token:'source-token'};}
   if(op==='transfers.start'){assert.equal(host,target);assert.equal(args.id,key);assert.deepEqual(args.ticket,{id:key,token:'source-token'});assert.equal(args.sourceMachine,machine);assert.equal(args.target.dataset,'copied');launched++;return {state:'RUNNING',id:key};}
   if(op==='transfers.status')return {id:key,state:'SUCCEEDED',bytes:4};
@@ -143,6 +145,7 @@ test('directory copy performs one source authorization and starts the target wit
 
 test('project copy keeps the environment and project owner instead of turning the target into a dataset',async t=>{
  const f=await fixture(t),target=MACHINES[1].id,key=randomUUID();let started;
+ for(const user of [f.aliceUser,f.bobUser])await f.call('policy.save',{userId:user.id,total:2,limits:{[machine]:1,[target]:1}},f.admin);
  f.setHandler((host,op,args)=>{
   if(op==='transfers.project.mode'){assert.equal(host,target);return {mode:'incremental'};}
   if(op.endsWith('prepare')){assert.equal(op,'transfers.project.prepare');assert.equal(host,machine);assert.equal(args.mode,'incremental');assert.equal(args.source.environment,true);assert.equal(args.source.ownerId,f.aliceUser.id);return {id:key,token:'source-token'};}
@@ -161,6 +164,7 @@ test('canceling after a lost copy start reply still cancels the original target 
   if(op==='transfers.project.prepare')return {id:args.id,token:'source-token'};
   if(op==='transfers.project.start')throw Error('lost response after starting copy');
   if(op==='transfers.cancel')return {id:args.id,state:'CANCELED'};
+  if(op==='transfers.project.complete')return {state:'COMPLETE'};
  });
  const submitted=await f.call('jobs.submit',{machine:target,sourceMachine:machine,project:'sample',cards:1,argv:['true'],key:randomUUID()},f.admin);
  await f.service.reconcile();const row=f.service.store.jobs.find(job=>job.id===submitted.id);
@@ -168,6 +172,7 @@ test('canceling after a lost copy start reply still cancels the original target 
  await f.call('jobs.cancel',{jobId:row.id},f.admin);await f.service.reconcile();
  assert.equal(row.state,'CANCELED');
  assert.ok(f.calls.some(call=>call.host===target&&call.op==='transfers.cancel'&&call.args.id===row.id));
+ assert.ok(f.calls.some(call=>call.host===machine&&call.op==='transfers.project.complete'&&call.args.id===row.id));
  assert.equal(f.calls.filter(call=>call.op==='sync').length,0);
 });
 test('unknown node transfer listings are reported as unknown, rather than an empty successful list',async t=>{
@@ -226,4 +231,47 @@ test('cloud.info exposes disconnected, connected and reconnect states throughout
   await f.call('cloud.auth.disconnect',{},f.admin);assert.equal((await f.call('cloud.info')).status,'disconnected');
  }
  assert.equal(scans,2);
+});
+
+test('link imports reject every project target before new, replayed or resumed node writes',async t=>{
+ const f=await fixture(t),before=f.calls.length;
+ for(const kind of ['https','aliyun'])for(const target of [{area:'code',project:'sample'},{area:'dataset',dataset:'shared',project:'sample'},{area:'dataset',dataset:'shared',project:''},{area:'dataset',dataset:'shared',project:null},{area:'code',dataset:'shared'},{}]){
+  await assert.rejects(f.call('cloud.import.start',{key:randomUUID(),path:'file',url:'https://example.invalid/file',...(kind==='aliyun'?{inspectionId:'not-needed'}:{}),...target}),/数据集.*重新导入/);
+ }
+ const seed=(key,target,kind='https')=>{
+  const source={kind,target,path:'file',url:'https://example.invalid/file'},identity=JSON.stringify([f.aliceUser.id,machine,key]);
+  f.service.db.prepare('INSERT INTO cloud_downloads VALUES(?,?,?,?,?)').run(f.aliceUser.id,machine,key,f.service.cloudSeal(identity,source),Date.now());
+ };
+ for(const kind of ['https','aliyun']){
+  const key=randomUUID();seed(key,{area:'dataset',dataset:'shared',project:'sample'},kind);
+  await assert.rejects(f.call('cloud.import.start',{key,area:'dataset',dataset:'shared'}),/数据集.*重新导入/);
+  await assert.rejects(f.call('cloud.import.resume',{operationId:key}),/数据集.*重新导入/);
+ }
+ const key=randomUUID();seed(key,{area:'dataset',dataset:'shared'});
+ await assert.rejects(f.call('cloud.import.start',{key,project:'sample'}),/数据集.*重新导入/);
+ await assert.rejects(f.call('cloud.import.resume',{operationId:key,project:'sample'}),/数据集.*重新导入/);
+ assert.equal(f.calls.length,before);
+});
+test('cloud download requires a dataset while upload from a project stays available',async t=>{
+ const f=await fixture(t),before=f.calls.length;
+ for(const target of [{area:'code',project:'sample'},{area:'dataset',dataset:'shared',project:'sample'},{area:'dataset',dataset:'shared',project:null},{area:'code',dataset:'shared'},{}]){
+  await assert.rejects(f.call('cloud.files.download',{key:randomUUID(),fileId:'file',path:'file',size:3,...target}),/数据集/);
+ }
+ assert.equal(f.calls.length,before);
+ f.setHandler((_host,op,args)=>{if(op==='datasets.cloud.upload')return {operationId:args.key,state:'PENDING'};if(op==='datasets.cloud.download')return {operationId:args.key,state:'PENDING'};});
+ await f.call('cloud.files.upload',{key:randomUUID(),area:'code',project:'sample',path:'file'});
+ assert.equal(f.calls.at(-1).args.project,'sample');
+ await f.call('cloud.files.download',{key:randomUUID(),area:'dataset',dataset:'shared',fileId:'file',path:'file',size:3});
+ assert.equal(f.calls.at(-1).args.dataset,'shared');
+});
+test('plain project directory copy rejects new and saved requests without changing project uploads or downloads',async t=>{
+ const f=await fixture(t),before=f.calls.length;
+ for(const reference of [{project:'sample'},{project:'sample',environment:false},{project:'sample',dataset:'shared'},{project:null,dataset:'shared'}]){
+  await assert.rejects(f.call('transfers.create',{key:randomUUID(),kind:'copy',from:machine,reference}),/项目复制/);
+ }
+ const key=randomUUID();f.service.db.prepare('INSERT INTO directory_transfers VALUES(?,?)').run(key,JSON.stringify({id:key,key,kind:'copy',machine,from:machine,reference:{project:'sample'},state:'PAUSED'}));
+ await assert.rejects(f.call('transfers.create',{key,kind:'copy'}),/项目复制/);
+ await assert.rejects(f.call('transfers.resume',{id:key}),/项目复制/);
+ assert.equal(f.calls.length,before);
+ for(const kind of ['upload','download'])assert.equal((await f.call('transfers.create',{key:randomUUID(),kind,reference:{project:'sample'}})).state,'WAITING_CLIENT');
 });

@@ -28,12 +28,56 @@ export function normalizeAttempt(value){
   if(!object(value))return null;
   return {id:clean(value.id,256),ordinal:Number.isSafeInteger(value.ordinal)&&value.ordinal>0?value.ordinal:null,
     state:clean(value.state,40),exitCode:Number.isInteger(value.exit_code)?value.exit_code:null,
-    failureReason:clean(value.failure_reason,512),startedAt:age(value.started_at),finishedAt:age(value.finished_at)};
+    failureReason:clean(value.failure_reason,512),startedAt:age(value.started_at),finishedAt:age(value.finished_at),
+    // A borrowed GPU terminal whose cards the owning team took back; the terminal stays open.
+    ...(value.gpus_returned===true?{gpusReturned:true}:{})};
+}
+
+// A release is irreversible within one attempt. Missing fields in an older
+// observation cannot put its GPUs back. A queued retry starts a new request.
+export function releaseObservation(job,result){
+  if(['PENDING','QUEUED','SUBMITTING'].includes(result.state))return null;
+  const row=result.gpuRelease,attempt=result.latestAttempt,previous=job.gpuRelease;
+  if(previous&&(!attempt?.id||previous.attemptId===attempt.id))return previous;
+  if(row?.reason!=='idle'||!row.attempt_id||row.attempt_id!==attempt?.id||!finite(row.released_at))return null;
+  return {attemptId:attempt.id,ordinal:attempt.ordinal,reason:'idle',releasedAt:row.released_at,gpuCount:row.gpu_count};
+}
+
+export const PREPARE_NOTICE='正在准备运行环境，第一次可能要十几分钟';
+export function normalizePreparation(value){
+  if(!object(value)||!['PREPARING','FAILED'].includes(value.state))return null;
+  const step=clean(value.step,40),message=clean(value.message,400);
+  if(!step&&!message)return null;
+  return {state:value.state,step,message,
+    ...(typeof value.retryable==='boolean'?{retryable:value.retryable}:{}),
+    ...(Number.isSafeInteger(value.attempt)&&value.attempt>0?{attempt:value.attempt}:{}),
+    ...(Number.isSafeInteger(value.maxAttempts)&&value.maxAttempts>0?{maxAttempts:value.maxAttempts}:{}),
+    ...(age(value.startedAt)!==null?{startedAt:age(value.startedAt)}:{}),
+    ...(age(value.updatedAt)!==null?{updatedAt:age(value.updatedAt)}:{})};
+}
+export function preparationText(job){
+  const p=job?.preparation;
+  if(!p)return '';
+  if(p.state==='PREPARING'&&['STARTING','RUNNING'].includes(job.state)&&!job.cancelRequested){
+    const detail=p.step==='load_image'?'导入基础镜像':p.step==='pull_image'?(p.attempt>1?`下载基础镜像，第 ${p.attempt} 次尝试`:'下载基础镜像'):p.step==='create_container'?'创建运行环境':p.step==='wait'?'等待同项目运行环境准备':'';
+    return `${PREPARE_NOTICE}${detail?'（'+detail+'）':''}`;
+  }
+  if(p.state==='FAILED'&&job.state==='FAILED')return p.message||'准备运行环境失败，请查看日志后重试。';
+  return '';
 }
 
 export function applyJobFeedback(job,result){
+  const release=releaseObservation(job,result);
+  if(release){
+    job.gpuRelease=release;
+    job.assignedIndices=[];job.actualCards=0;job.gpuMetrics=null;job.backfillFor=null;
+  }else delete job.gpuRelease;
   job.progress=normalizeProgress(result.progress);
-  job.latestAttempt=normalizeAttempt(result.latestAttempt);
+  job.latestAttempt=normalizeAttempt(result.latestAttempt)??(release?job.latestAttempt:null);
+  const preparation=normalizePreparation(result.preparation);
+  if(preparation&&(preparation.state==='FAILED'&&job.state==='FAILED'||preparation.state==='PREPARING'&&['STARTING','RUNNING'].includes(job.state)))
+    job.preparation=preparation;
+  else delete job.preparation;
 }
 
 // A cached native report is not a new observation. Age only the public view;
@@ -119,15 +163,21 @@ export function progressText(progress){
   return parts.join(' · ');
 }
 
+export const backfillText=job=>job.backfillFor&&['STARTING','RUNNING','PREEMPTING'].includes(job.state)?'临时借用空卡，前序任务凑齐后按约定让位':'';
+
 export function feedbackKey(job){
-  return JSON.stringify([job.state,job.cancelRequested===true,job.error,job.queueReason,job.latestAttempt,job.progress?.stale,job.progress?.error,job.progress?.snapshot]);
+  return JSON.stringify([job.state,job.cancelRequested===true,job.error,job.queueReason,job.backfillFor,job.preparation,job.latestAttempt,job.progress?.stale,job.progress?.error,job.progress?.snapshot]);
 }
 
 export function jobFeedbackText(job){
-  const parts=[`${clean(job.name,64)||'train'} · ${clean(job.username,24)||'-'} · ${clean(job.id,256)||'-'}`,
-    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${progressText(job.progress)}`];
+  const prep=preparationText(job);
+  const who=clean(job.submitter?.name||job.username,32)||'-';
+  const parts=[`${clean(job.name,64)||'train'} · ${who} · ${clean(job.id,256)||'-'}`,
+    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${prep&&job.preparation?.state==='PREPARING'?prep:progressText(job.progress)}`];
   if(['PENDING','QUEUED','SUBMITTING','PREPARING_DATA'].includes(job.state)&&job.queueReason)parts.push('排队原因：'+clean(job.queueReason,400));
+  if(backfillText(job))parts.push(backfillText(job));
   if(job.error)parts.push(clean(job.error,512));
+  else if(prep&&job.preparation?.state==='FAILED')parts.push(clean(prep,512));
   const attempt=job.latestAttempt;
   if(attempt?.exitCode!==null&&attempt?.exitCode!==undefined)parts.push('退出码 '+attempt.exitCode);
   if(attempt?.failureReason)parts.push(attempt.failureReason);

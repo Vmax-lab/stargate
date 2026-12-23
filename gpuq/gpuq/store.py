@@ -51,8 +51,10 @@ from .progress import (
     validate_progress_payload,
 )
 from .sharing import validate_sharing
+from .store_migrate import upgrade_to_cpu_jobs
 from .hami import validate_hami_request
 from .policy import priority_class_contract, validate_yield_policy
+from . import mig, server_cap
 
 
 APPLICATION_ID = 0x47505131  # SQLite metadata for operator diagnostics.
@@ -60,6 +62,14 @@ DEFAULT_BUSY_TIMEOUT_MS = 5_000
 _SQLITE_SIGNED_INT_MAX = 2**63 - 1
 _MAX_CLAIM_ACTION_EXCLUSIONS = 1000
 _UNSET = object()
+
+# Keep the original assignment on the attempt. Only active releases have
+# a settings row; the history and event outlive it. One indexed lookup in
+# the same SQLite snapshot, including on the first scan after a restart.
+IDLE_RELEASE = "gpu-idle-release:"
+_ATTEMPT_SELECT = f"""SELECT attempts.*,
+    (SELECT value_json FROM settings WHERE key='{IDLE_RELEASE}' || attempts.id) AS idle_release_json
+    FROM attempts"""
 
 _JOB_STATES = frozenset(item.value for item in JobState)
 _ATTEMPT_STATES = frozenset(item.value for item in AttemptState)
@@ -341,7 +351,7 @@ _SCHEMA_STATEMENTS = (
             CHECK (checkpoint_capability IN ('none','epoch-v1')),
         restart_policy TEXT NOT NULL
             CHECK (restart_policy IN ('on-preempt','never')),
-        gpu_count INTEGER NOT NULL CHECK (gpu_count > 0),
+        gpu_count INTEGER NOT NULL CHECK (gpu_count >= 0),
         placement TEXT NOT NULL DEFAULT 'any'
             CHECK (placement IN ('any','pinned')),
         requested_gpu_uuids_json TEXT NOT NULL DEFAULT '[]'
@@ -382,7 +392,7 @@ _SCHEMA_STATEMENTS = (
         started_at REAL,
         finished_at REAL
     , min_gpu_count INTEGER NOT NULL DEFAULT 1
-        CHECK (min_gpu_count > 0 AND min_gpu_count <= gpu_count), elastic_gpu_count INTEGER NOT NULL DEFAULT 0
+        CHECK (min_gpu_count >= 0 AND min_gpu_count <= gpu_count), elastic_gpu_count INTEGER NOT NULL DEFAULT 0
         CHECK (
             elastic_gpu_count IN (0, 1)
             AND (
@@ -1144,6 +1154,7 @@ class Store:
                 # pre-created world/group-readable empty file.
                 os.chmod(self.path, 0o600)
                 self._configure_wal(connection)
+                self._upgrade_schema(connection)
             except sqlite3.DatabaseError as exc:
                 connection.close()
                 raise self._database_exception(exc) from exc
@@ -1153,6 +1164,14 @@ class Store:
             self._connection = connection
             self._pid = os.getpid()
             return self
+
+    def _upgrade_schema(self, connection: sqlite3.Connection) -> None:
+        """Upgrade a version-13 DB so CPU-only jobs (gpu_count 0) are allowed."""
+
+        jobs_sql = next(
+            item for item in _SCHEMA_STATEMENTS if item.startswith("CREATE TABLE jobs")
+        )
+        upgrade_to_cpu_jobs(connection, self.path, jobs_sql, self._now, StoreError)
 
     def open(self) -> "Store":
         """Open an existing initialized DB; never creates a missing file."""
@@ -1164,6 +1183,7 @@ class Store:
             connection = self._connect("rw")
             try:
                 self._configure_wal(connection)
+                self._upgrade_schema(connection)
             except sqlite3.DatabaseError as exc:
                 connection.close()
                 raise self._database_exception(exc) from exc
@@ -1348,9 +1368,22 @@ class Store:
 
     def _job(self, row: sqlite3.Row) -> dict[str, Any]:
         result = dict(row)
+        if result["owner"].startswith("portal:"):
+            cap = self.get_setting(server_cap.KEY + result["id"])
+            if cap and result["state"] == JobState.PENDING.value:
+                # A rollback daemon may have left the previous attempt's
+                # effective policy in the row. Queue the original request.
+                result.update(cap["requested"])
+            elif cap:
+                result["server_cap"] = server_cap.public(cap)
+                if cap["limited"] and result["share_gpu"]:
+                    result["yield_policy"] = "now"  # the group, never an individual holder
         after = self.get_setting("job-after:" + result["id"], [])
         if after:
             result["after"] = after
+        slice_request = self.get_setting(mig.REQUEST_KEY + result["id"])
+        if slice_request:
+            result["slice"] = slice_request
         result["display_metadata"] = _json_load(result.pop("display_json"))
         result["argv"] = _json_load(result.pop("argv_json"))
         result["env"] = _json_load(result.pop("env_json"))
@@ -1409,6 +1442,7 @@ class Store:
             "cwd",
             "env",
             "after",
+            "slice",
         }
         values = {key: value for key, value in values.items() if key in allowed}
         if "id" in values and "job_id" in values:
@@ -1433,15 +1467,17 @@ class Store:
             "restart_policy",
         )
         gpu_count = values.get("gpu_count")
+        # gpu_count == 0 is a CPU-only job: it never holds a GPU or lease.
         if isinstance(gpu_count, bool) or not isinstance(gpu_count, int):
-            raise ValueError("gpu_count must be a positive integer")
-        if gpu_count <= 0:
-            raise ValueError("gpu_count must be a positive integer")
+            raise ValueError("gpu_count must be zero or a positive integer")
+        if gpu_count < 0:
+            raise ValueError("gpu_count must be zero or a positive integer")
         min_gpu_count = values.get("min_gpu_count", gpu_count)
         if (
             isinstance(min_gpu_count, bool)
             or not isinstance(min_gpu_count, int)
-            or min_gpu_count <= 0
+            or min_gpu_count < 0
+            or (min_gpu_count == 0 and gpu_count > 0)
         ):
             raise ValueError("min_gpu_count must be a positive integer")
         if min_gpu_count > gpu_count:
@@ -1456,6 +1492,8 @@ class Store:
         )
         if elastic_gpu_count and placement != "any":
             raise ValueError("elastic GPU count requires any placement")
+        if gpu_count == 0 and (elastic_gpu_count or placement != "any"):
+            raise ValueError("a CPU-only job cannot use GPU placement or elastic GPUs")
         if not elastic_gpu_count and min_gpu_count != gpu_count:
             raise ValueError(
                 "min_gpu_count must equal gpu_count when elastic_gpu_count is false"
@@ -1558,6 +1596,7 @@ class Store:
             raise ValueError("env must map strings to strings")
         env_json = _json_dump(dict(env))
         after = list(dict.fromkeys(item for item in values.get("after", []) if isinstance(item, str)))
+        slice_request = mig.request(values.get("slice"))
         hami_core, sm_percent = validate_hami_request(
             values.get("hami_core", False), values.get("sm_percent"), share_gpu, env
         )
@@ -1599,6 +1638,10 @@ class Store:
         now = self._now()
         try:
             with self._transaction() as connection:
+                if connection.execute(
+                    "SELECT 1 FROM settings WHERE key=?", ("canceled-submit:" + submit_key,)
+                ).fetchone():
+                    raise StoreConflictError("该提交已取消，请勿按原编号重新启动。")
                 sequence = int(
                     connection.execute(
                         "SELECT COALESCE(MAX(sequence), 0) + 1 FROM jobs"
@@ -1657,6 +1700,8 @@ class Store:
                 )
                 if after:
                     self.set_setting("job-after:" + job_id, after)
+                if slice_request:
+                    self.set_setting(mig.REQUEST_KEY + job_id, slice_request)
                 row = connection.execute(
                     "SELECT * FROM jobs WHERE id=?", (job_id,)
                 ).fetchone()
@@ -1668,7 +1713,8 @@ class Store:
                     "SELECT * FROM jobs WHERE submit_key=?", (submit_key,)
                 ).fetchone()
                 if row is not None:
-                    if (row["submit_digest"], self.get_setting("job-after:" + row["id"], [])) == (digest, after):
+                    if (row["submit_digest"], self.get_setting("job-after:" + row["id"], []),
+                            self.get_setting(mig.REQUEST_KEY + row["id"])) == (digest, after, slice_request):
                         return self._job(row)
                     raise StoreConflictError(
                         "submit_key was already used for a different submission"
@@ -1682,6 +1728,21 @@ class Store:
             raise StoreConflictError(f"cannot insert job: {exc}") from exc
 
     create_job = submit_job
+
+    def cancel_unsubmitted(self, submit_key: str) -> dict[str, Any] | None:
+        """Cancel an absent original key atomically with submission insertion."""
+        submit_key = _nonempty(submit_key, "submit_key", maximum=256)
+        with self._transaction() as connection:
+            row = connection.execute("SELECT * FROM jobs WHERE submit_key=?", (submit_key,)).fetchone()
+            if row is not None:
+                return self._job(row)
+            inserted = connection.execute(
+                "INSERT INTO settings(key,value_json,updated_at) VALUES (?,'true',?) ON CONFLICT(key) DO NOTHING",
+                ("canceled-submit:" + submit_key, self._now()),
+            )
+            if inserted.rowcount:
+                self.append_event("SUBMISSION_CANCELED", payload={"submit_key": submit_key})
+        return None
 
     def set_job_display(self, job_id: str, metadata: Any) -> dict[str, Any]:
         from .job_display import normalize_display
@@ -1813,6 +1874,12 @@ class Store:
                 if exists is None:
                     raise StoreNotFoundError(f"job not found: {job_id}")
                 raise StoreConflictError("job state/version changed concurrently")
+            if normalized_state == JobState.PENDING.value:
+                server_cap.requeue(self, connection, job_id)
+            if normalized_state == JobState.STARTING.value or normalized_state in TERMINAL_JOB_STATES:
+                self.delete_setting("queue-backfill:" + job_id)
+                self.delete_setting("borrowed-for:" + job_id)
+                connection.execute("DELETE FROM settings WHERE key GLOB 'borrowed-for:*' AND json_extract(value_json, '$.head')=?", (job_id,))
             row = connection.execute(
                 "SELECT * FROM jobs WHERE id=?", (job_id,)
             ).fetchone()
@@ -1864,6 +1931,8 @@ class Store:
             current = self._job(row)
             if current["state"] != JobState.PENDING.value:
                 raise StoreConflictError("priority can only be changed while the job is PENDING")
+            if current["owner"].startswith("portal:") and server_cap.requeue(self, connection, job_id):
+                current = self.get_job(job_id)
             before = {key: current[key] for key in contract}
             if _rank_only:
                 contract = {**before, "priority": contract["priority"]}
@@ -1917,6 +1986,10 @@ class Store:
         result = dict(row)
         result["gpu_uuids"] = _json_load(result.pop("gpu_uuids_json"))
         result["gpu_indices"] = _json_load(result.pop("gpu_indices_json"))
+        marker = result.pop("idle_release_json", None)
+        if marker is not None and result["state"] in ACTIVE_ATTEMPT_STATES:
+            result["gpu_release"] = _json_load(marker)
+            result["gpu_indices"], result["gpu_uuids"] = [], []
         return result
 
     @staticmethod
@@ -1947,7 +2020,7 @@ class Store:
         maximum = int(job["gpu_count"])
         minimum = int(job["min_gpu_count"])
         elastic = int(job["elastic_gpu_count"])
-        if elastic not in (0, 1) or minimum <= 0 or minimum > maximum:
+        if elastic not in (0, 1) or minimum < 0 or minimum > maximum:
             raise StoreCorruptError("job GPU count contract is invalid")
         if (
             elastic == 1
@@ -2111,7 +2184,7 @@ class Store:
     def get_attempt(self, attempt_id: str) -> dict[str, Any]:
         with self._read_connection() as connection:
             row = connection.execute(
-                "SELECT * FROM attempts WHERE id=?", (attempt_id,)
+                _ATTEMPT_SELECT + " WHERE id=?", (attempt_id,)
             ).fetchone()
         if row is None:
             raise StoreNotFoundError(f"attempt not found: {attempt_id}")
@@ -2149,7 +2222,7 @@ class Store:
         with self._read_connection() as connection:
             rows = connection.execute(
                 f"""
-                SELECT * FROM attempts{where}
+                {_ATTEMPT_SELECT}{where}
                 ORDER BY {order_by}
                 LIMIT ?
                 """,
@@ -2353,9 +2426,11 @@ class Store:
                         "attempt state/version changed concurrently"
                     )
                 row = connection.execute(
-                    "SELECT * FROM attempts WHERE id=?", (attempt_id,)
+                    _ATTEMPT_SELECT + " WHERE id=?", (attempt_id,)
                 ).fetchone()
                 assert row is not None
+                if row["idle_release_json"] is not None and row["state"] not in ACTIVE_ATTEMPT_STATES:
+                    self.delete_setting(IDLE_RELEASE + attempt_id)
                 return self._attempt(row)
         except sqlite3.IntegrityError as exc:
             raise StoreConflictError(
@@ -3519,6 +3594,8 @@ class Store:
     @staticmethod
     def _assignments(
         assignments: Mapping[str, int] | Iterable[tuple[str, int]],
+        *,
+        allow_empty: bool = False,
     ) -> list[tuple[str, int]]:
         items = list(
             assignments.items() if isinstance(assignments, Mapping) else assignments
@@ -3537,7 +3614,7 @@ class Store:
             ):
                 raise ValueError("GPU index must be a non-negative integer")
             normalized.append((gpu_uuid, gpu_index))
-        if not normalized:
+        if not normalized and not allow_empty:
             raise ValueError("at least one GPU assignment is required")
         if len({item[0] for item in normalized}) != len(normalized):
             raise ValueError("duplicate GPU UUID in assignment")
@@ -3554,7 +3631,9 @@ class Store:
         lease_token: str | None = None,
         memory_capacity_mb: int | None = None,
     ) -> list[dict[str, Any]]:
-        normalized = sorted(self._assignments(assignments), key=lambda item: item[1])
+        normalized = sorted(
+            self._assignments(assignments, allow_empty=True), key=lambda item: item[1]
+        )
         lease_token = _nonempty(lease_token or _new_id(), "lease_token", maximum=256)
         now = self._now()
         with self._transaction() as connection:
@@ -3576,6 +3655,14 @@ class Store:
                 raise StoreConflictError("attempt does not belong to job")
             if attempt["state"] not in ACTIVE_ATTEMPT_STATES:
                 raise StoreConflictError("cannot lease GPUs to an inactive attempt")
+            if self.get_setting(IDLE_RELEASE + attempt_id) is not None:
+                raise StoreConflictError("GPU allocation already returned for this run")
+            if not normalized:
+                # A CPU-only job (gpu_count 0) holds no lease; GPU jobs must
+                # still name at least one GPU.
+                if int(attempt["gpu_count"]) != 0:
+                    raise ValueError("at least one GPU assignment is required")
+                return []
             if attempt["share_gpu"] and (
                 isinstance(memory_capacity_mb, bool)
                 or not isinstance(memory_capacity_mb, int)
@@ -3924,6 +4011,23 @@ class Store:
             raise StoreConflictError(f"cannot enqueue action: {exc}") from exc
 
     enqueue_outbox = enqueue_action
+
+    def retry_skipped_kill(self, dedupe_key: str) -> None:
+        """Reopen only an explicit no-op, retaining the original request and key."""
+        with self._transaction() as connection:
+            now = self._now()
+            connection.execute(
+                """
+                UPDATE actions
+                SET state='PENDING', result_json=NULL, claimed_by=NULL, claim_token=NULL,
+                    claim_until=NULL, available_at=?, updated_at=?, finished_at=NULL
+                WHERE dedupe_key=? AND action_type='KILL_UNIT' AND state='DONE'
+                  AND result_json IN (?, ?, ?)
+                """,
+                (now, now, dedupe_key, _json_dump({"already_exited": True}),
+                 _json_dump({"already_exited": True, "unit_missing": True}),
+                 _json_dump({"stale": True, "attempt_state": AttemptState.DRAINING.value})),
+            )
 
     def get_action(self, action_id: str) -> dict[str, Any]:
         with self._read_connection() as connection:

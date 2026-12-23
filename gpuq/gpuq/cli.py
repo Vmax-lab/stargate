@@ -583,7 +583,9 @@ def format_watch_line(
         attempt_state = _watch_text(attempt.get("state"), maximum=32)
         parts.append(f"attempt={ordinal_text}:{attempt_id}/{attempt_state}")
         indices = _attempt_gpu_indices(attempt)
-        if indices:
+        if job.get("gpu_release"):
+            parts.append("已释放显卡")
+        elif indices:
             parts.append("gpu=" + ",".join(str(value) for value in indices))
         exit_code = attempt.get("exit_code")
         if isinstance(exit_code, int) and not isinstance(exit_code, bool):
@@ -816,6 +818,13 @@ def watch_job(
 
 
 def _job_placement(job: dict[str, Any], current_indices: dict[str, str]) -> str:
+    if job.get("gpu_release"):
+        return "仅 CPU(已释放显卡)"
+    if job.get("gpu_count") == 0:
+        return "CPU(0卡)"
+    if job.get("slice"):
+        cards = job.get("assigned_gpu_indices") or []
+        return "半卡" + (f"@{cards[0]}" if cards else "")
     if job.get("share_gpu"):
         indices = ",".join(
             current_indices.get(str(u), str(u))
@@ -970,9 +979,8 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
             raise ValueError("--auto-expand requires --restart-policy on-preempt")
         if target_global_batch_size is None:
             raise ValueError("--auto-expand requires --global-batch and --micro-batch")
+    slice_wanted = bool(getattr(args, "slice", False))
     if fixed_indices is None:
-        if args.gpus is None:
-            raise ValueError("provide --gpus or --gpu")
         placement = "any"
         gpu_count = args.gpus
         if elastic_start:
@@ -991,13 +999,14 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
                 "with --gpus"
             )
         placement = "pinned"
-        gpu_count = len(fixed_indices)
+        gpu_count = args.gpus
         min_gpu_count = gpu_count
         requested_gpu_uuids = resolve_pinned_gpu_uuids(
             fixed_indices, config.managed_gpu_uuids
         )
     submission = {
         "after": [job.strip() for value in getattr(args, "after", []) for job in value.split(",") if job.strip()],
+        "slice": {"min_memory_mib": getattr(args, "slice_min_mib", None) or 0} if slice_wanted else None,
         "hami_core": bool(
             getattr(args, "hami", False)
             or getattr(args, "sm_percent", None) is not None
@@ -1037,6 +1046,10 @@ def prepare_submission(args: argparse.Namespace) -> tuple[Config, dict[str, Any]
         max_request_bytes=config.max_request_bytes,
         managed_gpu_uuids=tuple(config.managed_gpu_uuids),
     )
+    if getattr(args, "console_kind", None):
+        submission["console_kind"] = args.console_kind
+    if getattr(args, "keep_terminal", False):
+        submission["keep_terminal"] = True
     return config, submission
 
 
@@ -1125,6 +1138,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(
                 f"{item['index']:>3}  {item['memory_used_mb']:>7}/{item['memory_total_mb']:<7}  {item['shared_jobs']:>11}  {item['shared_reserved_mb']}/{item['sharing_headroom_mb']}"
             )
+    print_mig(daemon)
     external = result.get("external", [])
     if external:
         print("protected external GPU processes:")
@@ -1147,7 +1161,8 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_cancel(args: argparse.Namespace) -> int:
-    result = get_client(args).call("cancel", {"job_id": args.job_id})
+    arguments = {"submit_key": args.submit_key} if args.submit_key is not None else {"job_id": args.job_id}
+    result = get_client(args).call("cancel", arguments)
     print_result(result, args.json)
     return 0
 
@@ -1216,6 +1231,41 @@ def cmd_watch(args: argparse.Namespace) -> int:
     return watch_job(get_client(args), args.job_id)
 
 
+MIG_WORDS = {"manual": "手工切分，平台往现成切片上派任务", "off": "已切分（MIG），未交给平台，暂不调度",
+             "auto": "按需切分（平台管理）", "error": "切分出错"}
+MIG_STATES = {"whole": "现在是整卡", "split": "现在已切分", "closing": "正在切回整卡"}
+
+
+def print_mig(daemon: dict[str, Any]) -> None:
+    for card in daemon.get("mig_cards", []):
+        slices = [row for row in daemon.get("mig_slices", []) if row.get("card") == card.get("index")]
+        words = [MIG_WORDS.get(card.get("mode"), "已切分（MIG）"), MIG_STATES.get(card.get("state"), "")]
+        print(f"GPU {card.get('index')}: " + "，".join(word for word in words if word)
+              + (f"；{card['problem']}" if card.get("problem") else ""))
+        for row in slices:
+            state = {"busy": "在用 " + str(row.get("job_id")), "free": "空闲", "unusable": "平台不用（规格不符或读不到编号）"}.get(row.get("state"), "暂不可用")
+            memory = row.get("memory_total_mb")
+            print(f"  切片 GI {row.get('gi')} · {row.get('profile')} · {memory if memory is not None else '?'} MiB · {state}")
+
+
+def cmd_mig(args: argparse.Namespace) -> int:
+    """Administrator: hand an on-demand card to the platform or keep it by hand."""
+    client = get_client(args)
+    if args.mig_action == "status":
+        daemon = client.call("status").get("daemon", {})
+        if args.json:
+            print_result({"cards": daemon.get("mig_cards", []), "slices": daemon.get("mig_slices", [])}, True)
+        elif daemon.get("mig_cards"):
+            print_mig(daemon)
+        else:
+            print("这台服务器没有切分卡，也没有开放按需切分。")
+        return 0
+    if args.card is None:
+        raise ValueError(f"用法：gpu mig {args.mig_action} 卡号")
+    print_result(client.call("mig", {"index": args.card, "mode": args.mig_action}), args.json)
+    return 0
+
+
 def cmd_health(args: argparse.Namespace) -> int:
     result = get_client(args).call("health")
     print_result(result, args.json)
@@ -1265,8 +1315,34 @@ def cmd_exec(args: argparse.Namespace) -> int:
     return exec_main([args.launch_spec])
 
 
+class GpuParser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        # Local, forwarded and multi-host requests all pass through this parser.
+        parsed = super().parse_args(args, namespace)
+        if parsed.command_name not in ("submit", "run"):
+            return parsed
+        if parsed.cpu_only:
+            parsed.gpus = 0
+        if parsed.gpus is None or parsed.gpus < 0:
+            self.error("请写明卡数。不用显卡用 -g 0（也可以用 --cpu-only），用一张显卡用 -g 1。")
+        if parsed.gpus == 0 and (
+            parsed.gpu_indices is not None or parsed.min_gpus is not None
+            or parsed.elastic_start or parsed.auto_scale_up or parsed.share or parsed.hami
+            or parsed.vram_gb is not None or parsed.sm_percent is not None
+            or parsed.slice or parsed.slice_min_mib is not None or parsed.keep_terminal
+            or parsed.gpu_model is not None or parsed.min_vram_gb is not None
+            or parsed.global_batch is not None or parsed.micro_batch is not None
+        ):
+            self.error("仅 CPU 不用显卡，请去掉指定卡号、半张卡、共享、弹性、显存和显卡终端参数。")
+        if parsed.gpu_indices is not None and len(parsed.gpu_indices) != parsed.gpus:
+            self.error("-g 的卡数要和 --gpu 指定的卡号数量一致，例如 -g 2 --gpu 0,2。")
+        if parsed.slice and parsed.gpus != 1:
+            self.error("半张卡只用一个切片，请写 -g 1 --slice。")
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = GpuParser(
         prog="gpu",
         description="Conservative single-host GPU queue (P4 highest, P0 lowest).",
     )
@@ -1287,20 +1363,25 @@ def build_parser() -> argparse.ArgumentParser:
             "--global-batch 256 --micro-batch 16 -- command"
         ),
     )
-    placement = submit.add_mutually_exclusive_group(required=True)
-    placement.add_argument(
+    count = submit.add_mutually_exclusive_group()
+    count.add_argument(
+        "--cpu-only",
+        action="store_true",
+        help="仅 CPU，等同于 -g 0，不占显卡",
+    )
+    count.add_argument(
         "-g",
         "--gpus",
         type=int,
-        help=("maximum (or exact, by default) number of arbitrary managed GPUs"),
+        help="必填卡数，-g 0 仅 CPU，-g 1 一张卡，弹性任务填最大卡数",
     )
-    placement.add_argument(
+    submit.add_argument(
         "--gpu",
         "--gpu-indices",
         dest="gpu_indices",
         type=parse_gpu_indices,
         metavar="4,6",
-        help="fixed physical GPU indices, persisted internally by UUID",
+        help="指定卡号也要写明卡数，例如 -g 2 --gpu 4,6",
     )
     submit.add_argument(
         "--min-gpus",
@@ -1385,6 +1466,13 @@ def build_parser() -> argparse.ArgumentParser:
         choices=[item.value for item in RestartPolicy],
         default=RestartPolicy.ON_PREEMPT.value,
     )
+    submit.add_argument("--slice", action="store_true",
+                        help="半张卡（一个 MIG 切片），用 -g 1 --slice")
+    submit.add_argument("--slice-min-mib", type=int, metavar="MIB",
+                        help="with --slice: the slice needs at least this much GPU memory")
+    submit.add_argument("--console-kind", choices=("batch", "interactive"), help=argparse.SUPPRESS)
+    submit.add_argument("--keep-terminal", action="store_true",
+                        help="borrowed GPU terminal: stays open when the owning team takes its GPUs back")
     submit.add_argument(
         "-n",
         "--name",
@@ -1445,7 +1533,9 @@ def build_parser() -> argparse.ArgumentParser:
     show.set_defaults(func=cmd_show)
 
     cancel = subparsers.add_parser("cancel")
-    cancel.add_argument("job_id")
+    cancel_target = cancel.add_mutually_exclusive_group(required=True)
+    cancel_target.add_argument("job_id", nargs="?")
+    cancel_target.add_argument("--submit-key", help="cancel the original submission even before a job ID exists")
     cancel.set_defaults(func=cmd_cancel)
 
     retry = subparsers.add_parser("retry")
@@ -1499,6 +1589,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--active", dest="observe_only", action="store_false")
     mode.set_defaults(func=cmd_set_mode)
 
+    split = subparsers.add_parser("mig", help="administrator: MIG half cards (status | auto | manual | off CARD)")
+    split.add_argument("mig_action", choices=["status", "auto", "manual", "off"])
+    split.add_argument("card", nargs="?", type=int)
+    split.set_defaults(func=cmd_mig)
+
     initialize = subparsers.add_parser("_init", help=argparse.SUPPRESS)
     initialize.set_defaults(func=cmd_init)
 
@@ -1549,9 +1644,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     args = parser.parse_args(argv)
-    requested_count = getattr(args, "gpus", None)
-    if requested_count is not None and requested_count < 1:
-        parser.error("--gpus must be at least 1")
     requested_min_count = getattr(args, "min_gpus", None)
     if requested_min_count is not None and requested_min_count < 1:
         parser.error("--min-gpus must be at least 1")

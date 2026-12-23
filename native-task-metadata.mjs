@@ -10,7 +10,8 @@ export function nativeTaskPresentation(value){
 export const nativeJobSpec=job=>job.spec;
 
 export function nativeJobRequest(service,job,extra={}){
-  const request={job:nativeJobSpec(job),...extra},host=service.gpuq?.hosts.find(h=>h.id===job.machine);
+  // The node refuses new work on another team's server unless it is borrowing.
+  const request={job:nativeJobSpec(job),...(job.borrow?{borrow:true}:{}),...extra},host=service.gpuq?.hosts.find(h=>h.id===job.machine);
   if(service.gpuq?.stale===false&&host?.reachable===true&&host.gpuq?.connected===true&&Array.isArray(host.gpuq.capabilities)&&host.gpuq.capabilities.includes('console-task-display-v1'))
     // Send the submitted labels; later display edits remain on the node.
     request.metadata=taskIdentity({...job,nativeTaskDisplay:undefined},service.store.users);

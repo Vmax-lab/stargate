@@ -1,6 +1,6 @@
 import {maintenanceFor} from './maintenance-state.js';
 import {copyHelp} from './copy-help-ui.js';
-import {serverIdHTML,escapeUI} from './workbench-ui.js';
+import {serverIdHTML,escapeUI,usableMachines,borrowedMachine} from './workbench-ui.js';
 
 export function terminalRequestContext(value){
   const {machine,project,ownerId}=value;
@@ -8,11 +8,15 @@ export function terminalRequestContext(value){
 }
 
 export function terminalExitMessage(result){
+  if(result.closedReason==='idle')return '终端空闲满 24 小时，历史输出可只读查看';
   return Number.isInteger(result.exitCode)?`终端已结束（退出码 ${result.exitCode}）`:'终端已结束（退出码未提供）';
 }
 export function terminalStoppedMessage(result,id){
   return result?.id===id&&result.state==='STOPPED'
     ?'此终端已结束。原会话不能恢复；需要继续工作时，请明确新建独立终端。':null;
+}
+function terminalMissingMessage(result,id){
+  return result?.id===id&&result.state==='NOT_FOUND'&&result.canCreate===true?'原终端没有创建，可以新建。':null;
 }
 export function terminalContext({machine,project,ownerId}){
   if(typeof machine!=='string'||!machine||machine==='auto')throw Error('先选择一台服务器，再打开终端。');
@@ -92,7 +96,7 @@ export function terminalUI(store,toast){
   function cancelRecovery(){recoveryController?.abort();recoveryController=null;}
   async function verifyRecovered(machine,project,ownerId){
     const userId=store.principal?.userId,auth=store.authGeneration,workspace=workspaceGeneration;
-    if(!userId||store.authPending||!project||!store.data?.machines?.some(node=>node.id===machine))return;
+    if(!userId||store.authPending||!project||!usableMachines(store).some(node=>node.id===machine))return;
     const records=[...sessions.values()].filter(record=>record.recovered&&record.userId===userId&&record.machine===machine&&record.project===project&&(record.ownerId||userId)===(ownerId||userId));
     if(!records.length)return;
     const controller=new AbortController();recoveryController=controller;
@@ -101,13 +105,15 @@ export function terminalUI(store,toast){
       let result;try{result=await store.call('terminal.status',{...terminalRequestContext(record),id:record.id},{signal:controller.signal});}catch{if(!current())return;}
       if(!current())return;if(sessions.get(record.id)!==record)continue;
       const confirmed=result?.id===record.id;
+      const missing=terminalMissingMessage(result,record.id);
+      if(missing){forget(record);announce();toast(missing);continue;}
       remember({...record,connectionState:confirmed&&result.state==='STOPPED'?'ended':confirmed&&result.state==='ALIVE'?'detached':'unknown'});announce();
     }}finally{if(recoveryController===controller)recoveryController=null;}
   }
-  function connectionNote(text='',{query=false,reconnect=false,ended=false}={}){
+  function connectionNote(text='',{query=false,reconnect=false,ended=false,create=false}={}){
     const note=document.querySelector('#terminal-connection-note');
     if(note){note.textContent=text;note.hidden=!text;note.className='st '+(ended?'st-cancel':'st-unknown');}
-    for(const [id,show]of [['terminal-query',query],['terminal-retry',reconnect],['terminal-new',ended]]){const button=document.querySelector('#'+id);if(button)button.hidden=!show;}
+    for(const [id,show]of [['terminal-query',query],['terminal-retry',reconnect],['terminal-new',ended||create]]){const button=document.querySelector('#'+id);if(button)button.hidden=!show;}
   }
   function syncMaintenance(){
     const locked=paused(session),canWrite=!!session&&session.connectionState==='connected'&&!locked&&!closing;
@@ -128,9 +134,13 @@ export function terminalUI(store,toast){
     return attachmentCurrent(target);
   }
   async function release(target,call=(operation,fields)=>store.call(operation,fields)){
+    if(target.connectionState==='missing'){forget(target);announce();return;}
     const request=target.writerToken?args(target):null;
     delete target.writerToken;target.detached=true;target.connectionState='detached';remember(target);announce();
-    if(request)await call('terminal.detach',request);
+    if(request){
+      const result=await call('terminal.detach',request),missing=terminalMissingMessage(result,target.id);
+      if(missing){forget(target);announce();if(target.userId===store.principal?.userId)toast(missing);}
+    }
   }
   async function detach(releaseWriter=true,invalidateOpening=true){
     if(invalidateOpening)openingGeneration++;
@@ -154,8 +164,10 @@ export function terminalUI(store,toast){
   }
   function schedule(delay){clearTimeout(timer);inputScheduled=false;timer=setTimeout(()=>{timer=null;inputScheduled=false;exchange();},delay);}
   function sendSoon(){if(session?.connectionState==='connected'&&!busy&&!inputScheduled){schedule(20);inputScheduled=true;}}
-  function openRequest(target,mode,id){return {...terminalRequestContext(target),key:crypto.randomUUID(),clientId:crypto.randomUUID(),mode,...(mode==='reconnect'?{id}:{})};}
+  function openRequest(target,mode,id){return {...terminalRequestContext(target),key:crypto.randomUUID(),clientId:crypto.randomUUID(),mode,...(mode==='reconnect'?{id}:borrowedMachine(store,target.machine)?{borrow:true}:{})};}
   function connection(result,target,request,startedAt){
+    const missing=terminalMissingMessage(result,request.mode==='new'?request.key:request.id);
+    if(missing)throw Object.assign(Error(missing),{code:'TERMINAL_NOT_FOUND',id:result.id});
     if(typeof result?.id!=='string'||!result.id||typeof result.writerToken!=='string'||!result.writerToken)throw Error('终端连接未确认，未发送输入。');
     return {...target,id:result.id,clientId:request.clientId,writerToken:result.writerToken,authGeneration:store.authGeneration,writeUntil:startedAt+30000,detached:false,connectionState:'connecting'};
   }
@@ -180,8 +192,10 @@ export function terminalUI(store,toast){
     try{
       const result=await store.call('terminal.close',{...terminalRequestContext(record),id:record.id},{signal});
       if(owner!==store.principal?.userId||auth!==store.authGeneration)return;
-      if(result?.closed!==true&&result?.state!=='STOPPED'){if(attached)stopInput(session,'终端状态未知，请按原编号查询：'+record.id);throw Error('终端状态未知，请按原编号查询：'+record.id);}
+      const missing=terminalMissingMessage(result,record.id);
+      if(!missing&&result?.closed!==true&&result?.state!=='STOPPED'){if(attached)stopInput(session,'终端状态未知，请按原编号查询：'+record.id);throw Error('终端状态未知，请按原编号查询：'+record.id);}
       forget(record);if(attached)await detach(false);announce();
+      if(missing)toast(missing);
     }finally{closing=false;syncMaintenance();}
   }
   async function exchange(queryOnly=false){
@@ -195,6 +209,8 @@ export function terminalUI(store,toast){
       const size={cols:term.cols,rows:term.rows},sizeKey=JSON.stringify(size);
       const result=await store.call('terminal.exchange',{...args(target),offset,input:btoa(String.fromCharCode(...bytes)),...(sizeKey===lastSize?{}:size)});
       if(turn!==generation||session!==target||!attachmentCurrent(target))return;
+      const missing=terminalMissingMessage(result,target.id);
+      if(missing){input=new Uint8Array();backoff=0;target.connectionState='missing';delete target.writerToken;forget(target);announce();connectionNote(missing,{create:true});syncMaintenance();return;}
       if(!Number.isSafeInteger(result?.offset)||result.offset<0||typeof result.exited!=='boolean')throw Error('终端暂未返回结果，请重连查看。');
       lastSize=sizeKey;if(result.data){
         const output=Uint8Array.from(atob(result.data),char=>char.charCodeAt(0));term.write(output);
@@ -234,7 +250,7 @@ export function terminalUI(store,toast){
   }
   function ensureDialog(){
     if(dialog)return;dialog=document.createElement('dialog');dialog.className='terminal-dialog';dialog.setAttribute('aria-labelledby','terminal-title');
-    dialog.innerHTML='<div class="modal-head"><h2 id="terminal-title"></h2><div><button class="button quiet" id="terminal-collapse">收起</button><button class="button" id="terminal-interrupt">Ctrl+C</button> <button class="button" id="terminal-disconnect">断开</button> <button class="button danger" id="terminal-stop">结束终端</button></div></div><p id="terminal-maintenance-note" class="terminal-maintenance-note" role="status" hidden></p><div id="terminal-screen"></div><div class="terminal-recovery"><span id="terminal-connection-note" role="status" hidden></span><button class="button quiet" id="terminal-query" hidden>重新查询</button><button class="button" id="terminal-retry" hidden>重连</button><button class="button" id="terminal-new" hidden>新建终端</button></div><div class="terminal-footer"><p id="terminal-session-note" class="muted"></p>'+copyHelp('断开和结束','断开保留终端和已有命令；结束终端会停止其中的命令。输入未确认时不会自动重发，请重连后检查输出。','/guide/development')+'</div>';
+    dialog.innerHTML='<div class="modal-head"><h2 id="terminal-title"></h2><div><button class="button quiet" id="terminal-collapse">收起</button><button class="button" id="terminal-interrupt">Ctrl+C</button> <button class="button" id="terminal-disconnect">断开</button> <button class="button danger" id="terminal-stop">结束终端</button>'+copyHelp('断开和结束','断开保留终端和已有命令；结束终端会停止其中的命令。输入未确认时不会自动重发，请重连后检查输出。','/guide/development')+'</div></div><p id="terminal-maintenance-note" class="terminal-maintenance-note" role="status" hidden></p><div id="terminal-screen"></div><div class="terminal-recovery"><span id="terminal-connection-note" role="status" hidden></span><button class="button quiet" id="terminal-query" hidden>重新查询</button><button class="button" id="terminal-retry" hidden>重连</button><button class="button" id="terminal-new" hidden>新建终端</button></div><div class="terminal-footer"><p id="terminal-session-note" class="muted"></p></div>';
     document.body.append(dialog);dialog.addEventListener('cancel',event=>{event.preventDefault();detach();});
     if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(dialog.open&&term)fit?.fit();}).observe(document.querySelector('#terminal-screen'));
   }
@@ -244,7 +260,7 @@ export function terminalUI(store,toast){
   });
   document.addEventListener('gpuq-route-leaving',cancelRecovery);
   window.addEventListener('pagehide',cancelRecovery);
-  function revealMotion(){const reduce=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion:reduce)').matches:true;dialog.animate?.(reduce?[{opacity:0},{opacity:1}]:[{clipPath:'inset(100% 0 0 0)'},{clipPath:'inset(0)'}],{duration:reduce?0:320,easing:'cubic-bezier(.2,0,0,1)'});}
+  function revealMotion(){const reduce=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion:reduce)').matches:true;dialog.animate?.(reduce?[{opacity:0},{opacity:1}]:[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:reduce?0:220,easing:'cubic-bezier(.16,1,.3,1)'});}
   async function openTerminal(button,knownTarget=null){
     button.disabled=true;let pendingOpen=null;
     try{
@@ -277,12 +293,14 @@ export function terminalUI(store,toast){
       title.innerHTML=machineLabel+'<span> · '+escapeUI((target.project?target.project+' · ':'')+label)+'</span><code class="terminal-session-id" title="'+escapeUI(retained.id)+'">'+escapeUI(retained.id)+'</code>';
       document.querySelector('#terminal-session-note').textContent='容器终端 · 无 GPU';
       connectionNote();if(!dialog.open)present();term?.dispose();document.querySelector('#terminal-screen').replaceChildren();
-      term=new globalThis.Terminal({documentOverride:terminalDocument,cursorBlink:false,fontFamily:'Geist Mono, monospace',fontSize:14,scrollback:3000,theme:{background:'#060607',foreground:'#D8D9D4'},allowProposedApi:false});
+      term=new globalThis.Terminal({documentOverride:terminalDocument,cursorBlink:false,fontFamily:'Geist Mono, monospace',fontSize:14,scrollback:3000,theme:{background:'#000000',foreground:'#D8D9D4'},allowProposedApi:false});
       fit=new globalThis.FitAddon.FitAddon();term.loadAddon(fit);withNonceStyles(()=>{term.open(document.querySelector('#terminal-screen'));fit.fit();});
       term.onData(data=>{if(enqueue(data))sendSoon();});syncMaintenance();term.focus();exchange();
     }catch(error){
       if(pendingOpen&&pendingOpen.userId===store.principal?.userId&&pendingOpen.authGeneration===store.authGeneration&&(error.code==='REQUEST_TIMEOUT'||error instanceof TypeError||/reply lost|connection reset|请求超时/i.test(error.message))){
         remember(pendingOpen);announce();toast('终端连接未确认；会话 ID '+pendingOpen.id+'，请用原 ID 重连检查。');
+      }else if(error.code==='TERMINAL_NOT_FOUND'&&pendingOpen?.id===error.id&&pendingOpen.userId===store.principal?.userId&&pendingOpen.authGeneration===store.authGeneration){
+        forget(pendingOpen);announce();pendingOpen=null;toast(error.message);
       }else if(error.code==='TERMINAL_STOPPED'&&pendingOpen?.id===error.id&&pendingOpen.userId===store.principal?.userId&&pendingOpen.authGeneration===store.authGeneration){
         pendingOpen.connectionState='ended';remember(pendingOpen);announce();pendingOpen=null;toast(error.message);
       }else toast(error.message);

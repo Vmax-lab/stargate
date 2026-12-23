@@ -1,5 +1,6 @@
 {
   "account": "nodeops",
+  "consoleUser": null,
   "releaseRoot": "/mnt/data/stargate/releases",
   "dataMountPoints": ["/mnt/data"],
   "gpuCommand": "/home/nodeops/bin/gpu",
@@ -11,7 +12,9 @@
     "control_dir": "/mnt/data/stargate/control",
     "socket_path": "/run/user/1000/gpuq/gpuq.sock",
     "managed_gpu_uuids": ["GPU-example"],
-    "observe_only": false
+    "observe_only": false,
+    "release_idle_gpus": false,
+    "mig": {"manual_gpu_uuids": [], "auto_gpu_uuids": []}
   },
   "profiles": {
     "7IM": {
@@ -20,7 +23,7 @@
       "root": "/mnt/data/stargate/state",
       "workspacesRoot": "/mnt/data/workspaces",
       "datasetsRoot": "/mnt/data/datasets",
-      "jobMemoryGiBPerCard": 2,
+      "datasetInboxRoot": null,
       "memoryPool": null,
       "personalOci": {
         "baseImage": "registry.example.invalid/team/python:3",

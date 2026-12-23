@@ -13,7 +13,7 @@ def load(name):
 runtime=load('runtime-profile')
 
 def fixed_arguments(argv):
-    if len(argv)!=3 or argv[1]!='--profile' or argv[2] not in runtime.PROFILES:raise ValueError('安装入口缺少固定profile。')
+    if len(argv)!=3 or argv[1]!='--profile' or not runtime.known(argv[2]):raise ValueError('安装入口缺少固定profile。')
     return argv[2],None
 
 def main():
@@ -37,4 +37,4 @@ if __name__=='__main__':
     try:
         value=main()
         if value is not None:print(json.dumps({'ok':True,'result':value}))
-    except Exception as error:print(json.dumps({'ok':False,'error':str(error)[:400]}))
+    except Exception as error:print(json.dumps({'ok':False,'error':str(error)[:400],**({'code':'DATASET_DIRECTORY_LINK','datasetLink':error.dataset_link} if hasattr(error,'dataset_link') else {})}))

@@ -5,20 +5,33 @@ import {dirname} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {DemoService,credential} from './dist/service.js';
 import {readGPUQStatus,visibleGPUQStatus} from './gpuq-status.mjs';
-import {installExecution,executionCall,publicJob,usage,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
+import {SERVER_CARD_LIMIT} from './dist/server-cap.js';
+import {withServerPreview} from './machine-selection.mjs';
+import {installExecution,executionCall,publicJob,priorityCapable,priorityRankCapable,TERMINAL,pendingJobReason} from './execution.mjs';
 import {MACHINES,validUsername} from './dist/model.js';
+import {borrowedServer,foreignAccount,otherTeamJob,teamOwnerName} from './teams.mjs';
+import {canUseMachine,assertMachineAccess} from './machine-access.mjs';
 import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatMentions,chatImageFile} from './community.mjs';
+import {installWorkshop,workshopCall} from './workshop.mjs';
 import {installMaintenanceState,installMaintenance,maintenanceCall} from './maintenance.mjs';
 import {installFileCampus,fileTicket} from './campus-files.mjs';
+import {installContacts,contactRequest,captureTask,taskChannel} from './dingtalk-tasks.mjs';
 import {installJobNotifications} from './job-notifications.mjs';
 import {installTransfers,transferCall} from './transfers.mjs';
 import {installCloudImports,cloudImportCall} from './cloud-import.mjs';
 import {installTeamAccounts,accountOperation} from './accounts/portal.mjs';
 import {installProjectCatalog} from './project-catalog.mjs';
 import {installTaskDisplay,taskDisplayCall} from './task-display.mjs';
+import {installMemberOciCleanup} from './member-oci-cleanup.mjs';
+import {openStorage,migrateStorage,readStorage,writeStorage,saveStorageTimes} from './portal-storage.mjs';
+import {JSONItems} from './json-stream.mjs';
+import {PortalJobs,liveJob,JOB_HISTORY_DAYS,JOB_TRASH_DAYS} from './portal-jobs.mjs';
 
 // Aggregate history is a presentation view; point queries use durable jobs.
 const STATE_JOBS_BYTES=300000;
+// Nodes answer usage from their quota sample (refreshed each minute) without
+// scanning, so disks, datasets and projects refresh together every five minutes.
+const STORAGE_REFRESH_MS=300000,STORAGE_REUSE_MS=60000;
 function stateCommand(argv){
   let remaining=200;
   const command=[];
@@ -37,7 +50,9 @@ function compactTerminalStateJob(job,users){
   // The browser scopes its history by the original platform user ID and uses
   // project plus the selected AUTO destination for outputs and allocation.
   // Keep these public references, never reconstruct ownership from labels.
-  return {id:view.id,userId:view.userId,name:view.name,machine:view.machine,cards:view.cards,state:view.state,
+  return {id:view.id,userId:view.userId,name:view.name,machine:view.machine,cards:view.cards,...(view.cpuOnly?{cpuOnly:true}:{}),state:view.state,
+    ...(view.serverCap?{serverCap:view.serverCap,schedulerPriority:view.schedulerPriority,restartPolicy:view.restartPolicy,interactive:view.interactive}:{}),
+    ...(view.gpuRelease?{gpuRelease:view.gpuRelease,...(view.slice?{slice:true}:{})}:{}),
     ...(view.after?.length?{after:view.after}:{}),
     ...(view.project!==undefined?{project:view.project}:{}),
     ...(view.machineSelection!==undefined?{machineSelection:view.machineSelection}:{}),
@@ -46,21 +61,43 @@ function compactTerminalStateJob(job,users){
     submitter:{name:view.submitter?.name??null,username:view.submitter?.username??null},
     createdAt:view.createdAt??null,startedAt:view.startedAt??view.workerStartedAt??null,
     finishedAt:view.finishedAt??view.terminalObservedAt??null,
+    ...(view.preparation?.state==='FAILED'?{preparation:view.preparation}:{}),
     exitCode:view.exitCode??view.latestAttempt?.exitCode??null,
-    reason:view.reason??view.latestAttempt?.failureReason??view.error??null};
+    reason:view.reason??(view.preparation?.state==='FAILED'?view.preparation.message:null)??view.latestAttempt?.failureReason??view.error??null};
+}
+
+export function migratePortalState(service,now=Date.now()){
+  const {db}=service,legacy=db.prepare("SELECT json_type(data,'$.jobs') jobs,json_type(data,'$.storage') storage FROM portal_state_v2 WHERE id=1").get();
+  const jobs=legacy?.jobs==='array',storage=['object','array'].includes(legacy?.storage);
+  if(!jobs&&!storage)return;
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    if(jobs)service.jobRows.migrateRows(now);
+    if(storage)migrateStorage(service);
+    // Remove both large fields once, without copying a second large JSON
+    // document between the two conversions. Keep unrelated header fields.
+    const paths=[...(jobs?['$.jobs']:[]),...(storage?['$.storage']:[])];
+    db.prepare(`UPDATE portal_state_v2 SET data=json_set(json_remove(data,${paths.map(()=>'?').join(',')}),'$.schema',3) WHERE id=1`).run(...paths);
+    db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');openStorage(service);throw error;}
 }
 
 // One process owns this database. Serial transactions keep account changes atomic.
 // Reservations are durable before the separate restricted executor dispatches GPUQ.
 export class PortalService extends DemoService{
-  static async open(path,bootstrapPath,statusPath,bridge,notificationConfig,accountsPath=process.env.TEAM_ACCOUNTS_DATABASE||path+'.accounts.sqlite'){
+  static async open(path,bootstrapPath,statusPath,bridge,notificationConfig,accountsPath=process.env.TEAM_ACCOUNTS_DATABASE||path+'.accounts.sqlite',{machines=MACHINES,ownAccounts=false}={}){
     await mkdir(dirname(path),{recursive:true,mode:0o700});
-    const service=new PortalService();service.production=true;service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
+    const service=new PortalService(machines);service.production=true;service.team=ownAccounts;service.store.restricted=id=>borrowedServer(service,id);service.tail=Promise.resolve();service.pending=0;service.storageSnapshots={};
     service.terminalLanes=new Map();service.terminalPending=0;
     service.db=new DatabaseSync(path);await chmod(path,0o600);
     service.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS portal_state_v2 (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL, subject TEXT, outcome TEXT NOT NULL);');
     service.db.exec("CREATE TABLE IF NOT EXISTS invites_v2 (role TEXT PRIMARY KEY CHECK(role IN ('admin','member')), digest TEXT NOT NULL UNIQUE, enabled INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, max_uses INTEGER, created_at TEXT NOT NULL,code_cipher TEXT);");
-    installMaintenanceState(service);installCommunity(service);installProjectCatalog(service);installTaskDisplay(service);
+    service.db.exec('CREATE TABLE IF NOT EXISTS portal_settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);');
+    service.anonymousBusySetting=service.db.prepare("SELECT value FROM portal_settings WHERE name='anonymous_busy_display'");
+    service.jobRows=new PortalJobs(service.db,()=>service.store.jobs);
+    openStorage(service);
+    migratePortalState(service);
+    installMaintenanceState(service);installCommunity(service);installWorkshop(service);installProjectCatalog(service);installTaskDisplay(service);installMemberOciCleanup(service);
     const keyPath=path+'.invite-key';
     try{service.inviteKey=await readFile(keyPath);}catch(e){
       if(e.code!=='ENOENT')throw e;
@@ -71,38 +108,99 @@ export class PortalService extends DemoService{
     if(service.inviteKey.length!==32)throw Error('Invalid invitation encryption key');await chmod(keyPath,0o600);
     installCloudImports(service);
     const saved=service.db.prepare('SELECT data FROM portal_state_v2 WHERE id=1').get();
-    if(saved)service.restore(JSON.parse(saved.data));
+    if(saved){
+      const data=JSON.parse(saved.data);
+      service.restore(data);
+    }
     else{
       const initial=bootstrapPath?JSON.parse(await readFile(bootstrapPath,'utf8')):null;
       if(!initial){service.store.users=[];service.store.jobs=[];service.store.sequence=0;}
       else {
       if(initial.username!=='admin'||typeof initial.password!=='string'||initial.password.length<20)throw Error('Bootstrap requires admin and a generated password of at least 20 characters.');
-      service.store.users=[{id:'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0}];service.store.jobs=[];service.store.sequence=0;
+      service.store.users=[{id:initial.id||'builtin-admin',name:'管理员',username:'admin',role:'admin',enabled:true,limits:{},total:0}];service.store.jobs=[];service.store.sequence=0;
       service.legacyCredentials=new Map([['admin',await credential(initial.password,600000)]]);
       }
     }
-    installTeamAccounts(service,accountsPath);
+    installTeamAccounts(service,accountsPath,{ownAccounts});
+    installContacts(service);
+    service.store.jobs=service.jobRows.loadLive();
     service.statusPath=statusPath;await service.refreshGPUQ();installExecution(service,bridge);installMaintenance(service);installJobNotifications(service,notificationConfig);
     maintainTaskNotes(service);
     installTransfers(service);installFileCampus(service);
+    service.collectJobHistory();
+    // A restarted Portal sits close to its 512MiB limit; restored snapshots refresh one server at a
+    // time starting a minute after start, instead of every server on the first periodic tick.
     const now=Date.now();service.storageQueue=new Map();
-    service.storageDue=new Map(MACHINES.map((machine,index)=>[machine.id,{
-      usage:service.storageSnapshots[machine.id]?.scannedAt?Date.parse(service.storageSnapshots[machine.id].scannedAt)+1800000:now+index*1800000/MACHINES.length,
-      quota:service.storageSnapshots[machine.id]?.quota?.checkedAt?Date.parse(service.storageSnapshots[machine.id].quota.checkedAt)+300000:now+index*300000/MACHINES.length
-    }]));
+    service.storageDue=new Map(service.machines.map((machine,index)=>[machine.id,
+      service.storageSnapshots[machine.id]?.scannedAt?Math.max(Date.parse(service.storageSnapshots[machine.id].scannedAt)+STORAGE_REFRESH_MS,now+STORAGE_REUSE_MS+index*STORAGE_REFRESH_MS/service.machines.length):now+index*STORAGE_REFRESH_MS/service.machines.length]));
     return service;
   }
-  export(){return {schema:2,users:this.store.users.map(({id,limits,total,policyVersion,approvedBy,approvedAt})=>({id,limits,total,policyVersion,approvedBy,approvedAt})),jobs:this.store.jobs,sequence:this.store.sequence,storage:this.storageSnapshots};}
+  export(){return {schema:3,users:this.store.users.map(({id,limits,total,policyVersion,approvedBy,approvedAt})=>({id,limits,total,policyVersion,approvedBy,approvedAt})),sequence:this.store.sequence,storage:this.storageSnapshots};}
   restore(data){
-    this.store.users=data.users;this.store.jobs=data.jobs;this.store.sequence=data.sequence;
-    this.storageSnapshots=data.storage||{};
+    this.store.users=data.users;this.store.sequence=data.sequence;
+    if(data.storage)this.storageSnapshots=data.storage;
     if(data.credentials)this.legacyCredentials=new Map(data.credentials.map(([name,r])=>[name,{salt:new Uint8Array(Buffer.from(r.salt,'base64')),hash:new Uint8Array(Buffer.from(r.hash,'base64')),iterations:r.iterations}]));
     this.refreshAccounts?.();
   }
-  save(){this.db.prepare('INSERT INTO portal_state_v2(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(JSON.stringify(this.export()));}
-  storageSnapshot(machine){
-    return structuredClone({machines:MACHINES.filter(row=>machine===undefined||row.id===machine).map(({id})=>{
-      const row=this.storageSnapshots[id]||{},name=owner=>this.store.users.find(user=>user.id===owner)?.name??null;
+  save(job){
+    const {storage,...state}=this.export();
+    const outer=this.db.isTransaction;
+    if(!outer)this.db.exec('BEGIN IMMEDIATE');
+    try{
+      this.db.prepare('INSERT INTO portal_state_v2(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(JSON.stringify(state));
+      for(const value of job?[job]:this.store.jobs){
+        const release=value.gpuRelease;
+        if(release?.reason==='idle'&&release.attemptId){
+          const saved=this.db.prepare("SELECT json_extract(data,'$.gpuRelease.attemptId') AS attempt FROM portal_jobs WHERE id=?").get(value.id);
+          if(saved?.attempt!==release.attemptId&&!this.db.prepare(
+            "SELECT 1 FROM audit WHERE operation='jobs.gpu-release' AND subject=? AND json_extract(outcome,'$.attemptId')=? LIMIT 1"
+          ).get(value.id,release.attemptId)){
+            this.audit('system','jobs.gpu-release',value.id,JSON.stringify(release));
+            try{this.notifyGpuRelease?.(value);}catch{} // Optional delivery cannot undo an observation.
+          }
+        }
+        this.jobRows.put(value);
+        captureTask(this,value);
+      }
+      saveStorageTimes(this);
+      if(!outer)this.db.exec('COMMIT');
+    }catch(error){if(!outer)this.db.exec('ROLLBACK');throw error;}
+    if(!outer)this.store.jobs=this.store.jobs.filter(liveJob);
+  }
+  job(id){return this.jobRows.get(id);}
+  jobReference(id){return this.jobRows.locator(id);}
+  jobByKey(key){return this.jobRows.byKey(key);}
+  jobByNative(machine,id){return this.jobRows.byNative(machine,id);}
+  collectJobHistory(now=Date.now()){
+    if(this.closing||this.globalMaintenanceActive()||now<(this.nextHistoryCollection??0))return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      const result=this.jobRows.collect(now);
+      if(result.purged&&this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='dingtalk_events'").get())
+        this.db.exec("DELETE FROM dingtalk_events WHERE type='task' AND EXISTS (SELECT 1 FROM portal_jobs WHERE id=event_key AND data IS NULL)");
+      if(result.trashed||result.purged)this.audit('system','jobs.history.expire',null,JSON.stringify(result));
+      this.db.exec('COMMIT');this.nextHistoryCollection=now+3600000;
+      return result;
+    }catch(error){this.db.exec('ROLLBACK');throw error;}
+  }
+  jobHistory(principal,args){
+    const user=this.store.get(principal.userId),machines=this.machines.filter(m=>canUseMachine(user,m.id)).map(m=>m.id);
+    if(args.machine)this.assertMachineStatusVisible(principal,args.machine);
+    const before=args.cursor===undefined?null:Number(args.cursor);
+    if(before!==null&&(!Number.isSafeInteger(before)||before<1))throw Object.assign(Error('记录页码无效。'),{status:400});
+    const result=this.jobRows.trash(args.machine?[args.machine]:machines,{before});
+    return {...result,jobs:result.jobs.map(job=>({...job,name:this.taskDisplayJob(job).nativeTaskDisplay?.name??job.name})),retentionDays:JOB_HISTORY_DAYS,trashDays:JOB_TRASH_DAYS};
+  }
+  storageSnapshot(machine,{stream=false,visible=()=>true}={}){
+    const service=this;
+    function* rows(){
+      for(const {id} of service.machines)if((machine===undefined||id===machine)&&visible(id))yield service.storageRow(id);
+    }
+    return {machines:stream?new JSONItems(rows()):[...rows()]};
+  }
+  storageRow(id){
+      // Parsing the stored reading already returns an independent JSON tree.
+      const row=readStorage(this,id),name=owner=>this.store.users.find(user=>user.id===owner)?.name??null;
       return {machine:id,checkedAt:row.checkedAt??null,refreshing:this.storageQueue.has(id)||this.storageCurrent?.machine===id,
         quota:{volumes:[],checkedAt:null,...row.quota},
         datasets:{datasets:[],complete:false,checkedAt:null,...row.datasets,datasets:(row.datasets?.datasets||[]).map(value=>{
@@ -111,44 +209,49 @@ export class PortalService extends DemoService{
         })},
         projects:{projects:[],complete:false,checkedAt:null,...row.projects,projects:(row.projects?.projects||[]).map(value=>({
           ...this.projectPresentation(value.ownerId,id,value),ownerId:value.ownerId,ownerName:name(value.ownerId)
-        }))}};
-    })});
+        })),...Array.isArray(row.projects?.disks)?{disks:row.projects.disks.map(disk=>({...disk,
+          items:(Array.isArray(disk?.items)?disk.items:[]).map(item=>item?.ownerId===undefined?item:{...item,ownerName:name(item.ownerId)})}))}:{}}};
   }
   scheduleStorageRefresh(machine,delay=30000){
     if(!this.storageDue.has(machine))return;
     const now=Date.now(),queued=this.storageQueue.get(machine);
-    this.storageQueue.set(machine,{at:queued?.at<=now?queued.at:now+delay,usage:true});
+    this.storageQueue.set(machine,{at:queued?.at<=now?queued.at:now+delay});
   }
-  requestStorageRefresh(machine){
-    if(!(this.storageCurrent?.machine===machine&&this.storageCurrent?.usage)&&!(Date.now()-Date.parse(this.storageSnapshots[machine]?.scannedAt)<300000)){
-      this.scheduleStorageRefresh(machine,0);void this.refreshStorage().catch(()=>{});
+  requestStorageRefresh(machine,options){
+    if(this.storageCurrent?.machine!==machine&&!(Date.now()-Date.parse(this.storageSnapshots[machine]?.scannedAt)<STORAGE_REUSE_MS)){
+      this.scheduleStorageRefresh(machine,0);
     }
-    return this.storageSnapshot(machine);
+    if(this.storageQueue.get(machine)?.at<=Date.now())void this.refreshStorage().catch(()=>{});
+    return this.storageSnapshot(machine,options);
   }
   refreshStorage(periodic=false){
     const now=Date.now();
     if(periodic)for(const [machine,due] of this.storageDue){
-      if(this.storageCurrent?.machine!==machine&&!this.storageQueue.has(machine)&&(due.usage<=now||due.quota<=now))this.storageQueue.set(machine,{at:now,usage:due.usage<=now});
+      if(this.storageCurrent?.machine!==machine&&!this.storageQueue.has(machine)&&due<=now)this.storageQueue.set(machine,{at:now});
     }
     if(this.storageWork)return this.storageWork;
     this.storageWork=(async()=>{
+      let changed=false;
       while(!this.closing&&this.bridge){
         const next=[...this.storageQueue].find(([,row])=>row.at<=Date.now());if(!next)break;
-        const [machine,request]=next;this.storageQueue.delete(machine);this.storageCurrent={machine,usage:request.usage};
-        const row=this.storageSnapshots[machine]??={},due=this.storageDue.get(machine);
+        const [machine]=next;this.storageQueue.delete(machine);this.storageCurrent={machine};
+        const row={...this.storageSnapshots[machine]};let previous;
+        // Project sizes keep the node's sample time; other parts record when they were read.
         const read=async(part,operation,args={})=>{
           if(this.closing)return false;
-          try{const value=await this.bridge(machine,operation,args);row[part]={...value,checkedAt:new Date(Date.now()).toISOString()};return true;}
-          catch{row[part]={...row[part],error:'暂时读不到，请稍后刷新。'};return false;}
+          try{const value=await this.bridge(machine,operation,args);row[part]={...value,checkedAt:part==='projects'?value?.checkedAt??null:new Date(Date.now()).toISOString()};return true;}
+          catch{previous??=readStorage(this,machine);row[part]={...previous[part],error:'暂时读不到，请稍后刷新。'};return false;}
         };
-        await read('quota','projects.quota');due.quota=Date.now()+300000;
-        if(request.usage&&!this.closing){
-          const datasets=await read('datasets','datasets.list'),projects=await read('projects','projects.list',{includeUsage:true});
-          row.scannedAt=new Date(Date.now()).toISOString();due.usage=Date.now()+1800000;
-          if(datasets&&projects)row.checkedAt=row.scannedAt;
-        }
-        if(!this.closing)this.save();this.storageCurrent=null;
+        try{await this.syncStorageLimits(machine);}catch{row.limitsSyncError='项目上限待推送，节点恢复后自动重试。';}
+        try{await this.retryMemberOciCleanup?.(machine);}catch{}
+        await read('quota','projects.quota');
+        const datasets=await read('datasets','datasets.list'),projects=await read('projects','projects.list',{includeUsage:true});
+        if(!this.closing){row.scannedAt=new Date(Date.now()).toISOString();if(datasets&&projects)row.checkedAt=row.scannedAt;writeStorage(this,machine,row);}
+        this.storageDue.set(machine,Date.now()+STORAGE_REFRESH_MS);
+        changed=true;this.storageCurrent=null;
       }
+      // Account/job state is small; readings were persisted one server at a time.
+      if(changed&&!this.closing)this.save();
     })().finally(()=>{this.storageCurrent=null;this.storageWork=null;});
     return this.storageWork;
   }
@@ -186,11 +289,11 @@ export class PortalService extends DemoService{
     })]);}
     finally{active.removeEventListener('abort',abort);if(!--entry.users&&!entry.settled)entry.controller.abort(Object.assign(Error('读取已取消。'),{status:499}));}
   }
-  async readState(token,args){
+  async readState(token,args,cli){
     // State uses the collector's local snapshot, never a live per-node RPC.
     // Do not wait behind an unrelated node operation on the mutation tail.
     if(!args||typeof args!=='object'||Array.isArray(args))throw Error('参数格式错误。');
-    args=selectFields(args,['view','jobId']);
+    args=selectFields(args,['view','jobId','jobKey']);
     if(args.view!==undefined&&args.view!=='summary')
       throw Object.assign(Error('无效的状态查询视图。'),{status:400});
     if(this.closing)throw Object.assign(Error('服务正在关闭。'),{status:503});
@@ -201,7 +304,7 @@ export class PortalService extends DemoService{
 
       return current;
     };
-    if(args.view!=='summary'&&args.jobId===undefined){
+    if(args.view!=='summary'&&args.jobId===undefined&&args.jobKey===undefined){
       const refresh=this.refreshGPUQ().catch(()=>{});
       if(!(Date.now()-Date.parse(this.gpuq?.checkedAt)<15000)){
         let timer;
@@ -210,11 +313,17 @@ export class PortalService extends DemoService{
       }
     }
     const current=check();
-    const state=args.view==='summary'||args.jobId!==undefined?this.stateSummary(current):this.state(current);
+    const state=args.view==='summary'||args.jobId!==undefined||args.jobKey!==undefined?this.stateSummary(current):this.state(current,cli);
     if(args.jobId!==undefined){
-      const job=this.store.jobs.find(row=>row.id===args.jobId);
+      const job=this.jobReference(args.jobId);
       if(!job)throw Object.assign(Error('任务不存在。'),{status:404});
+      this.assertMachineStatusVisible(current,job.machine);
       state.jobs=[{id:job.id,machine:job.machine,project:job.project??job.spec?.project,ownerId:job.ownerId??job.userId,userId:job.userId}];
+    }else if(args.jobKey!==undefined){
+      state.jobs=[];
+      for(const job of this.jobRows.matchingKey(args.jobKey))if(!job.machine||canUseMachine(this.store.get(current.userId),job.machine))state.jobs.push({
+        ...withServerPreview(this,this.store.get(current.userId),job,publicJob(this.taskDisplayJob(job),this.store.users)),...(job.historyExpired?{}:stateCommand(job.spec.argv))
+      });
     }
     return {state,principal:{username:current.username,role:current.role,userId:current.userId}};
   }
@@ -225,7 +334,12 @@ export class PortalService extends DemoService{
     const check=()=>{
       if(this.closing)throw Object.assign(Error('服务正在关闭，请稍后查询。'),{status:503});
       const current=this.principal(token);
-
+      if(request.machine)this.assertMachineStatusVisible(current,request.machine);
+      if(request.area==='output'||request.runId){
+        this.assertMachineStatusVisible(current,request.machine);
+        const job=this.jobReference(request.runId);
+        if(job)this.assertMachineStatusVisible(current,job.machine);
+      }
       this.assertMaintenanceAllowed?.(operation,request,current);
     };
     try{
@@ -246,10 +360,12 @@ export class PortalService extends DemoService{
     if(!['jobs.logs','jobs.watch','jobs.completion','jobs.diagnostics'].includes(operation))throw Error('Invalid job read operation');
     if(!args||typeof args!=='object'||Array.isArray(args))
       throw Object.assign(Error('任务查询仅接受任务 ID。'),{status:400});
-    const request=selectFields(args,['jobId']),admitted=this.principal(token);
+    const request=selectFields(args,['jobId',...(operation==='jobs.logs'?['download','attemptId','offset']:[])]),admitted=this.principal(token);
     const check=()=>{
       if(this.closing)throw Object.assign(Error('服务正在关闭。'),{status:503});
       const current=this.principal(token);
+      const job=this.jobReference(request.jobId);
+      if(job)this.assertMachineStatusVisible(current,job.machine);
       this.assertMaintenanceAllowed?.(operation,request,current);
       return current;
     };
@@ -262,8 +378,7 @@ export class PortalService extends DemoService{
   terminalPrincipal(token,args){
     if(this.closing)throw Object.assign(Error('服务正在关闭。'),{status:503});
     const {username,role,userId}=this.principal(token);
-    if(!MACHINES.some(machine=>machine.id===args.machine))
-      throw Object.assign(Error('请选择列表中的服务器。'),{status:400});
+    assertMachineAccess(this.store.get(userId),args.machine,this.machines);
     return {username,role,userId};
   }
   async terminalExchange(token,args){
@@ -304,12 +419,11 @@ export class PortalService extends DemoService{
     const check=()=>{
       if(this.closing)throw Object.assign(Error('服务正在关闭。'),{status:503});
       const current=this.principal(token);
-      if(args.machine&&!MACHINES.some(m=>m.id===args.machine))
-        throw Object.assign(Error('请选择列表中的服务器。'),{status:400});
+      if(args.machine)this.assertMachineStatusVisible(current,args.machine);
       return current;
     };
     check();
-    const coalesce=operation==='cloud.info'||operation==='cloud.inspect'||operation.endsWith('.list')||operation.endsWith('.status')||!!args.key;
+    const coalesce=operation==='cloud.info'||operation==='cloud.inspect'||operation==='cloud.import.sources'||operation.endsWith('.list')||operation.endsWith('.status')||!!args.key;
     let result;try{result=await this.observeRead(token,operation,args,()=>{check();return cloudImportCall(this,admitted,operation,args,check);},{group:'cloud',coalesce});}finally{check();}
     return {result,principal:check()};
   }
@@ -336,10 +450,44 @@ export class PortalService extends DemoService{
   });}
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
-    if(operation==='state')return this.readState(token,args);
+    if(operation==='state')return this.readState(token,args,options.cli);
+    // A loan grants no access to another site's projects, workspaces or terminals.
+    if(this.team&&args.ownerId&&/^(projects\.|files\.|data\.upload\.|terminal\.|jobs\.submit$)/.test(operation)){
+      this.principal(token);
+      if(foreignAccount(this,args.ownerId))throw Object.assign(Error('项目不存在。'),{status:404});
+    }
+    if(operation==='settings.anonymous-busy.set')return this.enqueue(()=>{
+      const principal=this.principal(token);
+      if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
+      const {enabled}=args;
+      if(typeof enabled!=='boolean')throw Object.assign(Error('请选择开启或关闭匿名忙碌数据。'),{status:400});
+      this.db.exec('BEGIN IMMEDIATE');
+      try{
+        this.db.prepare("INSERT INTO portal_settings(name,value) VALUES('anonymous_busy_display',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(Number(enabled));
+        this.audit(principal.username,operation,null,enabled?'enabled':'disabled');
+        this.db.exec('COMMIT');
+      }catch(error){this.db.exec('ROLLBACK');throw error;}
+      return {result:{enabled},principal};
+    });
+    if(operation==='jobs.history.list'){
+      const principal=this.principal(token);return {result:this.jobHistory(principal,args),principal};
+    }
+    if(operation==='jobs.history.restore')return this.enqueue(()=>{
+      const principal=this.principal(token),reference=this.jobRows.locator(args.jobId);
+      if(!reference)throw Object.assign(Error('任务记录不存在。'),{status:404});
+      this.assertMachineStatusVisible(principal,reference.machine);
+      this.assertMaintenanceAllowed(operation,{jobId:reference.id},principal);
+      this.db.exec('BEGIN IMMEDIATE');
+      try{this.jobRows.restore(reference.id);this.audit(principal.username,operation,reference.id,'restored');this.db.exec('COMMIT');}
+      catch(error){this.db.exec('ROLLBACK');throw error;}
+      return {result:{id:reference.id,restored:true,state:reference.state,message:'已恢复任务记录，不会重跑训练。'},principal};
+    });
     if(operation==='storage.snapshot'||operation==='storage.refresh'){
       const principal=this.principal(token);
-      return {result:operation==='storage.snapshot'?this.storageSnapshot(args.machine):this.requestStorageRefresh(args.machine),principal};
+      if(args.machine)this.assertMachineStatusVisible(principal,args.machine);
+      const presentation={stream:options.streamStorage===true,visible:machine=>canUseMachine(this.store.get(principal.userId),machine)};
+      const result=operation==='storage.snapshot'?this.storageSnapshot(args.machine,presentation):this.requestStorageRefresh(args.machine,presentation);
+      return {result,principal};
     }
     if(['jobs.logs','jobs.watch','jobs.completion','jobs.diagnostics'].includes(operation))return this.jobRead(token,operation,args,options);
     if(operation==='terminal.exchange')return this.terminalExchange(token,args);
@@ -354,17 +502,33 @@ export class PortalService extends DemoService{
       'projects.list','projects.quota','projects.status','projects.retire.list','projects.retire.status','projects.catalog','projects.label.get','projects.group.get','terminal.status']);
     if(reads.has(operation))return this.remoteRead(token,operation,args,options);
     if(operation.startsWith('community.')){
-      const run=()=>{const principal=this.principal(token);return {result:communityCall(this,principal,operation,args),principal};};
-      return new Set(['community.info','community.posts.list','community.posts.get','community.comments.list','community.chat.list','community.chat.mentions','community.notes.list','community.announcements.pending']).has(operation)?run():this.enqueue(run);
+      const run=()=>{const principal=this.principal(token);return {result:communityCall(this,principal,operation,args,options.cli),principal};};
+      return new Set(['community.info','community.posts.list','community.posts.get','community.comments.list','community.chat.list','community.chat.mentions','community.rooms.list','community.notes.list','community.announcements.pending']).has(operation)?run():this.enqueue(run);
+    }
+    if(operation.startsWith('workshop.')){
+      const run=()=>{const principal=this.principal(token);return {result:workshopCall(this,principal,operation,args),principal};};
+      return ['workshop.list','workshop.get','workshop.mine'].includes(operation)?run():this.enqueue(run);
     }
     if(operation.startsWith('maintenance.')){
       const principal=this.principal(token);return Promise.resolve(maintenanceCall(this,principal,operation,args)).then(result=>({result,principal:this.principal(token)}));
+    }
+    if(operation.startsWith('notifications.dingtalk.')){
+      const principal=this.principal(token);
+      return {result:contactRequest(this,principal,operation,args),principal};
     }
     if(operation==='notifications.job'){
       const principal=this.principal(token);return Promise.resolve({result:this.configureJobNotification(principal,args),principal});
     }
     if(operation.startsWith('jobs.')||operation.startsWith('projects.')||operation.startsWith('files.')||operation.startsWith('terminal.')||operation.startsWith('data.upload.')||operation==='datasets.delete'||operation==='outputs.delete'){
-      const run=async()=>{const principal=this.principal(token),result=await executionCall(this,principal,operation,args);this.principal(token);
+      const run=async()=>{
+        const check=()=>{
+          const principal=this.principal(token);
+          if(args.machine&&args.machine!=='auto')this.assertMachineStatusVisible(principal,args.machine);
+          const job=args.jobId?this.jobReference(args.jobId):operation==='jobs.submit'&&args.key?this.jobByKey(args.key):null;
+          if(job)this.assertMachineStatusVisible(principal,job.machine);
+          return principal;
+        };
+        const principal=check(),result=await executionCall(this,principal,operation,args);check();
         if(operation==='projects.create'||operation==='data.upload.finish'&&args.dataset&&result.state==='COMPLETE'||
           ['datasets.delete','projects.retire'].includes(operation)&&result.state==='TRASHED'||operation==='projects.retire.restore'&&result.state==='RESTORED')this.scheduleStorageRefresh(args.machine);
         return {result,...(operation==='jobs.submit'&&options.omitResponseState!==true?{state:this.state(principal)}:{}),principal};};
@@ -375,20 +539,19 @@ export class PortalService extends DemoService{
       'policy.full':['userId'],'policy.save':['userId','total','limits'],'invites.list':[],'invites.rotate':['role'],'invites.disable':['role']};
     if(!Object.hasOwn(accountFields,operation))return Promise.reject(Object.assign(Error('未知操作。'),{status:400}));
     args=selectFields(args,accountFields[operation]);
-    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args));
+    if(operation!=='policy.full'&&operation!=='policy.save')return this.enqueue(()=>accountOperation(this,token,operation,args,options));
     return this.enqueue(async()=>{
     const principal=this.principal(token),actor=principal.username;
     const before=structuredClone(this.export()),sessions=new Map(this.sessions);
     try{
       if(operation==='policy.full'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
-        args={userId:args.userId,limits:Object.fromEntries(MACHINES.map(m=>[m.id,m.cards])),total:MACHINES.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
+        const own=this.machines.filter(m=>!this.store.restricted?.(m.id));
+        args={userId:args.userId,limits:Object.fromEntries(own.map(m=>[m.id,m.cards])),total:own.reduce((n,m)=>n+m.cards,0)};operation='policy.save';
       }
       if(operation==='policy.save'){
         if(principal.role!=='admin')throw Object.assign(Error('此操作需要管理员权限。'),{status:403});
         const user=this.store.users.find(u=>u.id===args.userId);if(!user)throw Error('用户不存在。');
-        // Do not silently kill running experiments when lowering a policy.
-        if(user.role!=='admin'&&(args.total<usage(this.store.jobs,user.id)||Object.entries(user.limits).some(([m])=>(args.limits?.[m]||0)<usage(this.store.jobs,user.id,m))))throw Object.assign(Error('新额度低于当前预留用卡数。请先取消相应任务并等待释放。'),{status:409});
       }
       const result=await super.invoke(token,operation,args);
       if(operation==='policy.save'){const u=this.store.users.find(u=>u.id===args.userId);u.policyVersion++;u.approvedBy=actor;u.approvedAt=new Date().toISOString();result.result=this.store.get(u.id);result.state=this.state(principal);}
@@ -402,7 +565,7 @@ export class PortalService extends DemoService{
     // Keep one actual file read in flight, even after the response deadline.
     // A stalled filesystem cannot accumulate unbounded background reads.
     if(!this.gpuqReadWork){
-      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq);this.gpuqReadWork=work;
+      const work=readGPUQStatus(this.statusPath,Date.now(),this.gpuq,this.machines);this.gpuqReadWork=work;
       const release=()=>{if(this.gpuqReadWork===work)this.gpuqReadWork=null;};
       work.then(release,release);
     }
@@ -414,49 +577,60 @@ export class PortalService extends DemoService{
       })]);
     }finally{clearTimeout(timer);}
   }
+  assertMachineStatusVisible(principal,machine){
+    if(machine)assertMachineAccess(this.store.get(principal.userId),machine,this.machines);
+  }
+  // Another team's server is listed, marked, to our administrators only.
+  visibleMachines(user){return this.machines.flatMap(machine=>!borrowedServer(this,machine.id)?[machine]:user?.role==='admin'?[{...machine,borrowed:true}]:[]);}
   stateSummary(principal){
     // Construct only preflight metadata. Calling state() then deleting jobs
     // would still clone and decorate the complete job/process history.
     const users=this.store.users.map(user=>this.store.get(user.id));
-    const machines=MACHINES;
+    const machines=this.visibleMachines(this.store.get(principal.userId));
     const checked=Date.parse(this.gpuq?.checkedAt),age=Date.now()-checked;
     const fresh=this.gpuq?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000;
     return {summaryVersion:1,machines:structuredClone(machines),users,demo:false,mode:'persistent',
-      gpuqConnected:fresh&&this.gpuq.hosts.some(host=>host.gpuq.connected),jobsSimulated:false,
+      gpuqConnected:fresh&&this.gpuq.hosts.some(host=>canUseMachine(this.store.get(principal.userId),host.id)&&host.gpuq.connected),jobsSimulated:false,
       executionEnabled:this.executionEnabled===true,taskMetadata:{version:1},
       operationalMaintenance:this.operationalMaintenance?.(principal),
 };
   }
-  state(principal){
-    const state={machines:MACHINES,users:this.store.users.map(user=>this.store.get(user.id))};
+  state(principal,cli){
+    const state={machines:this.visibleMachines(this.store.get(principal.userId)),users:this.store.users.map(user=>this.store.get(user.id))};
     const cached=this.gpuq||{checkedAt:null,stale:true,hosts:[]},age=Date.now()-Date.parse(cached.checkedAt);
     const stale=cached.stale!==false||!Number.isFinite(age)||age>180000||age< -30000;
     const snapshot=this.taskDisplaySnapshot({...cached,stale,hosts:stale?cached.hosts.map(host=>({...host,samplingStale:true})):cached.hosts});
-    const visible=this.store.jobs.map(j=>this.taskDisplayJob(j)),jobsTotal=visible.length;
-    const gpuq=visibleGPUQStatus(snapshot,principal,this.store.get(principal.userId).limits,{jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users});
-    const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,!gpuq.stale&&priorityCapable(h)===true]));
+    const user=this.store.get(principal.userId);
+    const visible=this.store.jobs.filter(job=>liveJob(job)&&(!job.machine||canUseMachine(user,job.machine))).map(j=>this.taskDisplayJob(j));
+    const machines=this.machines.filter(machine=>canUseMachine(user,machine.id)).map(machine=>machine.id);
+    const jobsTotal=visible.length+this.jobRows.historyCount(machines);
+    const anonymousBusyDisplay=this.anonymousBusySetting.get()?.value!==0;
+    const gpuq=visibleGPUQStatus(snapshot,user,{team:this.team?this:null,jobs:this.store.jobs.map(j=>this.taskDisplayJob(j)),users:this.store.users,hidden:job=>otherTeamJob(this,user,job),ownerName:owner=>teamOwnerName(this,owner)},this.visibleMachines(user),anonymousBusyDisplay);
+    const capabilities=Object.fromEntries(gpuq.hosts.map(h=>[h.id,h.displayMasked!==true&&!gpuq.stale&&priorityCapable(h)===true]));
     const full=job=>({...publicJob(job,this.store.users),...stateCommand(job.spec.argv),queueReason:pendingJobReason(this,job),notifications:this.jobNotificationState(job,principal.userId),
       canSetPriority:job.state==='PENDING'&&!job.cancelRequested});
-    const selected=new Map(visible.filter(job=>!TERMINAL.has(job.state)).map(job=>[job,full(job)]));
+    const selected=new Map(visible.map(job=>[job.id,full(job)]));
     // Full active records take precedence even when they alone exceed budget.
     let jobsBytes=2;
     for(const view of selected.values())jobsBytes+=Buffer.byteLength(JSON.stringify(view))+(jobsBytes>2?1:0);
-    const terminal=visible.map((job,index)=>({job,index,time:Date.parse(job.finishedAt??job.terminalObservedAt)}))
-      .filter(row=>TERMINAL.has(row.job.state)).sort((a,b)=>(Number.isFinite(b.time)?b.time:0)-(Number.isFinite(a.time)?a.time:0)||b.index-a.index);
-    for(const {job} of terminal){
-      const view=compactTerminalStateJob(job,this.store.users),bytes=Buffer.byteLength(JSON.stringify(view))+(selected.size?1:0);
+    for(const job of this.jobRows.history(machines)){
+      const view=compactTerminalStateJob(this.taskDisplayJob(job),this.store.users),bytes=Buffer.byteLength(JSON.stringify(view))+(selected.size?1:0);
       if(jobsBytes+bytes>STATE_JOBS_BYTES)break;
-      selected.set(job,view);jobsBytes+=bytes;
+      selected.set(job.id,view);jobsBytes+=bytes;
     }
-    // Preserve the legacy append order used by CLI jobs' final-50 display.
-    const jobs=visible.filter(job=>selected.has(job)).map(job=>selected.get(job));
+    // Preserve original append order without fetching unselected payloads.
+    const jobs=this.jobRows.ordered([...selected.keys()]).map(id=>selected.get(id));
     // Clone only the bounded public projection, not every durable job/spec.
     return structuredClone({...state,jobs,jobsTotal,jobsReturned:jobs.length,jobsTruncated:jobs.length<jobsTotal,jobsCompacted:true,
+      ...(taskChannel(this)?{dingtalkTask:true}:{}),
       taskMetadata:{version:1},operationalMaintenance:this.operationalMaintenance?.(principal),
-      demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
-      execution:{priorityCapabilities:capabilities},gpuq,transfers:{version:1},announcements:announcementState(this,principal),chatMentions:chatMentions(this,principal),
-      ...(principal.role==='admin'?{invitations:this.invitations()}:{})});
+      demo:false,mode:'persistent',gpuqConnected:gpuq.hosts.some(h=>h.displayMasked!==true&&h.gpuq.connected),jobsSimulated:false,executionEnabled:this.executionEnabled===true,
+      execution:{priorityCapabilities:capabilities,...(!this.team?{serverCardLimit:SERVER_CARD_LIMIT}:{})},gpuq,transfers:{version:1},frontendWorkshop:{version:1},announcements:announcementState(this,principal,cli),chatMentions:chatMentions(this,principal),
+      ...(principal.role==='admin'?{invitations:this.invitations(),anonymousBusyDisplay}:{}),
+      // Our administrators may enter every team's site; there they can go back to ours.
+      ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),
+      ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});
   }
   communityImage(token,id){return chatImageFile(this,this.principal(token),id);}
-  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
+  close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.noticeTimer);clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.dingTalkTimer);clearInterval(this.dingContactTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
 }

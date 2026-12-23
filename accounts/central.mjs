@@ -2,6 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,statSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {LoginSessions} from '../login-sessions.mjs';
+import {issueBrowser} from './web-logins.mjs';
 
 const fail=(message,status=403)=>{throw Object.assign(Error(message),{status});};
 const publicUser=row=>row?{id:row.id,username:row.username,name:row.name,role:row.role,enabled:!!row.enabled}:null;
@@ -45,12 +46,7 @@ export class CentralAccounts{
     if(!current||current.epoch!==result.epoch)fail('账号状态已改变，请重新登录。',401);
     return issueSession?{user,token:this.sessions.issue({userId:user.id,username:user.username,role:user.role})}:user;
   }
-  oidcSession(claims){
-    const user=this.get(claims.team_id);
-    const identity=user&&this.db.prepare('SELECT provider_pk FROM identity_users WHERE id=?').get(user.id);
-    if(!user?.enabled||identity?.provider_pk!==Number(claims.portal_pk))fail('账号尚未同步或无权进入平台，请稍后重试。',403);
-    return this.sessions.issue({userId:user.id,username:user.username,role:user.role});
-  }
+  oidcSession(claims,cookie){return issueBrowser(this,claims,cookie);}
   managed(){fail('账号资料、密码和平台权限请前往统一门户的账号中心管理。',409);}
   create(){return this.managed();} rename(){return this.managed();} reset(){return this.managed();}
   change(){return this.managed();} rotateInvite(){return this.managed();} disableInvite(){return this.managed();}

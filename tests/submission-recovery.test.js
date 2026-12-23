@@ -6,7 +6,8 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {PortalService} from '../portal-service.mjs';
 import {MACHINES} from '../dist/model.js';
-import {usage,publicJob,SUBMISSION_SAFE_WINDOW_MS} from '../execution.mjs';
+import {publicJob,SUBMISSION_SAFE_WINDOW_MS} from '../execution.mjs';
+import {gpuCardUsage as usage} from '../dist/gpu-allocation.js';
 
 const machine=MACHINES[0].id,nodeId='J0123456789ab';
 const password='Submission-Recovery-Fixture-Only-2026!';
@@ -49,7 +50,7 @@ test('a definite pre-dispatch refusal ends the same UUID and releases quota with
   await f.start();assert.equal(job.state,'FAILED');assert.equal(job.notSubmitted,true);
   assert.equal(job.failureCode,'SUBMISSION_AUTH_REVOKED');assert.equal(usage([job],f.user.id),0);
   assert.ok(job.finishedAt);assert.equal(job.submissionReconciliation,undefined);
-  assert.deepEqual(f.calls.map(c=>c.op),['watch']);assert.equal(f.service.store.jobs.length,1);
+  assert.deepEqual(f.calls.map(c=>c.op),['watch']);assert.equal(f.service.store.jobs.length,0);assert.equal(f.service.job(job.id).state,'FAILED');
 });
 test('safe confirmed absence automatically dispatches the original UUID without a user retry',async t=>{
   const f=await fixture(t),job=await f.original(),spec=structuredClone(job.spec),key=job.key,digest=job.digest;
@@ -67,9 +68,9 @@ test('absence cannot replay while a native attempt is active',async t=>{
 });
 test('revocation prevents an otherwise confirmed same-key recovery from dispatching',async t=>{
   const f=await fixture(t),job=await f.original();f.setHandler(()=>{f.user.limits={};return absent(job);});await f.start();
-  assert.equal(job.state,'FAILED');assert.equal(job.notSubmitted,true);assert.match(job.error,/授权已改变/);
+  assert.equal(job.state,'FAILED');assert.equal(job.notSubmitted,true);assert.equal(job.error,'你还没有开通任何服务器，请联系管理员审批额度。');
   assert.equal(usage([job],f.user.id),0);assert.ok(f.calls.every(c=>c.op==='watch'));
-  assert.equal((await f.submit()).result.state,'FAILED');assert.ok(f.calls.every(c=>c.op==='watch'));
+  await assert.rejects(f.submit(),error=>error.status===403);assert.ok(f.calls.every(c=>c.op==='watch'));
 });
 
 test('temporary non-dispatch keeps waiting and resumes the same UUID after more than three retries',async t=>{
@@ -102,4 +103,12 @@ test('first dispatch uses the current workspace without a Portal storage-prepara
  const f=await fixture(t),first=await f.submit();assert.deepEqual(f.calls,[]);
  f.setHandler((_target,op)=>{assert.equal(op,'sync');return {state:'PENDING',nodeJobId:nodeId};});
  await f.start();assert.equal(f.service.store.jobs[0].id,first.result.id);assert.equal(f.service.store.jobs[0].state,'PENDING');assert.deepEqual(f.calls.map(row=>row.op),['sync']);
+});
+
+test('archive placement reaches the original node spec and survives replay',async t=>{
+  const f=await fixture(t),first=await f.submit({outputStorage:'archive'});
+  const again=await f.submit({outputStorage:'archive'});
+  assert.equal(again.result.id,first.result.id);
+  const job=f.service.store.jobs.find(item=>item.id===first.result.id);
+  assert.equal(job.spec.outputStorage,'archive');
 });

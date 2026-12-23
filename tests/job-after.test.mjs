@@ -5,7 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {PortalService} from '../portal-service.mjs';
-import {usage} from '../execution.mjs';
+import {pendingJobReason} from '../execution.mjs';
+
+import {gpuCardUsage as usage} from '../dist/gpu-allocation.js';
 
 async function fixture(t){
   const dir=await mkdtemp(join(tmpdir(),'job-after-')),password='Local-After-Password-2026!';
@@ -58,55 +60,35 @@ test('A B C can be submitted together; dispatch waits only for native IDs, not s
 test('a parent rejected before receiving a node ID cancels its child and releases its reservation',async t=>{
   const f=await fixture(t);f.service.reconciling=true;
   const parent=await f.submit(),child=await f.submit({after:[parent.id]});
-  const row=f.service.store.jobs.find(job=>job.id===parent.id);row.state='FAILED';row.notSubmitted=true;
+  const row=f.service.store.jobs.find(job=>job.id===parent.id);row.state='FAILED';row.notSubmitted=true;f.service.save(row);
   f.service.reconciling=false;await f.service.reconcile();
-  const canceled=f.service.store.jobs.find(job=>job.id===child.id);
+  const canceled=f.service.job(child.id);
   assert.equal(canceled.state,'CANCELED');assert.match(canceled.error,/依赖作业 train.*未运行/);assert.equal(usage(f.service.store.jobs,f.member.id),0);
   assert.equal(f.calls.length,0);
   const shown=(await f.service.invoke(f.user.token,'state')).state.jobs.find(job=>job.id===child.id);
   assert.deepEqual(shown.after,[{id:parent.id,name:'train'}]);assert.match(shown.reason,/依赖作业 train.*未运行/);
 });
 
-test('one sequential chain shares quota, parallel children and unrelated work reserve separately',async t=>{
-  const f=await fixture(t),a=await f.submit({cards:8}),b=await f.submit({cards:8,after:[a.id]}),c=await f.submit({cards:8,after:[b.id]});await f.settle();
-  assert.equal(usage(f.service.store.jobs,f.member.id),8);
-  assert.equal(usage(f.service.store.jobs,f.member.id,'gpu-1'),8);
-  await assert.rejects(f.submit({cards:8,after:[a.id]}),/总额度/);
-  await assert.rejects(f.submit({machine:'gpu-2'}),/总额度/);
-  for(const id of [a.id,b.id])f.service.store.jobs.find(row=>row.id===id).state='SUCCEEDED';
-  assert.equal(usage(f.service.store.jobs,f.member.id),8);
-  f.service.store.jobs.find(row=>row.id===c.id).state='CANCELED';
-  assert.equal(usage(f.service.store.jobs,f.member.id),0);
-});
-
-test('a full-width parent can release its reservation to two half-width branches',async t=>{
-  const f=await fixture(t),parent=await f.submit({cards:8});
-  const left=await f.submit({cards:4,after:[parent.id]}),right=await f.submit({cards:4,after:[parent.id]});await f.settle();
-  assert.equal(usage(f.service.store.jobs,f.member.id),8);
-  await assert.rejects(f.submit({after:[parent.id]}),/总额度/);
-  const joined=await f.submit({cards:8,after:[left.id,right.id]});await f.settle();
-  assert.equal(usage(f.service.store.jobs,f.member.id),8);
-  for(const id of [parent.id,left.id,right.id])f.service.store.jobs.find(row=>row.id===id).state='SUCCEEDED';
-  assert.equal(usage(f.service.store.jobs,f.member.id),8);
-  f.service.store.jobs.find(row=>row.id===joined.id).state='SUCCEEDED';assert.equal(usage(f.service.store.jobs,f.member.id),0);
-});
-
-test('quota equals the largest possible concurrent set, including joins and completed ancestors',()=>{
-  for(let links=0;links<64;links++)for(let finished=-1;finished<4;finished++){
-    let bit=0;
-    const rows=[4,1,3,2].map((cards,index)=>({id:String(index),userId:'member',machine:'gpu-1',cards,state:index===finished?'SUCCEEDED':'PENDING',after:[]}));
-    const ancestors=rows.map(()=>new Set());
-    for(let child=0;child<4;child++)for(let parent=0;parent<child;parent++,bit++)if(links&(1<<bit)){
-      rows[child].after.push({id:String(parent)});ancestors[child].add(parent);
-      for(const id of ancestors[parent])ancestors[child].add(id);
+test('dependency chains, branches and joins wait in the portal until dispatched predecessors release quota',async t=>{
+  const f=await fixture(t);f.service.reconciling=true;
+  const a=await f.submit({cards:8}),b=await f.submit({cards:8,after:[a.id]}),c=await f.submit({cards:8,after:[b.id]});
+  const left=await f.submit({cards:4,after:[a.id]}),right=await f.submit({cards:4,after:[a.id]}),joined=await f.submit({cards:8,after:[left.id,right.id]});
+  const unrelated=await f.submit({machine:'gpu-2'});f.service.reconciling=false;
+  const row=job=>f.service.job(job.id);
+  for(let wave=0;wave<7;wave++){
+    await f.service.reconcile();await f.settle();await f.service.reconcile();await f.settle();
+    const active=f.service.store.jobs.filter(job=>job.state==='PENDING');
+    if(!active.length)break;
+    assert.ok(usage(f.service.store.jobs,f.member.id)<=8);
+    for(const job of active){
+      assert.ok((job.after||[]).every(parent=>row(parent).state==='SUCCEEDED'));
+      f.states.set(job.id,'SUCCEEDED');
     }
-    if(finished>=0)for(const parent of ancestors[finished])rows[parent].state='SUCCEEDED';
-    let expected=0;
-    for(let subset=0;subset<16;subset++){
-      const picked=rows.map((_,index)=>index).filter(index=>subset&(1<<index));
-      if(picked.some(index=>rows[index].state==='SUCCEEDED')||picked.some(a=>picked.some(b=>ancestors[a].has(b))))continue;
-      expected=Math.max(expected,picked.reduce((sum,index)=>sum+rows[index].cards,0));
-    }
-    assert.equal(usage(rows,'member'),expected,`DAG ${links}, finished ${finished}`);
+    if(active.some(job=>job.id===a.id)){assert.equal(row(b).dispatchPending,true);assert.equal(row(b).queueReason,null);assert.match(pendingJobReason(f.service,row(b)),/^等待依赖/);}
+    await f.service.reconcile();await f.settle();
   }
+  assert.equal(f.service.store.jobs.length,0);assert.equal([a,b,c,left,right,joined,unrelated].every(job=>row(job).state==='SUCCEEDED'),true);
+  assert.equal(usage(f.service.store.jobs,f.member.id),0);
+  assert.deepEqual(f.calls.find(call=>call.args.job.id===joined.id).args.job.after,[left,right].map(job=>f.service.job(job.id).nodeJobId));
+  assert.deepEqual(c.after,[{id:b.id,name:'train'}]);
 });

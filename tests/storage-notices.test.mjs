@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createServer} from 'node:net';
+import {createPortalServer} from '../portal-server.mjs';
+import {updateStorageNotices} from '../storage-notices.mjs';
+
+test('门户重启保留自动提醒，网页已读后打包 CLI 仍向人和脚本展示一次确认入口',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'storage-notice-')),bootstrap=join(dir,'bootstrap'),session=join(dir,'session');
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Storage-Test-Local-Only!'}));
+  const reserve=createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));
+  const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
+  const origin='http://127.0.0.1:'+port,options={origin,bootstrap,database:join(dir,'db'),secure:false};
+  const first=await createPortalServer(options),due=Date.parse('2026-12-01T02:00Z');
+  updateStorageNotices(first.service,due);first.service.close();
+  const {service,server}=await createPortalServer(options);
+  await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  updateStorageNotices(service,due+60000);
+  const {principal,token,state}=await service.login('admin','Storage-Test-Local-Only!');
+  assert.equal(state.announcements.pending.length,1);
+  const [notice]=state.announcements.pending;
+  await service.invoke(token,'community.announcements.ack',notice);
+  await writeFile(session,JSON.stringify({url:origin,principal,token}),{mode:0o600});
+  const cli=(...args)=>promisify(execFile)(process.execPath,['build/gpuctl.mjs','--url',origin,'--session-file',session,'--json',...args]);
+  const {stdout,stderr}=await cli('state');
+  assert.match(stderr,/每月服务器存储空间清理提醒/);
+  assert.equal(JSON.parse(stdout).storageNotices[0].id,notice.id);
+  await cli('community','ack',notice.id,'--revision','1');
+  const after=await cli('state');
+  assert.equal(JSON.parse(after.stdout).storageNotices,undefined);
+  assert.doesNotMatch(after.stderr,/每月服务器存储空间清理提醒/);
+});

@@ -13,12 +13,10 @@
 @keyframes sb-sheet-under{from{transform:none}}
 @keyframes sb-up-in{from{transform:translateY(100%)}}
 @keyframes sb-up-out{to{transform:translateY(100%)}}
-@keyframes sb-recede{from{transform:none;border-radius:0}}
 @keyframes sb-dialog-in{from{opacity:0;transform:translateY(8px) scale(.985)}}
 @keyframes sb-toast-in{from{opacity:0;transform:translateY(8px)}}
 @keyframes sb-tick-up{from{opacity:.25;transform:translateY(.18em)}}
 @keyframes sb-tick-down{from{opacity:.25;transform:translateY(-.18em)}}
-@keyframes sb-stamp{from{color:var(--ink)}}
 @keyframes sb-ping{from{opacity:.7;transform:scale(1)}to{opacity:0;transform:scale(2.6)}}
 @keyframes sb-spin{to{transform:rotate(360deg)}}
 @keyframes sb-draw-x{from{transform:scaleX(0)}}
@@ -26,11 +24,7 @@
 @keyframes sb-node-in{from{opacity:0;transform:scale(.3)}}
 @keyframes sb-diamond-in{from{opacity:0;transform:rotate(45deg) scale(.6)}to{opacity:1;transform:rotate(45deg) scale(1)}}
 @keyframes sb-breathe{from{opacity:.45}to{opacity:.85}}
-@keyframes sb-flow{from{background-position-x:4px}to{background-position-x:14px}}
 @keyframes sb-mark{0%{opacity:1;transform:scaleX(0)}18%,55%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(1)}}
-@keyframes sb-rows-in{from{grid-template-rows:0fr;opacity:0}}
-@keyframes sb-reveal-up{from{clip-path:inset(calc(100% - 52px) 0 0 0 round 12px)}to{clip-path:inset(0 0 0 0 round 12px)}}
-@keyframes sb-conceal-down{from{clip-path:inset(0 0 0 0 round 12px)}to{clip-path:inset(calc(100% - 52px) 0 0 0 round 12px)}}
 @keyframes sb-blink{50%{opacity:0}}
 @keyframes sb-show{to{opacity:1}}
 @keyframes sb-push-in{from{transform:translateX(100%)}}

@@ -1,28 +1,43 @@
 """Ordinary HDD directories, with descriptor-relative browsing/downloads."""
-import base64,os,stat,time
+import base64,functools,os,stat,time
+from datetime import datetime
 from pathlib import Path
 import importlib.util
 
+@functools.lru_cache(maxsize=None)
 def data():
     s=importlib.util.spec_from_file_location('dataset_local',Path(__file__).with_name('local-data.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 
 def datasets(config):
     d=data();root=d.root(config,'datasetsRoot');rows=[];complete=True
+    usage=d.module('storage-usage').Sample(config);registered=set(usage.names.values());q=d.module('quota-ids')
+    try:sampled=datetime.fromisoformat(usage.checked).timestamp()
+    except (TypeError,ValueError,OverflowError,OSError):sampled=None
     for folder in sorted(root.iterdir()):
         try:
             if folder.name.startswith('.') or folder.is_symlink() or not folder.is_dir():continue
             info=folder.stat()
         except OSError:complete=False;continue
-        uploader=None
+        uploader=None;modified=info.st_mtime;uploaded=None
         records=Path(config['root'])/'dataset-uploaders'
-        try:uploader=d.module('project-store').read_json(records/(folder.name+'.json')).get('userId')
-        except (OSError,ValueError):pass
-        rows.append({'name':folder.name,'dataset':folder.name,**d.size(folder,partial=True),
-                     'uploadedBy':uploader,'modifiedAt':info.st_mtime})
+        try:
+            upload=d.module('project-store').read_json(records/(folder.name+'.json'))
+            uploader=upload.get('userId')
+            if type(upload.get('modifiedAt')) in (int,float):
+                uploaded=upload['modifiedAt']
+                modified=max(modified,uploaded)
+        except (OSError,ValueError,AttributeError):pass
+        # Only a completed upload can invalidate the sample. A folder's mtime
+        # may be preserved on import and does not track writes in subfolders.
+        key=q.dataset_key(folder.name)
+        stale=uploaded is not None and (sampled is None or uploaded>sampled)
+        size=usage.size(key,folder) if key in registered and not stale else None
+        rows.append({'name':folder.name,'dataset':folder.name,**(size or d.size(folder,partial=True)),
+                     'uploadedBy':uploader,'modifiedAt':modified})
     return {'datasets':rows,'complete':complete}
 
-def process(config,operation,args,root=None):
+def process(config,operation,args,root=None,*,binary=False):
     d=data();root=d.dataset_root(config,args['dataset']) if root is None else d.require_data_path(config,root)
     path=d.relative(args.get('path',''),empty=True)
     if operation=='files.list':
@@ -61,7 +76,7 @@ def process(config,operation,args,root=None):
                 offset=int(args.get('offset',0));length=min(16*1024**2,int(args.get('length',1024**2)))
                 if not 0<=offset<=info.st_size or length<0:raise ValueError('下载偏移超出文件大小。')
                 raw=os.pread(fd,length,offset)
-                return {'data':base64.b64encode(raw).decode(),'offset':offset,'nextOffset':offset+len(raw),
+                return {'data':raw if binary else base64.b64encode(raw).decode(),'offset':offset,'nextOffset':offset+len(raw),
                         'size':info.st_size,'totalSize':info.st_size,'eof':offset+len(raw)>=info.st_size}
             finally:os.close(fd)
     raise ValueError('此文件操作不存在。')

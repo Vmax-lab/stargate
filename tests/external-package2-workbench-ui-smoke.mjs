@@ -9,7 +9,7 @@ const root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(t
 const out=process.env.PACKAGE2_SHOTS||temporary;
 await mkdir(out,{recursive:true});
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${['styles','fonts','starbase','shell','workspace','workbench','datasets','copy-help'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
+${['fonts','starbase','shell','workbench','datasets','copy-help'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')}
 <style>body{margin:0}main{max-width:1280px;margin:auto;padding:24px;box-sizing:border-box}</style>
 <body class="sb" data-room="work"><main data-page="work"><div id="execution-host"></div></main>
 <script type="module">
@@ -66,7 +66,28 @@ try{
   assert.equal(await page.locator('[name=training-target]').inputValue(),'auto','state refresh preserves the explicit target');
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('#projects-refresh').click();await page.waitForFunction(()=>!document.querySelector('#projects-refresh').disabled);await page.locator('#pr-switch-close').click();await page.locator('#pr-switch-sheet').waitFor({state:'hidden'});
   assert.equal(await page.locator('[name=training-target]').inputValue(),'auto','project refresh preserves the explicit target');
-  assert.match(await page.locator('#submit-command').textContent(),/--machine auto/);
+  const cards=page.locator('#train-form [name=cards]');
+  assert.equal(await cards.inputValue(),'','AUTO alone must not pick a card count');
+  assert.equal(await page.locator('#submit-command').textContent(),'');
+  await cards.evaluate(input=>{input.value='1';input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await page.evaluate(()=>view());
+  assert.equal(await cards.inputValue(),'1','refresh preserves the explicit card count');
+  assert.match(await page.locator('#submit-command').textContent(),/--machine auto -g 1 /);
+  await page.evaluate(()=>{
+    store.data.execution.serverCardLimit=4;
+    store.jobs.push({id:'usage',userId:store.principal.userId,machine:machines[0].id,cards:4,state:'RUNNING'});
+    store.data.jobs=store.jobs;
+    const target=document.querySelector('[name=training-target]');
+    target.value='current';target.dispatchEvent(new Event('change',{bubbles:true}));
+    document.dispatchEvent(new CustomEvent('gpuq-open-submit'));
+  });
+  await page.locator('#work-submit[open]').waitFor();
+  await cards.fill('1');
+  const warning=page.locator('#training-server-cap');
+  assert.match(await warning.innerText(),/已用 4 张.*预计.*\n被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出/);
+  await page.locator('#train-form [name=interactive]').evaluate(input=>{input.checked=true;input.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.match(await warning.innerText(),/超额，可能随时被关闭/);
+  await page.locator('#close-submit').click();await page.locator('#work-submit').waitFor({state:'hidden'});
   await page.locator('[data-pt=settings]').click();const management=page.locator('#project-management');await management.locator(':scope>summary').click();await management.locator('.project-trash>summary').click();
   await page.locator('[data-trash-restore]').waitFor({state:'visible'});
   const before=await page.evaluate(()=>calls.filter(c=>c.op==='projects.list').length);
@@ -82,6 +103,7 @@ try{
   assert.equal(await page.locator('#work-submit[open],#work-submit-panel[open],.job-log-dialog[open]').count(),0,'logout closes project and job drawers');
   await page.evaluate(()=>{store.principal=window.previousPrincipal;store.authGeneration++;for(const fn of [...callbacks])fn();view();});
   await page.locator('[name=workspace-project] option[data-project=active]').waitFor({state:'attached'});
+  assert.equal(await cards.inputValue(),'','the next session has no selected card count');
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();await page.locator('[name=workspace-project]').selectOption(activeProject);
   await page.waitForFunction(()=>!document.querySelector('[name=workspace-project]').disabled);
   if(!await page.locator('#pr-switch-sheet[open]').count())await page.locator('#pr-switch').click();assert.equal(await page.locator('[name=workspace-project]').isVisible(),true,'the current project switcher is usable after signing in again');

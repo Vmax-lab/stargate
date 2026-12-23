@@ -1,40 +1,77 @@
 name: deploy
 on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: '已合入 main 且通过 main CI 和 gray 的完整提交号'
+        required: true
+        type: string
+      all_nodes:
+        description: '给 DEPLOY_MACHINES 里的每台节点重装这个提交的节点程序（新加或恢复的机器用）'
+        required: false
+        type: boolean
+        default: false
   workflow_run:
-    workflows: [gray]
+    workflows: [CI, gray]
     types: [completed]
+    branches: [main]
 permissions:
   contents: read
+  actions: read
   deployments: write
 concurrency:
   group: production
   cancel-in-progress: false
+  queue: max
 jobs:
   deploy:
     if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
-      !contains(github.event.workflow_run.head_commit.message, '【手动】')
+      !contains(github.event.workflow_run.head_commit.message, '【手动】'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
-    env:
-      STARGATE_RELEASE_REVISION: ${{ github.event.workflow_run.head_sha }}
     steps:
+      - name: Resolve tested main revision
+        id: source
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const manual = context.eventName === 'workflow_dispatch';
+            const revision = manual ? context.payload.inputs?.revision : context.payload.workflow_run.head_sha;
+            if (manual) {
+              if (context.ref !== 'refs/heads/main' || !/^[a-f0-9]{40}$/.test(revision || '')) {
+                throw new Error('在 main 上运行，并提供完整的 main 提交号');
+              }
+              const {data: comparison} = await github.rest.repos.compareCommitsWithBasehead({
+                ...context.repo, basehead: `${revision}...main`
+              });
+              if (!['ahead', 'identical'].includes(comparison.status)) {
+                throw new Error('指定提交尚未合入 main，不能发布');
+              }
+              for (const workflow_id of ['ci.yml', 'gray.yml']) {
+                const {data} = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id, head_sha: revision, branch: 'main', event: 'push', per_page: 100
+                });
+                const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
+                  && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`);
+                if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+                  throw new Error(`${workflow_id} 的 main 检查尚未全部通过，不能发布`);
+                }
+              }
+            }
+            core.setOutput('revision', revision);
+            core.exportVariable('STARGATE_RELEASE_REVISION', revision);
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ steps.source.outputs.revision }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: false
       - name: Prepare deployment and node change range
         id: release
         uses: actions/github-script@v7
@@ -44,6 +81,104 @@ jobs:
           script: |
             const fs = require('node:fs');
             const {execFileSync} = require('node:child_process');
+            const revision = process.env.STARGATE_RELEASE_REVISION;
+            const manual = context.eventName === 'workflow_dispatch';
+            const retryDelays = [0, 3000, 6000];
+            const pause = delay => new Promise(resolve => setTimeout(resolve, delay));
+            const transient = error => [408, 429, 500, 502, 503, 504].includes(error.status)
+              || ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN'].includes(error.code ?? error.cause?.code);
+
+            async function read(label, request) {
+              for (const delay of retryDelays) {
+                if (delay) await pause(delay);
+                try {
+                  return await request();
+                } catch (error) {
+                  if (!transient(error) || delay === retryDelays.at(-1)) {
+                    throw new Error(`${label} 状态未知，停止自动发布`, {cause: error});
+                  }
+                }
+              }
+            }
+
+            async function mainChecksReady() {
+              const trigger = context.payload.workflow_run;
+              const workflows = {CI: 'ci.yml', gray: 'gray.yml'};
+              const names = Object.values(workflows);
+              const repository = `${context.repo.owner}/${context.repo.repo}`;
+              const passed = run => run?.status === 'completed' && run.conclusion === 'success';
+              const running = run => ['queued', 'in_progress', 'requested', 'waiting', 'pending'].includes(run?.status);
+              let detail = '尚无可见的运行记录';
+              for (const delay of retryDelays) {
+                if (delay) await pause(delay);
+                let runs;
+                try {
+                  runs = await Promise.all(names.map(async workflow_id => {
+                    const {data} = await github.rest.actions.listWorkflowRuns({
+                      ...context.repo, workflow_id, head_sha: revision, branch: 'main', event: 'push', per_page: 100
+                    });
+                    const run = data.workflow_runs.find(run => run.head_sha === revision && run.head_branch === 'main'
+                      && run.head_repository?.full_name === repository);
+                    if (run && workflow_id === workflows[trigger.name] && run.id === trigger.id) {
+                      const olderAttempt = run.run_attempt < trigger.run_attempt;
+                      const completionNotVisible = run.run_attempt === trigger.run_attempt && run.status !== 'completed';
+                      if (olderAttempt || completionNotVisible) return;
+                    }
+                    return run;
+                  }));
+                } catch (error) {
+                  if (!transient(error)) throw new Error('无法确认 main CI 和 gray 的状态，停止自动发布', {cause: error});
+                  detail = '查询 GitHub Actions 暂时失败';
+                  continue;
+                }
+                const failed = runs.findIndex(run => run?.status === 'completed' && run.conclusion && run.conclusion !== 'success');
+                if (failed !== -1) {
+                  core.info(`${names[failed]} 本次检查未通过（${runs[failed].conclusion}），停止自动发布`);
+                  return false;
+                }
+                if (runs.every(passed)) return true;
+
+                detail = names.filter((_, index) => !passed(runs[index])).join('、');
+                if (runs.every(run => passed(run) || running(run))) {
+                  core.info(`${detail} 仍在运行，等待后续完成事件`);
+                  return false;
+                }
+              }
+              throw new Error(`main 检查状态未知（${detail}），停止自动发布，请核对 Actions 运行`);
+            }
+
+            if (!manual) {
+              // A failed-job rerun starts here too. Use live run results, never a prior job's outputs.
+              if (!await mainChecksReady()) return;
+              const {data: main} = await read('main', () => github.rest.repos.getBranch({...context.repo, branch: 'main'}));
+              if (!main?.commit?.sha) throw new Error('无法确认当前 main，停止自动发布');
+              if (main.commit.sha !== revision) {
+                core.info('main 已更新，跳过这个旧提交的自动发布');
+                return;
+              }
+
+              const previousAttempt = await read('发布记录', async () => {
+                for await (const page of github.paginate.iterator(github.rest.repos.listDeployments, {
+                  ...context.repo, environment: 'production', sha: revision, per_page: 100
+                })) {
+                  const attempt = page.data.find(deployment => deployment.sha === revision && deployment.payload?.stargate);
+                  if (attempt) return attempt;
+                }
+              });
+              if (previousAttempt) {
+                const {data: statuses} = await read('此前的发布结果', () => github.rest.repos.listDeploymentStatuses({
+                  ...context.repo, deployment_id: previousAttempt.id, per_page: 100
+                }));
+                const state = statuses[0]?.state;
+                if (state === 'success' || (state === 'inactive' && statuses.some(status => status.state === 'success'))) {
+                  core.info('这个提交已经成功发布，跳过重复发布');
+                  return;
+                }
+                const result = ['failure', 'error'].includes(state) ? '失败' : '状态未知';
+                throw new Error(`这个提交已有发布尝试且${result}，请先核实生产状态，再使用手动发布入口`);
+              }
+            }
+
             let previous;
             for await (const page of github.paginate.iterator(github.rest.repos.listDeployments, {
               ...context.repo, environment: 'production', per_page: 100
@@ -59,30 +194,43 @@ jobs:
             }
             previous ||= process.env.DEPLOY_INITIAL_SHA;
             if (!previous) throw new Error('Set DEPLOY_INITIAL_SHA to the existing live revision once');
-            const revision = process.env.STARGATE_RELEASE_REVISION;
             const scope = JSON.parse(execFileSync('python3', ['deploy/release/scope.py', previous, revision], {encoding: 'utf8'}));
+            // A machine added or brought back later needs nodes installed without a node change.
+            if (context.eventName === 'workflow_dispatch' && String(context.payload.inputs?.all_nodes) === 'true') {
+              scope.nodesChanged = true; scope.deploy = true;
+            }
+            if (!scope.deploy) { core.info('这个提交没有需要发布的改动'); return; }
             fs.mkdirSync('bundle', {recursive: true});
             fs.writeFileSync('bundle/release.json', JSON.stringify({revision, previous, ...scope}));
-            core.setOutput('nodes', scope.nodesChanged);
-            core.setOutput('portal', scope.portalChanged);
-            core.setOutput('deploy', scope.deploy);
-            if (!scope.deploy) { core.info('Deployment skipped for this commit; gray passed'); return; }
             const {data: deployment} = await github.rest.repos.createDeployment({
               ...context.repo, ref: revision, environment: 'production', auto_merge: false,
               required_contexts: [], payload: {stargate: true},
-              description: 'Deploy the main commit accepted by gray'
+              description: 'Deploy the main commit accepted by CI and gray'
             });
             core.setOutput('id', deployment.id);
             await github.rest.repos.createDeploymentStatus({
               ...context.repo, deployment_id: deployment.id, state: 'in_progress',
               log_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             });
+            core.setOutput('nodes', scope.nodesChanged);
+            core.setOutput('portal', scope.portalChanged);
+            core.setOutput('deploy', true);
+      - uses: actions/setup-node@v4
+        if: steps.release.outputs.deploy == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v5
+        if: steps.release.outputs.deploy == 'true'
+        with:
+          go-version: '1.27.1'
+          cache: false
       - run: npm ci
         if: steps.release.outputs.deploy == 'true'
       - run: npm run build:release
         if: steps.release.outputs.deploy == 'true'
       - name: Build Portal and CLI
-        if: steps.release.outputs.deploy == 'true'
+        if: steps.release.outputs.portal == 'true'
         run: >-
           docker build -f deploy/Dockerfile
           --build-arg STARGATE_RELEASE_REVISION="$STARGATE_RELEASE_REVISION"
@@ -108,7 +256,10 @@ jobs:
         if: steps.release.outputs.deploy == 'true'
         run: |
           cp -R deploy/release bundle/release
-          docker save "stargate:auto-$STARGATE_RELEASE_REVISION" | gzip > bundle/image.tar.gz
+          # Node-only releases leave the image out: it is most of the upload.
+          if [ '${{ steps.release.outputs.portal }}' = 'true' ]; then
+            docker save "stargate:auto-$STARGATE_RELEASE_REVISION" | gzip > bundle/image.tar.gz
+          fi
       - name: Release through restricted SSH command
         if: steps.release.outputs.deploy == 'true'
         shell: bash

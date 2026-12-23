@@ -6,7 +6,7 @@ from enum import Enum
 # On-disk control/launch protocol version shared with training adapters.
 SCHEMA_VERSION = 1
 # Current SQLite schema metadata, separate from checkpoint/launch messages.
-STORE_SCHEMA_VERSION = 13
+STORE_SCHEMA_VERSION = 14
 CHECKPOINT_EXIT_CODE = 75
 MAX_PRIORITY = 4
 MIN_PRIORITY = 0

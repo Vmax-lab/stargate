@@ -130,14 +130,58 @@ class ProjectContract(unittest.TestCase):
 
     def test_argv_limit_is_resource_floor_and_not_field_whitelist(self):
         resources=f.module('job-resources');spec={'cards':2,'futureField':'ignored'}
-        limits=resources.requested_limits(spec,False,{'jobMemoryGiBPerCard':16})
-        self.assertEqual(limits['memory'],32*1024**3)
-        with self.assertRaises(ValueError):resources.requested_limits({'cards':0},False,{})
+        limits=resources.requested_limits(spec,False,{})
+        self.assertEqual(limits['memory'],os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')*9//10)
+        # Zero cards is a CPU-only job; a negative count is still refused.
+        resources.requested_limits({'cards':0},False,{})
+        with self.assertRaises(ValueError):resources.requested_limits({'cards':-1},False,{})
 
     def test_unknown_scheduling_fields_do_not_refuse_current_request(self):
         policy=f.module('scheduling-policy')
         value={'rank':'P2','yieldPolicy':'never','restartPolicy':'never','checkpointable':False,'extra':'ignored'}
         self.assertEqual(policy.normalize_job_policy({'scheduling':value})['priority'],2)
+
+    def test_idle_preset_requeues_but_other_presets_and_stored_opt_out_do_not_change(self):
+        policy=f.module('scheduling-policy')
+        for name,expected in [('idle','on-preempt'),('normal','never'),('high','never')]:
+            with self.subTest(name=name):
+                result=policy.normalize_job_policy({'priority':name,'preemptIdleOnly':True})
+                self.assertEqual(result['restart_policy'],expected)
+                args=policy.submit_arguments(result)
+                self.assertEqual(args[args.index('--restart-policy')+1],expected)
+        old={'rank':'P0','yieldPolicy':'now','restartPolicy':'never','checkpointable':False}
+        self.assertEqual(policy.normalize_job_policy({'scheduling':old})['restart_policy'],'never')
+        terminal=policy.normalize_job_policy({'priority':'idle','preemptIdleOnly':True,'interactive':True})
+        self.assertEqual(terminal['yield_policy'],'now');self.assertEqual(terminal['restart_policy'],'never')
+
+    def test_work_on_another_teams_server_always_yields_and_shares_only_with_our_work(self):
+        policy=f.module('scheduling-policy')
+        job={'scheduling':{'rank':'P4','yieldPolicy':'never','restartPolicy':'never','checkpointable':False,'mode':'preempt-now'}}
+        result=policy.borrowed_policy(policy.normalize_job_policy(job),job)
+        self.assertEqual([result[key] for key in ('priority','yield_policy','restart_policy','dispatch_mode')],[0,'now','on-preempt','queue'])
+        shared=policy.borrowed_policy(result,{'placement':{'shared':True}})
+        self.assertEqual([shared[key] for key in ('priority','yield_policy','preempt_idle_only')],[0,'never',True])
+        # A borrowed GPU terminal stays open when the cards go back; other borrowed work requeues.
+        self.assertNotIn('--keep-terminal',policy.submit_arguments(result))
+        terminal=policy.borrowed_policy(result,{'interactive':True})
+        self.assertEqual(terminal['restart_policy'],'never');self.assertIn('--keep-terminal',policy.submit_arguments(terminal))
+        runner,requested=f.module('oci-runner'),{'memory':1024,'cpu':4}
+        self.assertNotIn('CPUWeight=1',runner.unit_properties(requested,{}))
+        self.assertEqual(runner.unit_properties(requested,{'guest':True})[-2:],['CPUWeight=1','IOWeight=1'])
+
+    def test_new_work_on_another_teams_server_must_say_it_is_borrowing(self):
+        from unittest.mock import Mock
+        self.config['guest']=True;node=self.node();node.projects().store.create('alice','demo')
+        job={'id':self.key(),'userId':'alice','project':'demo','cards':1,'argv':['python','train.py']}
+        node.gpu=Mock(side_effect=lambda *args:{'job_id':'J000000000001'} if args[0]=='submit' else {'job':{'state':'PENDING'},'attempts':[]})
+        with self.assertRaisesRegex(ValueError,'借用方式'):node.job_operation('sync',{'job':job})
+        self.assertFalse((node.ROOT/'jobs'/(job['id']+'.json')).exists());node.gpu.assert_not_called()
+        with patch.object(os,'sched_getaffinity',lambda pid:set(range(8)),create=True):
+            node.job_operation('sync',{'job':job,'borrow':True})
+        submitted=next(call.args for call in node.gpu.call_args_list if call.args[0]=='submit')
+        self.assertIn('guest:alice',submitted);self.assertEqual(submitted[submitted.index('-p')+1],'P0')
+        terminal={'key':self.key(),'mode':'new','userId':'alice','project':'demo','clientId':self.key()}
+        with self.assertRaisesRegex(ValueError,'借用方式'):node.process('terminal.open',terminal)
 
     def test_deleting_project_does_not_probe_or_cancel_active_tasks(self):
         ops=f.module('project-ops').ProjectOperations(SimpleNamespace(CONFIG=self.config,ROOT=Path(self.config['root']),run=lambda *a,**k:None))
@@ -146,7 +190,7 @@ class ProjectContract(unittest.TestCase):
 
     def test_disk_samples_use_private_mounts_and_report_missing_without_zero(self):
         samples=self.data.disk_samples(self.config);self.assertEqual(len(samples),1)
-        self.assertIn('availableBytes',samples[0]);self.assertEqual(samples[0]['mountPoint'],str(self.base))
+        self.assertEqual(samples[0]['roles'],['workspace','datasets']);self.assertIn('media',samples[0]);self.assertIn('availableBytes',samples[0]);self.assertEqual(samples[0]['mountPoint'],str(self.base))
         with patch('os.statvfs',side_effect=OSError('offline')):self.assertIsNone(self.data.disk_samples(self.config)[0]['availableBytes'])
 
     def test_four_real_nvidia_cdi_mount_sets_accept_only_the_assigned_gpu(self):
@@ -228,8 +272,11 @@ assert os.readlink('/proc/self/ns/mnt')==namespace and not list(folder.iterdir()
         with self.assertRaises(TimeoutError):node.process('sync',{'job':spec})
         # Absent from GPUQ after a lost reply: redispatch is safe, GPUQ dedups by the original key.
         self.assertEqual(node.process('watch',{'job':spec})['schedulerState'],'NOT_SUBMITTED')
-        self.assertEqual(node.process('cancel',{'job':spec})['state'],'UNKNOWN')
+        with self.assertRaises(TimeoutError):node.process('cancel',{'job':spec})
         self.assertEqual(node.process('sync',{'job':spec})['state'],'UNKNOWN')
+        node.gpu=lambda *a:{'job_id':None,'state':'CANCELED','not_submitted':True}
+        self.assertEqual(node.process('cancel',{'job':spec})['state'],'CANCELED')
+        self.assertEqual(node.process('watch',{'job':spec})['state'],'CANCELED')
 
     def test_terminal_close_after_shell_exit_is_closed(self):
         node=self.node();jid=self.key();folder=node.module('project-store').private_dir(node.ROOT/'terminals',create=True)
@@ -247,6 +294,25 @@ assert os.readlink('/proc/self/ns/mnt')==namespace and not list(folder.iterdir()
         with sqlite3.connect(self.config['database']) as db:db.execute('create table jobs(id text,submit_key text)')
         spec=importlib.util.spec_from_file_location('test_node',code/'node-executor.py');node=importlib.util.module_from_spec(spec)
         sys.modules[spec.name]=node;spec.loader.exec_module(node);return node
+
+    def test_job_watch_does_not_reuse_a_historical_assignment(self):
+        import sqlite3
+        node=self.node()
+        job=dict(id=self.key(),userId='member',project='demo',cards=2,argv=['true'])
+        with sqlite3.connect(self.config['database']) as db:
+            db.execute('insert into jobs values(?,?)',('J000000000001',job['id']))
+        attempt=dict(id='a',ordinal=1,gpu_indices=[0,1])
+        release=dict(attempt_id='a',reason='idle',released_at=1801,gpu_count=2)
+        for state in ('RUNNING','SUCCEEDED'):
+            node.gpu=lambda *args:dict(job=dict(state=state,gpu_release=release),attempts=[attempt])
+            result=node.process('watch',{'job':job})
+            self.assertEqual(result['assignedIndices'],[])
+            self.assertEqual(result['gpuRelease'],release)
+            self.assertEqual(result['latestAttempt'],attempt)
+        node.gpu=lambda *args:dict(job=dict(state='PENDING'),attempts=[attempt])
+        result=node.process('watch',{'job':job})
+        self.assertEqual(result['assignedIndices'],[])
+        self.assertNotIn('gpuRelease',result)
 
     def test_cancel_reason_is_error_only_for_dependency_jobs(self):
         import sqlite3

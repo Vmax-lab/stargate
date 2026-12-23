@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Authenticated node operations; all user commands execute in project OCI containers."""
-import base64,contextlib,fcntl,importlib.util,json,os,re,select,sqlite3,socket,subprocess,sys,time,uuid
+import base64,contextlib,errno,fcntl,importlib.util,json,os,re,select,sqlite3,socket,subprocess,sys,time,uuid
 from pathlib import Path
 from contextlib import closing
 sys.dont_write_bytecode=True
@@ -38,11 +38,34 @@ def run(argv,timeout=18):
 
 def gpu(*args):return json.loads(run([CONFIG['gpu'],'--json',*args]))
 
-def gpuq_owner(job):return 'portal:'+job['userId']
+NOT_BORROWING='这是其他团队的服务器，只能用借用方式提交（gpuctl borrow，或网页“其他团队”）。'
+def gpuq_owner(job):return ('guest:' if CONFIG.get('guest') else 'portal:')+job['userId']
 
 def workspace(user):return module('local-data').root(CONFIG,'workspacesRoot')
 
 def transfers():return module('transfer-jobs').TransferJobs(sys.modules[__name__])
+
+def low_priority_scan():
+    os.setpriority(os.PRIO_PROCESS,0,19)
+    subprocess.run(['/usr/bin/ionice','-c3','-p',str(os.getpid())],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+def storage_collect():
+    low_priority_scan();collected=[]
+    # Maintenance and usage sample always run before long-running output archival.
+    for kind,step in (('trash',lambda:module('project-purge').Trash(CONFIG).collect()),('transfers',lambda:transfers().collect()),
+                      ('terminals',lambda:module('terminal-lifecycle').Terminals(sys.modules[__name__]).collect())):
+        try:collected+=step()
+        except Exception as error:collected.append({'kind':kind,'state':'UNKNOWN','error':str(error)[:400]})
+    module('storage-usage').refresh(projects())
+    if CONFIG.get('archiveOutputs') is True:
+        try:
+            moved=module('output-archive').collect(CONFIG)
+            collected+=moved
+            if any(row.get('state') in ('ARCHIVED','HOLD','RELEASED') for row in moved):
+                try:module('storage-usage').refresh(projects())
+                except Exception:pass
+        except Exception as error:collected.append({'kind':'outputArchive','state':'UNKNOWN','error':str(error)[:400]})
+    return collected
 
 def data_imports():return module('data-import').DataImports(sys.modules[__name__])
 
@@ -50,7 +73,12 @@ def cloud_files():return module('cloud-files').CloudFiles(sys.modules[__name__])
 
 def scheduling_status(job,data):
     state=data.get('job',data);attempts=data.get('attempts',[])
-    return {'schedulerState':state.get('state'),'schedulerPriority':state.get('priority'),
+    cap=state.get('server_cap')
+    return {**({'serverCap':{'limit':cap.get('limit'),'used':cap.get('used'),'limited':cap.get('limited'),
+                             'requestedPriority':cap.get('requested_priority'),'idle':cap.get('idle')}} if cap else {}),
+            'schedulerState':state.get('state'),'schedulerPriority':state.get('priority'),
+            **({'gpuRelease':state['gpu_release']} if state.get('gpu_release') else {}),
+            'backfillFor':state.get('backfill_for'),
             'priorityMutable':state.get('state')=='PENDING','queueReason':state.get('state_reason'),
             'schedulerPolicy':{k:state.get(k) for k in ('priority','yield_policy','restart_policy','dispatch_mode')},
             'progress':data.get('progress'),'gpuMetrics':data.get('gpuMetrics'),
@@ -63,10 +91,10 @@ def scheduler_finished(data):
 def validate_job(job):
     if not isinstance(job,dict) or not isinstance(job.get('id'),str) or not UUID.fullmatch(job['id']):raise ValueError('任务编号无效。')
     module('local-data').name(job['userId']);module('local-data').name(job['project'])
-    if type(job.get('cards')) is not int or not 1<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
+    if type(job.get('cards')) is not int or not 0<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
     if not isinstance(job.get('argv'),list) or not job['argv'] or any(not isinstance(a,str) or '\0' in a for a in job['argv']):raise ValueError('命令参数无效。')
     if sum(len(a.encode())+1 for a in job['argv'])>1024**2:raise ValueError('命令参数不能超过1MiB。')
-    SCHEDULING.elastic_allocation(job);SCHEDULING.gpu_placement(job)
+    SCHEDULING.elastic_allocation(job);SCHEDULING.gpu_placement(job);SCHEDULING.slice_request(job,CONFIG.get('guest'))
     return SCHEDULING.normalize_job_policy(job)
 
 def native(job):
@@ -74,8 +102,48 @@ def native(job):
         row=db.execute('SELECT id FROM jobs WHERE submit_key=?',(job['id'],)).fetchone()
     return row[0] if row else None
 
+PREPARE_STEPS={'wait':'等待同项目运行环境准备','load_image':'导入基础镜像','pull_image':'下载基础镜像','create_container':'创建项目运行环境'}
+
+def job_preparation(job,data):
+    state=data.get('job',data).get('state')
+    if state not in ('STARTING','RUNNING','FAILED'):return None
+    jid=job.get('id')
+    if not isinstance(jid,str) or not UUID.fullmatch(jid):return None
+    try:raw=module('project-store').read_json(ROOT/'jobs'/(jid+'.prepare.json'),limit=16384)
+    except (OSError,ValueError,TypeError):return None
+    if not isinstance(raw,dict):return None
+    attempts=data.get('attempts',[])
+    if raw.get('attemptId') and attempts and attempts[0].get('id') and raw['attemptId']!=attempts[0]['id']:
+        return None
+    prep_state=raw.get('state')
+    step=raw.get('step') if isinstance(raw.get('step'),str) else None
+    message=raw.get('message') if isinstance(raw.get('message'),str) else None
+    fields={k:raw[k] for k in ('attempt','maxAttempts','startedAt','updatedAt') if isinstance(raw.get(k),(int,float)) and not isinstance(raw.get(k),bool)}
+    if state in ('STARTING','RUNNING') and prep_state=='PREPARING':
+        return {'state':'PREPARING','step':step,'message':message,**fields}
+    if state=='FAILED' and prep_state=='FAILED':
+        return {'state':'FAILED','step':step,'message':message,**({'retryable':raw['retryable']} if isinstance(raw.get('retryable'),bool) else {}),**fields}
+    if state=='FAILED' and prep_state=='PREPARING':
+        label=PREPARE_STEPS.get(step,'准备运行环境')
+        return {'state':'FAILED','step':step,'retryable':True,'message':f'{label}中断，可直接重试。',**fields}
+    return None
+
+def job_status(job,node_id,data):
+    state=data.get('job',data)
+    attempts=data.get('attempts',[])
+    prep=job_preparation(job,data)
+    error=state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None
+    if error is None and state.get('state')=='FAILED' and prep and prep.get('state')=='FAILED' and prep.get('message'):
+        error=prep['message']
+    return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
+            'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data)
+                              and not state.get('gpu_release') and state.get('state')!='PENDING' else [],
+            'error':error,
+            **({'preparation':prep} if prep else {}),
+            **scheduling_status(job,data)}
+
 def job_operation(operation,args):
-    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after'}
+    fields={'id','userId','username','project','cards','argv','name','minVramGiB','memoryLimitGiB','ownerId','interactive','workspace','scheduling','placement','elastic','projectCopy','after','slice','outputStorage'}
     supplied={k:v for k,v in args['job'].items() if k in fields}
     for k,keys in {'scheduling':{'rank','yieldPolicy','restartPolicy','checkpointable','mode'},'placement':{'gpuIndices','shared','vramMiB','smPercent','hami'},'elastic':{'minCards','globalBatch','microBatch','autoExpand'}}.items():
         if isinstance(supplied.get(k),dict):supplied[k]={n:v for n,v in supplied[k].items() if n in keys}
@@ -86,36 +154,63 @@ def job_operation(operation,args):
         module('project-store').wait_project_lock(lock,fcntl.LOCK_EX,'任务忙，请按原编号查询。')
         file=folder/(jid+'.json')
         if file.exists():
-            job=module('project-store').read_json(file)
+            try:job=module('project-store').read_json(file)
+            except (ValueError,OSError):
+                if operation!='watch':raise
+                job=None
+            if operation=='watch' and (not isinstance(job,dict) or job.get('id')!=jid):
+                # A damaged executor record must not hide the scheduler's
+                # no-replay policy. Query only, using the original submit key.
+                node_id=native(supplied)
+                if node_id is None:return {'state':'UNKNOWN','error':'未知，请按原编号查询。'}
+                return job_status(supplied,node_id,gpu('show',node_id))
             if operation=='sync' and job!=supplied:raise ValueError('原任务编号已用于不同请求，请恢复原请求。')
         else:
             job=supplied
             if operation=='sync':
+                # New work on another team's server must say it is borrowing.
+                if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
                 if job.get('projectCopy'):module('project-store').read_json(module('project-copy').runtime_folder(CONFIG,job['projectCopy'])/'project.json')
                 else:projects().store.admit(job.get('ownerId') or job['userId'],job['project'])
             if operation in ('sync','cancel'):atomic_json(file,job)
+        rejected=folder/(jid+'.rejected.json')
+        if rejected.exists():return module('project-store').read_json(rejected)
         node_id=native(job)
-        dispatched=folder/(jid+'.dispatch.json');canceled=folder/(jid+'.canceled.json')
-        if node_id is None and operation=='cancel':
-            state='CANCEL_REQUESTED' if dispatched.exists() else 'CANCELED'
-            atomic_json(canceled,{'state':state})
-            if state=='CANCELED' and job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
-            return {'state':'UNKNOWN' if state=='CANCEL_REQUESTED' else state,'error':'未知，请按原编号查询。' if state=='CANCEL_REQUESTED' else None}
+        canceled=folder/(jid+'.canceled.json')
+        cancel_state=module('project-store').read_json(canceled)['state'] if canceled.exists() else None
+        if node_id is None and operation=='cancel' and cancel_state!='CANCELED':
+            cancel_state='CANCEL_REQUESTED'
+            atomic_json(canceled,{'state':cancel_state})
+            result=gpu('cancel','--submit-key',jid)
+            node_id=result.get('job_id')
+            if node_id is None:
+                cancel_state='CANCELED'
+                atomic_json(canceled,{'state':cancel_state})
+        if node_id is None and cancel_state is not None:
+            if cancel_state=='CANCELED':
+                if job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
+                return {'state':'CANCELED','notSubmitted':True,'assignedIndices':[]}
+            return {'state':'UNKNOWN','error':'未知，请按原编号查询。'}
         if node_id is None and operation=='sync':
-            if canceled.exists():
-                state=module('project-store').read_json(canceled)['state']
-                if state=='CANCELED' and job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
-                return {'state':'CANCELED' if state=='CANCELED' else 'UNKNOWN','error':'未知，请按原编号查询。' if state!='CANCELED' else None}
             if job.get('interactive'):
                 terminal_folder=module('project-store').private_dir(ROOT/'terminals',create=True)
-                atomic_json(terminal_folder/(jid+'.json'),job)
-                if not (terminal_folder/(jid+'.session.json')).exists():atomic_json(terminal_folder/(jid+'.session.json'),{'state':'DETACHED','clientId':None,'leaseExpiresAt':0})
+                with module('terminal-lifecycle').Terminals(sys.modules[__name__]).locked(job):
+                    if not (terminal_folder/(jid+'.json')).exists():
+                        rejected=module('terminal-lifecycle').Terminals(sys.modules[__name__]).admission({**job,'key':jid,'machine':CONFIG['machine']})
+                        if rejected:
+                            result={'state':'FAILED','notSubmitted':True,'error':rejected['reason'],'failureCode':'TERMINAL_LIMIT','assignedIndices':[]}
+                            atomic_json(folder/(jid+'.rejected.json'),result)
+                            if job.get('projectCopy'):transfers().finish_runtime(job['projectCopy'])
+                            return result
+                        atomic_json(terminal_folder/(jid+'.json'),job)
+                    if not (terminal_folder/(jid+'.session.json')).exists():atomic_json(terminal_folder/(jid+'.session.json'),{'state':'DETACHED','clientId':None,'leaseExpiresAt':0,'lastInteractionAt':time.time()})
             policy=SCHEDULING.normalize_job_policy(args['job'])
+            if CONFIG.get('guest'):policy=SCHEDULING.borrowed_policy(policy,job)
             resources=module('job-resources').requested_limits(job,False,CONFIG)
             # Scheduler uses the original UUID to prevent repeated submissions.
-            atomic_json(dispatched,{'state':'SUBMITTING'})
-            result=gpu('submit',*SCHEDULING.allocation_arguments(job),*SCHEDULING.submit_arguments(policy),
+            result=gpu('submit',*(item for item in SCHEDULING.allocation_arguments(job) if item!='--auto-expand' or not CONFIG.get('guest')),*SCHEDULING.submit_arguments(policy),
                 *(item for dependency in job.get('after',[]) for item in ('--after',dependency)),
+                '--console-kind',RUNTIME_PROFILE.console_kind(job),
                 '--env','GPUQ_CONSOLE_OCI=1','-n','portal-'+jid[:8],'-u',gpuq_owner(job),
                 '--cwd',str(workspace(job['userId'])),'--submit-key',jid,'--','/usr/bin/python3',str(HERE/'oci-runner.py'),jid)
             node_id=result['job_id']
@@ -125,21 +220,20 @@ def job_operation(operation,args):
         if (operation=='cancel' or canceled.exists()) and state.get('state') not in ('SUCCEEDED','FAILED','CANCELED'):
             gpu('cancel',node_id);data=gpu('show',node_id);state=data.get('job',data)
         if operation=='priority':
+            if CONFIG.get('guest'):raise ValueError('借用其他团队的服务器时，任务固定按“空闲”运行，不能调整优先级。')
             rank=args['priority']
             if rank not in PRIORITY_RANKS:raise ValueError('请选择有效的任务优先级。')
             gpu('set-rank',node_id,'P'+str(PRIORITY_RANKS[rank]))
             data=gpu('show',node_id);state=data.get('job',data)
         if job.get('projectCopy') and scheduler_finished(data):transfers().finish_runtime(job['projectCopy'])
-        if operation=='logs':return job_log_result(job,data,run([CONFIG['gpu'],'logs','-n','200',node_id])[-200000:])
+        if operation=='logs':
+            if args.get('download') is True:return job_log_download(data,args)
+            return job_log_result(job,data,run([CONFIG['gpu'],'logs','-n','200',node_id])[-200000:])
         if operation=='diagnostics':return job_diagnostics(job,data)
         if 'metadata' in args:
             try:module('task-display').sync(sys.modules[__name__],job,args['metadata'],state)
             except Exception:pass  # Display edits do not change the task result.
-        attempts=data.get('attempts',[])
-        return {'nodeJobId':node_id,'state':state.get('state','UNKNOWN'),
-                'assignedIndices':attempts[0].get('gpu_indices',[]) if attempts and not scheduler_finished(data) else [],
-                'error':state.get('state_reason') if job.get('after') and state.get('state')=='CANCELED' else None,
-                **scheduling_status(job,data)}
+        return job_status(job,node_id,data)
     finally:os.close(lock)
 
 
@@ -154,7 +248,11 @@ def terminal_alive(folder,jid):
             spec=module('project-store').read_json(spec_file)
             if spec.get('interactive'):
                 node_id=native(spec)
-                if node_id is None:return None
+                if node_id is None:
+                    if (ROOT/'jobs'/(jid+'.canceled.json')).exists():return False
+                    try:session=module('project-store').read_json(folder/(jid+'.session.json'))
+                    except FileNotFoundError:session={}
+                    return False if session.get('state')=='CLOSED' else None
                 state=gpu('show',node_id).get('job',{})
                 if state.get('state') in ('RUNNING','STARTING','PREEMPTING'):return True
                 if state.get('state') in ('SUCCEEDED','FAILED','CANCELED','LOST'):return False
@@ -167,15 +265,56 @@ def terminal_alive(folder,jid):
 
 def terminal_output():return module('terminal-output')
 
+def terminal_close(folder,jid,spec,session_state,reason='manual'):
+    if spec.get('interactive'):job_operation('cancel',{'job':spec})
+    else:
+        try:run(['/usr/bin/systemctl','--user','stop','amax-term-'+jid+'.service'])
+        except ValueError as error:
+            if 'not loaded' not in str(error):raise
+    session_state=session_state or {}
+    if session_state.get('state')!='CLOSED':session_state.update(closedAt=time.time(),closedReason=reason)
+    session_state.update(state='CLOSED',leaseExpiresAt=0)
+    atomic_json(folder/(jid+'.session.json'),session_state)
+
+def terminal_closed_fields(folder,jid):
+    try:session=module('project-store').read_json(folder/(jid+'.session.json'))
+    except FileNotFoundError:return {}
+    return {key:session[key] for key in ('closedAt','closedReason') if key in session}
+
+def terminal_absent(folder,jid):
+    # Caller holds this ID's exclusive lock, including when voiding a late open.
+    try:
+        if any((folder/(jid+suffix)).exists() for suffix in ('.json','.session.json','.sock')):return False
+        props=run(['/usr/bin/systemctl','--user','show','amax-term-'+jid+'.service','--property=LoadState,ActiveState,MainPID'],timeout=5)
+        state=dict(line.split('=',1) for line in props.splitlines() if '=' in line)
+        if state.get('LoadState')!='not-found':return False
+        atomic_json(folder/(jid+'.void.json'),{'id':jid,'voidedAt':time.time()})
+        return True
+    except Exception:return False
+
+def terminal_missing(folder,jid):
+    return {'id':jid,'state':'NOT_FOUND','canCreate':True,'created':False} if terminal_absent(folder,jid) else {'id':jid,'state':'UNKNOWN'}
+
 def terminal_status(args):
     folder=ROOT/'terminals';rows=[]
     ids=[args['id']] if args.get('id') else [p.stem for p in folder.glob('*.json') if UUID.fullmatch(p.stem)]
     for jid in ids:
         if not UUID.fullmatch(jid):raise ValueError('终端编号无效。')
         try:spec=module('project-store').read_json(folder/(jid+'.json'))
-        except FileNotFoundError:continue
+        except FileNotFoundError:
+            if not args.get('id'):continue
+            fd=None
+            try:
+                folder=module('project-store').private_dir(folder,create=True)
+                fd=os.open(folder/(jid+'.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+                module('project-store').wait_project_lock(fd,fcntl.LOCK_EX,'终端忙，请按原编号稍后查询。')
+                if not (folder/(jid+'.json')).exists():return terminal_missing(folder,jid)
+                spec=module('project-store').read_json(folder/(jid+'.json'))
+            except Exception:return {'id':jid,'state':'UNKNOWN'}
+            finally:
+                if fd is not None:os.close(fd)
         live=terminal_alive(folder,jid)
-        rows.append({**spec,'id':jid,'state':'RUNNING' if live is True else 'STOPPED' if live is False else 'UNKNOWN',
+        rows.append({**spec,**terminal_closed_fields(folder,jid),'id':jid,'state':('ALIVE' if args.get('id') else 'RUNNING') if live is True else 'STOPPED' if live is False else 'UNKNOWN',
                      'alive':live,'readOnly':live is not True})
     if args.get('id'):return rows[0] if rows else {'id':args['id'],'state':'UNKNOWN'}
     return {'sessions':rows}
@@ -191,56 +330,65 @@ def terminal_op(operation,args):
     fd=os.open(folder/(jid+'.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
     try:
         module('project-store').wait_project_lock(fd,fcntl.LOCK_EX,'终端忙，请重连原会话。')
+        if opening and mode=='new' and (folder/(jid+'.void.json')).exists():
+            return {'id':jid,'state':'NOT_FOUND','canCreate':True,'created':False,'error':'这个终端连接键已确认未创建并作废，请重新新建终端。'}
+        if not file.exists() and (not opening or mode!='new'):return terminal_missing(folder,jid)
         session_state=module('project-store').read_json(session) if session.exists() else None
         if opening:
             if not file.exists():
-                if mode!='new':return {'id':jid,'state':'UNKNOWN','error':'未知，请重连原编号。'}
+                if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
+                # User-approved keyring ceiling; serialize different new IDs in a project.
                 projects().store.admit(args.get('ownerId') or args['userId'],args['project'])
-                spec={'id':jid,'userId':args['userId'],'ownerId':args.get('ownerId') or args['userId'],'username':args.get('username'),'project':args['project'],
-                      'cards':0,'argv':['/bin/bash','--noprofile','--norc','-i'],'hostAdmin':False}
-                atomic_json(file,spec)
-                session_state={'clientId':args['clientId'],'writerToken':str(uuid.uuid4()),'state':'OPEN','leaseExpiresAt':time.time()+30}
-                atomic_json(session,session_state)
-                # The terminal shares the persistent OCI environment with all jobs.
-                command=['/usr/bin/systemd-run','--user','--collect','--unit=amax-term-'+jid,
-                    '--property=KillMode=control-group','--property=KillSignal=SIGHUP','--property=TimeoutStopSec=5',
-                    '--property=Delegate=yes','--property=MemoryMax=8G',
-                    '--property=CPUQuota=200%','--property=TasksMax=2048']
-                if CONFIG.get('memoryPool'):command+=['--slice=gpuq-workloads.slice','--property=OOMPolicy=kill']
-                run(command+['/usr/bin/python3',str(HERE/'terminal-helper.py'),jid])
+                with module('terminal-lifecycle').Terminals(sys.modules[__name__]).locked(args):
+                    rejected=module('terminal-lifecycle').Terminals(sys.modules[__name__]).admission(args)
+                    if rejected:return rejected
+                    spec={'id':jid,'userId':args['userId'],'ownerId':args.get('ownerId') or args['userId'],'username':args.get('username'),'project':args['project'],
+                          'cards':0,'argv':['/bin/bash','--noprofile','--norc','-i'],'hostAdmin':False,'createdAt':time.time()}
+                    atomic_json(file,spec)
+                    session_state={'clientId':args['clientId'],'writerToken':str(uuid.uuid4()),'state':'OPEN','leaseExpiresAt':time.time()+30,'lastInteractionAt':time.time()}
+                    atomic_json(session,session_state)
+                    # The terminal shares the persistent OCI environment with all jobs.
+                    limits=module('job-resources').requested_limits(spec,True,CONFIG)
+                    command=['/usr/bin/systemd-run','--user','--collect','--unit=amax-term-'+jid,
+                        '--property=KillMode=control-group','--property=KillSignal=SIGHUP','--property=TimeoutStopSec=5',
+                        '--property=Delegate=yes','--property=MemoryMax='+str(limits['memory']),
+                        '--property=CPUQuota='+str(limits['cpu']*100)+'%','--property=TasksMax=2048']
+                    if CONFIG.get('memoryPool'):command+=['--slice=gpuq-workloads.slice','--property=OOMPolicy=kill']
+                    run(command+['/usr/bin/python3',str(HERE/'terminal-helper.py'),jid])
             elif session_state is not None and session_state.get('clientId')!=args['clientId'] and session_state.get('leaseExpiresAt',0)>time.time() and not args.get('takeover'):
                 return {'id':jid,'state':'BUSY','takeoverRequired':True}
             else:
                 writer=session_state.get('writerToken') if session_state and session_state.get('clientId')==args['clientId'] and not args.get('takeover') else str(uuid.uuid4())
-                session_state=session_state or {};session_state.update(clientId=args['clientId'],writerToken=writer,leaseExpiresAt=time.time()+30,state='OPEN')
+                session_state=session_state or {};session_state.update(clientId=args['clientId'],writerToken=writer,lastInteractionAt=time.time())
+                if session_state.get('state')!='CLOSED':session_state.update(leaseExpiresAt=time.time()+30,state='OPEN')
                 atomic_json(session,session_state)
             live=terminal_alive(folder,jid)
-            return {'id':jid,'clientId':args['clientId'],'writerToken':session_state['writerToken'],'leaseExpiresAt':session_state['leaseExpiresAt'],
-                    'state':'OPEN' if live else 'UNKNOWN' if live is None else 'STOPPED','readOnly':live is False,'hostAdmin':False}
-        if not file.exists():return {'id':jid,'state':'UNKNOWN'}
+            return {'id':jid,'clientId':args['clientId'],'writerToken':session_state['writerToken'],'leaseExpiresAt':session_state['leaseExpiresAt'],**terminal_closed_fields(folder,jid),
+                    'state':'OPEN' if live else 'UNKNOWN' if live is None else 'STOPPED','readOnly':live is False or session_state.get('state')=='CLOSED','hostAdmin':False}
         # The writer token authenticates one PTY writer; any team member may explicitly take over.
         if args.get('writerToken') and (session_state is None or not __import__('hmac').compare_digest(session_state.get('writerToken',''),args['writerToken'])):
             raise PermissionError('终端连接已被接管，请重新连接。')
         if operation=='terminal.detach':
-            if session_state:session_state.update(state='DETACHED',leaseExpiresAt=0);atomic_json(session,session_state)
+            if session_state:
+                if session_state.get('state')!='CLOSED':session_state['state']='DETACHED'
+                session_state.update(leaseExpiresAt=0,lastInteractionAt=time.time());atomic_json(session,session_state)
             return {'id':jid,'detached':True,**terminal_status({'id':jid})}
         if operation=='terminal.close':
             spec=module('project-store').read_json(file)
-            if spec.get('interactive'):job_operation('cancel',{'job':spec})
-            else:
-                try:run(['/usr/bin/systemctl','--user','stop','amax-term-'+jid+'.service'])
-                except ValueError as e:
-                    if 'not loaded' not in str(e):raise  # Shell already exited and its unit was collected.
-            if session_state:session_state['state']='CLOSED';atomic_json(session,session_state)
+            terminal_close(folder,jid,spec,session_state)
             return terminal_status({'id':jid})
         if operation=='terminal.exchange':
             if not args.get('writerToken'):raise PermissionError('请先连接终端。')
+            if session_state and session_state.get('state')=='CLOSED':
+                return {**terminal_output().read_output(folder,jid,args.get('offset',0),exited=terminal_alive(folder,jid) is False),**terminal_closed_fields(folder,jid)}
             if session_state:
-                session_state['leaseExpiresAt']=time.time()+30;atomic_json(session,session_state)
+                session_state['lastInteractionAt']=time.time()
+                if session_state.get('state')!='CLOSED':session_state['leaseExpiresAt']=time.time()+30
+                atomic_json(session,session_state)
             sock=folder/(jid+'.sock')
             if not sock.exists():
                 live=terminal_alive(folder,jid)
-                if live is False:return terminal_output().read_output(folder,jid,args.get('offset',0),exited=True)
+                if live is False:return {**terminal_output().read_output(folder,jid,args.get('offset',0),exited=True),**terminal_closed_fields(folder,jid)}
                 return {'state':'UNKNOWN','error':'终端暂未响应，请重连原会话；输入结果未知时不要重放。'}
             request={k:args[k] for k in ('input','offset','rows','cols') if k in args}
             with socket.socket(socket.AF_UNIX) as connection:
@@ -251,6 +399,17 @@ def terminal_op(operation,args):
 
 
 def process(operation,args):
+    try:
+        if (operation in ('projects.retire','projects.retire.restore','projects.delete','outputs.delete')
+                or operation.startswith('files.') and (args.get('runId') or args.get('jobId'))):
+            with module('output-store').io_lock(CONFIG):return process_request(operation,args)
+        return process_request(operation,args)
+    except OSError as error:
+        if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
+        path=Path(CONFIG['workspacesRoot'])/(args.get('ownerId') or args.get('userId') or '')/args['project'] if args.get('project') else None
+        raise ValueError(module('project-store').storage_error(CONFIG,error,path)) from None
+
+def process_request(operation,args):
     platform_root_check()
     if operation=='jobs.reconcile-resources':return job_operation('watch',args)
     if operation.startswith('projects.') or operation.startswith('files.') and args.get('project') and args.get('area')!='output':
@@ -261,7 +420,9 @@ def process(operation,args):
         if args.get('area')=='output':
             jid=args['runId']
             root=projects().store.workspace_output('','',jobid=jid,create=False)
-            return module('dataset-files').process(CONFIG,operation,args,root=root)
+            result=module('dataset-files').process(CONFIG,operation,args,root=root)
+            if operation=='files.list':result['outputStorage']='workspace' if root.parent==projects().store.root/'outputs' else 'archive'
+            return result
         return module('dataset-files').process(CONFIG,operation,args)
     if operation=='files.direct.prepare':return module('direct-upload').DirectUploads(sys.modules[__name__]).issue(args)
     if operation.startswith('data.upload.'):
@@ -271,6 +432,11 @@ def process(operation,args):
         root=module('local-data').dataset_root(CONFIG,args['dataset'])
         return module('project-purge').Trash(CONFIG).delete(root,args['key'],'dataset',args.get('actor',{'userId':args['userId']}),dataset=args['dataset'])
     if operation=='outputs.delete':return module('outputs-delete').process(sys.modules[__name__],args)
+    if operation=='members.oci.retire':
+        if not args.get('actor',{}).get('isAdmin'):raise ValueError('此操作需要管理员权限。')
+        return module('project-purge').Trash(CONFIG).delete_member_oci(
+            args['userId'],args['key'],args.get('actor',{'isAdmin':True}),
+            username=args.get('username'),name=args.get('name'))
     if operation.startswith('transfers.'):return transfers().process(operation,args)
     if operation.startswith('datasets.import.'):return data_imports().process(operation,args)
     if operation.startswith('datasets.cloud.'):return cloud_files().process(operation,args)
@@ -289,6 +455,16 @@ def job_diagnostics(job,data):
         spec=importlib.util.spec_from_file_location('gpuq_job_diagnostics',HERE/'job-diagnostics.py')
         DIAGNOSTICS=importlib.util.module_from_spec(spec);spec.loader.exec_module(DIAGNOSTICS)
     return DIAGNOSTICS.bundle(ROOT,job,data)
+
+def job_log_download(data,args):
+    attempts=data.get('attempts',[])
+    attempt=next((row for row in attempts if row['id']==args['attemptId']),None) if args.get('attemptId') else next(iter(attempts),None)
+    if not attempt or not attempt.get('log_path'):raise ValueError('找不到该次运行的日志，请按原任务编号查询。')
+    if 'offset' not in args:return {'attemptId':attempt['id']}
+    path=Path(attempt['log_path'])
+    # The scheduler supplies the path. Reuse the data-disk boundary and bounded
+    # byte reader; never accept a host path or arbitrary length from the client.
+    return module('dataset-files').process(CONFIG,'files.get',{'path':path.name,'offset':args['offset']},root=path.parent)
 
 def job_log_result(job,data,text):
     try:
@@ -353,7 +529,7 @@ if __name__=='__main__':
                 raise SystemExit(0)
             if action=='--transfer-peer-daemon':module('transfer-peer').serve(sys.modules[__name__],transfers());raise SystemExit(0)
             if action=='--direct-upload-daemon':module('direct-upload').serve(sys.modules[__name__]);raise SystemExit(0)
-            if action=='--storage-collect':print(json.dumps(module('project-purge').Trash(CONFIG).collect()));raise SystemExit(0)
+            if action=='--storage-collect':print(json.dumps(storage_collect()));raise SystemExit(0)
             if action=='--data-import-worker':raise SystemExit(data_imports().worker(sys.argv[2]))
             if action=='--cloud-files-worker':raise SystemExit(cloud_files().worker(sys.argv[2]))
         reader=BoundedRPCInput(sys.stdin.fileno());first=reader.line(1600000,time.monotonic()+27)
@@ -363,8 +539,6 @@ if __name__=='__main__':
             serve_terminal_stream(header,reader,write_rpc_line)
         else:
             request=json.loads(reader.rest(first,1600000))
-            if request['operation']=='datasets.list' or request['operation']=='projects.list' and request['args'].get('includeUsage') is True:
-                os.setpriority(os.PRIO_PROCESS,0,19)
-                subprocess.run(['/usr/bin/ionice','-c3','-p',str(os.getpid())],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if request['operation'] in ('datasets.list','datasets.import.sources'):low_priority_scan()
             print(json.dumps({'ok':True,'result':process(request['operation'],request['args'])}))
-    except Exception as error:print(json.dumps({'ok':False,'error':str(error)[:400]}))
+    except Exception as error:print(json.dumps({'ok':False,'error':str(error)[:400],**({'code':'DATASET_DIRECTORY_LINK','datasetLink':error.dataset_link} if hasattr(error,'dataset_link') else {})}))

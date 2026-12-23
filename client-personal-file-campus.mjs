@@ -2,7 +2,7 @@ import {approvedCampusEndpoints,finishCampusOperation} from './client-campus-end
 import {request as httpsRequest} from 'node:https';
 import {pinnedUploadAgent} from './client-direct-upload.mjs';
 import {campusNativeTransportOptions} from './client-campus-native.mjs';
-import {CAMPUS_CONNECTION_HELP,DATASET_DIRECT_HELP,campusRetryable,retryCampusRequest} from './dist/personal-upload.js';
+import {CAMPUS_CONNECTION_HELP,DATASET_DIRECT_HELP,campusRetryable,isCampusTicketMessage,retryCampusFileChunk} from './dist/personal-upload.js';
 
 const CHUNK=1024**2,MAX_CHUNK=16*CHUNK;
 const HASH=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -63,8 +63,13 @@ export function personalFileRequest(grant,agent,action,args,{request=httpsReques
         res.on('error',()=>finish(Object.assign(Error('Campus file response failed; partial and original identity were preserved'),{code:'RESPONSE_INTERRUPTED'})));
         res.on('end',()=>{
           if(res.statusCode!==200){
-            let reasonCode;try{const value=JSON.parse(Buffer.concat(parts).toString()),code=value.reasonCode??value.code;if(typeof code==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(code))reasonCode=code;}catch{}
-            return finish(Object.assign(Error(`Campus file request rejected (HTTP ${res.statusCode}); no VPS or Tail fallback`),{status:res.statusCode,...(reasonCode?{reasonCode}:{})}));
+            let reasonCode,nodeError;
+            try{
+              const value=JSON.parse(Buffer.concat(parts).toString()),code=value.reasonCode??value.code;
+              if(typeof code==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(code))reasonCode=code;
+              if(isCampusTicketMessage(value.error))nodeError=value.error;
+            }catch{}
+            return finish(Object.assign(Error(`Campus file request rejected (HTTP ${res.statusCode}); no VPS or Tail fallback`),{status:res.statusCode,reasonCode,nodeError}));
           }
           try{
             const bytes=Buffer.concat(parts);
@@ -100,8 +105,23 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
   let grant=personalFileGrant(initialGrant??(await ticket()).result,path,action),closed=false;
   const validity=value=>value.ttl??Math.min(300,value.expiresAt-now());
   let grantDeadline=ticketStarted+Math.max(0,validity(grant))*1000;
+  let renewWindow=120;
   const remainingGrant=()=>Math.max(0,Math.min((grantDeadline-monotonic())/1000,
     grant.ttl===undefined?grant.expiresAt-now():Infinity));
+  if(action==='put'&&grant.chunkBytes===MAX_CHUNK){
+    request={...request,maxChunkBytes:MAX_CHUNK};
+  }else if(context?.area==='dataset'&&(action==='put'?identity.totalSize:grant.file?.size)>CHUNK){
+    request={...request,maxChunkBytes:MAX_CHUNK};
+    let offered=(await ticket()).result;
+    // Old nodes may accept the requested size without advertising support.
+    // GET needs a fresh small grant too, so the node never returns 16 MiB to
+    // a transport which has fallen back to the original 1 MiB bound.
+    if(offered.chunkBytes===MAX_CHUNK&&offered.maxChunkBytes!==MAX_CHUNK){
+      request={...request,maxChunkBytes:CHUNK};offered=(await ticket()).result;
+    }
+    if(offered.maxChunkBytes!==MAX_CHUNK)request={...request,maxChunkBytes:CHUNK};
+    grant=personalFileGrant(offered,path,action);grantDeadline=ticketStarted+Math.max(0,validity(grant))*1000;
+  }
   // A single-chunk file needs no second ticket just to negotiate 16 MiB.
   if(grant.maxChunkBytes===MAX_CHUNK&&grant.chunkBytes!==MAX_CHUNK&&(action==='put'?identity.totalSize:grant.file?.size)>CHUNK){
     request={...request,maxChunkBytes:MAX_CHUNK};
@@ -113,26 +133,40 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
   let selected=endpoints[0];
   const makeAgent=()=>agentFactory(grant.certificateSha256,{dialEndpoint:selected.endpoint,serverName:new URL(grant.endpoint).hostname});
   let agent=makeAgent();
-  const refresh=async()=>{
+  const refresh=async(reconnect=false)=>{
     const next=personalFileGrant((await ticket()).result,path,action);
     if(action==='get'&&next.file.size!==fixedSize)fail('下载文件大小已改变，请重新下载；原文件和断点已保留。');
     const previous=grant,previousEndpoint=selected.endpoint;
+    // A pre-renewal node echoes its current ticket until it actually expires.
+    renewWindow=next.ticket===previous.ticket&&next.expiresAt===previous.expiresAt?0:120;
     grant=next;endpoints=approvedCampusEndpoints(grant);grantDeadline=ticketStarted+Math.max(0,validity(grant))*1000;
     selected=endpoints.find(row=>row.endpoint===selected.endpoint)??endpoints[0];
-    if(grant.endpoint!==previous.endpoint||grant.certificateSha256!==previous.certificateSha256||selected.endpoint!==previousEndpoint){await agent.destroy();agent=makeAgent();}
+    if(reconnect||grant.endpoint!==previous.endpoint||grant.certificateSha256!==previous.certificateSha256||selected.endpoint!==previousEndpoint){await agent.destroy();agent=makeAgent();}
   };
+  let partner;
+  const dual=action==='put'&&context?.area==='dataset'&&grant.chunkBytes===MAX_CHUNK&&grant.uploadWindow===2;
   return {
+    uploadWindow:dual?2:1,
     get chunkBytes(){return grant.chunkBytes;},
-    async request(args){
+    async request(args,lane=0){
       if(closed)fail('Campus file transport is closed');
+      if(dual&&lane===1){
+        partner??=createPersonalFileTransport(call,{machine,context,path,action,identity,initialGrant:grant,
+          agentFactory,send,platform,nativeOptions,retry,now,monotonic});
+        return (await partner).request(args);
+      }
       let firstError;
-      try{return await retryCampusRequest(async()=>{
-        if(remainingGrant()<=120)await refresh();
+      try{return await retryCampusFileChunk(async()=>{
+        if(remainingGrant()<=renewWindow)await refresh();
         const attempted=new Set();
         for(;;){
           attempted.add(selected.endpoint);
           try{return await send(grant,agent,action,{...args,...(selected.endpoint!==grant.endpoint?{dialEndpoint:selected.endpoint}:{})});}
           catch(error){
+            if(error.reasonCode==='UPLOAD_OFFSET_OUT_OF_ORDER'){
+              await finishCampusOperation(()=>agent.destroy());agent=makeAgent();
+              throw error;
+            }
             if(!campusRetryable(error))throw error;
             firstError??=error;
             const remaining=endpoints.filter(row=>!attempted.has(row.endpoint));
@@ -140,15 +174,27 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
             if(action==='put'&&error.writeMayHaveReachedPeer!==false){
               firstError.writeMayHaveReachedPeer=true;
               let row;try{row=(await call('data.upload.status',{machine,...context,path,key:identity.uploadId})).result;}catch{firstError.receiptChecked=true;throw firstError;}
-              if(row?.offset===args.offset+args.bytes.length)return row;
-              if(!Number.isSafeInteger(row?.offset)||row.offset<args.offset||row.offset>args.offset+args.bytes.length){firstError.receiptChecked=true;throw firstError;}
+              const end=args.offset+args.bytes.length;
+              if(row?.state==='UPLOADING'&&Number.isSafeInteger(row.offset)){
+                if(dual&&row.offset>=0&&row.offset<args.offset)
+                  throw Object.assign(Error('请核对前一块的写入进度。'),{reasonCode:'UPLOAD_OFFSET_OUT_OF_ORDER'});
+                if(dual&&row.offset>end&&row.offset<=identity.totalSize)return {...row,offset:end};
+                if(row.offset>args.offset&&row.offset<end)
+                  args={...args,offset:row.offset,bytes:args.bytes.subarray(row.offset-args.offset)};
+              }
+              if(row?.offset===end&&!['UNKNOWN','CANCELED'].includes(row.state))return row;
+              if(row?.offset!==args.offset||row?.state!=='UPLOADING'){firstError.receiptChecked=true;throw firstError;}
             }
             if(!remaining.length)throw firstError;
           }
         }
-      },retry);}catch(error){if(campusRetryable(error))error.message+='\n'+(context?.area==='dataset'?DATASET_DIRECT_HELP:CAMPUS_CONNECTION_HELP);throw error;}
+      },()=>refresh(true),retry);}catch(error){if(campusRetryable(error))error.message+='\n'+(context?.area==='dataset'?DATASET_DIRECT_HELP:CAMPUS_CONNECTION_HELP);throw error;}
     },
-    async close(){closed=true;await finishCampusOperation(()=>agent.destroy());}
+    async close(){
+      closed=true;
+      await finishCampusOperation(()=>agent.destroy());
+      if(partner)await finishCampusOperation(async()=>(await partner).close());
+    }
   };
 }
 

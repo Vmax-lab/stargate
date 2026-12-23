@@ -72,6 +72,17 @@ class PeerClient:
                 raise
 
 
+class LocalPeerClient:
+    """Use the same source reader without networking for a same-node copy."""
+    def __init__(self, jobs, ticket):
+        self.jobs, self.ticket = jobs, ticket
+
+    def call(self, action, **fields):
+        return self.jobs.read({'id': self.ticket['id'], 'action': action, **fields}, self.ticket['token'])
+
+    def close(self):pass
+
+
 class TransferJobs:
     def __init__(self,executor):
         self.e=executor;self.config=executor.CONFIG;self.s=module('project-store');self.d=module('local-data')
@@ -82,14 +93,16 @@ class TransferJobs:
         return self.folder/(key+suffix)
 
     @contextlib.contextmanager
-    def lock(self,key):
-        fd=os.open(self.path(key,'.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    def lock(self,key,*,source=False,control=False):
+        fd=os.open(self.path(key,'.source.lock' if source else '.resume.lock' if control else '.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         try:self.s.wait_project_lock(fd,fcntl.LOCK_EX,'传输忙，请沿原编号稍后重试。');yield
         finally:os.close(fd)
 
     def root(self,ref):
+        if 'project' in ref:
+            if ref.get('environment') is not True:raise ValueError('项目目录不能复制到工作区；批量数据请存为数据集，复制整个项目请使用项目复制。')
+            return self.e.projects().store.dev_paths(ref.get('ownerId') or ref.get('userId','team'),ref['project'])['code']
         if ref.get('dataset'):return self.d.dataset_root(self.config,ref['dataset'])
-        if ref.get('project'):return self.e.projects().store.dev_paths(ref.get('ownerId') or ref.get('userId','team'),ref['project'])['code']
         raise ValueError('请选择配置数据盘上的数据集目录。')
 
     def entries(self,row):
@@ -121,7 +134,7 @@ class TransferJobs:
                 if stat.S_ISLNK(info.st_mode):raise ValueError('路径不能跟随链接离开数据目录。')
                 if stat.S_ISREG(info.st_mode):selected=name;source=source.parent
         request={'source':ref}
-        with self.lock(key):
+        with self.lock(key,source=True):
             file=self.path(key,'.source.json')
             if file.exists():
                 row=self.s.read_json(file)
@@ -140,9 +153,12 @@ class TransferJobs:
         if not hmac.compare_digest(row['token'],token):raise PermissionError('请重新获取已登录的传输凭据。')
         action=args['action']
         if row.get('environment'):
-            if action=='complete':return module('project-copy').ProjectCopy(self).complete(args['id'])
+            # The source record's mtime is the last ticket/read activity, even
+            # while its exporter holds the separate source lock.
+            if action!='complete':os.utime(self.path(args['id'],'.source.json'),None)
+            if action=='complete':return module('project-copy').ProjectCopy(self).complete(args['id'],expired_before=args.get('expiredBefore'))
             row=module('project-copy').ProjectCopy(self).observe(row)
-            if row['state']=='PREPARING':return {'state':'PREPARING','entries':[],'nextOffset':0}
+            if row['state']=='PREPARING':return {'state':'PREPARING','phase':module('project-copy').ProjectCopy.preparing(row),'entries':[],'nextOffset':0}
             if row['state']=='FAILED':return {'state':'FAILED','error':row['error']}
             if action=='full':return module('project-copy').ProjectCopy(self).full(row)
             if row.get('mode')=='incremental' and action=='list':
@@ -158,41 +174,99 @@ class TransferJobs:
             return module('dataset-files').process(self.config,'files.get',request,root=row['root'])
         raise ValueError('此传输读取操作不存在。')
 
-    def view(self,row):return {k:row.get(k) for k in ('id','key','state','bytes','totalBytes','error','source','target','createdAt','installed')}
+    def view(self,row):return {k:row.get(k) for k in ('id','key','state','bytes','totalBytes','error','source','target','createdAt','installed','phase','startedAt','lastProgressAt')}
 
-    def status(self,args):
-        try:row=self.s.read_json(self.path(args.get('id',args.get('key'))))
+    def phase(self,key,text,**fields):
+        with self.lock(key):
+            row=self.s.read_json(self.path(key))
+            if row['state'] in ('CANCELED','SUCCEEDED'):return
+            if row.get('phase')==text and not fields:return
+            row.update(phase=text,**fields);self.s.atomic_json(self.path(key),row)
+
+    def file_key(self,key,path):return str(uuid.uuid5(uuid.UUID(key),path))
+
+    def cleanup_uploads(self,row,roots):
+        key=row['id']
+        uploads=module('data-uploads').Uploads(self.config,row['target'].get('userId','team'))
+        for root in roots:
+            if not root.exists():continue
+            for path in root.rglob('*'):
+                if path.is_symlink() or not path.is_file():continue
+                value=path.name[len('.upload-'):] if path.name.startswith('.upload-') else self.file_key(key,path.relative_to(root).as_posix())
+                uploads.record(value).unlink(missing_ok=True)
+
+    def status(self,args,*,observe=False,observation_timeout=5):
+        file=self.path(args.get('id',args.get('key')))
+        try:row=self.s.read_json(file)
         except FileNotFoundError:return {'state':'ABSENT'}
+        def needs_observation(value):
+            return value['state']=='RUNNING' or value['state']=='PENDING' and time.time()-file.stat().st_mtime>30
+        # Observe only at the API boundary, not in the worker's per-file polls.
+        if observe and needs_observation(row):
+            started=row.get('startedAt')
+            # systemctl may be slow; never hold the receiver's write lock here.
+            try:active=self.e.run(['/usr/bin/systemctl','--user','show','--property=ActiveState','--value',
+                                  'gpuq-transfer-'+row['id']+'.service*'],timeout=observation_timeout).strip() if observation_timeout>0 else None
+            except (ValueError,OSError,subprocess.TimeoutExpired):active=None
+            if active in ('','inactive','failed'):
+                with self.lock(row['id']):
+                    row=self.s.read_json(file)
+                    # start/resume writes PENDING before systemd-run creates the unit.
+                    if needs_observation(row) and row.get('startedAt')==started:
+                        row.update(state='PAUSED',phase='接收进程已停止',error='接收进程已停止，已传文件和偏移保留；请用 transfer resume 按原编号续传。')
+                        self.s.atomic_json(file,row)
+            else:
+                # Progress records are atomic; readers need no write lock while
+                # the live receiver fsyncs a large file or upload-key record.
+                row=self.s.read_json(file)
+                if needs_observation(row) and row.get('startedAt')==started and active not in ('active','activating','deactivating','reloading'):
+                    return self.view({**row,'state':'UNKNOWN','error':'暂时查不到接收进程，请按原编号稍后查询。'})
         if row.get('sourceCompletePending'):self.complete_copy(row)
         return self.view(row)
+
+    def listing(self):
+        rows=[];deadline=time.monotonic()+5
+        for file in self.folder.glob('*.json'):
+            if file.name.endswith('.source.json'):continue
+            row=self.s.read_json(file)
+            rows.append(self.status({'id':row['id']},observe=True,observation_timeout=max(0,deadline-time.monotonic())) if row['state'] in ('PENDING','RUNNING') else self.view(row))
+        return {'transfers':rows}
 
     def launch(self,key):
         return self.e.run(['/usr/bin/systemd-run','--user','--collect','--unit=gpuq-transfer-'+key,
             '--property=KillMode=control-group','--property=MemoryMax=1G','--property=TasksMax=2048',
             '/usr/bin/python3',str(Path(__file__).with_name('node-executor.py')),'--transfer-worker',key],timeout=18)
 
-    def complete_copy(self,row,peer=None):
+    def peer_client(self,row):
+        if row['sourceMachine']==self.config['machine']:
+            return LocalPeerClient(self,row['ticket'])
+        peers=self.config.get('transferPeers') or {}
+        if row['sourceMachine'] not in peers:
+            raise ValueError(f"{self.config['machine']} 还没配好和 {row['sourceMachine']} 之间的服务器传输，请联系管理员；配好后用原编号续传。")
+        return PeerClient(peers[row['sourceMachine']],row['ticket'])
+
+    def complete_copy(self,row,peer=None,*,locked=False,expired_before=None):
         own_peer=peer is None
-        with self.lock(row['id']):
+        with contextlib.nullcontext() if locked else self.lock(row['id']):
             current=self.s.read_json(self.path(row['id']));current['sourceCompletePending']=True;self.s.atomic_json(self.path(row['id']),current)
         try:
-            if peer is None:peer=PeerClient(self.config['transferPeers'][row['sourceMachine']],row['ticket'])
-            peer.call('complete')
+            if peer is None:peer=self.peer_client(row)
+            peer.call('complete',**({'expiredBefore':expired_before} if expired_before is not None else {}))
         except Exception:pass  # Source staging cleanup never blocks a local terminal result.
         else:
-            with self.lock(row['id']):
+            with contextlib.nullcontext() if locked else self.lock(row['id']):
                 current=self.s.read_json(self.path(row['id']));current.pop('sourceCompletePending',None);self.s.atomic_json(self.path(row['id']),current)
         finally:
             if own_peer and peer is not None:peer.close()
 
-    def cleanup_copy(self,row,peer=None):
-        try:
-            module('project-copy').ProjectCopy(self).cleanup(row)
-            uploads=module('data-uploads').Uploads(self.config,row['target'].get('userId','team'))
-            for upload_key in row.get('uploadKeys',{}).values():uploads.record(upload_key).unlink(missing_ok=True)
-            with self.lock(row['id']):
-                current=self.s.read_json(self.path(row['id']));current.pop('runtime',None);self.s.atomic_json(self.path(row['id']),current)
-        finally:self.complete_copy(row,peer)
+    def cleanup_copy(self,row,peer=None,*,locked=False,expired_before=None):
+        with contextlib.nullcontext() if locked else self.lock(row['id']):
+            row=self.s.read_json(self.path(row['id']))
+            if row['state'] not in ('SUCCEEDED','FAILED','CANCELED'):return
+            try:
+                module('project-copy').ProjectCopy(self).cleanup(row)
+                row.pop('runtime',None);self.s.atomic_json(self.path(row['id']),row)
+            finally:self.complete_copy(row,peer,locked=True,expired_before=expired_before)
 
     def finish_runtime(self,key):
         try:
@@ -207,18 +281,31 @@ class TransferJobs:
         row=self.s.read_json(self.path(key))
         if row.get('runtime'):self.cleanup_copy(row)
 
+    def dataset_target(self,target):
+        if target.get('environment') is not True and ('project' in target or not target.get('dataset')):
+            raise ValueError('项目目录不能复制到工作区；批量数据请存为数据集，复制整个项目请使用项目复制。')
+
     def start(self,args):
+        self.dataset_target(args['target'])
         key=args.get('key',args.get('id'));request={k:args.get(k) for k in ('source','target','ticket','sourceMachine','route')}
-        with self.lock(key):
-            file=self.path(key)
-            if file.exists():
-                row=self.s.read_json(file)
-                if row['state']=='CANCELED':return self.view(row)
-                if row['request']!=request:raise ValueError('原传输编号已用于不同请求。')
-                return self.view(row)
-            row={**request,'request':request,'actor':args.get('actor',{'userId':args.get('userId')}),'id':key,'key':key,'state':'PENDING','bytes':0,'totalBytes':None,'createdAt':time.time(),'uploadKeys':{}}
-            self.s.atomic_json(file,row)
-        self.launch(key);return self.status({'key':key})
+        with self.lock(key,control=True):
+            with self.lock(key):
+                file=self.path(key)
+                if file.exists():
+                    row=self.s.read_json(file)
+                    if row['state']=='CANCELED':return self.view(row)
+                    self.dataset_target(row['target'])
+                    if row['request']!=request:raise ValueError('原传输编号已用于不同请求。')
+                    return self.view(row)
+                row={**request,'request':request,'actor':args.get('actor',{'userId':args.get('userId')}),'id':key,'key':key,'state':'PENDING','bytes':0,'totalBytes':None,'createdAt':time.time()}
+                self.s.atomic_json(file,row)
+            try:self.launch(key)
+            except (ValueError,OSError) as error:
+                with self.lock(key):
+                    row=self.s.read_json(file)
+                    if row['state'] not in ('CANCELED','SUCCEEDED'):row.update(state='FAILED',error=self.s.storage_error(self.config,error));self.s.atomic_json(file,row)
+                if row['target'].get('environment') and row['state']=='FAILED':self.cleanup_copy(row)
+            return self.status({'key':key})
 
     def cancel(self,args):
         key=args.get('key',args.get('id'))
@@ -236,25 +323,82 @@ class TransferJobs:
 
     def resume(self,args):
         key=args.get('key',args.get('id'))
-        with self.lock(key):
+        with self.lock(key,control=True):
             row=self.s.read_json(self.path(key))
-            if row['state']=='SUCCEEDED':return self.view(row)
-            if row['state']=='FAILED' and row['target'].get('environment'):row['backupKey']=str(uuid.uuid4())
-            row['state']='PENDING';row.pop('error',None);row.pop('sourceCompletePending',None);self.s.atomic_json(self.path(key),row)
-        self.launch(key);return self.status({'key':key})
+            if row['state'] in ('SUCCEEDED','CANCELED'):return self.view(row)
+            self.dataset_target(row['target'])
+            copy=module('project-copy').ProjectCopy(self) if row['target'].get('environment') else None
+            with copy.restartable(row) if copy else contextlib.nullcontext(True) as ready:
+                if not ready:return self.status({'key':key})
+                # Release a receiver's hot progress lock by stopping it first.
+                # The shared project lease excludes merge/apply, not training.
+                try:
+                    if row['state']!='FAILED':self.e.run(['/usr/bin/systemctl','--user','stop','gpuq-transfer-'+key+'.service*'],timeout=18)
+                except (ValueError,OSError,subprocess.TimeoutExpired):
+                    return self.view({**row,'state':'UNKNOWN','error':'接收进程停止结果未知，请按原编号查询后重试；尚未启动新的接收进程。'})
+                with self.lock(key):
+                    row=self.s.read_json(self.path(key))
+                    if row['state'] in ('SUCCEEDED','CANCELED'):return self.view(row)
+                    if row['state']=='FAILED' and row['target'].get('environment'):row['backupKey']=str(uuid.uuid4())
+                    row.update(state='PENDING',phase='等待接收进程继续');row.pop('error',None);row.pop('sourceCompletePending',None);self.s.atomic_json(self.path(key),row)
+                try:self.launch(key)
+                except (ValueError,OSError,subprocess.TimeoutExpired):
+                    return self.view({**row,'state':'UNKNOWN','error':'接收进程启动结果未知，请按原编号查询；不要新建复制。'})
+                return self.status({'key':key})
 
     def worker(self,key):
         row=self.s.read_json(self.path(key))
+        self.phase(key,'等待目标项目的其他复制完成' if row['target'].get('environment') else '等待源目录',startedAt=time.time())
         if row['target'].get('environment') is True:
-            with module('project-copy').ProjectCopy(self).serialized(row) as available:
+            with contextlib.ExitStack() as stack:
+                try:available=stack.enter_context(module('project-copy').ProjectCopy(self).serialized(row))
+                except Exception as error:
+                    with self.lock(key):
+                        row=self.s.read_json(self.path(key))
+                        if row['state']!='CANCELED':row.update(state='FAILED',error=self.s.storage_error(self.config,error));self.s.atomic_json(self.path(key),row)
+                    self.cleanup_copy(row);return 1
                 return self.receive_worker(key,independent=not available)
         return self.receive_worker(key)
 
+    def collect(self):
+        copy=module('project-copy').ProjectCopy(self);results=copy.collect();cutoff=time.time()-86400
+        for file in self.folder.glob('*.json'):
+            if file.name.endswith('.source.json'):continue
+            try:
+                row=self.s.read_json(file)
+                if not row.get('target',{}).get('environment'):continue
+                if row.get('sourceCompletePending'):self.complete_copy(row)
+                if row.get('runtime'):
+                    node_id=self.e.native({'id':row['id']})
+                    if node_id:
+                        if self.e.gpu('show',node_id).get('job',{}).get('state') not in ('SUCCEEDED','FAILED','CANCELED','LOST'):continue
+                    elif row['state']=='SUCCEEDED':continue  # Portal may still be waiting to dispatch this runtime.
+                terminal=row['state'] in ('SUCCEEDED','FAILED','CANCELED')
+                if not terminal and file.stat().st_mtime>cutoff:continue
+                folder=module('project-copy').runtime_folder(self.config,row['id'])
+                destination=copy.destination(row);backup=destination/'code'/'.copy-backups'/(row['id']+'.tar')
+                local=folder.exists() or backup.exists() or row.get('createdProject') and (destination/'received').exists() or row.get('runtime')
+                if terminal and not local:continue
+                with self.lock(row['id']):
+                    row=self.s.read_json(file)
+                    if row['state'] not in ('SUCCEEDED','FAILED','CANCELED') and file.stat().st_mtime>cutoff:continue
+                    active=self.e.run(['/usr/bin/systemctl','--user','show','--property=ActiveState','--value','gpuq-transfer-'+row['id']+'.service*']).strip()
+                    if active not in ('','inactive','failed'):continue
+                    if row['state'] not in ('SUCCEEDED','FAILED','CANCELED'):
+                        row.update(state='FAILED',error='复制已过期，请重新发起复制');self.s.atomic_json(file,row)
+                    self.cleanup_copy(row,locked=True,expired_before=cutoff)
+                    results.append({'id':row['id'],'kind':'copy-receive','state':row['state']})
+            except (OSError,ValueError) as error:
+                results.append({'id':file.stem,'kind':'copy-receive','state':'UNKNOWN','error':str(error)[:400]})
+        return results
+
     def receive_worker(self,key,independent=False):
-        row=self.s.read_json(self.path(key));ticket=row['ticket']
+        row=self.s.read_json(self.path(key))
         peer=None
         try:
-            peer=PeerClient(self.config['transferPeers'][row['sourceMachine']],ticket)
+            self.dataset_target(row['target'])
+            peer=self.peer_client(row)
+            self.phase(key,'等待源项目导出' if row['target'].get('environment') else '读取源目录')
             target=row['target'];copy=module('project-copy').ProjectCopy(self) if target.get('environment') is True else None
             if row['state']=='CANCELED':return 0
             if copy:
@@ -266,12 +410,12 @@ class TransferJobs:
                     copy.cleanup({**row,'createdProject':row.get('createdProject',created)})
                     self.complete_copy(row,peer)
                     row=self.s.read_json(self.path(key))
-                    with self.lock(key):row.update(state='SUCCEEDED',installed=True);self.s.atomic_json(self.path(key),row)
+                    with self.lock(key):row.update(state='SUCCEEDED',installed=True,phase='复制完成');self.s.atomic_json(self.path(key),row)
                     return 0
                 if row.get('runtime'):
                     self.complete_copy(row,peer)
                     row=self.s.read_json(self.path(key))
-                    with self.lock(key):row.update(state='SUCCEEDED');self.s.atomic_json(self.path(key),row)
+                    with self.lock(key):row.update(state='SUCCEEDED',phase='复制完成');self.s.atomic_json(self.path(key),row)
                     return 0
                 root=self.s.private_dir(copy.target(row)/'received',create=True)
             else:root=self.d.dataset_root(self.config,target['dataset'],create=True) if target.get('dataset') else self.root(target)
@@ -281,6 +425,7 @@ class TransferJobs:
                 page=copy.incremental_page(row,peer,cursor) if copy and target.get('mode')=='incremental' else peer.call('list',offset=cursor)
                 if page.get('state')=='PREPARING':
                     if self.status({'id':key})['state']=='CANCELED':return 0
+                    self.phase(key,page.get('phase') or '等待源项目导出')
                     time.sleep(1);continue
                 if page.get('state')=='FAILED':raise ValueError(page['error'])
                 done=self.receive(key,root,peer,page['entries'],done,uploads)
@@ -294,7 +439,8 @@ class TransferJobs:
                 def full():
                     while self.status({'id':key})['state']!='CANCELED':
                         page=peer.call('full')
-                        if page.get('state')=='PREPARING':time.sleep(1);continue
+                        if page.get('state')=='PREPARING':
+                            self.phase(key,page.get('phase') or '等待源项目导出');time.sleep(1);continue
                         if page.get('state')=='FAILED':raise ValueError(page['error'])
                         return refresh(page['entries'])
                     return None
@@ -305,13 +451,13 @@ class TransferJobs:
                 self.complete_copy(row,peer)
             with self.lock(key):
                 row=self.s.read_json(self.path(key))
-                if row['state']!='CANCELED':row.update(state='SUCCEEDED',bytes=done,totalBytes=done);self.s.atomic_json(self.path(key),row)
+                if row['state']!='CANCELED':row.update(state='SUCCEEDED',phase='复制完成',bytes=done,totalBytes=done);self.s.atomic_json(self.path(key),row)
             return 0
         except Exception as error:
             with self.lock(key):
                 row=self.s.read_json(self.path(key))
                 state='PAUSED' if not row['target'].get('environment') or isinstance(error,(ConnectionError,TimeoutError,http.client.HTTPException)) else 'FAILED'
-                if row['state']!='CANCELED':row.update(state=state,error=str(error)[:400]);self.s.atomic_json(self.path(key),row)
+                if row['state']!='CANCELED':row.update(state=state,error=self.s.storage_error(self.config,error));self.s.atomic_json(self.path(key),row)
             return 1
         finally:
             try:
@@ -321,39 +467,77 @@ class TransferJobs:
                 if peer is not None:peer.close()
 
     def receive(self,key,root,peer,entries,done,uploads):
-        for entry in entries:
-            if entry['type']=='directory':
-                with self.d.parent(root,entry['path']+'/.directory',create=True):pass
-                continue
-            with self.lock(key):
-                row=self.s.read_json(self.path(key));target=row['target']
-                if row['state']=='CANCELED':return None
-                upload_key=row['uploadKeys'].setdefault(entry['path'],str(uuid.uuid4()))
-                row.update(state='RUNNING');self.s.atomic_json(self.path(key),row)
-            begin={'key':upload_key,'path':entry['path'],'totalSize':entry['size'],'executable':entry.get('executable',False),'dataset':target.get('dataset'),'actor':row.get('actor')}
-            status=uploads.process('begin',begin);offset=status['offset'] or 0
-            while offset<entry['size']:
-                chunk=peer.call('file',path=entry.get('remotePath',entry['path']),offset=entry.get('remoteOffset',0)+offset,length=min(1024**2,entry['size']-offset))
+        with contextlib.ExitStack() as stack:
+            batches=None;entries=iter(entries);pending=None
+            def eligible(entry):
+                return entry['type']=='file' and entry['size']<=64*1024 and 'remoteOffset' in entry and 'remotePath' in entry and not uploads.record(self.file_key(key,entry['path'])).exists()
+            while True:
+                entry=pending if pending is not None else next(entries,None);pending=None;group=None
+                if entry is None:break
+                if entry['type']=='directory':
+                    with self.d.parent(root,entry['path']+'/.directory',create=True):pass
+                    continue
                 with self.lock(key):
-                    row=self.s.read_json(self.path(key))
+                    row=self.s.read_json(self.path(key));target=row['target']
                     if row['state']=='CANCELED':return None
-                    status=uploads.process('chunk',{'key':upload_key,'data':chunk['data'],'offset':offset})
-                    if status['offset']==offset:raise ValueError('源文件未返回字节，请按原编号续传。')
-                    offset=status['offset'];row['bytes']=done+offset;self.s.atomic_json(self.path(key),row)
+                    upload_key=self.file_key(key,entry['path'])
+                    if row['state']!='RUNNING' or row.get('phase')!='传输文件':
+                        row.update(state='RUNNING',phase='传输文件');self.s.atomic_json(self.path(key),row)
+                    if target.get('environment') is True and target.get('mode')=='incremental' and eligible(entry):
+                        if batches is None:
+                            self.s.require_workspace_space(root,needed=3*1024**2)
+                            batches=stack.enter_context(module('copy-batches').CopyBatches(root,write=True))
+                        if batches.size(entry['path'])==entry['size']:done+=entry['size'];continue
+                        group=[entry];start=entry['remoteOffset'];end=start+entry['size']
+                        while len(group)<200:
+                            following=next(entries,None)
+                            if following is None:break
+                            pending=following
+                            if not eligible(following) or batches.size(following['path']) is not None:break
+                            # Adjacent tar members include padding and PAX headers.
+                            if following['remotePath']!=entry['remotePath'] or not end<=following['remoteOffset']<=end+4096 or following['remoteOffset']+following['size']-start>1024**2:break
+                            group.append(following);pending=None;end=following['remoteOffset']+following['size']
+                if group is not None:
+                    size=sum(item['size'] for item in group);length=end-start if size else 0
+                    raw=base64.b64decode(peer.call('file',path=entry['remotePath'],offset=start,length=length)['data'],validate=True) if length else b''
+                    if len(raw)!=length:raise ConnectionError('源文件字节尚未收齐，请沿原编号续传。')
+                    with self.lock(key):
+                        row=self.s.read_json(self.path(key))
+                        if row['state']=='CANCELED':return None
+                        self.s.require_workspace_space(root,needed=2*len(raw)+65536)
+                        batches.put(group,raw,start);done+=size
+                        row.update(bytes=done,lastProgressAt=time.time());self.s.atomic_json(self.path(key),row)
+                    continue
+                begin={'key':upload_key,'path':entry['path'],'totalSize':entry['size'],'executable':entry.get('executable',False),'dataset':target.get('dataset'),'actor':row.get('actor')}
+                status=uploads.process('begin',begin);offset=status['offset'] or 0
+                if status['state']=='COMPLETE':done+=entry['size'];continue
+                while offset<entry['size']:
+                    chunk=peer.call('file',path=entry.get('remotePath',entry['path']),offset=entry.get('remoteOffset',0)+offset,length=min(1024**2,entry['size']-offset))
+                    with self.lock(key):
+                        row=self.s.read_json(self.path(key))
+                        if row['state']=='CANCELED':return None
+                        status=uploads.process('chunk',{'key':upload_key,'data':chunk['data'],'offset':offset})
+                        if status['offset']==offset:raise ValueError('源文件未返回字节，请按原编号续传。')
+                        offset=status['offset'];row.update(bytes=done+offset,lastProgressAt=time.time());self.s.atomic_json(self.path(key),row)
+                with self.lock(key):
+                    if self.s.read_json(self.path(key))['state']=='CANCELED':return None
+                    uploads.process('finish',{'key':upload_key});done+=entry['size']
             with self.lock(key):
-                if self.s.read_json(self.path(key))['state']=='CANCELED':return None
-                uploads.process('finish',{'key':upload_key});done+=entry['size']
+                row=self.s.read_json(self.path(key))
+                if row['state']=='CANCELED':return None
+                if done>row.get('bytes',0):row.update(bytes=done);self.s.atomic_json(self.path(key),row)
         return done
 
     def process(self,operation,args):
         action=operation.removeprefix('transfers.')
         if action=='project.mode':return module('project-copy').ProjectCopy(self).mode(args)
         if action=='project.prepare':return self.prepare(args)
+        if action=='project.complete':return module('project-copy').ProjectCopy(self).complete(args['id'])
         if action=='project.start':return self.start(args)
         if action=='prepare':return self.prepare(args)
         if action=='start':return self.start(args)
-        if action=='status':return self.status(args)
+        if action=='status':return self.status(args,observe=True)
         if action=='cancel':return self.cancel(args)
         if action=='resume':return self.resume(args)
-        if action=='list':return {'transfers':[self.view(self.s.read_json(p)) for p in self.folder.glob('*.json') if not p.name.endswith('.source.json')]}
+        if action=='list':return self.listing()
         raise ValueError('此传输操作不存在。')

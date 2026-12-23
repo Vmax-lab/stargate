@@ -10,6 +10,7 @@
 !scripts/build-frontend-vendor.mjs
 !build/campus-native/embedded-artifacts.private.json
 !docs/USER_GUIDE.md
+!docs/TEAM_GUIDE.md
 !deploy/Dockerfile
 !deploy/install-client.sh
 !deploy/install-client.ps1

@@ -1,20 +1,54 @@
 """GPU process attribution only; no host services, containers or GPU access."""
+import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gpuq"))
 from gpuq.backends import GpuDevice
+from gpuq.gpu_guard import Guard
 from gpuq.coordinator import Coordinator, GpuFenceAuditError
+from gpuq.util import read_cgroup_tree_processes
 
 
 class DescendantAttribution(unittest.TestCase):
+    def test_inaccessible_or_still_populated_descendants_are_not_empty(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            unit = root / 'fixture.service'
+            child = unit / 'payload'
+            child.mkdir(parents=True)
+            (unit / 'cgroup.procs').write_text('')
+            (child / 'cgroup.procs').write_text('123\n')
+            events = unit / 'cgroup.events'
+            events.write_text('populated 1\nfrozen 0\n')
+            scan = os.scandir
+
+            def deny_child(path):
+                if Path(path) == child:
+                    raise PermissionError('cannot list payload')
+                return scan(path)
+
+            with patch('gpuq.util.Path', side_effect=lambda p: root if p == '/sys/fs/cgroup' else Path(p)):
+                self.assertEqual(read_cgroup_tree_processes(unit.name), [123])
+                with patch('os.scandir', side_effect=deny_child), self.assertRaises(RuntimeError):
+                    read_cgroup_tree_processes(unit.name)
+                (child / 'cgroup.procs').write_text('')
+                with self.assertRaises(RuntimeError):
+                    read_cgroup_tree_processes(unit.name)
+                events.write_text('populated 0\nfrozen 0\n')
+                self.assertEqual(read_cgroup_tree_processes(unit.name), [])
+                self.assertEqual(read_cgroup_tree_processes('removed.service'), [])
+
     def test_container_descendants_preserve_lease_fencing(self):
         coordinator = object.__new__(Coordinator)
+        coordinator.gpu_guard = Guard()
         coordinator.store = Mock()
         coordinator.store.get_job.return_value = {"share_gpu": False}
+        coordinator.store.list_settings.return_value = {}
         root = "/user.slice/app.slice/gpuq-a.service"
         other = "/user.slice/app.slice/gpuq-b.service"
         statuses = {"A": SimpleNamespace(control_group=root),

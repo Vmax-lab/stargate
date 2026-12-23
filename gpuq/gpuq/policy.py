@@ -13,21 +13,49 @@ def priority_class_contract(value: Any) -> dict[str, Any]:
     return {
         "priority": {"idle": 0, "normal": 2, "high": 4}[value],
         "yield_policy": "now" if value == "idle" else "never",
-        "restart_policy": "never",
+        "restart_policy": "on-preempt" if value == "idle" else "never",
         "dispatch_mode": "queue",
     }
 
 
+def is_guest(job: dict[str, Any]) -> bool:
+    """Work borrowing idle cards on a server that belongs to another team."""
+    return str(job.get("owner") or "").startswith("guest:")
+
+
+def borrowed_submission(raw: Any) -> Any:
+    """Borrowed work never outranks the owning team, whatever the caller sent."""
+    if not isinstance(raw, dict) or not is_guest(raw):
+        return raw
+    # A shared card cannot record "now"; borrowed work leaves regardless (see
+    # Coordinator._return_borrowed_cards), and only shares with borrowed work.
+    return {**raw, "priority": 0, "dispatch_mode": "queue", "yield_policy": "never" if raw.get("share_gpu") else "now",
+            "preempt_idle_only": True, "preempt_opt_in_only": False, "auto_scale_up": False}
+
+
 def is_idle_victim(
-    priority: int, yield_policy: str, restart_policy: str, preempt_idle_only: bool = False
+    priority: int, yield_policy: str, preempt_idle_only: bool = False
 ) -> bool:
     """Do not enroll historical P0/now jobs into the new opt-in policy."""
-    return preempt_idle_only is True and priority == 0 and yield_policy == "now" and restart_policy == "never"
+    return preempt_idle_only is True and priority == 0 and yield_policy == "now"
+
+
+def forced_idle(job: dict[str, Any]) -> bool:
+    return bool(job.get("server_cap", {}).get("limited"))
+
+
+def can_reclaim(requester: dict[str, Any], victim: dict[str, Any]) -> bool:
+    # Neither an equal-rank backfill loan nor a checkpoint adapter permits
+    # reclaiming a forced-idle job for its submitter or a save-only request.
+    return not forced_idle(victim) or (
+        requester["owner"] != victim["owner"] and requester["priority"] > 0
+        and requester["dispatch_mode"] != DispatchMode.PREEMPT_SAVE.value
+    )
 
 
 def victim_in_scope(requester: dict[str, Any], victim: dict[str, Any]) -> bool:
     if requester.get('preempt_idle_only') and not is_idle_victim(
-        victim['priority'], victim.get('yield_policy','legacy'), victim['restart_policy'], victim.get('preempt_idle_only',False)
+        victim['priority'], victim.get('yield_policy','legacy'), victim.get('preempt_idle_only',False)
     ):
         return False
     return not requester.get('preempt_opt_in_only') or victim.get('yield_policy','legacy') in {'now','save'}
@@ -46,6 +74,7 @@ class VictimCandidate:
     yield_policy: str = "legacy"
     restart_policy: str = "on-preempt"
     preempt_idle_only: bool = False
+    shared_group: tuple[VictimCandidate, ...] = ()
 
 
 def validate_yield_policy(value: Any, checkpoint_capability: str, share_gpu: bool) -> str:
@@ -128,6 +157,7 @@ def select_victims(
     free_gpu_uuids: frozenset[str] = frozenset(),
     preempt_idle_only: bool = False,
     preempt_opt_in_only: bool = False,
+    borrowed_attempt_ids: frozenset[str] = frozenset(),
 ) -> tuple[VictimCandidate, ...]:
     """Choose a deterministic, minimally harmful victim set.
 
@@ -143,6 +173,8 @@ def select_victims(
     """
 
     mode = DispatchMode(dispatch_mode)
+    if requester_gpu_count == 0 and not requester_min_gpu_count:
+        return ()  # a CPU-only requester needs no GPU, so nothing is preempted
     minimum_gpu_count = (
         requester_gpu_count
         if requester_min_gpu_count is None
@@ -173,19 +205,23 @@ def select_victims(
         needed = len(missing_required)
     eligible: list[VictimCandidate] = []
     for candidate in candidates:
+        borrowed = candidate.attempt_id in borrowed_attempt_ids and candidate.yield_policy in {'now', 'save'}
         if preempt_opt_in_only and candidate.yield_policy not in {'now','save'}:
             continue
-        if preempt_idle_only and not is_idle_victim(
-            candidate.priority, candidate.yield_policy, candidate.restart_policy, candidate.preempt_idle_only
+        if preempt_idle_only and not borrowed and not is_idle_victim(
+            candidate.priority, candidate.yield_policy, candidate.preempt_idle_only
         ):
             continue
-        if candidate.priority >= requester_priority or candidate.gpu_count <= 0:
+        if candidate.priority > requester_priority or (candidate.priority == requester_priority and not borrowed) or candidate.gpu_count <= 0:
             continue
         if candidate.state != "RUNNING":
             continue
         if preemption_mode(mode.value, candidate) is None:
             continue
         eligible.append(candidate)
+    loans = [item for item in eligible if item.attempt_id in borrowed_attempt_ids]
+    if missing_required is None and sum(item.gpu_count for item in loans) >= needed:
+        eligible = loans
     eligible.sort(key=lambda item: (item.priority, item.attempt_id))
     if not eligible:
         return ()
