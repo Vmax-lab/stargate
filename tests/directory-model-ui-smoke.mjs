@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {guidePage} from '../guide.mjs';
+import {RESUME_STORAGE_KEY} from '../dist/navigation.js';
 import {refreshVisible} from './starbase-workflows.mjs';
 // Waits until a refresh has rebuilt `selector` (the old element is gone and a new one is there).
 async function rebuilt(page,selector,refresh){
@@ -125,6 +126,9 @@ try{
     assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
   };
   await openTraining();await noChoice();
+  const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
+  assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
+  if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=44));
   await train.locator('[name=name]').press('Enter');
   assert.equal(await cards.evaluate(n=>n===document.activeElement),true);
   await cards.fill('0');assert.equal(await cpu.isChecked(),true);assert.equal(await launch.isEnabled(),true);
@@ -203,6 +207,14 @@ try{
   await page.locator('[data-nav=datasets]').click();await page.locator('[data-dataset-open=images]').waitFor();assert.match(await page.locator('[data-dataset-list]').textContent(),/成员乙/);
   await page.locator('[data-dataset-open=images]').click();await page.locator('[data-file-path="sample.bin"]').waitFor();
   if(!await page.locator('#dataset-upload[open]').count())await page.locator('#dr-upload-open').click();
+  const drop=page.locator('[data-upload-drop]');
+  await drop.evaluate(n=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(['fixture'],'dropped.txt',{type:'text/plain'}));
+    n.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+  });
+  await page.locator('[data-upload-preview]').filter({hasText:'images/dropped.txt'}).waitFor();
+  await page.locator('[data-upload-overwrite]').waitFor();
   await page.locator('[name=upload-files]').setInputFiles({name:'new.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(1024**2+3,11)});
   await page.locator('#dataset-upload-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('[data-dataset-status]').textContent.includes('上传完成'));
   assert.equal([...uploads.values()][0].bytes.length,1024**2+3);assert.ok(calls.filter(row=>row.op==='data.upload.begin').every(row=>row.args.area==='dataset'&&row.args.dataset==='images'));
@@ -217,6 +229,11 @@ try{
   await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   assert.equal(await page.locator('[name=upload-dataset]').inputValue(),'samples');
   assert.match(await page.locator('[data-upload-estimate]').textContent(),/300 Mbps/);
+  await page.locator('.dr-more summary').click();
+  const keep=page.locator('.dr-keep');await keep.waitFor();
+  assert.deepEqual(await keep.evaluate(n=>[n.offsetHeight>=44,n.querySelector('input').offsetHeight]),[true,18]);
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'samples/samples/a.txt'}).waitFor();
+  await keep.click();await page.locator('[data-upload-preview]').filter({hasText:'/datasets/samples/a.txt'}).waitFor();
   const folderSubmit=page.locator('#dataset-upload-form [type=submit]');
   const checkPause=role==='member'&&width===1440;
   if(checkPause){
@@ -231,6 +248,7 @@ try{
    await folderSubmit.click();await received.promise;
    const firstKeys=[...uploads.values()].filter(r=>r.dataset==='samples').map(r=>r.key);
    assert.equal(firstKeys.length,2);
+   assert.ok((await page.locator('[data-upload-pause]').boundingBox()).height>=44);
    await page.locator('[data-upload-pause]').click();held.resolve();
    await page.locator('[data-upload-status]').filter({hasText:'已暂停'}).waitFor();
    await page.unroute(match,block);
@@ -280,7 +298,7 @@ try{
    users.push({id:'member-joined',username:'carol',name:'成员丙',role:'member',enabled:true,approvedAt:'2026-10-14T11:00:00.000Z',total:1,limits:{[machine]:1}});
    await rebuilt(page,'[data-admin-section=members] details.ui-info',()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))));
    assert.equal(await quotaInfo.evaluate(node=>node.open),true);await quotaInfo.locator('summary').click();
-   assert.equal(await page.getByRole('link',{name:'统一门户管理'}).getAttribute('href'),identityOrigin+'/manage');
+   assert.equal(await page.locator('.adm-lede a').getAttribute('href'),identityOrigin+'/manage');
    assert.equal(await page.locator('[data-adm-user]').first().getAttribute('data-adm-user'),'pending-member');
    const peerRow=page.locator('[data-adm-user="'+peer+'"]');await peerRow.locator('[data-adm-edit]').click();const quotaSheet=page.locator('dialog.adm-sheet[aria-label="服务器额度"]');await quotaSheet.waitFor();
    const limit=quotaSheet.locator('[data-adm-limit]'),total=quotaSheet.locator('[data-adm-total]'),save=quotaSheet.locator('[data-adm-save]');
@@ -332,7 +350,7 @@ try{
    for(const room of ['members','cloud']){await page.evaluate(room=>{location.hash='#admin/'+room;},room);await page.screenshot({animations:'disabled',path:join(shots,role+'-'+width+'-admin-'+room+'.png'),fullPage:true});}
   }
   const ownJob={machine,userId:owner,ownerId:owner,username:'alice',project:'vision',cards:1,createdAt:'2026-10-14T11:00:00.000Z',argv:['true'],placement:{gpuIndices:[0],shared:true,vramMiB:256}};
-  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'同卡共享',state:'RUNNING',assignedIndices:[0]},
+  state.jobs.push({...ownJob,id:'33333333-3333-4333-8333-333333333333',name:'短',state:'RUNNING',assignedIndices:[0]},
    {...ownJob,id:'44444444-4444-4444-8444-444444444444',nodeJobId:'J444444444444',name:'节点排队',state:'PENDING',assignedIndices:[]},
    {...ownJob,id:'55555555-5555-4555-8555-555555555555',name:'平台等待',state:'SUBMITTING',dispatchPending:true,cards:4,placement:undefined,assignedIndices:[]});
   await refreshVisible(page);
@@ -341,15 +359,35 @@ try{
   await page.locator('[data-shell-action=quota]').click();await page.locator('#quota-ledger').waitFor();
   const occupied=page.locator('#quota-ledger .wb-ledger-groups>details').filter({has:page.locator('summary>span',{hasText:/^占用额度$/})});
   const waiting=page.locator('#quota-ledger .wb-ledger-groups>details').filter({hasText:'等待额度（不占额度）'});
-  assert.match(await occupied.locator('summary>strong').innerText(),/^1 张$/);assert.match(await waiting.locator('summary>strong').innerText(),/^0 张$/);
-  await occupied.locator('summary').click();await waiting.locator('summary').click();
+  // The cards are counted once, in the heading; each list says how many tasks it holds.
+  assert.match(await page.locator('#quota-ledger '+(role==='admin'?'.qt-dial':'.wb-ledger-head strong')).innerText(),role==='admin'?/已占用\s*1\s*张/:/^1 \/ \d+ 张$/);
+  assert.match(await occupied.locator('summary>b').innerText(),/^2 个任务$/);assert.match(await waiting.locator('summary>b').innerText(),/^1 个任务$/);
+  // The lists are open to begin with: which tasks hold the quota is what this page is for.
   await occupied.getByText('已派发，等待显卡',{exact:true}).waitFor();await waiting.getByText('平台等待',{exact:true}).waitFor();
-  // Every refresh rebuilds the ledger (the 15 s poll does the same); the groups opened above stay open.
+  // Every refresh rebuilds the ledger (the 15 s poll does the same); a group closed by hand stays closed, the other stays open.
+  await occupied.locator('summary').click();
   await rebuilt(page,'#quota-ledger',()=>refreshVisible(page));
-  assert.deepEqual(await page.locator('#quota-ledger .wb-ledger-groups>details').evaluateAll(nodes=>nodes.map(node=>node.open)),[true,true]);
-  await waiting.getByText('平台等待',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#quota-ledger .wb-ledger-groups>details').evaluateAll(nodes=>nodes.map(node=>node.open)),[false,true]);
+  await occupied.locator('summary').click();await waiting.getByText('平台等待',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'quota ledger fits '+width);
   await page.screenshot({path:join(shots,role+'-'+width+'-quota.png'),fullPage:true,animations:'disabled'});
+  if(role==='member'){
+   // Full-page screenshots can reset touch emulation. Read the media query with the sizes.
+   const device=await context.newCDPSession(page),viewport=page.viewportSize(),w=Math.min(width,1024);
+   try{
+    if(w!==width)await page.setViewportSize({...viewport,width:w});
+    await device.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+    const quota=await page.locator('#page-me :is(button,summary,a[href]):visible').evaluateAll(nodes=>({
+     width:innerWidth,coarse:matchMedia('(pointer:coarse)').matches,
+     jobs:nodes.filter(n=>n.hasAttribute('data-job-detail')).length>=3,
+     small:nodes.flatMap(n=>{const {width,height}=n.getBoundingClientRect();
+      return width<44||height<44?[[n.tagName,n.textContent.trim(),width,height]]:[];})
+    }));
+    assert.deepEqual(quota,{width:w,coarse:true,jobs:true,small:[]},'expanded member quota '+w);
+   }finally{
+    await device.detach();if(w!==width)await page.setViewportSize(viewport);
+   }
+  }
   assert.deepEqual(await page.locator('#room-nav [data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav)),['resources','work','jobs','datasets','community']);assert.equal(await page.locator('[data-shell-action=control]').count(),1);assert.equal(await page.locator('#control-strip,#mobile-control,#shell-context').count(),0);
   const touch=await page.locator('#room-nav a,#account-menu-toggle,.command-trigger').evaluateAll(nodes=>nodes.map(node=>{const r=node.getBoundingClientRect();return r.width>=44&&r.height>=44;}));assert.ok(touch.every(Boolean));
   await page.locator('.command-trigger').click();await page.locator('#control-command').fill('火星');await page.locator('.egg-mars').waitFor();
@@ -363,11 +401,19 @@ try{
   await page.goto(origin+'/guide');await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-guide.png'),fullPage:true,animations:'disabled'});
   await page.route(identityOrigin+'/**',route=>route.fulfill({contentType:'text/html',body:'统一门户'}));
   await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
-  await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account');
-  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-account').innerText(),'退出 STARGATE');
-  // The menu leads back to the portal and names what signing out leaves signed in; it lands on our own signed-out page.
-  assert.equal(await page.locator('#pass-portal').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-logout-all').getAttribute('href'),identityOrigin+'/account');
-  assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，J4RV1S 门户和 mission 的登录不受影响。');
+  // Leaving for the main site keeps this tab's place, and the address says where we come from, so it can offer the way back.
+  await page.evaluate(()=>{location.hash='jobs';});await page.locator('[data-nav=jobs][aria-current=page]').waitFor();await page.locator('#account-menu').evaluate(node=>{node.open=true;});
+  await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account?from=amax');
+  await page.goto(origin+'/#resources');assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),RESUME_STORAGE_KEY),'/#jobs');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
+  // The top bar leads home and across, in the same order as on the other sites; the menu has one way out and names what
+  // it leaves signed in; it lands on our own signed-out page.
+  assert.equal(await page.locator('#sites-home').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
+  assert.deepEqual(await page.locator('#site-menu a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null],['media',identityOrigin+'/account?from=amax#media',null],['network',identityOrigin+'/account?from=amax#network',null]]);
+  await page.locator('#site-menu>summary').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'one panel at a time');
+  await page.locator('#site-menu [aria-current]').click();assert.equal(await page.locator('#site-menu').getAttribute('open'),null,'the current site only closes the list');
+  await page.keyboard.press('Enter');assert.ok(await page.locator('#site-menu [data-site=portal]').isVisible());await page.keyboard.press('Escape');assert.ok(await page.locator('#site-menu>summary').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
+  await page.locator('#account-menu-toggle').click();
+  assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，其他网站已有的登录不受影响。');
   await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);
   await page.locator('#so-portal').waitFor();assert.equal(await page.locator('#so-portal').getAttribute('href'),identityOrigin+'/?left=amax');assert.equal(await page.locator('#so-account').getAttribute('href'),identityOrigin+'/account');
   assert.equal(await page.locator('#so-switch').getAttribute('href'),'/auth/login?prompt=login');await page.screenshot({path:join(shots,role+'-'+width+'-signed-out.png'),fullPage:true,animations:'disabled'});
@@ -376,14 +422,36 @@ try{
    for(const demo of [false,true]){
     staticDemo=demo;
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
-    assert.equal(await page.getByRole('link',{name:'统一门户管理'}).count(),0);
+    assert.equal(await page.locator('.adm-lede a').count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
-    assert.ok(await page.locator('#pass-portal').isHidden());assert.ok(await page.locator('#pass-logout-all').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
+    assert.equal(await page.locator('#sites-home,#site-menu').count(),0);assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
     assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
    }
    staticDemo=false;
   }
+  // A linked browser can retry an unconfirmed sign-out, without losing the
+  // current account or being sent to the local success page.
+  identityConfigured=true;
+  const end=identityOrigin+'/application/o/compute/end-session/?client_id=web';
+  let exits=0;
+  await page.route(origin+'/api/call',route=>{
+    const {operation}=route.request().postDataJSON();
+    if(operation==='state')return route.fulfill({json:{principal,state,logoutTogether:true}});
+    if(operation!=='logout')return route.fallback();
+    return ++exits===1?route.fulfill({status:503,json:{error:'暂时无法退出，请稍后再试'}}):
+      route.fulfill({json:{result:{loggedOut:true,endSession:end}}});
+  });
+  await page.goto(origin+'/#resources');await page.locator('#account-menu-toggle').click();
+  const leave=page.getByRole('button',{name:'退出登录',exact:true});
+  await leave.waitFor();
+  assert.equal(await page.locator('#pass-scope').textContent(),'主站、STARGATE 和 Mission 会一起退出。其他设备、命令行和正在跑的任务不受影响。');
+  const box=await leave.boundingBox();
+  assert.ok(box.width>=44&&box.height>=44&&box.x>=0&&box.x+box.width<=width+0.5);
+  await leave.click();await page.locator('#toast.visible').filter({hasText:'暂时无法退出，请稍后再试'}).waitFor();
+  assert.equal(exits,1);assert.equal(new URL(page.url()).origin,origin);
+  if(!await leave.isVisible())await page.locator('#account-menu-toggle').click();
+  await leave.click();await page.waitForURL(end);assert.equal(exits,2);
   sessionActive=false;
   await page.goto(origin);await page.waitForURL(origin+'/auth/login');assert.equal(await page.locator('#login-dialog,#register-dialog').count(),0);await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:join(shots,role+'-'+width+'-login.png'),fullPage:true,animations:'disabled'});
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);await context.close();console.log(role+' '+width+' PASS');

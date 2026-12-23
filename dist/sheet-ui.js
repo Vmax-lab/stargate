@@ -1,10 +1,10 @@
 import {reducedMotion,fadeOutDialog} from './motion-ui.js';
-const spring='cubic-bezier(.34,1.32,.5,1)';
+const settle='cubic-bezier(.16,1,.3,1)';
 
-// Centered sheets from the approved design: they spring in and fade out.
+// Centered sheets from the approved design: they settle in and fade out.
 export function openSheet(dialog){
   if(dialog.open)return;dialog.showModal();
-  if(!reducedMotion())dialog.animate([{opacity:0,transform:'translateY(4%) scale(.97)'},{opacity:1,transform:'none'}],{duration:450,easing:spring});
+  if(!reducedMotion())dialog.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:220,easing:settle});
 }
 export function closeSheet(dialog){fadeOutDialog(dialog);}
 

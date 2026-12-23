@@ -30,19 +30,19 @@ try{
     assert.equal(await cover.isVisible(),true,'the opening is up from the first paint, before the app runs');
     if(scenario==='reduce'){
       assert.equal(await page.locator('.lift-word').evaluate(node=>getComputedStyle(node).opacity),'1','reduced motion holds the finished wordmark');
-      assert.deepEqual(await cover.evaluate(node=>node.getAnimations({subtree:true}).map(animation=>animation.animationName).filter(name=>!/^startup-(fallback|wait)$/.test(name))),[],'no lift-off under reduced motion');
+      assert.deepEqual(await cover.evaluate(node=>node.getAnimations({subtree:true}).map(animation=>animation.animationName).filter(name=>!/^startup-(fallback|wait)$/.test(name))),[],'no sunrise under reduced motion');
       await page.evaluate(()=>window.start());await cover.waitFor({state:'hidden',timeout:2000});
     }else{
-      assert.equal(await page.locator('.lift-rocket').count(),1,'Λ in its ring lifts off');
+      assert.deepEqual([await page.locator('.lift-limb').count(),await page.locator('.lift-beam').count()],[1,1],'light runs along the horizon and a beam goes up from it');
       const lambda=await page.locator('.auth-lambda').evaluate(node=>{const timing=node.getAnimations()[0].effect.getTiming();return {duration:timing.duration,delay:timing.delay,easing:getComputedStyle(node).animationTimingFunction};});
-      assert.deepEqual(lambda,{duration:600,delay:1550,easing:'cubic-bezier(0.2, 0.8, 0.2, 1)'});
+      assert.deepEqual(lambda,{duration:600,delay:800,easing:'cubic-bezier(0.2, 0.8, 0.2, 1)'});
       assert.equal(await cover.evaluate(node=>node.getAnimations().find(animation=>animation.animationName==='startup-fallback').effect.getTiming().delay),15000,'steps aside after 15 s even if the app never runs');
-      assert.deepEqual(await cover.evaluate(node=>[...new Set(node.getAnimations({subtree:true}).filter(animation=>/^(lift-|auth-lambda)/.test(animation.animationName)).flatMap(animation=>animation.effect.getKeyframes().flatMap(Object.keys)))].filter(key=>!['offset','computedOffset','easing','composite','transform','opacity'].includes(key))),[],'the lift-off moves only transform and opacity, so loading underneath never stalls it');
+      assert.deepEqual(await cover.evaluate(node=>[...new Set(node.getAnimations({subtree:true}).filter(animation=>/^(lift-|auth-lambda)/.test(animation.animationName)).flatMap(animation=>animation.effect.getKeyframes().flatMap(Object.keys)))].filter(key=>!['offset','computedOffset','easing','composite','transform','opacity'].includes(key))),[],'the sunrise moves only transform and opacity, so loading underneath never stalls it');
       if(scenario==='normal'){
-        await page.evaluate(()=>window.start());await page.waitForTimeout(Math.max(0,1500-await since()));
+        await page.evaluate(()=>window.start());await page.waitForTimeout(Math.max(0,1000-await since()));
         await page.screenshot({path:join(shots,'startup-1440.png')});
-        assert.equal(await cover.isVisible(),true,'a ready app still waits for one full lift-off');
-        await cover.waitFor({state:'hidden',timeout:4000});assert.ok(await since()>=2150,'opened after the cycle');
+        assert.equal(await cover.isVisible(),true,'a ready app still waits for one full cycle');
+        await cover.waitFor({state:'hidden',timeout:4000});assert.ok(await since()>=1400,'opened after the cycle');
       }else if(scenario==='slow'){
         await page.waitForTimeout(Math.max(0,3200-await since()));
         assert.equal(await cover.isVisible(),true);assert.equal(await page.locator('.startup-status').evaluate(node=>getComputedStyle(node).opacity),'1','still loading shows the scan line and status');

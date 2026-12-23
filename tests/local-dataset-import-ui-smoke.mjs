@@ -155,6 +155,28 @@ try{
     assert.equal(await page.evaluate(()=>window.copiedInbox),'/fixture/data1/数据集入口');
     if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(process.env.UI_SCREENSHOTS,role+'-'+width+'-drive.png')});
 
+    if(role==='member'&&width===320){
+      // An unconfirmed start locks the draft, but leaves both recovery actions reachable.
+      const requests=[];
+      await page.route('**/api/call',async route=>{
+        const {operation,args}=route.request().postDataJSON();
+        if(operation!=='cloud.import.start')return route.fallback();
+        requests.push(args);
+        if(requests.length>1)return route.fallback(); // The fixture completes the retry.
+        await route.fulfill({json:{ok:true,result:{state:'UNKNOWN'}}});
+      });
+      await dialog.locator('[data-pick-inbox=tiles_uniform_full]').click();
+      const submit=dialog.locator('#local-import-form [type=submit]');
+      await submit.click();await dialog.locator('#local-import-retry:enabled').waitFor();
+      assert.equal(await submit.isDisabled(),true);
+      assert.equal(await submit.evaluate(n=>getComputedStyle(n).opacity),'1');
+      await dialog.locator('#local-import-pending summary').click();await checkLayout('unknown');
+      assert.ok(await dialog.locator('#local-import-check').isEnabled());
+      await dialog.locator('#local-import-retry').click();
+      await dialog.locator('#local-import-status').filter({hasText:'已导入数据集 tiles_uniform_full'}).waitFor();
+      assert.equal(requests.length,2);assert.ok(requests[0].key);assert.deepEqual(requests[1],requests[0]);
+      await page.unroute('**/api/call');
+    }
     if(role==='member'&&width===1440){
       // 1) Inbox new dataset import.
       await dialog.locator('[data-pick-inbox=tiles_uniform_full]').click();

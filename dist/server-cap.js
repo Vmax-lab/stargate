@@ -87,7 +87,7 @@ function largeMessage(){
 function interruption(job){
   if(job.interactive)return '终端超额，可能随时被关闭';
   if(job.serverCap?.limited&&job.restartPolicy==='never')return '被打断后不会自动重排';
-  return '被打断后从头重跑，可能覆盖同名输出';
+  return '被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出';
 }
 
 export function capMessage(job,viewerId,{priority=false}={}){

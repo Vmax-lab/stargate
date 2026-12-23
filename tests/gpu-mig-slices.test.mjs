@@ -13,7 +13,7 @@ import {gpuCardUsage,allocationLabel,sliceCardNote,usableSlices,sliceCapable,off
 import {resourceCards,resourceServerView,resourceTotals} from '../dist/resources-ui.js';
 import {normalizeJobSubmission} from '../job-submission.mjs';
 import {selectMachine} from '../machine-selection.mjs';
-import {withoutBorrowed} from '../teams.mjs';
+import {teamHost} from '../teams.mjs';
 import {borrowTargets,formatBorrowTargets} from '../borrow-cli.mjs';
 
 const machine={id:'fixture-node-a',cards:4,model:'RTX 6000D'};
@@ -87,7 +87,7 @@ test('a server that splits cards on demand offers half cards before any exists a
   assert.deepEqual(status.hosts[0].gpuq.migCards.map(row=>[row.card,row.state,row.problem?.length??null]),[[3,'whole',18],[2,'closing',null],[1,null,200]]);
 });
 
-test('status keeps sane slice rows and a team sees its borrowed halves as free',async t=>{
+test('a borrowed half is busy in readings, but free to the team\'s automatic picker',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'gpu-mig-slices-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const path=join(dir,'status.json'),now=Date.now();
   const raw=host({migSlices:[slice(0,'busy','J1'),{card:9,state:'free'},slice(1,'free')]});
@@ -95,9 +95,24 @@ test('status keeps sane slice rows and a team sees its borrowed halves as free',
   const status=await readGPUQStatus(path,now,undefined,[machine]);
   assert.deepEqual(status.hosts[0].gpuq.migSlices.map(row=>row.card),[0,1]);
   const borrowed=host({jobs:[{id:'Jguest',owner:'guest:ours',state:'RUNNING',assigned_gpu_indices:[0],slice:true}],migSlices:[slice(0,'busy','Jguest'),slice(0,'busy','Jteam')]});
-  const [team]=withoutBorrowed({hosts:[borrowed]}).hosts;
-  assert.deepEqual(team.gpuq.migSlices.map(row=>[row.state,row.jobId]),[['free',null],['busy','Jteam']]);
+  const team=teamHost(borrowed,{}),[task]=team.tasks;
+  assert.deepEqual(team.gpuq.migSlices.map(row=>[row.state,row.jobId,row.memoryUsedMiB]),[['busy',task.id,900],['busy','Jteam',900]]);
+  assert.equal(task.slice,true);
   assert.deepEqual(team.gpuq.jobs,[]);
+  const snapshot={stale:false,hosts:[team]},options={production:true,snapshot,usable:[machine.id]};
+  const totals=resourceTotals([resourceServerView(machine,options)]);
+  assert.equal(totals.slices,undefined);
+  assert.equal(totals.reclaimableSlices,1);
+  assert.equal(totals.reclaimable,undefined);
+  assert.equal(totals.busy,1);
+  const html=resourceCards({...options,machines:[machine]});
+  assert.match(html,/GPU 0 半卡 · 显存 0.9 \/ 41.4 GiB · 利用率 未知/);
+  assert.doesNotMatch(html,/data-new-job-gpu="0"|Jguest/);
+  const user={id:'member',enabled:true,total:1,limits:{[machine.id]:1}};
+  const service={team:true,machines:[machine],store:{get:()=>user,jobs:[]},refreshGPUQ:async()=>{},gpuq:{stale:false,hosts:[borrowed]}};
+  const pick=await selectMachine(service,user,{machineSelection:{},cards:1,slice:true});
+  assert.equal(pick.selectionSummary.gpuPoolAvailable,true);
+  assert.deepEqual(teamHost(borrowed).gpuq.migSlices.map(row=>[row.state,row.jobId]),[['free',null],['busy','Jteam']]);
 });
 
 test('the resource page shows each split card\'s halves and counts free halves apart from whole cards',()=>{

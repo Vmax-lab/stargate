@@ -1,14 +1,31 @@
 /* Sign-in page: the same tokens as the app (starbase-tokens.css), one narrow column. */
-.sb{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));color-scheme:dark}
+/* The ground is the opening's last frame: light along a planet's limb, at the same height as the opening leaves it
+   (its top at half the window plus 144px). The page stands above it and pushes it down when it needs more room. */
+html{background:var(--bg)}
+.sb{min-height:100vh;min-height:100svh;margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(calc(50svh + 96px),auto) minmax(140px,1fr);overflow-x:hidden}
 .sb [hidden]{display:none!important}
-main{width:100%;max-width:340px}
-h1{margin:0 0 var(--s-8);font-family:var(--display);font-size:var(--fs-h3);font-weight:500;letter-spacing:.28em;color:var(--ink)}
-#site{display:block;margin-top:10px;font-family:var(--sans);font-size:var(--fs-body);font-weight:500;letter-spacing:.04em;color:var(--ink-2)}
+.horizon{--r:150vw;position:relative;overflow:hidden;margin-top:-120px;pointer-events:none;z-index:-1;animation:horizon 1.4s var(--ease-precise) both;
+  background:radial-gradient(circle at 50% calc(168px + var(--r)),var(--bg) calc(var(--r) - 34px),var(--limb-4) calc(var(--r) - 9px),var(--limb-2) calc(var(--r) - 2px),var(--limb) calc(var(--r) - .8px),var(--limb) calc(var(--r) + .6px),var(--limb-1) calc(var(--r) + 2px),var(--limb-2) calc(var(--r) + 5px),var(--limb-3) calc(var(--r) + 17px),var(--limb-4) calc(var(--r) + 42px),transparent calc(var(--r) + 118px));
+  -webkit-mask-image:radial-gradient(ellipse 52vw 300px at 50% 168px,var(--bg),color-mix(in srgb,var(--bg) 50%,transparent) 40%,color-mix(in srgb,var(--bg) 12%,transparent));mask-image:radial-gradient(ellipse 52vw 300px at 50% 168px,var(--bg),color-mix(in srgb,var(--bg) 50%,transparent) 40%,color-mix(in srgb,var(--bg) 12%,transparent))}
+@keyframes horizon{from{opacity:0;transform:translateY(36px)}}
+@media (max-width:759px){.horizon{--r:112vw}}
+@media (prefers-reduced-motion:reduce){.horizon{animation:none}}
+.wordmark{display:block;height:auto;aspect-ratio:9753/711;fill:var(--ink)}
+main{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:388px;padding:max(var(--s-10),env(safe-area-inset-top)) max(var(--s-6),env(safe-area-inset-right)) var(--s-8) max(var(--s-6),env(safe-area-inset-left))}
+h1{margin:0 0 var(--s-10)}
+.wordmark{width:100%}
+.name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#site{display:block;margin-top:var(--s-4);font-family:var(--sans);font-size:var(--fs-row);font-weight:var(--w-med);line-height:1.5;color:var(--ink-2);overflow-wrap:anywhere}
 form{display:grid;gap:var(--s-4)}
 label{display:grid;gap:var(--s-1h);color:var(--ink-2);font-size:var(--fs-meta)}
 input,button{min-height:var(--h-touch);border-radius:var(--r-s)}
 input{width:100%;padding:0 var(--s-3);color:var(--ink);background:var(--bg-2);border:1px solid var(--line-ctl);font-size:16px}
-button{border:0;cursor:pointer;color:var(--on-primary);background:var(--primary);font-weight:600}
-button:disabled{opacity:.6}
-#switch{margin-top:var(--s-3);padding:0;color:var(--ink-2);background:none;font-weight:400}
-p{color:var(--err)}
+/* v3: fields as in the app (line-ctl outline; focus is an ink ring with a soft halo); the button is the primary kind. */
+.sb input:focus-visible{outline:2px solid var(--ring);outline-offset:-1px;border-color:var(--ink);box-shadow:var(--field-ring)}
+@media (hover:hover){input:not(:focus):hover{border-color:var(--ink-3)}form button:enabled:hover{background-image:linear-gradient(var(--ov-ink),var(--ov-ink))}}
+form button:enabled:active{background-image:linear-gradient(var(--ov-ink),var(--ov-ink))}
+button{border:0;cursor:pointer;color:var(--on-primary);background:var(--primary);font-weight:var(--w-med)}
+button:disabled{color:var(--ink-4);background:var(--bg-3);cursor:not-allowed}
+#switch{margin-top:var(--s-2);padding:0;color:var(--ink-2);background:none;font-size:var(--fs-body);font-weight:var(--w-reg)}
+@media (hover:hover){#switch:hover{color:var(--ink)}}
+p{margin:0;font-size:var(--fs-body);line-height:1.6;color:var(--err)}

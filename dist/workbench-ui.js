@@ -1,8 +1,8 @@
-import {progressPercent,progressText,jobTiming,submissionText} from './job-progress.js';
+import {progressPercent,progressText,jobTiming,preparationText,submissionText} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
 import {captureObject,sharedObject,reducedMotion} from './motion-ui.js';
-import {gpuCardUsage,occupiesGpu,isSlice,isCpuOnly,SLICE_WEIGHT,gpuReleaseText} from './gpu-allocation.js';
+import {occupiesGpu,isSlice,isCpuOnly,SLICE_WEIGHT,gpuReleaseText} from './gpu-allocation.js';
 
 export const escapeUI=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export function serverIdHTML(value,className=''){
@@ -86,6 +86,7 @@ export function stateWord(job){
   if(job.state==='SUBMITTING'&&job.submissionState==='CHECKING')return '待核对';
   if(job.state==='SUBMITTING'&&job.submissionState==='NOT_DISPATCHED')return '未派发';
   if(job.state==='CANCELED'&&job.preempted===true)return '让位结束';
+  if(['STARTING','RUNNING'].includes(job.state)&&job.preparation?.state==='PREPARING')return '准备环境中';
   return {RUNNING:'运行中',STARTING:'启动中',PENDING:'排队中',QUEUED:'排队中',SUBMITTING:'提交中',FAILED:'失败',UNKNOWN:'状态待核对',SUCCEEDED:'已完成',CANCELED:'已取消',PREEMPTING:'正在让位',PREEMPTED:'让位结束'}[job.state]||'状态未知';
 }
 export function stateHTML(job,word=true){return `<span class="st ${stateClass(job)}"><span class="g" aria-hidden="true"></span>${word?escapeUI(stateWord(job)):''}</span>`;}
@@ -95,12 +96,13 @@ export function trainingReadout(job){
   const p=job.progress,s=p?.snapshot,percent=progressPercent(p),fresh=p?.reported===true&&!!s&&!p.stale&&!p.error;
   let eta='';
   if(fresh&&Number.isFinite(s.etaSeconds)&&s.etaSeconds>=0){
-    if(Number.isFinite(s.updatedAt)&&s.updatedAt>0){const date=new Date((s.updatedAt+s.etaSeconds)*1000);if(Number.isFinite(date.getTime()))eta='约 '+date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})+' · 训练上报';}
+    if(Number.isFinite(s.updatedAt)&&s.updatedAt>0){const date=new Date((s.updatedAt+s.etaSeconds)*1000);if(Number.isFinite(date.getTime()))eta='约 '+date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})+' 结束 · 训练上报';}
     else eta='剩余约 '+Math.ceil(s.etaSeconds/60)+' 分钟 · 训练上报';
   }
   const rank=key=>({loss:0,val_acc:1,lr:2})[key]??3;
   const metrics=fresh?Object.entries(s.metrics||{}).filter(([key,value])=>Number.isFinite(value)&&!/^epochs?$/i.test(key)).sort(([a],[b])=>rank(a)-rank(b)).slice(0,3):[];
-  const description=p?.stale?(p.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
+  const prep=preparationText(job);
+  const description=!fresh&&prep&&job.preparation?.state==='PREPARING'?prep:p?.stale?(p.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
   return {fresh,percent:fresh?percent:null,eta,epoch:fresh&&s.epochsTotal?`第 ${s.epochsCompleted} / ${s.epochsTotal} 轮`:'',metrics,description,phase:fresh?s.phase||'':'',updatedAt:fresh?s.updatedAt:null,completionPending:fresh&&percent>=100&&!endedJob(job)};
 }
 function shortTime(value){
@@ -130,7 +132,7 @@ export function parseTrainingCommand(text,machines=[]){
 }
 export function personalQuotaReadout(user,usage,limit=user?.total){
   // Half cards count 0.5, so a usage can end in .5.
-  const number=value=>Number.isSafeInteger(value*2)&&value>=0?String(value):'—';
+  const number=value=>Number.isFinite(value)&&Number.isSafeInteger(value*2)&&value>=0?String(value):'—';
   // STARGATE 功能与接口手册（2026-10-07）：启用管理员的 shared/独占/AUTO 免个人累计额度。
   // An explicit backend flag overrides the documented role fallback; it never enables a disabled account.
   const exempt=user?.enabled===true&&(typeof user.personalCardQuotaExempt==='boolean'?user.personalCardQuotaExempt:user.role==='admin');
@@ -147,6 +149,17 @@ export function usableMachines(store,machines=store.data?.machines||[]){
 // Another team's server: only our administrators see it, and work there is borrowed.
 export const borrowedMachine=(store,id)=>(store.data?.machines||[]).some(machine=>machine.id===id&&machine.borrowed===true);
 export const BORROWED_NOTE='其他团队的服务器：固定按“空闲”运行，对方要用卡时立即让出，自动重新排队并通知你；只和我们自己的借用任务共用卡。';
+// The personal quota as an arc: one piece per card, the used ones lit (half a card lights half a piece).
+// Without both numbers nothing is drawn as free.
+const onDial=angle=>{const a=(angle+135)*Math.PI/180;return `${(50+44*Math.cos(a)).toFixed(2)} ${(50+44*Math.sin(a)).toFixed(2)}`;};
+const dialPiece=(from,length,kind='')=>`<path${kind} d="M${onDial(from)}A44 44 0 ${length>180?1:0} 1 ${onDial(from+length)}"/>`;
+function quotaDialHTML(usage,limit){
+  const known=[usage,limit].every(value=>Number.isFinite(value)&&value>=0),over=known&&usage>limit;
+  const gap=known&&limit>1?Math.min(3,67/limit):0,step=known&&limit>0?(270+gap)/limit:270,length=step-gap;
+  let pieces=known&&limit>0?'':dialPiece(0,270);
+  if(known)for(let card=0;card<limit;card++){const lit=Math.min(1,Math.max(0,usage-card));pieces+=dialPiece(card*step,length)+(lit?dialPiece(card*step,length*lit,' class="on"'):'');}
+  return `<div class="qt-dial${known?limit>0?over?' over':'':' none':' unk'}"><svg viewBox="0 0 100 100" aria-hidden="true">${pieces}</svg><p>${known?`<span>${over?'已超出':'还剩'}</span><b>${Math.abs(limit-usage)}</b><span>张</span>`:'<b class="qt-unk">未知</b>'}</p></div>`;
+}
 export function quotaLedgerHTML(store,machine=''){
   const user=store.users.find(row=>row.id===store.principal?.userId);if(!user)return '';
   const jobs=store.jobs.filter(job=>!job.gpuRelease&&!isCpuOnly(job)&&job.userId===user.id&&(!endedJob(job)||occupiesGpu(job))&&(!machine||job.machine===machine));
@@ -154,7 +167,7 @@ export function quotaLedgerHTML(store,machine=''){
   const number=value=>Number.isSafeInteger(value*2)&&value>=0?value:'—';
   const usage=store.usage(user.id,machine||undefined),limit=machine?user.limits?.[machine]:user.total,total=store.usage(user.id);
   const readout=personalQuotaReadout(user,usage,limit),totalReadout=personalQuotaReadout(user,total);
-  return `<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.exempt?'不限个人额度':'我的额度'}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span class="mono">全部服务器</span>'}<strong>${readout.exempt?'<small>已占用 </small>':''}${readout.value} <small>张</small></strong></div>${readout.exempt?'<div class="wb-ledger-total">不限个人额度 · 资源不足正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details><summary><span>${group.label}</span><strong>${number(gpuCardUsage(group.rows,user.id,machine||undefined))} <small>张</small></strong></summary><ul>${group.rows.map(job=>`<li><button class="button quiet" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="mono">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<span class="muted">没有占用额度</span>'}</div></section>`;
+  return `<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title">${readout.exempt?`<div class="qt-dial free"><p><span>已占用</span><b>${readout.value}</b><span>张</span></p></div>`:quotaDialHTML(usage,limit)}<div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><b>${group.rows.length} 个任务</b></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
 }
 export function boundarySweep(element){
   const line=element?.querySelector('.r5-boundary-line');if(!line)return;

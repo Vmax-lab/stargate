@@ -250,7 +250,7 @@ export function terminalUI(store,toast){
   }
   function ensureDialog(){
     if(dialog)return;dialog=document.createElement('dialog');dialog.className='terminal-dialog';dialog.setAttribute('aria-labelledby','terminal-title');
-    dialog.innerHTML='<div class="modal-head"><h2 id="terminal-title"></h2><div><button class="button quiet" id="terminal-collapse">收起</button><button class="button" id="terminal-interrupt">Ctrl+C</button> <button class="button" id="terminal-disconnect">断开</button> <button class="button danger" id="terminal-stop">结束终端</button></div></div><p id="terminal-maintenance-note" class="terminal-maintenance-note" role="status" hidden></p><div id="terminal-screen"></div><div class="terminal-recovery"><span id="terminal-connection-note" role="status" hidden></span><button class="button quiet" id="terminal-query" hidden>重新查询</button><button class="button" id="terminal-retry" hidden>重连</button><button class="button" id="terminal-new" hidden>新建终端</button></div><div class="terminal-footer"><p id="terminal-session-note" class="muted"></p>'+copyHelp('断开和结束','断开保留终端和已有命令；结束终端会停止其中的命令。输入未确认时不会自动重发，请重连后检查输出。','/guide/development')+'</div>';
+    dialog.innerHTML='<div class="modal-head"><h2 id="terminal-title"></h2><div><button class="button quiet" id="terminal-collapse">收起</button><button class="button" id="terminal-interrupt">Ctrl+C</button> <button class="button" id="terminal-disconnect">断开</button> <button class="button danger" id="terminal-stop">结束终端</button>'+copyHelp('断开和结束','断开保留终端和已有命令；结束终端会停止其中的命令。输入未确认时不会自动重发，请重连后检查输出。','/guide/development')+'</div></div><p id="terminal-maintenance-note" class="terminal-maintenance-note" role="status" hidden></p><div id="terminal-screen"></div><div class="terminal-recovery"><span id="terminal-connection-note" role="status" hidden></span><button class="button quiet" id="terminal-query" hidden>重新查询</button><button class="button" id="terminal-retry" hidden>重连</button><button class="button" id="terminal-new" hidden>新建终端</button></div><div class="terminal-footer"><p id="terminal-session-note" class="muted"></p></div>';
     document.body.append(dialog);dialog.addEventListener('cancel',event=>{event.preventDefault();detach();});
     if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(dialog.open&&term)fit?.fit();}).observe(document.querySelector('#terminal-screen'));
   }
@@ -260,7 +260,7 @@ export function terminalUI(store,toast){
   });
   document.addEventListener('gpuq-route-leaving',cancelRecovery);
   window.addEventListener('pagehide',cancelRecovery);
-  function revealMotion(){const reduce=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion:reduce)').matches:true;dialog.animate?.(reduce?[{opacity:0},{opacity:1}]:[{clipPath:'inset(100% 0 0 0)'},{clipPath:'inset(0)'}],{duration:reduce?0:320,easing:'cubic-bezier(.2,0,0,1)'});}
+  function revealMotion(){const reduce=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion:reduce)').matches:true;dialog.animate?.(reduce?[{opacity:0},{opacity:1}]:[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:reduce?0:220,easing:'cubic-bezier(.16,1,.3,1)'});}
   async function openTerminal(button,knownTarget=null){
     button.disabled=true;let pendingOpen=null;
     try{
@@ -293,7 +293,7 @@ export function terminalUI(store,toast){
       title.innerHTML=machineLabel+'<span> · '+escapeUI((target.project?target.project+' · ':'')+label)+'</span><code class="terminal-session-id" title="'+escapeUI(retained.id)+'">'+escapeUI(retained.id)+'</code>';
       document.querySelector('#terminal-session-note').textContent='容器终端 · 无 GPU';
       connectionNote();if(!dialog.open)present();term?.dispose();document.querySelector('#terminal-screen').replaceChildren();
-      term=new globalThis.Terminal({documentOverride:terminalDocument,cursorBlink:false,fontFamily:'Geist Mono, monospace',fontSize:14,scrollback:3000,theme:{background:'#060607',foreground:'#D8D9D4'},allowProposedApi:false});
+      term=new globalThis.Terminal({documentOverride:terminalDocument,cursorBlink:false,fontFamily:'Geist Mono, monospace',fontSize:14,scrollback:3000,theme:{background:'#000000',foreground:'#D8D9D4'},allowProposedApi:false});
       fit=new globalThis.FitAddon.FitAddon();term.loadAddon(fit);withNonceStyles(()=>{term.open(document.querySelector('#terminal-screen'));fit.fit();});
       term.onData(data=>{if(enqueue(data))sendSoon();});syncMaintenance();term.focus();exchange();
     }catch(error){

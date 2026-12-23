@@ -116,9 +116,11 @@ try{
   const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
   else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
-  // No corner over 4px (the radius tokens' cap; only the status dot is round) and no blur on the sheet or behind it.
+  for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
+    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
+  // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
-    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>4);}).map(node=>node.className)),[],'radii at most 4px');
+    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>8);}).map(node=>node.className)),[],'radii at most 8px');
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');
   await noSideways();
   // Picking cards sets the count; a busy card is said to queue, an unknown one may queue.
@@ -157,6 +159,10 @@ try{
     assert.equal(await summary(),'请选择仅 CPU、半张卡或卡数');
     assert.equal(await tone(),'jr-launch-dot');
     assert.equal(await count(),'请选择');assert.equal(await submit.isDisabled(),true);
+    assert.deepEqual(await submit.evaluate(node=>{
+      const s=getComputedStyle(node);
+      return [s.opacity,s.color,s.backgroundColor,s.transform,node.offsetHeight];
+    }),['1','rgb(95, 97, 103)','rgb(24, 24, 28)','none',44]);
     assert.equal(await minus.isDisabled(),true);assert.deepEqual(await pressed(),[]);
   };
   await empty();await noSideways();
@@ -234,9 +240,9 @@ try{
   state.jobs.push(limited,waiting);
   await page.reload();await page.locator('#jobs-new').click();await plus.click();
   const hint=sheet.locator('[data-server-cap]');
-  assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后从头重跑，可能覆盖同名输出/);
+  assert.match(await hint.innerText(),/已用 4 张.*预计整项最低 P0.*换机建议.*\n被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出/);
   await hint.locator('summary').focus();await page.keyboard.press('Enter');
-  assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后从头重跑，可能覆盖同名输出.*node-b/);
+  assert.match(await hint.innerText(),/已正常占用 4 张.*预计按最低 P0.*被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出.*node-b/);
   assert.match(await hint.innerText(),/新的正常任务可能要等它结束/);
   assert.doesNotMatch(await hint.innerText(),/node-c/);
   await noSideways();
@@ -250,7 +256,8 @@ try{
   await page.locator('[data-job="job-waiting"]').click();
   await page.locator('[data-priority="P3"]').click();
   await page.getByText(/已记下 P3.*预计按最低 P0/).first().waitFor();
-  assert.equal(await page.locator('[data-priority="P3"]').getAttribute('aria-pressed'),'true');
+  // The confirmation text shows first; the button follows with the refreshed task.
+  await page.locator('[data-priority="P3"][aria-pressed="true"]').waitFor();
   assert.equal(waiting.schedulerPriority,3);
   await page.keyboard.press('Escape');
   await cappedRow.click();

@@ -25,6 +25,32 @@ function fixture(){
 }
 const allCards=()=>Array.from({length:MACHINES[0].cards},(_,i)=>i);
 
+test('a preempted attempt still queued is waiting to restart under its original id',()=>{
+  const f=fixture();
+  const previous={id:'attempt-1',ordinal:1,state:'PREEMPTED'};
+  schedulerResult(f.job,{state:'PENDING',latestAttempt:previous,queueReason:'preempted immediately by Jother'});
+  assert.match(f.reason(),/已按原编号自动重新排队.*自动启动/);
+  assert.doesNotMatch(f.reason(),/Jother/);
+  f.job.queueReason='需要 2 张卡，当前可用 1 张';
+  assert.match(f.reason(),/自动重新排队.*需要 2 张卡/);
+  const view={...publicJob(f.job),queueReason:f.reason()};
+  assert.match(workbenchCards([view],{focusId:view.id}),/自动重新排队/);
+  assert.match(jobFeedbackText(view),/自动重新排队/);
+  f.job.queueReason='checkpointed for automatic scale-up 1->2 GPUs';
+  assert.equal(f.reason(),f.job.queueReason);
+  f.job.queueReason=null;
+  fill(f);
+  assert.match(f.reason(),/自动重新排队.*显卡已满/);
+  f.job.cancelRequested=true;
+  assert.equal(f.reason(),null);
+  f.job.cancelRequested=false;
+  schedulerResult(f.job,{state:'STARTING',latestAttempt:{id:'attempt-2',ordinal:2,state:'PLANNED'}});
+  assert.equal(f.reason(),null);
+  schedulerResult(f.job,{state:'CANCELED',latestAttempt:{...previous,ordinal:2}});
+  assert.equal(f.job.state,'CANCELED');
+  assert.equal(f.reason(),null);
+});
+
 test('backfill loan flows through native result, public jobs and CLI feedback without changing policy',()=>{
   const job=target();job.spec.scheduling={rank:'P2',yieldPolicy:'save',restartPolicy:'on-preempt'};
   schedulerResult(job,{state:'RUNNING',backfillFor:'native-head',assignedIndices:[0]});

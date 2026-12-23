@@ -361,6 +361,76 @@ finally:case.doCleanups()
             self.assertEqual(priority['nice'],19 if scan else os.getpriority(os.PRIO_PROCESS,0))
             if scan:self.assertEqual(priority['io'],'idle')
 
+    def test_storage_collect_runs_maintenance_and_usage_before_archive(self):
+        spec=importlib.util.spec_from_file_location('security_fixture',Path(__file__).with_name('project-security.test.py'))
+        security=importlib.util.module_from_spec(spec);spec.loader.exec_module(security);node=security.ProjectContract.node(self)
+        node.CONFIG['archiveOutputs']=True
+        order=[]
+        fake_purge=SimpleNamespace(Trash=lambda cfg:SimpleNamespace(collect=lambda:(order.append('trash'),[])[1]))
+        fake_term=SimpleNamespace(Terminals=lambda n:SimpleNamespace(collect=lambda:(order.append('terminals'),[])[1]))
+        fake_usage=SimpleNamespace(refresh=lambda ops:(order.append('usage'),{})[1])
+        fake_archive=SimpleNamespace(collect=lambda cfg:(order.append('archive'),[{'state':'ARCHIVED'}])[1])
+        fake_transfers=SimpleNamespace(collect=lambda:(order.append('transfers'),[])[1])
+        original=node.module
+        mapping={'project-purge':fake_purge,'terminal-lifecycle':fake_term,'storage-usage':fake_usage,'output-archive':fake_archive}
+        with patch.object(node,'module',side_effect=lambda name:mapping.get(name) or original(name)), \
+             patch.object(node,'transfers',return_value=fake_transfers),patch.object(node,'low_priority_scan'):
+            rows=node.storage_collect()
+        self.assertEqual(order,['trash','transfers','terminals','usage','archive','usage'])
+        self.assertEqual(rows,[{'state':'ARCHIVED'}])
+
+    def test_archive_retention_deducts_old_hot_copy_and_flags_cross_switch_sample(self):
+        ops=self.ops();q=f.module('quota-ids');ops.store.create('alice','demo')
+        out_key=q.outputs_key('alice','demo')
+        ids=self.write_sample(ops,[],[out_key])
+        out_id=str(ids[out_key])
+        cold_dir=self.base/'datasets-outputs';cold_dir.mkdir(mode=0o700)
+        hot_mount=str(ops.store.root);cold_mount=str(self.base)
+        self.config['dataMountPoints']=[hot_mount,cold_mount]
+        real_stat=os.stat
+        def dual_stat(path,*args,**kwargs):
+            info=real_stat(path,*args,**kwargs)
+            if str(path) in (hot_mount,self.config['workspacesRoot']):
+                fields=list(info);fields[2]+=3
+                return os.stat_result(fields)
+            return info
+        jid=str(uuid.uuid4())
+        tx_dir=ops.store.root/'.output-switch'/'v3'/jid
+        (tx_dir/'swap').mkdir(parents=True)
+        def write_tx(tx):
+            (tx_dir/'tx.json').write_text(json.dumps(tx))
+        def run_usage(checked,hot_bytes,cold_bytes):
+            fs_hot=self.fs({out_id:{'bytes':hot_bytes}},hot_bytes+10,mounts=[hot_mount])
+            fs_cold=self.fs({out_id:{'bytes':cold_bytes}},cold_bytes+5,mounts=[cold_mount])
+            self.write_sample(ops,[fs_hot,fs_cold],checked=checked)
+            usage=f.module('storage-usage')
+            with patch('os.stat',dual_stat),patch('pathlib.Path.stat',dual_stat), \
+                 patch.object(usage,'archive_root',return_value=(cold_dir,True)):
+                res=usage.cached(ops,{'projects':[{'ownerId':'alice','project':'demo'}]})
+            return res['projects'][0]['outputs'],res['disks']
+        # 1. Sample taken BEFORE tagStartedAt: no deduction, complete=True.
+        write_tx({'version':3,'jobId':jid,'ownerId':'alice','project':'demo','state':'HOLD',
+                  'tagStartedAt':2000.0,'switchedAt':2010.0,'hotBytes':4096})
+        out,disks=run_usage('1970-01-01T00:30:00+00:00',4096,0)  # ts=1800 < 2000
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(4096,0,True))
+        # 2. Sample crossing [tagStartedAt, switchedAt]: marked complete=False.
+        out,_=run_usage('1970-01-01T00:33:25+00:00',4096,4096)  # ts=2005 in [2000, 2010]
+        self.assertFalse(out['complete'])
+        # 3. Sample in HOLD after switchedAt: hot copy deducted once, disk usedBytes untouched.
+        out,disks=run_usage('1970-01-01T00:35:00+00:00',5096,4096)  # ts=2100 > 2010
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(5096,4096,True))
+        self.assertEqual(disks[0]['usedBytes'],5106)
+        # 4. State PREPARED or GC: marked complete=False.
+        for st in ('PREPARED','GC'):
+            write_tx({'version':3,'jobId':jid,'ownerId':'alice','project':'demo','state':st,
+                      'tagStartedAt':2000.0,'switchedAt':2010.0,'hotBytes':4096})
+            out,_=run_usage('1970-01-01T00:36:00+00:00',5096,4096)
+            self.assertFalse(out['complete'])
+        # 5. After RELEASED (tx.json gone): zero deduction, complete=True.
+        shutil.rmtree(tx_dir)
+        out,_=run_usage('1970-01-01T00:40:00+00:00',1000,4096)
+        self.assertEqual((out['size'],out['archiveBytes'],out['complete']),(5096,4096,True))
+
 class DiskMedia(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.base=Path(self.tmp.name)

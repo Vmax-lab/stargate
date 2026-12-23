@@ -128,7 +128,9 @@ class Guard:
             if rows is None or not 0 <= now - stamp <= gap:
                 self.busy(card, None, None, stamp)
                 continue
-            for gi, ci, pid, _ in rows:
+            for gi, ci, pid, _, draws in rows:
+                if mig.desktop(c, pid, draws):
+                    continue
                 owner = c._process_owners.get(pid) or lookup(pid)
                 if not owner or owner in self.runs:
                     self.busy(slots.get((card, gi, ci), card), pid, owner, stamp)

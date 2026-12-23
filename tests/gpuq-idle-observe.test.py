@@ -218,6 +218,27 @@ class Observations(unittest.TestCase):
             self.whole(procs(), procs())
             self.assertEqual(self.tick()[first].seconds, 0)
 
+    def test_display_server_on_every_card_does_not_stop_the_timer(self):
+        aid = self.unit(self.running())
+        self.groups[121] = '/user.slice/user-1000.slice/session-2.scope'
+        self.whole(procs(121))
+        self.tick()
+        self.tick()
+        self.assertEqual(self.tick(5)[aid].seconds, 5)
+        # Its own drawing process is still use.
+        self.groups[42] = list(self.units.values())[-1].control_group + '/container'
+        self.whole(procs(121, 42))
+        self.assertTrue(self.tick(5)[aid].used)
+        self.whole(procs(121))
+        self.assertFalse(self.tick(5)[aid].used)
+        # Computing from a login session, or drawing from anywhere else, stays unknown.
+        self.whole(procs(121).replace('<type>G<', '<type>C<'))
+        self.assertNotIn(aid, self.tick(5))
+        for group in ('/system.slice/other.service', '/user.slice/user-1000.slice/user@1000.service/app.slice/x.service', None):
+            self.groups[121] = group
+            self.whole(procs(121))
+            self.assertNotIn(aid, self.tick(5), group)
+
     def test_mig_neighbour_parent_and_disappeared_slice(self):
         aid = self.unit(self.on_slice(M.A))
         self.provider.calls.clear()

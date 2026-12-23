@@ -4,7 +4,7 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 
 | 功能 | 入口 | 回归 |
 |---|---|---|
-| 调度、优先级/FIFO、抢占、指定 GPU、弹性、资源收尾 | `gpuq/coordinator.py`、`policy.py`、`sharing.py`、`hami.py` | `tests/gpuq-priority.test.py`、`gpuq-cancel-draining.test.py`、`gpuq-cgroup-descendants.test.py` |
+| 调度、优先级/FIFO、抢占、指定 GPU、弹性、资源收尾 | `gpuq/coordinator.py`、`policy.py`、`sharing.py`、`hami.py` | `tests/gpuq-priority.test.py`、`gpuq-preempt-draining.test.py`、`gpuq-cancel-draining.test.py`、`gpuq-cgroup-descendants.test.py` |
 | 归还后再次用卡、资源保护与日志 | `gpu_guard.py`、`gpu_idle.py`、`coordinator.py` | `tests/gpuq-idle-guard.test.py` |
 | 运行中整组显卡使用观察 | `gpu_idle.py`、`coordinator.py`、`mig.py` | `tests/gpuq-idle-observe.test.py` |
 | 闲置释放开关与整组租约归还 | `config.py`、`gpu_release.py`、`store.py`、`coordinator.py`、`mig_auto.py`、`gpu_metrics.py` | `tests/gpuq-idle-release.test.py` |
@@ -13,6 +13,14 @@ GPUQ 源码来自现役 a314 型协调器。节点使用系统 Python 3.10；任
 | SDK 进度、epoch checkpoint、重跑路径、batch 计算 | `progress.py`、`checkpoint.py`、`elastic.py` | `tests/gpuq-friction.test.py`、`gpuq-priority.test.py` |
 | 多机队列、原编号等待与重试 | `cluster.py`、`cluster_node.py`、`fleet.py` | `tests/gpuq-friction.test.py`、`gpuq-generic.test.py` |
 | 显式普通文件传输、dry-run、部分文件续传 | `sync.py`；平台目录传输仍为 `node/transfer-jobs.py` | `tests/gpuq-generic.test.py`、`gpuq-friction.test.py` |
+
+## 立即让位时主进程先退出
+
+任务选择立即让位（`now`），且调度器已送达 TERM 后，启动进程退出不代表整个容器已退出。控制组里还有子进程时，调度器等原宽限期结束，复查原服务实例和剩余进程，再对该服务执行 KILL。重启后遇到已经进入 `DRAINING` 的同类任务也沿用原期限，旧清理动作等进程退出后再执行。
+
+若原动作因主进程已退出、服务暂时找不到或先进入 `DRAINING` 而跳过，重新确认原实例和子进程后，沿用原动作编号重试。已记下 KILL 送达时间的动作只补记完成。借卡收回已经直接发送 KILL，不因主进程退出再发一次。
+
+控制组清空、显卡通过原有释放检查后，才归还租约。子目录读不到，或进程表已空但内核的 `cgroup.events` 仍显示有进程时，保留租约。任务沿用原重排策略，`on-preempt` 按原编号重新排队，可能从头运行。未送达 TERM 的立即让位、普通退出和等待保存进度的任务不触发这项补救。
 
 ## 运行中的显卡观察
 

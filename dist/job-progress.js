@@ -43,6 +43,29 @@ export function releaseObservation(job,result){
   return {attemptId:attempt.id,ordinal:attempt.ordinal,reason:'idle',releasedAt:row.released_at,gpuCount:row.gpu_count};
 }
 
+export const PREPARE_NOTICE='正在准备运行环境，第一次可能要十几分钟';
+export function normalizePreparation(value){
+  if(!object(value)||!['PREPARING','FAILED'].includes(value.state))return null;
+  const step=clean(value.step,40),message=clean(value.message,400);
+  if(!step&&!message)return null;
+  return {state:value.state,step,message,
+    ...(typeof value.retryable==='boolean'?{retryable:value.retryable}:{}),
+    ...(Number.isSafeInteger(value.attempt)&&value.attempt>0?{attempt:value.attempt}:{}),
+    ...(Number.isSafeInteger(value.maxAttempts)&&value.maxAttempts>0?{maxAttempts:value.maxAttempts}:{}),
+    ...(age(value.startedAt)!==null?{startedAt:age(value.startedAt)}:{}),
+    ...(age(value.updatedAt)!==null?{updatedAt:age(value.updatedAt)}:{})};
+}
+export function preparationText(job){
+  const p=job?.preparation;
+  if(!p)return '';
+  if(p.state==='PREPARING'&&['STARTING','RUNNING'].includes(job.state)&&!job.cancelRequested){
+    const detail=p.step==='load_image'?'导入基础镜像':p.step==='pull_image'?(p.attempt>1?`下载基础镜像，第 ${p.attempt} 次尝试`:'下载基础镜像'):p.step==='create_container'?'创建运行环境':p.step==='wait'?'等待同项目运行环境准备':'';
+    return `${PREPARE_NOTICE}${detail?'（'+detail+'）':''}`;
+  }
+  if(p.state==='FAILED'&&job.state==='FAILED')return p.message||'准备运行环境失败，请查看日志后重试。';
+  return '';
+}
+
 export function applyJobFeedback(job,result){
   const release=releaseObservation(job,result);
   if(release){
@@ -51,6 +74,10 @@ export function applyJobFeedback(job,result){
   }else delete job.gpuRelease;
   job.progress=normalizeProgress(result.progress);
   job.latestAttempt=normalizeAttempt(result.latestAttempt)??(release?job.latestAttempt:null);
+  const preparation=normalizePreparation(result.preparation);
+  if(preparation&&(preparation.state==='FAILED'&&job.state==='FAILED'||preparation.state==='PREPARING'&&['STARTING','RUNNING'].includes(job.state)))
+    job.preparation=preparation;
+  else delete job.preparation;
 }
 
 // A cached native report is not a new observation. Age only the public view;
@@ -138,7 +165,7 @@ export function progressText(progress){
 export const backfillText=job=>job.backfillFor&&['STARTING','RUNNING','PREEMPTING'].includes(job.state)?'临时借用空卡，前序任务凑齐后按约定让位':'';
 
 export function feedbackKey(job){
-  return JSON.stringify([job.state,job.cancelRequested===true,job.error,job.queueReason,job.backfillFor,job.latestAttempt,job.progress?.stale,job.progress?.error,job.progress?.snapshot]);
+  return JSON.stringify([job.state,job.cancelRequested===true,job.error,job.queueReason,job.backfillFor,job.preparation,job.latestAttempt,job.progress?.stale,job.progress?.error,job.progress?.snapshot]);
 }
 
 export function submissionText(job){
@@ -146,12 +173,14 @@ export function submissionText(job){
   return job.state==='SUBMITTING'&&job.submissionState?clean(job.error,512)||'正在核对派发状态。':'';
 }
 export function jobFeedbackText(job){
-  const submission=submissionText(job);
-  const parts=[`${clean(job.name,64)||'train'} · ${clean(job.username,24)||'-'} · ${clean(job.id,256)||'-'}`,
-    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${submission||progressText(job.progress)}`];
+  const submission=submissionText(job),prep=preparationText(job);
+  const who=clean(job.submitter?.name||job.username,32)||'-';
+  const parts=[`${clean(job.name,64)||'train'} · ${who} · ${clean(job.id,256)||'-'}`,
+    `${clean(job.machine,128)||'待选服务器'} · ${clean(job.state,40)||'UNKNOWN'} · ${submission||(job.preparation?.state==='PREPARING'&&prep)||progressText(job.progress)}`];
   if(!submission&&['PENDING','QUEUED','SUBMITTING','PREPARING_DATA'].includes(job.state)&&job.queueReason)parts.push('排队原因：'+clean(job.queueReason,400));
   if(backfillText(job))parts.push(backfillText(job));
   if(!submission&&job.error)parts.push(clean(job.error,512));
+  else if(!submission&&prep&&job.preparation?.state==='FAILED')parts.push(clean(prep,512));
   const attempt=job.latestAttempt;
   if(attempt?.exitCode!==null&&attempt?.exitCode!==undefined)parts.push('退出码 '+attempt.exitCode);
   if(attempt?.failureReason)parts.push(attempt.failureReason);

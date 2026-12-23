@@ -87,6 +87,22 @@ export function migCardNote(gpu){
   return Number.isSafeInteger(count)&&count>0?`这张卡已切分成 ${count} 个实例（MIG），暂不参与整卡调度`:'这张卡已切分（MIG），暂不参与整卡调度';
 }
 
+export const loanHint=fresh=>fresh?'你们要用卡时，借用任务会立即让出。':'上次采样，当前占用未知。';
+export const borrowedTasks=host=>Array.isArray(host?.tasks)?host.tasks.filter(task=>task.source==='borrowed'):[];
+// Report the physical card (or the exact MIG slice), not per-process estimates.
+export function borrowedReadings(host,task,card){
+  return task.assignedGpuIndices.filter(index=>card==null||card===index).map(index=>{
+    const gpu=task.slice?hostSlices(host).find(s=>s.card===index&&s.jobId===task.id):host.gpus.find(g=>g.index===index);
+    return {index,memoryUsedMiB:gpu?.memoryUsedMiB??null,memoryTotalMiB:gpu?.memoryTotalMiB??null,utilization:gpu?.utilization??null};
+  });
+}
+export function borrowedText(task,readings){
+  const gib=n=>Number.isFinite(n)?(n/1024).toFixed(1):'未知';
+  const cards=readings.map(r=>'GPU '+r.index+(task.slice?' 半卡':'')+' · 显存 '+gib(r.memoryUsedMiB)+' / '+gib(r.memoryTotalMiB)+' GiB · 利用率 '+(Number.isFinite(r.utilization)?r.utilization+'%':'未知'));
+  const yielding=task.state==='PREEMPTING'?' · 让位收尾中':['CANCELING','DRAINING','CANCELED','FAILED','SUCCEEDED'].includes(task.state)?' · 收尾中':'';
+  return '借用 · '+task.name+' · '+task.submitter.name+yielding+' · '+cards.join('，');
+}
+
 // Half cards (MIG slices) a server's scheduler offers. Only a node that says it
 // supports them ever receives a slice job; an older node would run a whole card.
 export const sliceCapable=host=>Array.isArray(host?.gpuq?.capabilities)&&host.gpuq.capabilities.includes('mig-slice-v1');

@@ -14,14 +14,21 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;
 const short=id=>String(id||'').replace(/^amax-/,'');
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleDateString('zh-CN'):'时间未知';};
 export const directoryBytes=row=>!Number.isFinite(row?.size)?'未知':(row.complete===false?'至少 ':'')+bytes(row.size);
-export function datasetRows(rows){return rows.map(row=>`<div class="dr-row dr-ds" data-dataset-row="${esc(row.dataset)}"><div class="dr-main"><div class="dr-t mono">${esc(row.name||row.dataset)}</div><div class="dr-s">${esc(row.ownerName||row.uploadedBy||'上传人未知')} 上传 · ${esc(when(row.modifiedAt))}</div></div><div class="dr-s dr-hide-m" data-directory-size>${directoryBytes(row)}</div><div class="dr-s dr-hide-m mono">共用 · /datasets/${esc(row.dataset)}</div><div class="dr-acts"><button type="button" class="jr-link" data-dataset-open="${esc(row.dataset)}">浏览</button><button type="button" class="jr-link" data-dataset-download="${esc(row.dataset)}">下载</button><button type="button" class="jr-link danger" data-dataset-delete="${esc(row.dataset)}">删除</button></div></div>`).join('');}
-// One disk line of a server gauge; unknown capacity stays unknown.
+export function datasetRows(rows){return rows.map(row=>`<div class="dr-row dr-ds" data-dataset-row="${esc(row.dataset)}"><div class="dr-main"><div class="dr-t mono">${esc(row.name||row.dataset)}</div><div class="dr-s">${esc(row.ownerName||row.uploadedBy||'上传人未知')} 上传 · ${esc(when(row.modifiedAt))}</div></div><div class="dr-size" data-directory-size>${directoryBytes(row)}</div><div class="dr-s dr-hide-m mono">/datasets/${esc(row.dataset)}</div><div class="dr-acts"><button type="button" class="jr-link" data-dataset-open="${esc(row.dataset)}">浏览</button><button type="button" class="jr-link" data-dataset-download="${esc(row.dataset)}">下载</button><button type="button" class="jr-link danger" data-dataset-delete="${esc(row.dataset)}">删除</button></div></div>`).join('');}
+// One disk of a server as a dial: how much is used, with the free space inside the arc. Unknown capacity stays unknown.
+// The stroke scales with the drawing (no non-scaling-stroke): Chromium measures dashes in screen pixels otherwise,
+// and the arc would no longer match the number.
+const DIAL='M18.9 81.1A44 44 0 1 1 81.1 81.1';
+const dialHTML=(inside,{state='',fill=0}={})=>`<span class="storage-bar dr-dial${state}"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="${DIAL}"/>${fill>0?`<path class="on" d="${DIAL}" pathLength="100" stroke-dasharray="${fill} 200" data-fill="${fill}"/>`:''}</svg><span class="dr-dial-in">${inside}</span></span>`;
+// "4.9 TiB" with the number apart from its unit.
+const amount=text=>{const [number,unit]=String(text).split(' ');return unit?`<b>${number}</b> <small>${unit}</small>`:`<b>${number}</b>`;};
 export function gaugeDiskHTML(label,row,{loading=false}={}){
-  if(loading)return `<div class="dr-disk">${label} · 读取中<div class="dr-skbar"></div></div>`;
+  const role=`<span class="dr-role">${label}</span>`;
+  if(loading)return `<div class="dr-disk wait">${dialHTML('<span class="dr-skbar"></span><span class="sr-only">读取中</span>')}${role}</div>`;
   const known=Number.isFinite(row?.usedBytes)&&Number.isFinite(row?.availableBytes)&&Number.isFinite(row?.totalBytes)&&row.totalBytes>0;
-  if(!known)return `<div class="dr-disk unk">${label} · 未知<div class="storage-bar is-unknown"></div></div>`;
+  if(!known)return `<div class="dr-disk unk">${dialHTML('<span class="dr-unk">未知</span>',{state:' is-unknown'})}${role}</div>`;
   const low=row.availableBytes<64*1024**3,fill=Math.min(100,Math.max(0,row.usedBytes/row.totalBytes*100));
-  return `<div class="dr-disk${low?' warn':''}">${label} · 可用 <span class="num">${bytes(row.availableBytes)}</span>${low?' · <span class="storage-warning">空间不足</span>':''}<div class="storage-bar"><i data-fill="${fill}"></i></div></div>`;
+  return `<div class="dr-disk${low?' warn':''}">${dialHTML(`<span class="dr-k">可用</span><span class="num">${amount(bytes(row.availableBytes))}</span>`,{fill})}${low?'<span class="storage-warning">空间不足</span>':''}${role}</div>`;
 }
 // Where one disk's used space goes, from the node's per-project accounting.
 // The groups add up to the disk's used bytes; filesystem overhead may be a
@@ -40,12 +47,13 @@ export function diskGroups(disk){
 const MIX_HELP='按项目记账统计，各项相加等于已用。项目按创建人分组，含项目文件、任务输出和容器环境；镜像与容器引擎每人一份；数据集入口是机房导入暂存目录；外部目录是数据盘上不归平台管理的目录；未登记是还没有记账的文件；文件系统开销是日志和元数据。回收站里的内容仍计入原项目，清空后释放。';
 export function diskMixHTML(disk){
   const measured=Number.isFinite(disk?.usedBytes)&&Number.isFinite(disk?.totalBytes)&&disk.totalBytes>0;
-  const head=`<div class="dr-mix-head"><strong>空间构成</strong><span>${esc(diskLabel(disk||{}))}</span><span class="mono">${esc(disk?.mountPoint||'')}</span><span class="dr-flex"></span><span class="num">已用 ${bytes(measured?disk.usedBytes:null)} / ${bytes(measured?disk.totalBytes:null)}</span>${copyHelp('空间构成',MIX_HELP)}</div>`;
-  if(disk?.accounting!=='quota'||!Array.isArray(disk.items)||!measured)return `<section class="dr-mix">${head}<div class="dr-mix-bar is-unknown"></div><p class="dr-mix-note">${disk?.accounting==='unavailable'?'未开启项目记账，用量未知。':'用量未知，请稍后刷新。'}</p></section>`;
+  const head=`<div class="dr-mix-head"><strong>空间构成</strong><span>${esc(diskLabel(disk||{}))}</span><span class="mono">${esc(disk?.mountPoint||'')}</span>${copyHelp('空间构成',MIX_HELP)}</div>
+    <div class="dr-mix-free">${measured&&Number.isFinite(disk.availableBytes)?`<span class="num">${amount(bytes(disk.availableBytes))}</span><span class="dr-k">可用</span>`:'<span class="dr-unk">未知</span><span class="dr-k">可用</span>'}<span class="dr-mix-used">已用 ${bytes(measured?disk.usedBytes:null)} / ${bytes(measured?disk.totalBytes:null)}</span></div>`;
+  if(disk?.accounting!=='quota'||!Array.isArray(disk.items)||!measured)return `<section class="dr-mix">${head}<div class="dr-mix-parts"><div class="dr-mix-bar is-unknown"></div><p class="dr-mix-note">${disk?.accounting==='unavailable'?'未开启项目记账，用量未知。':'用量未知，请稍后刷新。'}</p></div></section>`;
   const groups=diskGroups(disk),trash=Number.isFinite(disk.trashBytes)&&disk.trashBytes>0;
   return `<section class="dr-mix">${head}
-    <div class="dr-mix-bar" role="img" aria-label="${esc(groups.map(group=>group.label+' '+bytes(group.size)).join('，'))}">${groups.filter(group=>group.size>0).map(group=>`<i data-k="${group.kind}" data-fill="${Math.min(100,group.size/disk.totalBytes*100)}" title="${esc(group.label+' '+bytes(group.size))}"></i>`).join('')}</div>
-    <ul class="dr-mix-legend">${groups.map(group=>`<li class="dr-mix-g" data-k="${group.kind}"><div class="dr-mix-line"><b></b><span>${group.label}</span><span class="num">${bytes(group.size)}</span></div>${group.rows.length?`<ul class="dr-mix-sub">${group.rows.map(row=>`<li><span${group.kind==='external'?' class="mono"':''}>${esc(row.label)}</span><span class="num">${bytes(row.size)}</span></li>`).join('')}</ul>`:''}</li>`).join('')}<li class="dr-mix-g" data-k="free"><div class="dr-mix-line"><b></b><span>可用</span><span class="num">${bytes(disk.availableBytes)}</span></div></li></ul>${trash?`<p class="dr-mix-note">其中回收站 ${bytes(disk.trashBytes)}，7 天内可恢复。</p>`:''}</section>`;
+    <div class="dr-mix-parts"><div class="dr-mix-bar" role="img" aria-label="${esc(groups.map(group=>group.label+' '+bytes(group.size)).join('，'))}">${groups.filter(group=>group.size>0).map(group=>`<i data-k="${group.kind}" data-fill="${Math.min(100,group.size/disk.totalBytes*100)}" title="${esc(group.label+' '+bytes(group.size))}"></i>`).join('')}</div>
+    <ul class="dr-mix-legend">${groups.map(group=>`<li class="dr-mix-g" data-k="${group.kind}"><div class="dr-mix-line"><b></b><span>${group.label}</span><span class="num">${bytes(group.size)}</span></div>${group.rows.length?`<ul class="dr-mix-sub">${group.rows.map(row=>`<li><span${group.kind==='external'?` class="mono" title="${esc(row.label)}"`:''}>${esc(row.label)}</span><span class="num">${bytes(row.size)}</span></li>`).join('')}</ul>`:''}</li>`).join('')}<li class="dr-mix-g" data-k="free"><div class="dr-mix-line"><b></b><span>可用</span><span class="num">${bytes(disk.availableBytes)}</span></div></li></ul>${trash?`<p class="dr-mix-note">其中回收站 ${bytes(disk.trashBytes)}，7 天内可恢复。</p>`:''}</div></section>`;
 }
 // One composition per data disk of the server; no disk reading stays unknown.
 export function storageMixHTML(projects){
@@ -66,10 +74,10 @@ export function ownerStorageRows(owners){
   if(!owners)return '<p class="storage-empty">未知：这台服务器还没有项目记账数据。</p>';
   if(!owners.length)return '<p class="storage-empty">还没有人占用空间。</p>';
   const largest=largestOf(owners.map(row=>row.total));
-  return owners.map(row=>`<div class="dr-row dr-ow" data-owner-row="${esc(row.ownerId)}"><div class="dr-main"><div class="dr-t">${esc(row.ownerName||row.ownerId||'未知')}</div><div class="dr-s">项目 ${usageText(row.projects)} · 镜像与容器引擎 ${usageText(row.images)}</div></div>${sizeCell(row.total,largest)}<div class="dr-s" data-owner-total>${usageText(row.total)}</div></div>`).join('');
+  return owners.map(row=>`<div class="dr-row dr-ow" data-owner-row="${esc(row.ownerId)}"><div class="dr-main"><div class="dr-t">${esc(row.ownerName||row.ownerId||'未知')}</div><div class="dr-s">${[['项目',row.projects],['镜像与容器引擎',row.images]].filter(([,part])=>part.size!==0||!part.complete).map(([name,part])=>name+' '+usageText(part)).join(' · ')||'没有占用'}</div></div>${sizeCell(row.total,largest)}<div class="dr-s" data-owner-total>${usageText(row.total)}</div></div>`).join('');
 }
 // Bar widths go through CSSOM: the portal CSP blocks inline style attributes.
-const fills=root=>requestAnimationFrame(()=>{for(const bar of root.querySelectorAll('[data-fill]'))bar.style.width=bar.dataset.fill+'%';});
+const fills=root=>requestAnimationFrame(()=>{for(const bar of root.querySelectorAll('[data-fill]:not(path)'))if(bar.closest('.jr-prog'))bar.style.transform=`scaleX(${bar.dataset.fill/100})`;else bar.style.width=bar.dataset.fill+'%';});
 // The cover slides off only after fills() has set the widths.
 const reveal=node=>requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('on')));
 const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
@@ -102,7 +110,7 @@ export function datasetsUI(store,toast){
           const volume=kind=>result.volumes?.find(row=>row.kind===kind),shared=volume('shared'),datasets=meter.querySelector('[data-volume="datasets"]');
           meter.querySelector('[data-volume="workspace"]').innerHTML=gaugeDiskHTML(diskLabel(shared||volume('workspace')||{kind:'workspace'}),shared||volume('workspace'));
           datasets.hidden=!!shared;datasets.innerHTML=shared?'':gaugeDiskHTML(diskLabel(volume('datasets')||{kind:'datasets'}),volume('datasets'));fills(meter);
-          find('[data-ds-where]').textContent=' · '+diskMediaLabel((shared||volume('datasets'))?.media)+' /datasets';
+          find('[data-ds-where]').textContent=diskMediaLabel((shared||volume('datasets'))?.media)+' /datasets';
         }
         if(first||!snapshot.refreshing){
           {const place=find('[data-storage-projects]'),owners=find('[data-storage-owners]'),result=snapshot.projects;
@@ -133,7 +141,7 @@ export function datasetsUI(store,toast){
         first=false;await new Promise(resolve=>setTimeout(resolve,1000));
       }while(current());
     }catch(error){if(current()){
-      meter.querySelector('[data-volume="workspace"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'workspace'}));meter.querySelector('[data-volume="datasets"]').hidden=false;meter.querySelector('[data-volume="datasets"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'datasets'}));find('[data-ds-where]').textContent=' · /datasets';
+      meter.querySelector('[data-volume="workspace"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'workspace'}));meter.querySelector('[data-volume="datasets"]').hidden=false;meter.querySelector('[data-volume="datasets"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'datasets'}));find('[data-ds-where]').textContent='/datasets';
       for(const list of ['projects','datasets','owners'])find(`[data-storage-${list}]`).innerHTML='<p class="storage-empty">未知，请刷新重试。</p>';find('[data-storage-mix]').innerHTML='';
       node.dataset.checkedAt='';find('[data-storage-caption]').textContent='统计时间未知';toast(error.message);
     }}finally{if(current()){node.dataset.loading='false';find('[data-storage-refresh]').disabled=false;controls();}}
@@ -147,18 +155,18 @@ export function datasetsUI(store,toast){
     controls();
   }
   async function browse(target='.',next=false){const token=operationTurn;path=target;q('[data-dataset-current]').textContent=selected+(path==='.'?'':' / '+path);q('[data-dataset-files]').hidden=false;if(!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">读取中…</p>';let page;try{page=await store.call('files.list',{...scope(),path,limit:1000,...(next&&cursor?{cursor}:{})});}catch(error){if(token===operationTurn&&!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">文件列表未知，请重试。</p>';throw error;}if(token!==operationTurn)return;cursor=page.hasMore?page.nextCursor:null;const html=(page.entries||[]).filter(row=>['file','directory'].includes(row.type)).map(row=>`<button type="button" class="pr-file dr-file" data-file-path="${esc(filePath(path,row.name))}" data-file-type="${row.type}"><span class="pr-file-name mono">${esc(row.name)}${row.type==='directory'?'/':''}</span><span class="pr-file-size">${row.type==='file'?transferBytes(row.size):'目录'}</span><span class="pr-file-get">${row.type==='file'?'下载':'打开'}</span></button>`).join('');if(next)q('[data-dataset-file-list]').insertAdjacentHTML('beforeend',html);else q('[data-dataset-file-list]').innerHTML=html||'<p class="storage-empty">空目录。</p>';q('#dataset-file-up').hidden=path==='.';q('#dataset-file-more').hidden=!cursor;q('[name=upload-dataset]').value=selected;}
-  function openDataset(dataset){selected=dataset;void run(async()=>{await browse();q('[data-dataset-files]').scrollIntoView({block:'nearest',behavior:'smooth'});});}
+  function openDataset(dataset){selected=dataset;card(machine())?.querySelector('[data-storage-datasets]').after(q('[data-dataset-files]'));void run(async()=>{await browse();q('[data-dataset-files]').scrollIntoView({block:'nearest',behavior:'smooth'});});}
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();
-    section.innerHTML=`${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}<div class="dr-gauges">${machines.map(row=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" aria-pressed="false"><div class="dr-nm">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>
+    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}<div class="dr-gauges">${machines.map(row=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>
       <div class="dr-cards">${machines.map(row=>`<article class="dr-machine" data-storage-machine="${esc(row.id)}" hidden>
         <div class="dr-mixes" data-storage-mix aria-label="空间构成"></div>
-        <div class="dr-toolbar"><h2>${esc(short(row.id))} 上的数据集<span class="dr-where" data-ds-where> · /datasets</span></h2><span class="dr-flex"></span><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-refresh>刷新</button><a class="jr-link" href="#datasets/transfers">传输</a><button type="button" class="jr-link" data-storage-trash>回收站</button></div>
+        <div class="dr-toolbar"><h2>数据集</h2><span class="dr-where">${esc(short(row.id))} · <span data-ds-where>/datasets</span></span><span class="dr-flex"></span><span class="dr-stat"><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-refresh>刷新</button></span><span class="dr-tools"><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-trash>回收站</button></span></div>
         <div class="dr-rows" data-storage-datasets data-dataset-list></div>
-        <div class="dr-toolbar dr-gap"><h2>项目容器 · /workspace</h2><span class="dr-flex"></span><span class="jr-hint">按合计排序 · 后台定时统计</span>${copyHelp('项目用量','合计是项目文件、它在这台服务器上的任务输出和它自己的容器环境之和，与项目设置和 gpuctl project quota 同一份统计。共用项目同时显示创建人。读不全的标至少，读不到的显示未知。删除可能影响正在运行的任务。')}</div>
-        <div class="dr-rows" data-storage-projects></div>
-        <div class="dr-toolbar dr-gap"><h2>按人汇总</h2><span class="dr-flex"></span>${copyHelp('按人汇总','每人名下的项目（按创建人，含回收站里尚未清空的项目）加上本人的镜像与容器引擎，合计这台服务器所有数据盘。有盘未开启项目记账时标至少。')}</div>
-        <div class="dr-rows" data-storage-owners></div>
+        <div class="dr-split"><section><div class="dr-toolbar"><h2>项目容器</h2><span class="dr-where">/workspace · 按合计排序</span><span class="dr-flex"></span>${copyHelp('项目用量','合计是项目文件、它在这台服务器上的任务输出和它自己的容器环境之和，与项目设置和 gpuctl project quota 同一份统计。共用项目同时显示创建人。读不全的标至少，读不到的显示未知。删除可能影响正在运行的任务。')}</div>
+        <div class="dr-rows" data-storage-projects></div></section>
+        <section><div class="dr-toolbar"><h2>按人汇总</h2><span class="dr-flex"></span>${copyHelp('按人汇总','每人名下的项目（按创建人，含回收站里尚未清空的项目）加上本人的镜像与容器引擎，合计这台服务器所有数据盘。有盘未开启项目记账时标至少。')}</div>
+        <div class="dr-rows" data-storage-owners></div></section></div>
       </article>`).join('')}</div>
       <section class="dr-browse" data-dataset-files hidden><div class="dr-toolbar"><h2 class="mono" data-dataset-current></h2><span class="dr-flex"></span><button type="button" class="jr-link" id="dataset-file-up" hidden>← 上一级</button><button type="button" class="jr-link" data-browse-close>收起</button></div><div class="dr-files" data-dataset-file-list></div><button type="button" class="jr-btn ghost" id="dataset-file-more" hidden>下一页</button></section>
       <p class="dr-status" data-dataset-status role="status"></p>

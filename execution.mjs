@@ -13,7 +13,7 @@ import {maintainTaskNotes} from './community.mjs';
 import {projectCall,projectReference,validateProjectFile,UUID} from './projects.mjs';
 import {personalCardQuotaExempt} from './job-submission.mjs';
 import {assertMachineAccess} from './machine-access.mjs';
-import {checkBorrowing} from './teams.mjs';
+import {checkBorrowing,teamHost} from './teams.mjs';
 import {gpuCardUsage as usage,drainingResources,isCpuOnly,occupiesGpu} from './dist/gpu-allocation.js';
 import {terminalNativeObservation,unavailableObservation,portalTerminalSnapshot,jobCompletion,confirmedUndispatched} from './job-observation.mjs';
 import {beginTransferUpload} from './transfers.mjs';
@@ -209,6 +209,7 @@ export function installExecution(service,bridge){
     cycle=current;service.reconciling=true;pump();return current.promise;
   };
   if(bridge){service.executionTimer=setInterval(()=>{service.reconcile().catch(()=>{});service.refreshStorage?.(true).catch(()=>{});
+    service.retryMemberOciCleanup?.().catch(()=>{});
     service.enqueue(()=>service.collectJobHistory()).catch(()=>{});},15000);service.executionTimer.unref();}
 }
 // Presentation only: never persist these deductions or use them for admission.
@@ -216,6 +217,16 @@ export function installExecution(service,bridge){
 // proof of free cards, a sharing limit, or a new dispatch opportunity.
 export function pendingJobReason(service,job,now=Date.now()){
   if(job.notSubmitted||job.state==='SUBMITTING'&&job.dispatchPending!==true&&!job.nodeJobId)return null;
+  const reason=queueDetail(service,job,now);
+  // The scheduler restores the requested policy on requeue. Even a job whose
+  // original policy was "never" can be back in the queue after a P0 eviction.
+  if(job.state!=='PENDING'||job.cancelRequested||job.latestAttempt?.state!=='PREEMPTED')return reason;
+  const queued='已按原编号自动重新排队，轮到且有足够空卡时会自动启动。';
+  if(reason?.startsWith('checkpointed for automatic scale-up '))return reason;
+  if(!reason||reason.startsWith('preempted immediately by ')||reason.startsWith('checkpointed and preempted by '))return queued;
+  return queued+reason;
+}
+function queueDetail(service,job,now){
   const reported=typeof job.queueReason==='string'&&job.queueReason.trim()?job.queueReason:null;
   if(!['PENDING','QUEUED','SUBMITTING'].includes(job.state)||job.cancelRequested)return reported;
   if(reported)return reported;
@@ -223,7 +234,8 @@ export function pendingJobReason(service,job,now=Date.now()){
     const waiting=job.after.filter(item=>service.jobReference(item.id)?.state!=='SUCCEEDED');
     if(waiting.length)return '等待依赖：'+waiting.map(item=>item.name||item.id).join('、');
   }
-  const snapshot=service.gpuq,host=snapshot?.hosts?.find(h=>h.id===job.machine);
+  const snapshot=service.gpuq,sample=snapshot?.hosts?.find(h=>h.id===job.machine);
+  const host=service.team&&sample?teamHost(sample):sample;
   const observed=Date.parse(snapshot?.checkedAt),age=now-observed;
   const fresh=snapshot?.stale===false&&Number.isFinite(age)&&age>=-30000&&age<=180000&&host?.reachable===true&&host.gpuq?.connected===true;
   const machine=service.machines.find(m=>m.id===job.machine),jobs=service.store.jobs||[];

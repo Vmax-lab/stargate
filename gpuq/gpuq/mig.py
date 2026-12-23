@@ -236,12 +236,13 @@ def _complete_processes(gpu: Any, rows: list[Any]) -> bool:
 
 def parse_query(text: str, *, tables: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Card UUID -> {"devices": {MIG device index: (GI, CI, total, used)},
-    "processes": [(GI, CI, pid, used MiB)]} from ``nvidia-smi -q -x``."""
+    "processes": [(GI, CI, pid, used MiB)]} from ``nvidia-smi -q -x``.
+    Rows in ``tables`` also say whether the process only draws (type G)."""
     result: dict[str, dict[str, Any]] = {}
     root = ElementTree.fromstring(text)
     for gpu in root.iter("gpu"):
         card = (gpu.findtext("uuid") or "").strip()
-        devices, processes = {}, []
+        devices, processes, drawing = {}, [], []
         found = gpu.find("mig_devices")
         for device in (found if found is not None else ()):
             index = _number(device.findtext("index"))
@@ -262,8 +263,10 @@ def parse_query(text: str, *, tables: dict[str, Any] | None = None) -> dict[str,
                     pid,
                     _number(process.findtext("used_memory")),
                 ))
+                drawing.append((process.findtext("type") or "").strip() == "G")
         if tables is not None:
-            tables[card] = processes if card not in result and _complete_processes(gpu, processes) else None
+            tables[card] = ([(*row, draws) for row, draws in zip(processes, drawing)]
+                            if card not in result and _complete_processes(gpu, processes) else None)
         result[card] = {"devices": devices, "processes": processes}
     return result
 
@@ -404,6 +407,23 @@ def live_slice(coordinator: Any, uuid_value: str) -> Slice | None:
     if item and item.card_uuid not in state.problems and uuid_value not in state.gone:
         return item
     return None
+
+
+_LOGIN_SESSION = re.compile(r"/user\.slice/user-\d+\.slice/session-[^/]+\.scope(?:/.*)?")
+
+
+def desktop(coordinator: Any, pid: int, draws: bool) -> bool:
+    """The machine's own display server. It sits on every card and no run owns it.
+
+    Runs never live in a login session; an unreadable owner stays unknown.
+    """
+    if not draws:
+        return False
+    try:
+        group = coordinator.cgroup_for_pid(pid)
+    except Exception:  # noqa: BLE001 - an unknown owner stays on the card
+        return False
+    return isinstance(group, str) and _LOGIN_SESSION.fullmatch(group) is not None
 
 
 def owner_lookup(coordinator: Any, statuses: dict[str, Any] | None) -> Any:

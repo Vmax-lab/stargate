@@ -112,7 +112,7 @@ test('the node supersedes forecasts, restoration clears the reason',()=>{
   const result={state:'RUNNING',schedulerPriority:0,serverCap:{limit:4,used:4,requestedPriority:3,limited:true,idle:false}};
   assert.match(capMessage(job,userId),/预计/);
   schedulerResult(job,result);
-  assert.match(capMessage(job,'peer',{priority:true}),/已记下 P3.*提交人.*最低 P0.*被打断后从头重跑，可能覆盖同名输出/);
+  assert.match(capMessage(job,'peer',{priority:true}),/已记下 P3.*提交人.*最低 P0.*被打断后按原编号自动排队，轮到且有空卡时从头重跑，可能覆盖同名输出/);
   assert.doesNotMatch(capMessage(job,userId),/预计/);
   assert.match(capMessage({...job,interactive:true},userId),/超额，可能随时被关闭/);
   schedulerResult(job,{...result,schedulerPriority:3,serverCap:{...result.serverCap,limited:false}});

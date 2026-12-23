@@ -1,6 +1,7 @@
 import {readFile,stat} from 'node:fs/promises';
 import {randomInt} from 'node:crypto';
 import {MACHINES} from './dist/model.js';
+import {teamHost} from './teams.mjs';
 import {taskCatalog} from './task-catalog.mjs';
 import {canUseMachine} from './machine-access.mjs';
 
@@ -25,7 +26,7 @@ function gpuStatus(gpu){
   const raw=Array.isArray(gpu.processes)?gpu.processes:[],valid=raw.filter(p=>p&&Number.isSafeInteger(p.pid)&&p.pid>0&&p.pid<=2147483647),incomplete=valid.length!==raw.length||valid.length>128;
   return {...gpuMetrics(gpu),processesAvailable:gpu.processesAvailable===true&&!incomplete,
     ...(incomplete?{processesError:'GPU process list incomplete'}:gpu.processesError?{processesError:text(gpu.processesError)}:{}),
-    processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
+    processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:p.type==='graphics'?'graphics':'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
 }
 
 // Only for local observers. Keep this round's collector result separate from
@@ -98,7 +99,8 @@ export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES,anonym
   return {...snapshot,hosts:machines.map(machine=>{
     const canUse=canUseMachine(user,machine.id);
     if(!canUse&&anonymousBusyDisplay)return anonymousHost(machine);
-    const source=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
+    const sample=snapshot.hosts.find(host=>host.id===machine.id)||{id:machine.id,reachable:false,gpus:[],gpuq:{connected:false,jobs:[]}};
+    const source=context?.team?teamHost(sample,canUse?context.team:null):sample;
     if(!canUse)return metricsHost(source);
     // Another team's jobs on a shared server: the card stays in use, without a name.
     const hidden=new Set(context?.hidden?(source.gpuq?.jobs||[]).filter(context.hidden).map(job=>job.id):[]);
@@ -112,7 +114,7 @@ export function visibleGPUQStatus(snapshot,user,context,machines=MACHINES,anonym
       const task=catalog?.byNode.get(process.scheduling?.jobId);
       return {...structuredClone(process),...(task?{task}:{})};
     })}));
-    if(catalog)base.tasks=catalog.tasks;
+    if(catalog)base.tasks=context.team?catalog.tasks.concat(host.tasks):catalog.tasks;
     delete base.hostCommand;
     return base;
   })};

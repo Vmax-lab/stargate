@@ -73,9 +73,11 @@ export async function inspectGeometry(page, specification = {}) {
         add('compact-search', [node], {height:value.height,fontSize:getComputedStyle(node).fontSize,expectedHeight:40,expectedFontSize:14});
       if (phone && !compactSearch && value.height < 44 - tolerance)
         add('touch-height', [node], {height: value.height, minimum: 44});
+      // The jobs toolbar and its primary action share a single 44px row even on desktop.
+      const allowed = node.matches('.jr-toolbar *, #jobs-new') ? [44] : [32, 40, 48];
       if (!phone && node.matches('button,input,select') && !isRow(node) &&
-          ![32, 40, 48].some(height => Math.abs(value.height - height) <= tolerance))
-        add('control-step', [node], {height: value.height, allowed: [32, 40, 48]});
+          !allowed.some(height => Math.abs(value.height - height) <= tolerance))
+        add('control-step', [node], {height: value.height, allowed});
       if (value.width < 1 || value.height < 1) add('empty-target', [node], {width: value.width, height: value.height});
     }
     for (const selectors of spec.leftEdges || []) {

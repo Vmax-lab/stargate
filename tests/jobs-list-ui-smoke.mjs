@@ -64,6 +64,14 @@ try{
     await released.click();
     const note=page.locator('.jr-drawer.on .jr-hint').filter({hasText:'已释放显卡'});
     await note.waitFor();
+    await page.locator('.jr-drawer.on [data-cancel]').click();
+    const confirm=page.locator('.sg-confirm[open]');
+    await confirm.locator('[data-confirm-go]').waitFor();
+    assert.ok(await confirm.evaluate(n=>{
+      const back=n.querySelector('[data-confirm-back]'),a=back.getBoundingClientRect(),b=n.querySelector('[data-confirm-go]').getBoundingClientRect();
+      return document.activeElement===back&&(b.left-a.right>=7||b.top-a.bottom>=7);
+    }),'the safe default and its focus ring stay clear of the destructive action');
+    await confirm.locator('[data-confirm-back]').click();await confirm.waitFor({state:'hidden'});
     assert.match(await note.innerText(),/任务继续以仅 CPU 运行.*原申请1 张/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.keyboard.press('Escape');
@@ -74,17 +82,34 @@ try{
     const checking=page.locator('.jr-row',{hasText:'checking'});
     assert.match(await checking.locator('.jr-word').innerText(),/待核对/);
     await checking.click();
-    assert.doesNotMatch(await page.locator('.jr-drawer.on .jr-hud').innerText(),/排队中|等待调度器/);
+    const check=page.locator('.jr-drawer.on');
+    assert.doesNotMatch(await check.locator('.jr-hud').innerText(),/已等待|排队中|等待调度器/);
+    assert.match(await check.locator('.jr-next').innerText(),/按原编号查询/);
+    assert.equal(await check.locator('.jr-trk li.unk .jr-k').innerText(),'排队');
+    assert.equal(await check.locator('[data-priority]').count(),0);
     await page.keyboard.press('Escape');
     const refusal=page.locator('.jr-row',{hasText:'refused'});
     assert.match(await refusal.locator('.jr-word').innerText(),/未派发/);
     await refusal.click();
     const detail=page.locator('.jr-drawer.on');
-    assert.match(await detail.locator('.jr-next').innerText(),/24448 MiB/);
+    assert.match(await detail.locator('.jr-next').innerText(),/24481 MiB.*24448 MiB/);
+    // Stop at submission. On phones a full failure caption here would overlap the next stage.
+    const track=detail.locator('.jr-trk');
+    assert.equal(await track.locator('li:first-child.end-err').count(),1);
+    assert.ok(await track.evaluate(node=>{
+      const [submit,queue]=[...node.querySelectorAll('.jr-k')].map(label=>label.getBoundingClientRect());
+      return submit.right<=queue.left;
+    }),'submission and queue labels fit '+width);
+    assert.equal(await detail.locator('.jr-sky .ahead').count(),0);
+    await detail.locator('[data-log]').filter({hasText:'没有运行日志'}).waitFor();
     assert.doesNotMatch(await detail.locator('.jr-next').innerText(),/日志末尾/);
     await detail.locator('[data-tab=diag]').click();
     await detail.locator('.diagnostic-summary').waitFor();
     assert.match(await detail.locator('.diagnostic-summary').innerText(),/24448 MiB/);
+    await detail.locator('[data-recover="jobs.watch"]').click();
+    await detail.locator('[data-native-observation]').filter({hasText:'未运行训练'}).waitFor();
+    await detail.locator('[data-recover="jobs.completion"]').click();
+    assert.match(await detail.locator('[data-job-completion]').innerText(),/未派发.*24448 MiB/);
     assert.ok(await detail.evaluate(node=>node.scrollWidth<=node.clientWidth),'refusal fits '+width);
     await page.keyboard.press('Escape');
     // A search narrows the rows, not the band.
@@ -97,9 +122,9 @@ try{
     assert.match(await progress('long-running').innerText(),/未上报/);
     assert.equal(await progress('queued').evaluate(node=>node.classList.contains('na')),true);
     assert.match(await page.locator('.jr-row',{hasText:'long-running'}).locator('.jr-when').innerText(),/^T\+00:40:\d\d$/);
-    // Key controls are at least 44px at every width; the run pulse is running.
+    // Key controls are at least 44px at every width; a running dot beats once per new sample, so nothing on the page repeats without end.
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#jobs-room .jr-seg button,#jobs-room .jr-search,#jobs-new,#jobs-history-trash,#jobs-room .jr-row')].filter(el=>el.offsetParent&&(el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44)).map(el=>el.textContent.trim()||el.className)),[],'small targets at '+width);
-    assert.equal(await page.locator('.jr-row .jr-dot.run').evaluate(node=>getComputedStyle(node,'::after').animationName),'jr-ping');
+    assert.deepEqual(await page.evaluate(()=>document.getAnimations().filter(motion=>motion.effect.getTiming().iterations===Infinity).map(motion=>motion.animationName)),[]);
     // Keyboard: the row shows a ring, Enter opens the drawer with focus inside and the page behind inert; Escape gives focus back.
     const row=page.locator('.jr-row',{hasText:'failed'});await row.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
     assert.match(await row.evaluate(node=>getComputedStyle(node).boxShadow),/2px/);
@@ -108,19 +133,31 @@ try{
     assert.equal(await page.evaluate(()=>document.querySelector('.shell').inert),true);
     // Drawer: readouts and a track instead of arcs (no SVG circles), a plain scrim, 44px controls, only transform and opacity move.
     const drawer=page.locator('.jr-drawer.on');await page.waitForTimeout(300);
-    assert.equal(await drawer.locator('circle').count(),0);assert.equal(await drawer.locator('.jr-ro').count(),4);
+    assert.equal(await drawer.locator('circle').count(),0);assert.equal(await drawer.locator('.jr-ro').count(),1,'a finished task has its duration and no empty readings');
     assert.match(await drawer.locator('.jr-trk li.end-err').innerText(),/结束 · 失败/);
     assert.equal(await page.locator('.jr-scrim').evaluate(node=>getComputedStyle(node).backdropFilter),'none');
     assert.deepEqual(await drawer.evaluate(node=>[...node.querySelectorAll('.jr-dr-acts button,.jr-tabs button,.jr-next button')].filter(el=>el.getBoundingClientRect().height<44||el.getBoundingClientRect().width<44).map(el=>el.textContent.trim()||el.getAttribute('aria-label'))),[]);
     assert.deepEqual([...new Set(await page.evaluate(movingProperties))],[]);
     assert.equal(await drawer.evaluate(node=>getComputedStyle(node).transitionProperty),'transform');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll with the drawer open at '+width);
-    // The copy-link button is first in the drawer, shows a focus ring, and copies the task's own address.
+    // The server's name comes first and leads to its cards; then the copy-link button, which shows a focus ring, and copies the task's own address.
+    await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>'seeServer' in (document.activeElement?.dataset||{})),true);
     await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>'copyLink' in (document.activeElement?.dataset||{})),true);
     assert.match(await page.evaluate(()=>{const style=getComputedStyle(document.activeElement);return style.outlineStyle+' '+style.outlineWidth;}),/solid 2px/);
     await page.evaluate(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:text=>{window.copied.push(text);return Promise.resolve();}}});});
     await page.keyboard.press('Enter');await page.waitForFunction(()=>window.copied?.length===1);
     assert.equal(await page.evaluate(()=>window.copied[0]),origin+'/#jobs/'+failedId);
+    // The task drawer uses ordinary Tab stops, unlike the diagnostics sheet's roving tabindex.
+    await drawer.locator('[data-tab=log]').focus();
+    await page.keyboard.press('Tab');
+    const output=drawer.locator('[data-tab=out]');
+    assert.ok(await output.evaluate(n=>{
+      const s=getComputedStyle(n);
+      return n.matches(':focus-visible')&&s.outlineStyle==='solid'&&parseFloat(s.outlineWidth)>=2&&s.outlineColor==='rgb(237, 238, 240)';
+    }));
+    await page.keyboard.press('Enter');assert.equal(await output.getAttribute('aria-selected'),'true');
+    await page.keyboard.press('Shift+Tab');await page.keyboard.press('Enter');
+    assert.equal(await drawer.locator('[data-tab=log]').getAttribute('aria-selected'),'true');
     await page.keyboard.press('Escape');await page.locator('.jr-drawer.on').waitFor({state:'detached'}).catch(()=>{});
     await page.waitForFunction(()=>!document.querySelector('.jr-drawer.on'));
     assert.equal(await page.evaluate(()=>document.activeElement?.closest('.jr-row')?.textContent.includes('failed')),true,'focus returns to the row');

@@ -35,16 +35,25 @@ test('the dark theme uses the v2 colours, and Porcelain is unchanged',async()=>{
   assert.equal(light['--bg'],'#F3F3F0');assert.equal(light['--ink'],'#0B0C0E');assert.equal(light['--ink-3'],'#63656C');
 });
 
-test('text colours meet AA on every dark surface, controls meet 3:1, and ink-4 is never text',async()=>{
+// Only the subject itself may be disabled. Neither :not(:disabled) nor a disabled ancestor is enough.
+const disabledOnly=selector=>selector.replace(/:is\([^()]*\)/g,'*').split(',').every(part=>
+  /(?::disabled|\[aria-disabled=["']?true["']?\])$/.test(part.trim()));
+
+test('a disabled selector cannot exempt an enabled control from text contrast',()=>{
+  assert.ok(disabledOnly('.sb :is(.button,.jr-btn):disabled, .chat-send[aria-disabled=true]'));
+  for(const selector of ['button:not(:disabled)','button:disabled, a','fieldset:disabled button','fieldset:disabled :is(input,select)','button[aria-disabled=false]'])
+    assert.equal(disabledOnly(selector),false,selector);
+});
+
+test('text colours meet AA on every dark surface, controls meet 3:1, and ink-4 text is disabled',async()=>{
   const dark=tokens(await read('starbase-tokens.css'),'.sb'),value=name=>resolve(dark,dark[name]);
   for(const surface of ['--bg','--bg-1','--bg-2','--bg-3'])for(const text of ['--ink','--ink-2','--ink-3','--run','--queue','--prep','--err'])
     assert.ok(contrast(value(text),value(surface))>=4.5,`${text} on ${surface}`);
   assert.ok(contrast(value('--line-ctl'),value('--bg-2'))>=3,'control borders');
-  // .ghost only ever sits on .jr-btn, which sets its own colour.
   for(const path of await files(dist,/\.css$/)){
     if(relative(dist,path).startsWith('themes'))continue;
-    for(const rule of rules(await readFile(path,'utf8')))if(rule.selector!=='.ghost')
-      assert.doesNotMatch(rule.body,/(?<![-a-z])color:var\(--ink-4\)/,`${relative(dist,path)} ${rule.selector}`);
+    for(const rule of rules(await readFile(path,'utf8')))if(!disabledOnly(rule.selector))
+      assert.doesNotMatch(rule.body,/(?:^|;)\s*(?:color|--btn-fg|--text-fg)\s*:\s*var\(--ink-4\)/,`${relative(dist,path)} ${rule.selector}`);
   }
 });
 

@@ -1,5 +1,5 @@
 // Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours and corners from the
-// tokens (a corner is a radius token, 0, or 50% for a round dot; no radius token is over 4px), never blur what is behind
+// tokens (a corner is a radius token, 0, or 50% for a round dot; ordinary corners are at most 8px), never blur what is behind
 // them, and only ever move transform and opacity (AGENTS §7). The few literals that must stay are listed below with the reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +18,6 @@ const ALLOWED=[
   {file:'admin-room',selector:'.sb .adm-qr img',value:'#fff'},
   // <html> sits outside .sb, where the tokens live; it paints the page before the stylesheets apply.
   {file:'shell',selector:'html',value:'#000'},
-  // A mask only reads alpha: #000 here means "fully shown", not a colour on screen.
-  {file:'resources',selector:'.sb:has(#page-resources:not([hidden])) .page-heading::before',value:'linear-gradient(#000 40%,transparent)'},
 ];
 // The guide is a standalone light document (no .sb, no app tokens): its palette is defined once, as :root custom properties.
 const PALETTE={guide:':root'};
@@ -34,16 +32,17 @@ const declarations=body=>body.split(';').map(part=>part.trim()).filter(Boolean).
 const colour=/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
 function topLevel(value){const parts=[];let depth=0,current='';for(const ch of value){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth){parts.push(current);current='';}else current+=ch;}parts.push(current);return parts.map(part=>part.trim());}
 const MOVING=new Set(['transform','opacity','visibility','none']);
-// The radius tokens each sheet can reach: the app's on .sb, the guide's own on :root. --r-pill is not a corner.
+// The app and the standalone guide have independent palettes.
 async function radii(){
   const own=async(file,selector)=>{
     const map=Object.fromEntries(blocks(await readFile(resolve(dist,file+'.css'),'utf8')).filter(block=>block.selector===selector).flatMap(block=>declarations(block.body)));
     const value=name=>{let v=map[name];for(let depth=0;depth<8&&/var\(/.test(v);depth++)v=v.replace(/var\((--[a-z0-9-]+)\)/g,(_,next)=>map[next]);return v;};
-    return Object.fromEntries(Object.keys(map).filter(name=>/^--r-/.test(name)&&name!=='--r-pill').map(name=>[name,value(name)]));
+    return Object.fromEntries(Object.keys(map).filter(name=>/^--r-/.test(name)).map(name=>[name,value(name)]));
   };
   return {app:await own('starbase-tokens','.sb'),guide:await own('guide',':root')};
 }
 const RADII=await radii();
+const SWITCH_PARTS={'--r-switch':'.sb .adm-tog::before','--r-knob':'.sb .adm-tog::after'};
 
 async function problems(name){
   const css=await readFile(resolve(dist,name+'.css'),'utf8'),found=[];
@@ -61,7 +60,9 @@ async function problems(name){
         const reach=RADII[name==='guide'?'guide':'app'];
         for(const part of value.split(/\s+/)){
           const token=/^var\((--r-[a-z0-9-]+)\)$/.exec(part);
-          if(!(part==='0'||part==='50%'||token&&token[1] in reach))found.push('radius '+where);
+          const allowed=token&&token[1] in reach&&token[1]!=='--r-pill'&&
+            (!(token[1] in SWITCH_PARTS)||(name==='admin-room'&&selector===SWITCH_PARTS[token[1]]));
+          if(!(part==='0'||part==='50%'||allowed))found.push('radius '+where);
         }
       }
       if(/^(-webkit-)?backdrop-filter$/.test(property)&&value!=='none')found.push('blur '+where);
@@ -80,11 +81,19 @@ test('page stylesheets take colours and corners from the tokens, no blur, motion
   assert.deepEqual(all,[]);
 });
 
-test('every radius token is at most 4px',async()=>{
+test('the B radius scale caps ordinary corners at 8px and keeps switch parts separate',async()=>{
+  const expected={xs:4,ctl:6,s:6,card:8,overlay:8,meter:2,switch:999,knob:999,pill:999};
+  for(const [key,px] of Object.entries(expected))assert.equal(RADII.app['--r-'+key],px+'px',key);
+  const tokens=await readFile(resolve(dist,'starbase-tokens.css'),'utf8');
+  assert.match(tokens,/--r-s:\s*var\(--r-ctl\)/);
+  const admin=blocks(await readFile(resolve(dist,'admin-room.css'),'utf8'));
+  for(const [token,selector] of Object.entries(SWITCH_PARTS))
+    assert.ok(admin.some(b=>b.selector===selector&&b.body.includes('border-radius:var('+token+')')),selector);
   assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
   for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
     const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-    assert.ok(px<=4,`${scope} ${name}: ${value}`);
+    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'))continue;
+    assert.ok(px<=(scope==='app'?8:4),`${scope} ${name}: ${value}`);
   }
 });
 

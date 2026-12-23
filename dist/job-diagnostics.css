@@ -2,14 +2,14 @@
 .diagnostic-tools [aria-pressed=true]{border-color:var(--ink);background:var(--bg-3)}
 .diagnostic-tools p{width:100%;font-size:13px;line-height:1.7;color:var(--ink-3)}
 .job-log-dialog [hidden]{display:none!important}
-.diagnostic-summary{padding:14px;background:var(--bg-1);color:var(--ink-2);border-radius:var(--r-s);line-height:1.8;font-size:14px}
+.diagnostic-summary{padding:14px;background:var(--bg-1);color:var(--ink-2);border-radius:var(--r-xs);line-height:1.8;font-size:14px}
 .diagnostic-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
 .diagnostic-metrics div{min-width:0}.diagnostic-metrics dt{font-size:12px;color:var(--ink-3)}
 .diagnostic-metrics dd{margin:5px 0 0;font:14px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}
 .diagnostic-history{overflow:auto;margin:14px 0 20px}.diagnostic-history table{width:100%;border-collapse:collapse;font-size:12px}
 .diagnostic-history th,.diagnostic-history td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 .diagnostic-history th{font-weight:600;color:var(--ink-3)}.diagnostic-history td:nth-child(2){font-family:ui-monospace,monospace;min-width:200px}
-.diagnostic-log{margin-top:10px;border:1px solid var(--line-2);border-radius:var(--r-s);padding:12px}
+.diagnostic-log{margin-top:10px;border:1px solid var(--line-2);border-radius:var(--r-xs);padding:12px}
 .diagnostic-log summary{cursor:pointer;font:12px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}
 .sb .job-log-dialog pre{border:1px solid var(--line-2);border-radius:var(--r-0);background:var(--code-bg);color:var(--ink-2)}
 .job-log-dialog h3{margin:18px 0 8px}.job-log-dialog .modal-head{flex-wrap:wrap}.job-log-dialog .button{white-space:normal}
