@@ -14,7 +14,7 @@ export function showPlaces(view,rows,patch){
   const at=new Map(rows.map(({key},index)=>[key,(index+.5)/rows.length-.5]));
   view.classList.toggle('many',rows.length>6);
   patch(view.querySelector('.sky-arc'),rows.map(({key,state,count=1})=>count>1?skyGroup(Array.from({length:Math.min(count,6)},(_,index)=>[state,key+index]),at.get(key),.6/rows.length):skyMark(state,at.get(key),key)).join(''));
-  patch(view.querySelector('.sky-names'),rows.map(({key,name,note=''})=>`<li data-key="${esc(key)}" data-x="${at.get(key).toFixed(4)}" data-w="${(1/rows.length).toFixed(4)}" title="${esc(name)}"><span>${esc(name)}</span>${note?`<small>${esc(note)}</small>`:''}</li>`).join(''));
+  patch(view.querySelector('.sky-names'),rows.map(({key,name,note=''})=>`<li data-key="${esc(key)}" data-x="${at.get(key).toFixed(4)}" data-w="${(1/rows.length).toFixed(4)}" title="${esc(name)}"><span>${esc(String(name).replace(/^amax-/,''))}</span>${note?`<small>${esc(note)}</small>`:''}</li>`).join(''));
   placeSky(view);return at;
 }
 // A stretch of the limb itself, lit from one place to another.

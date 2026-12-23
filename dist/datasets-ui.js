@@ -28,7 +28,7 @@ export function diskState(row){
   return {share:Math.min(1,Math.max(0,row.usedBytes/row.totalBytes)),low:row.availableBytes<64*1024**3};
 }
 export function gaugeDiskHTML(label,row,{loading=false}={}){
-  const role=`<span class="dr-role">${label}</span>`,{share,low}=diskState(row);
+  const role=`<span class="dr-role">${label.replace(/^(工作区|数据集)( · .*)$/,'$1<span class="dr-md">$2</span>')}</span>`,{share,low}=diskState(row);
   if(loading)return `<div class="dr-disk wait"><span class="dr-skbar"></span><span class="sr-only">读取中</span>${role}</div>`;
   if(share===null)return `<div class="dr-disk unk"><span class="dr-unk">未知</span>${role}</div>`;
   return `<div class="dr-disk${low?' warn':''}" title="已用 ${Math.round(share*100)}%"><span class="num"><span class="dr-k">可用</span> ${amount(bytes(row.availableBytes))}</span>${low?'<span class="storage-warning">空间不足</span>':''}${role}</div>`;
@@ -103,8 +103,9 @@ export function datasetsUI(store,toast){
   // Every server has its stretch of the limb and every disk a part of it: the light over it covers what is used. Dotted
   // is a disk that could not be read; one that is still being read has nothing on it yet.
   const disks=new Map(),fits=globalThis.ResizeObserver&&new ResizeObserver(fitNames);
-  // Side by side while there is room for every name and number; otherwise in rows under the limb.
-  function fitNames(){const view=section.querySelector('.dr-sky');if(!view?.clientWidth)return;const two=view.querySelector('[data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)');view.classList.toggle('list',view.clientWidth<720||view.querySelectorAll('[data-gauge]').length*(two?210:136)>view.clientWidth);}
+  // Every name stands under its own stretch, two disks side by side or one above the other; when even that is too wide
+  // the names stand in rows under the limb, and a number says which stretch is whose.
+  function fitNames(){const view=section.querySelector('.dr-sky');if(!view?.clientWidth)return;let two=false;for(const node of view.querySelectorAll('[data-gauge]')){const both=!!node.querySelector('[data-volume=datasets]:not([hidden])')&&!!node.querySelector('.dr-disk:not(.unk,.wait)');node.classList.toggle('two',both);two||=both;}const wide=view.clientWidth/view.querySelectorAll('[data-gauge]').length,list=view.clientWidth<720||wide<136;view.classList.toggle('list',list);view.classList.toggle('stack',!list&&two&&wide<210);}
   function drawDisks(){
     const arc=section.querySelector('.sky-arc');if(!arc)return;
     const gauges=[...section.querySelectorAll('[data-gauge]')],room=1/gauges.length,edge=Math.min(.012,room*.08);
@@ -196,7 +197,7 @@ export function datasetsUI(store,toast){
   }
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();
-    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}${machines.length?`<div class="sky-view dr-sky">${skyBand()}`:''}<div class="dr-gauges sky-names">${machines.map((row,index)=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" data-x="${((index+.5)/machines.length-.5).toFixed(4)}" data-w="${(1/machines.length).toFixed(4)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>${machines.length?'</div>':''}
+    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}${machines.length?`<div class="sky-view dr-sky">${skyBand()}`:''}<div class="dr-gauges sky-names">${machines.map((row,index)=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" data-x="${((index+.5)/machines.length-.5).toFixed(4)}" data-w="${(1/machines.length).toFixed(4)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}"><i class="dr-key" aria-hidden="true">${index+1}</i>${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>${machines.length?`<ol class="dr-keys sky-names" aria-hidden="true">${machines.map((row,index)=>`<li data-x="${((index+.5)/machines.length-.5).toFixed(4)}">${index+1}</li>`).join('')}</ol></div>`:''}
       <div class="dr-cards">${machines.map(row=>`<article class="dr-machine" data-storage-machine="${esc(row.id)}" hidden>
         <div class="dr-mixes" data-storage-mix aria-label="空间构成"></div>
         <div class="dr-toolbar"><h2>数据集</h2><span class="dr-where">${esc(short(row.id))} · <span data-ds-where>/datasets</span></span><span class="dr-flex"></span><span class="dr-stat"><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-refresh>刷新</button></span><span class="dr-tools"><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-trash>回收站</button></span></div>

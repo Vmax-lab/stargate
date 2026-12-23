@@ -108,7 +108,15 @@
 .sb .sky-arc i.person{bottom:3px;width:6px;height:6px;margin-left:-3px;border-radius:50%;transform-origin:50% calc(100% + 3px);background:var(--ray)}
 .sb .sky-arc i.person::after{bottom:-12px;width:30px;height:30px;margin-left:-15px;opacity:.75;background:radial-gradient(closest-side,color-mix(in srgb,var(--ray-glow) 60%,transparent),transparent)}
 .sb .sky-arc i.person.here{background:var(--dawn-2)}
-@media (max-width:759px){.sb .sky-view.stands{height:calc(var(--top) + 44px + 100cqw * .078)}.sb .stands.many .sky-names{display:none}}
+@media (max-width:759px){.sb .sky-view.stands{height:calc(var(--top) + 44px + 100cqw * .078)}
+ /* Many of them: the names take turns in two level rows, and one that needs a look says so with its colour. */
+ .sb .sky-view.stands.many{margin-bottom:var(--s-8)}
+ .sb .stands.many .sky-names li{max-width:calc(var(--w) * 200% - 4px);transform:translate(-50%,calc(100cqw * .075))}
+ .sb .stands.many .sky-names li:nth-child(even){transform:translate(-50%,calc(100cqw * .075 + 17px))}
+ .sb .stands.many .sky-names span{display:block;white-space:nowrap;text-overflow:ellipsis}
+ .sb .stands.many .sky-names li:has(small) span{color:var(--queue)}
+ .sb .stands.many .sky-names small{display:none}
+}
 /* Before signing in and after signing out one stands on the ground itself, where the opening leaves the limb: the sun is
    about to come up over the sign-in page, and it is night once one has left. */
 .sb .horizon{--k:1.5;--top:168px;--sun:.66;--day:.75;height:auto;margin:-120px 0 0;overflow:hidden;pointer-events:none}
