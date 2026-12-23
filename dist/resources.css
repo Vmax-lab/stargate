@@ -7,7 +7,8 @@
 /* The opening screen: the free cards as the one large number, three quiet readings level with its label, and under
    them the limb of a planet carrying every card. The right half of the sky stays empty for the beams. */
 .sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
-.sb:has(#page-resources:not([hidden])) .heading-actions{display:block;min-width:0}
+/* No box of its own: a box on its way would become what the button hangs from, and drop it by the height of the title. */
+.sb:has(#page-resources:not([hidden])) .heading-actions{display:contents}
 .sb:has(#page-resources:not([hidden])) #jobs-new{position:absolute;top:0;right:0}
 .sb .resource-summary{--hero:clamp(136px,13vw,208px);--rise:clamp(0px,3.4vw - 26px,40px)}
 .sb .resource-summary dl{position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
