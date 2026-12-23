@@ -5,7 +5,7 @@ import {transferBytes} from './data-route.js';
 import {diskLabel} from './disk-media.js';
 import {JOB_TERMINAL,progressPercent,progressText,remainingTime,remainingText} from './job-progress.js';
 import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
-import {serverIdHTML,personalQuotaReadout,usableMachines,escapeUI as esc} from './workbench-ui.js';
+import {serverIdHTML,personalQuotaReadout,usableMachines,ownServers,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
 import {bring,onPurpose} from './flow-ui.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
@@ -335,9 +335,6 @@ function stripHTML(views,{mine,open,jump}){
     const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine);
     return `<i class="${!open(view)?'closed':state==='free'&&view.maintenance?'pause':state}${state!=='unknown'&&gpu?.lent?' lent':''}" data-card="${esc(view.machine.id)}:${index}"></i>`;}).join('')}</span>${serverIdHTML(view.machine.id)}<b${/^空闲 /.test(jump(view))?'':' class="word"'}>${jump(view).replace(/^空闲 /,'')}</b></button>`).join('');
 }
-// The compute page shows our own servers only: another team's servers (sent to admins as borrowed) are left out of
-// the cards, the jump strip, the totals and 「未计入」. They are still borrowed from the new-task sheet and the project picker.
-export const computeServers=machines=>machines.filter(machine=>machine.borrowed!==true);
 export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
@@ -449,7 +446,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function render(){
     if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();}
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]'))expanded.set(detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo,detail.open);
-    const shown=computeServers(machines),user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,shown).map(row=>row.id)};
+    const shown=ownServers(machines),user=store.users.find(row=>row.id===store.principal?.userId),admin=store.principal?.role==='admin',options={limits:user?.limits||{},snapshot:store.data?.gpuq,admin,production:store.production,maintenance:store.data?.operationalMaintenance,quotaExempt:personalQuotaReadout(user).exempt,usable:usableMachines(store,shown).map(row=>row.id)};
     const views=shown.map(machine=>resourceServerView(machine,options)),mine=new Set(store.jobs.filter(job=>store.principal&&job.userId===store.principal.userId).map(job=>job.id));
     if(!views.some(view=>view.machine.id===selected))selected=null;
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;

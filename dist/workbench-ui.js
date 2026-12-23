@@ -151,6 +151,8 @@ export function usableMachines(store,machines=store.data?.machines||[]){
 }
 // Another team's server: only our administrators see it, and work there is borrowed.
 export const borrowedMachine=(store,id)=>(store.data?.machines||[]).some(machine=>machine.id===id&&machine.borrowed===true);
+// The horizons, the lists beside them and the totals are ours alone.
+export const ownServers=machines=>machines.filter(machine=>machine.borrowed!==true);
 export const BORROWED_NOTE='其他团队的服务器：固定按“空闲”运行，对方要用卡时立即让出，自动重新排队并通知你；只和我们自己的借用任务共用卡。';
 // The personal quota on the limb: a beam is a card I may still use, a trail one that is taken (half a card leaves a short
 // beam). Without both numbers nothing is drawn as free.
