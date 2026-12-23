@@ -78,19 +78,16 @@
 .sb .wb-report-label{display:flex;gap:8px;align-items:center}.sb .wb-report-label .ui-info{margin:0}.sb .wb-progress-number{font-size:140px;font-stretch:115%}.sb .wb-progress-meta span:last-child{font:13px var(--sans);color:var(--ink-2)}
 .sb .wb-job-quick{font:12px var(--mono);color:var(--ink-2);margin-left:8px}.sb .compact-job .wb-job-id{display:none}.sb .wb-focal .subline{display:flex;align-items:center;gap:8px;font-size:13px}.sb .wb-stage-hero{display:flex;align-items:baseline;gap:20px;margin:30px 0}.sb .wb-stage-hero>strong{font:300 48px/1.2 var(--display);letter-spacing:-.02em}.sb .wb-stage-hero>span{font-size:13px;color:var(--ink-2)}
 .sb .job.wb-focal{position:relative}.sb .r5-boundary-line{position:absolute;left:0;right:0;top:0;height:1px;background:var(--ink);opacity:0;transform-origin:left center;pointer-events:none}
-/* My quota: the arc carries what is left, the list beside it says which tasks hold it. */
-.sb .wb-ledger{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr);gap:var(--s-8) var(--s-16);align-items:start}
-.sb .qt-dial{position:relative;aspect-ratio:1/.88;width:100%;max-width:280px}
-.sb .qt-dial svg{position:absolute;inset:0 0 auto;width:100%;height:auto;aspect-ratio:1}
-.sb .qt-dial path{fill:none;stroke:var(--line-2);stroke-width:1.6;stroke-linecap:butt}
-.sb .qt-dial .on{stroke:var(--ink);stroke-width:3.2}
-.sb .qt-dial.over .on{stroke:var(--queue)}
-.sb .qt-dial:is(.none,.unk) path{stroke:var(--line-3);stroke-width:.8;stroke-dasharray:1.4 3.4}
-.sb .qt-dial p{position:absolute;inset:0;margin:0;display:grid;align-content:center;justify-items:center;gap:var(--s-1);font-size:var(--fs-meta);line-height:1.4;color:var(--ink-3)}
-.sb .qt-dial b{font:var(--w-light) var(--num-hero)/1 var(--display);letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--ink)}
+/* My quota: a beam on the horizon (sky.css) for every card I may still use, a trail for each one taken; the list under it says which tasks hold them. */
+.sb .wb-ledger{display:block}
+.sb .sky-view.qt-sky{--top:96px;height:calc(var(--top) + 26px + 100cqw * .049);margin:0 0 var(--s-4)}
+.sb .qt-sky .sky-arc i:is(.free,.mine):not(.half){--beam:clamp(34px,5vw,72px)}
+.sb .qt-dial{position:absolute;left:0;top:0}
+.sb .qt-dial p{margin:0;display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:var(--s-1) 10px;font-size:var(--fs-meta);line-height:1.4;color:var(--ink-2)}
+.sb .qt-dial p span:first-child{grid-column:1/-1}
+.sb .qt-dial b{font:var(--w-light) clamp(72px,7vw,104px)/.86 var(--display);letter-spacing:-.03em;color:var(--ink)}
 .sb .qt-dial.over b{color:var(--queue)}
-.sb .qt-dial .qt-unk{padding:var(--s-2) var(--s-6);border:1px solid var(--line-3);border-radius:var(--r-2);background:var(--jr-hatch);font:var(--fs-row)/1.6 var(--sans)}
-.sb .qt-dial.free{aspect-ratio:auto}.sb .qt-dial.free p{position:static;grid-template-columns:auto 1fr;justify-items:start;align-items:baseline;column-gap:10px}.sb .qt-dial.free p span:first-child{grid-column:1/-1}
+.sb .qt-dial .qt-unk{padding:var(--s-2) var(--s-6);border:1px solid var(--line-3);border-radius:var(--r-2);background:var(--jr-hatch);font:var(--fs-row)/1.6 var(--sans);letter-spacing:0}
 .sb .wb-ledger-body{min-width:0}
 .sb .wb-ledger-head{display:flex;align-items:center;gap:var(--s-2);min-height:var(--h-touch)}.sb .wb-ledger-head :is(h2,h2~span){white-space:nowrap}.sb .wb-ledger-head h2{margin:0;font-size:var(--fs-h3);font-weight:var(--w-med);color:var(--ink)}.sb .wb-ledger-head>span{font-size:var(--fs-meta);color:var(--ink-3)}
 .sb .wb-ledger-head>strong{margin-left:auto;font:var(--w-reg) var(--num-m)/1.2 var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}.sb .wb-ledger strong small{font:var(--fs-meta) var(--sans);color:var(--ink-3)}
@@ -107,7 +104,7 @@
 .sb .wb-ledger-job{flex:1;min-width:0;min-height:var(--h-touch);padding:0;border:0;background:none;cursor:pointer;font:var(--w-med) 15px/1.4 var(--sans);color:var(--ink);text-align:left;overflow-wrap:anywhere}
 .sb .wb-ledger-n{flex:none;text-align:right;font:var(--w-reg) 17px/1.3 var(--display);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
 .sb .wb-ledger-n small{font:var(--fs-small)/1.4 var(--sans);color:var(--queue)}
-@media(max-width:759px){.sb .wb-ledger{grid-template-columns:minmax(0,1fr)}.sb .qt-dial:not(.free){max-width:240px;margin-inline:auto}}
+@media(max-width:759px){.sb .sky-view.qt-sky{--top:128px;height:calc(var(--top) + 36px + 100cqw * .078);margin-top:0}}
 @media(max-width:374px){.sb .wb-ledger-head{flex-wrap:wrap}.sb .wb-ledger-head h2~span{order:1;flex-basis:100%;margin-top:calc(-1 * var(--s-2))}}
 .sb .wb-receipt{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-block:1px solid var(--line-2);margin:0 0 24px;font-size:13px}.sb .wb-receipt[hidden]{display:none}.sb .wb-receipt strong{display:block;margin-bottom:6px;font-weight:500}.sb .wb-receipt .job-acts{display:flex;flex-wrap:wrap;gap:6px}.sb .wb-receipt .button{font-size:12px;min-height:var(--h-ctl)}.sb .submit-prefill{display:flex;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line);padding:0 0 14px;font-size:13px}.sb .submit-prefill[hidden]{display:none}
 

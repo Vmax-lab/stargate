@@ -4,6 +4,7 @@ import {storageBytes} from './storage-usage.js';
 import {usableMachines} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {bring} from './flow-ui.js';
+import {skyBand,skyMark,SKY_LINKS,placeSky,linkSky} from './sky-ui.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const done=new Set(['SUCCEEDED','CANCELED']);
 const stateNames={PENDING:'等待开始',QUEUED:'等待开始',STARTING:'正在连接',DISPATCHING:'正在连接',WAITING_CLIENT:'等待客户端',RUNNING:'传输中',RETRYING:'正在重试',UNKNOWN:'状态待确认',PAUSED:'已暂停',FAILED:'需要处理',SUCCEEDED:'已完成',CANCELED:'已终止',CANCELING:'正在停止'};
@@ -28,11 +29,15 @@ function flightHTML(state,share){
   const broken=attention.has(state),ahead=Math.min(1,share+(broken?.04:0)),x=px(share),y=py(share);
   return `${ahead<1?`<path class="ahead" d="${curve(ahead,1)}"/>`:''}${share>0?`<path class="flown" d="${curve(0,share)}"/>`:''}${dot(0,'end')}${dot(1,'goal')}${state==='PAUSED'?`<path class="halt" d="M${n(x-.8)} ${n(y-6)}v12M${n(x+.8)} ${n(y-6)}v12"/>`:dot(share,'craft')}`;
 }
+function transferShare(row){
+  const r=row.result||{},bytes=r.bytes??(r.totalBytes!==undefined&&r.remainingBytes!==undefined?r.totalBytes-r.remainingBytes:null),total=r.totalBytes??row.totalBytes;
+  return {bytes,total,share:Number.isFinite(bytes)&&bytes>=0&&Number.isFinite(total)&&total>0&&bytes<=total?bytes/total:null};
+}
 export function transferCard(row){
   const state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN',over=done.has(state);
-  const r=row.result||{},bytes=r.bytes??(r.totalBytes!==undefined&&r.remainingBytes!==undefined?r.totalBytes-r.remainingBytes:null),total=r.totalBytes??row.totalBytes;
-  const route=routePresentation(row.lastConfirmedRoute||r.lastConfirmedRoute||row.route||r.route),known=Number.isFinite(bytes)&&bytes>=0&&Number.isFinite(total)&&total>0&&bytes<=total;
-  const share=known?bytes/total:null,percent=known?Math.floor(share*100):null,sent=storageBytes(bytes??undefined),all=storageBytes(total??undefined);
+  const r=row.result||{},{bytes,total,share}=transferShare(row);
+  const route=routePresentation(row.lastConfirmedRoute||r.lastConfirmedRoute||row.route||r.route),known=share!==null;
+  const percent=known?Math.floor(share*100):null,sent=storageBytes(bytes??undefined),all=storageBytes(total??undefined);
   const reading=over?`<div class="transfer-size">${esc(state==='SUCCEEDED'&&Number.isFinite(total)?all:sent+' / '+all)}</div>`
     :`<div class="transfer-flight" data-state="${state}"${known?` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-label="已传输 ${esc(sent)}，共 ${esc(all)}"`:''}><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${flightHTML(state,share)}</svg><b>${known?percent+'%':waiting.has(state)?'尚未开始':'<span class="dr-unk">未知</span>'}</b><small>${esc(known?sent+' / '+all:(Number.isFinite(bytes)?'已传 '+sent+' · ':'')+'共 '+all)}</small></div>`;
   return `<div class="transfer-main"><h3>${esc(row.name||row.reference?.dataset||'数据传输')}</h3>
@@ -63,7 +68,21 @@ export function transfersUI(store,toast){
       const over=group.id==='attention'?group.rows.slice(3):[],rows=over.length?group.rows.slice(0,3):group.rows;
       return `<section class="transfer-group" data-key="group-${group.id}" data-transfer-group="${group.id}" aria-labelledby="transfer-group-${group.id}"><div class="transfer-group-heading"><h3 id="transfer-group-${group.id}">${group.name}</h3><span>${group.rows.length} 项${cursor?' · 已加载':''}</span></div>${rows.map(card).join('')}${over.length?`<details class="transfer-overflow" data-key="overflow"><summary>还有 ${over.length} 项需要处理</summary>${over.map(card).join('')}</details>`:''}</section>`;
     }).join(''));
-    maintenanceControls();
+    renderSky();maintenanceControls();
+  }
+  // Each server stands on the limb, and every transfer that is not over is a line from one to another; an upload or a
+  // download starts or ends at this computer, at the far left.
+  function renderSky(){
+    const view=section.querySelector('.sky-view');if(!view)return;
+    const open=[...records.values()].filter(row=>!done.has(row.state)),here=open.some(row=>!row.from),stops=[...(here?[['','本机']]:[]),...usableMachines(store).map(row=>[row.id,row.name||row.id])];
+    const place=new Map(stops.map(([id],index)=>[id,(index+.5)/stops.length-.5]));
+    patch(view.querySelector('.sky-arc'),stops.map(([id])=>skyMark(id?'station':'station here',place.get(id),id||'here')).join(''));
+    const names=view.querySelector('.sky-names');names.classList.toggle('many',stops.length>6);
+    patch(names,stops.map(([id,name])=>`<li data-key="${esc(id||'here')}" data-x="${place.get(id).toFixed(4)}" data-w="${(1/stops.length).toFixed(4)}" title="${esc(name)}">${esc(name)}</li>`).join(''));placeSky(view);
+    linkSky(view,open.map(row=>{
+      const {share}=transferShare(row),away=row.kind==='download';
+      return {from:place.get(away?row.machine:row.from||''),to:place.get(away?'':row.machine),share:share===null&&waiting.has(row.state)?0:share,state:Object.hasOwn(stateNames,row.state)?row.state==='FAILED'?'err':attention.has(row.state)?'halt':'going':'halt'};
+    }).filter(link=>link.from!==undefined&&link.to!==undefined));
   }
   function viewed(id){if(records.has(id))document.dispatchEvent(new CustomEvent('gpuq-attention-viewed',{detail:{userId:store.principal?.userId,kind:'data',id}}));}
   function revealPending(fresh=false){
@@ -91,7 +110,7 @@ export function transfersUI(store,toast){
   section.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||b.disabled)return;if(b.id==='transfer-refresh')return load();if(b.id==='transfer-more')return load(true);if(!b.dataset.transferAction)return;b.disabled=true;const token=generation;try{await store.call('transfers.'+b.dataset.transferAction,{id:b.dataset.id});if(token===generation)await load();}catch(error){if(token===generation)toast(error.message);}finally{if(token===generation)b.disabled=false;}});
   return active=>{
     const machines=usableMachines(store),next=store.principal?JSON.stringify([store.authGeneration,store.principal.userId,machines.map(m=>m.id)]):'';
-    if(next!==identity){identity=next;generation++;busy=false;cursor=0;records.clear();activities(false);const enabled=store.production&&!!store.principal,options=(chosen=0)=>machines.map((m,index)=>`<option value="${esc(m.id)}"${index===chosen?' selected':''}>${esc(m.name||m.id)}</option>`).join('');section.innerHTML=`<nav class="data-room-tabs" aria-label="数据集内容"><a href="#datasets">数据集</a><a href="#datasets/transfers" aria-current="page">传输与导入</a></nav><div class="transfer-top"><div class="transfer-section-heading"><h3>传输记录</h3><p id="transfer-status" role="status">${enabled?'刷新可查看已有任务。':'当前为演示或旧后台，未启用真实传输。'}</p><button class="button quiet" id="transfer-refresh" ${enabled?'':'disabled'}>刷新状态</button></div><details id="transfer-copy" class="transfer-copy"><summary class="button">复制到另一台服务器</summary><form id="transfer-copy-form"><p>把一个数据集目录复制到另一台服务器。关闭网页后，后台继续传输；复制保留源目录。</p><label>源服务器<select name="transfer-from">${options()}</select></label><label>目标服务器<select name="transfer-machine">${options(1)}</select></label><label>数据集目录名<input name="transfer-reference" placeholder="例如 images" required></label><label>目标数据集名称<input name="transfer-name" placeholder="留空则同名"></label><button class="button primary" type="submit" ${enabled?'':'disabled'}>开始后台复制</button></form></details></div><div id="transfer-list"></div><button class="button" id="transfer-more" hidden>下一页</button><details class="transfer-cli-help"><summary>在命令行中使用</summary><p>上传目录：<code>gpuctl data upload</code><br>传输操作：<code>gpuctl transfer --help</code></p></details>`;}
+    if(next!==identity){identity=next;generation++;busy=false;cursor=0;records.clear();activities(false);const enabled=store.production&&!!store.principal,options=(chosen=0)=>machines.map((m,index)=>`<option value="${esc(m.id)}"${index===chosen?' selected':''}>${esc(m.name||m.id)}</option>`).join('');section.innerHTML=`<nav class="data-room-tabs" aria-label="数据集内容"><a href="#datasets">数据集</a><a href="#datasets/transfers" aria-current="page">传输与导入</a></nav><div class="sky-view tr-sky">${skyBand()}${SKY_LINKS}<ul class="sky-names" aria-hidden="true"></ul></div><div class="transfer-top"><div class="transfer-section-heading"><h3>传输记录</h3><p id="transfer-status" role="status">${enabled?'刷新可查看已有任务。':'当前为演示或旧后台，未启用真实传输。'}</p><button class="button quiet" id="transfer-refresh" ${enabled?'':'disabled'}>刷新状态</button></div><details id="transfer-copy" class="transfer-copy"><summary class="button">复制到另一台服务器</summary><form id="transfer-copy-form"><p>把一个数据集目录复制到另一台服务器。关闭网页后，后台继续传输；复制保留源目录。</p><label>源服务器<select name="transfer-from">${options()}</select></label><label>目标服务器<select name="transfer-machine">${options(1)}</select></label><label>数据集目录名<input name="transfer-reference" placeholder="例如 images" required></label><label>目标数据集名称<input name="transfer-name" placeholder="留空则同名"></label><button class="button primary" type="submit" ${enabled?'':'disabled'}>开始后台复制</button></form></details></div><div id="transfer-list"></div><button class="button" id="transfer-more" hidden>下一页</button><details class="transfer-cli-help"><summary>在命令行中使用</summary><p>上传目录：<code>gpuctl data upload</code><br>传输操作：<code>gpuctl transfer --help</code></p></details>`;}
     maintenanceControls();if(active&&!busy)load();
   };
 }

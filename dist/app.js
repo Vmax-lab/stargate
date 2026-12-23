@@ -89,7 +89,7 @@ function render(preserve=false){
   renderDingSettings();renderPass(store,sites);renderSiteLinks(logged);$('#refresh-state').disabled=!logged;
   const titles={me:['我的额度',''],transfers:['数据',''],work:['项目',''],jobs:['任务',''],resources:['算力',''],datasets:['数据',''],community:['协作',''],workshop:['创意工坊',''],admin:[siteName?siteName+' · 管理台':'管理台','']};
   const concisePage=['community','workshop','admin'].includes(page);
-  const eyebrows={resources:computeServers(MACHINES).length+' 台服务器',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'我提交的',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
+  const eyebrows={resources:computeServers(MACHINES).length+' 台服务器',work:'容器工作区 · /workspace',jobs:$('#jobs-room')?.dataset.eyebrow||'',datasets:'/workspace · /datasets',transfers:'/workspace · /datasets',community:'帖子 · 聊天 · 公告',admin:'仅管理员可见'};
   let eyebrow=$('#page-eyebrow');if(!eyebrow){eyebrow=document.createElement('div');eyebrow.id='page-eyebrow';eyebrow.className='page-eyebrow';$('#page-title').before(eyebrow);}
   eyebrow.textContent=logged?eyebrows[page]||'':'';eyebrow.hidden=!eyebrow.textContent;
   $('#page-title').textContent=titles[page][0];$('#page-description').textContent=concisePage?'':titles[page][1];$('#page-description').hidden=concisePage||!titles[page][1];$('.help-links').hidden=concisePage;$('#breadcrumb').textContent=titles[page][0];

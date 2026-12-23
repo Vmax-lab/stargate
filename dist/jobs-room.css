@@ -24,17 +24,16 @@
 
 .sb .jr-toolbar{display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap;margin-bottom:var(--s-5)}
 .sb .jr-search{flex:1;min-width:180px;max-width:360px;height:var(--h-ctl);border-radius:var(--r-ctl);background:var(--bg-2);border:1px solid var(--line-ctl);padding:0 var(--s-3);outline:none;color:var(--ink);font:inherit;font-size:var(--fs-body)}
+.sb .jr-scope{order:1;margin-left:auto;padding-right:var(--s-2);font-size:var(--fs-body);font-variant-numeric:tabular-nums;color:var(--ink)}
 /* The job list and its recovery drawer keep their 44px targets even on desktop. */
 .sb #jobs-room :is(.jr-btn,.jr-seg button,.jr-search),.sb #jobs-new,.sb .jr-next-acts .jr-btn{height:var(--h-lg)}
-/* Count band: one number per state mark, the same marks as the list. */
-.sb .jr-tele{display:flex;flex-wrap:wrap;gap:var(--s-4) clamp(28px,4vw,72px);margin:0 0 var(--s-8);padding:0;list-style:none}
-.sb .jr-tele li{display:grid;grid-template-columns:auto auto;justify-content:start;align-items:center;gap:var(--s-1) 10px;white-space:nowrap}
-.sb .jr-tele b{grid-column:1/-1;grid-row:2;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
-.sb .jr-tele li:first-child b{font-weight:var(--w-reg)}
+/* Count band: one number per state mark, the same marks as the list; it stands on the limb (sky.css). */
+.sb .jr-tele li{display:grid;grid-template-columns:auto auto;justify-content:center;align-items:center;gap:2px 8px;white-space:nowrap}
+.sb .jr-tele b{grid-column:1/-1;grid-row:1;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
 .sb .jr-tele .zero b{color:var(--ink-3)}
 .sb .jr-tele .zero .jr-dot{opacity:.5}
 .sb .jr-tele .zero .jr-dot::after{display:none}
-.sb .jr-tele span:last-child{grid-row:1;grid-column:2;font-size:var(--fs-small);color:var(--ink-2)}
+.sb .jr-tele span:last-child{grid-row:2;grid-column:2;font-size:var(--fs-small);color:var(--ink-2)}
 .sb .jr-rows{border-top:1px solid var(--line-2)}
 /* Header and rows share one set of tracks; the state column has a fixed width. */
 .sb #jobs-room{--jr-cols:12px minmax(0,2.3fr) minmax(0,1.2fr) minmax(0,1.1fr) minmax(0,1.35fr) 8.5rem}
@@ -351,8 +350,10 @@
   .sb .jr-row>.jr-progress{grid-column:2/-1;grid-row:2}
   .sb .jr-row>.jr-progress.na{display:none}
   .sb .jr-head{display:none}
-  .sb .jr-tele{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-bottom:var(--s-6)}
-  .sb .jr-tele b{font-size:30px}
+  .sb .jr-tele li{grid-template-columns:auto;width:16.6%;justify-items:center;white-space:normal;word-break:keep-all}
+  .sb .jr-tele .jr-dot{display:none}
+  .sb .jr-tele b{font-size:24px}
+  .sb .jr-tele span:last-child{grid-column:1;line-height:1.35}
   .sb .jr-row,.sb .jr-row.live,.sb .jr-row.past{min-height:64px}
   /* Full-screen sheet on a phone: one column, cards 4×2, the bottom bar stays at the bottom. */
   .sb .jr-sheet{inset:0;width:100%;height:100%;max-height:none;border:0;opacity:1;transform:translateY(100%)}
@@ -386,6 +387,8 @@
   .sb .jr-ros .jr-ro-v{font-size:26px;gap:3px}
   .sb :is(.jr-ros .jr-ro-k,.jr-ro-u){font-size:var(--fs-micro)}
   .sb .jr-search{max-width:none}
+  .sb .jr-toolbar :is(.jr-search,#jobs-history-trash){order:2}
+  .sb .jr-scope{padding-right:0}
 }
 @media (max-width:900px){.sb .jr-sh-body{grid-template-columns:minmax(0,1fr)}.sb .jr-sh-col+.jr-sh-col{border-left:0;border-top:1px solid var(--line)}}
 @media (max-width:359px){.sb .jr-ros .jr-ro-v{font-size:22px}}

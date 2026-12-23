@@ -360,7 +360,7 @@ try{
   const occupied=page.locator('#quota-ledger .wb-ledger-groups>details').filter({has:page.locator('summary>span',{hasText:/^占用额度$/})});
   const waiting=page.locator('#quota-ledger .wb-ledger-groups>details').filter({hasText:'等待额度（不占额度）'});
   // The cards are counted once, in the heading; each list says how many tasks it holds.
-  assert.match(await page.locator('#quota-ledger '+(role==='admin'?'.qt-dial':'.wb-ledger-head strong')).innerText(),role==='admin'?/已占用\s*1\s*张/:/^1 \/ \d+ 张$/);
+  assert.match(await page.locator('#me-content '+(role==='admin'?'.qt-dial':'.wb-ledger-head strong')).innerText(),role==='admin'?/已占用\s*1\s*张/:/^1 \/ \d+ 张$/);
   assert.match(await occupied.locator('summary>b').innerText(),/^2 个任务$/);assert.match(await waiting.locator('summary>b').innerText(),/^1 个任务$/);
   // The lists are open to begin with: which tasks hold the quota is what this page is for.
   await occupied.getByText('已派发，等待显卡',{exact:true}).waitFor();await waiting.getByText('平台等待',{exact:true}).waitFor();

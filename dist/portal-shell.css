@@ -188,7 +188,9 @@
 .sb #account-menu .account-popover .place{position:relative;display:flex;align-items:flex-end;justify-content:flex-start;gap:12px;width:auto;height:118px;padding:0 16px 13px;border-radius:0;overflow:hidden;background:#0a0d16;color:#fff;text-align:left;text-decoration:none}
 .sb #account-menu .account-popover .place:first-child{grid-column:1 / -1;height:152px}
 .sb .place img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform 1.3s cubic-bezier(.22,.7,.2,1)}
-.sb .place[data-view=home] img{object-position:50% 42%}
+.sb .place img{object-position:50% 60%}
+.sb .place[data-view=orbit] img{object-position:30% 30%}
+.sb .place[data-view=house] img{object-position:50% 74%}
 .sb .place::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(#05070d00 38%,#05070dc7)}
 .sb .place::after{content:"";position:absolute;inset:0;z-index:1;background:#05070d;opacity:0;transition:opacity var(--t-base) ease-out}
 .sb .place-words{position:relative;z-index:2;display:grid;gap:2px;min-width:0;flex:1;transition:transform var(--t-panel) var(--ease-precise)}

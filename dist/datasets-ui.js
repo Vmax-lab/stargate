@@ -11,6 +11,7 @@ import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {usableMachines} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {arm,leaving,bring} from './flow-ui.js';
+import {skyBand,skyMark,skySpan,placeSky} from './sky-ui.js';
 import {reducedMotion} from './motion-ui.js';
 import {storageBytes as bytes,statisticsTime,usageText,projectUsage,usagePartsText,projectOwnerLabel,itemBytes,ownerUsage} from './storage-usage.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -18,20 +19,19 @@ const short=id=>String(id||'').replace(/^amax-/,'');
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleDateString('zh-CN'):'时间未知';};
 export const directoryBytes=row=>!Number.isFinite(row?.size)?'未知':(row.complete===false?'至少 ':'')+bytes(row.size);
 export function datasetRows(rows){return rows.map(row=>`<div class="dr-row dr-ds" data-dataset-row="${esc(row.dataset)}"><div class="dr-main"><div class="dr-t mono">${esc(row.name||row.dataset)}</div><div class="dr-s">${esc(row.ownerName||row.uploadedBy||'上传人未知')} 上传 · ${esc(when(row.modifiedAt))}</div></div><div class="dr-size" data-directory-size>${directoryBytes(row)}</div><div class="dr-s dr-hide-m mono">/datasets/${esc(row.dataset)}</div><div class="dr-acts"><button type="button" class="jr-link" data-dataset-open="${esc(row.dataset)}" aria-expanded="false">浏览</button><button type="button" class="jr-link" data-dataset-download="${esc(row.dataset)}">下载</button><button type="button" class="jr-link danger" data-dataset-delete="${esc(row.dataset)}">删除</button></div></div>`).join('');}
-// One disk of a server as a dial: how much is used, with the free space inside the arc. Unknown capacity stays unknown.
-// The stroke scales with the drawing (no non-scaling-stroke): Chromium measures dashes in screen pixels otherwise,
-// and the arc would no longer match the number.
-const DIAL='M18.9 81.1A44 44 0 1 1 81.1 81.1';
-const dialHTML=(inside,{state='',fill=0}={})=>`<span class="storage-bar dr-dial${state}"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="${DIAL}"/>${fill>0?`<path class="on" d="${DIAL}" pathLength="100" stroke-dasharray="${fill} 200" data-fill="${fill}"/>`:''}</svg><span class="dr-dial-in">${inside}</span></span>`;
 // "4.9 TiB" with the number apart from its unit.
 const amount=text=>{const [number,unit]=String(text).split(' ');return unit?`<b>${number}</b> <small>${unit}</small>`:`<b>${number}</b>`;};
+// One disk of a server: its free space as a number, under the stretch of the limb that shows how full it is. Unknown
+// capacity stays unknown.
+export function diskState(row){
+  if(![row?.usedBytes,row?.availableBytes,row?.totalBytes].every(Number.isFinite)||!(row.totalBytes>0))return {share:null};
+  return {share:Math.min(1,Math.max(0,row.usedBytes/row.totalBytes)),low:row.availableBytes<64*1024**3};
+}
 export function gaugeDiskHTML(label,row,{loading=false}={}){
-  const role=`<span class="dr-role">${label}</span>`;
-  if(loading)return `<div class="dr-disk wait">${dialHTML('<span class="dr-skbar"></span><span class="sr-only">读取中</span>')}${role}</div>`;
-  const known=Number.isFinite(row?.usedBytes)&&Number.isFinite(row?.availableBytes)&&Number.isFinite(row?.totalBytes)&&row.totalBytes>0;
-  if(!known)return `<div class="dr-disk unk">${dialHTML('<span class="dr-unk">未知</span>',{state:' is-unknown'})}${role}</div>`;
-  const low=row.availableBytes<64*1024**3,fill=Math.min(100,Math.max(0,row.usedBytes/row.totalBytes*100));
-  return `<div class="dr-disk${low?' warn':''}">${dialHTML(`<span class="dr-k">可用</span><span class="num">${amount(bytes(row.availableBytes))}</span>`,{fill})}${low?'<span class="storage-warning">空间不足</span>':''}${role}</div>`;
+  const role=`<span class="dr-role">${label}</span>`,{share,low}=diskState(row);
+  if(loading)return `<div class="dr-disk wait"><span class="dr-skbar"></span><span class="sr-only">读取中</span>${role}</div>`;
+  if(share===null)return `<div class="dr-disk unk"><span class="dr-unk">未知</span>${role}</div>`;
+  return `<div class="dr-disk${low?' warn':''}" title="已用 ${Math.round(share*100)}%"><span class="num"><span class="dr-k">可用</span> ${amount(bytes(row.availableBytes))}</span>${low?'<span class="storage-warning">空间不足</span>':''}${role}</div>`;
 }
 // Where one disk's used space goes, from the node's per-project accounting.
 // The groups add up to the disk's used bytes; filesystem overhead may be a
@@ -99,7 +99,20 @@ export function datasetsUI(store,toast){
     if(button.id==='dr-upload-open'){const target=q('[data-upload-to]');target.textContent=short(machine());target.title=machine();upload.preview();openSheet(q('#dataset-upload'));}
     if(button.id==='dr-import-open')openSheet(q('#dr-import-sheet'));});
   const controls=()=>{for(const button of section.querySelectorAll('[data-dataset-open],[data-dataset-download],[data-dataset-delete],[data-storage-local-import],[data-storage-trash],[data-storage-project],#dataset-upload-form button[type=submit],[data-upload-local],[data-file-path],#dataset-file-up,#dataset-file-more'))button.disabled=busy||!store.principal||!machine();cloud?.controls();localImport?.controls();trash?.update();};
-  function showMachine(){const id=machine();for(const node of section.querySelectorAll('[data-gauge]'))node.setAttribute('aria-pressed',String(node.dataset.gauge===id));for(const node of section.querySelectorAll('[data-storage-machine]'))node.hidden=node.dataset.storageMachine!==id;}
+  function showMachine(){const id=machine();for(const node of section.querySelectorAll('[data-gauge]'))node.setAttribute('aria-pressed',String(node.dataset.gauge===id));for(const node of section.querySelectorAll('[data-storage-machine]'))node.hidden=node.dataset.storageMachine!==id;drawDisks();}
+  // Every server has its stretch of the limb and every disk a part of it: the light over it covers what is used. Dotted
+  // is a disk that could not be read; one that is still being read has nothing on it yet.
+  const disks=new Map(),fits=globalThis.ResizeObserver&&new ResizeObserver(fitNames);
+  // Side by side while there is room for every name and number; otherwise in rows under the limb.
+  function fitNames(){const view=section.querySelector('.dr-sky');if(!view?.clientWidth)return;const two=view.querySelector('[data-volume=datasets]:not([hidden]) .dr-disk:not(.unk,.wait)');view.classList.toggle('list',view.clientWidth<720||view.querySelectorAll('[data-gauge]').length*(two?210:136)>view.clientWidth);}
+  function drawDisks(){
+    const arc=section.querySelector('.sky-arc');if(!arc)return;
+    const gauges=[...section.querySelectorAll('[data-gauge]')],room=1/gauges.length,edge=Math.min(.012,room*.08);
+    patch(arc,gauges.map((node,index)=>{
+      const id=node.dataset.gauge,rows=disks.get(id)||[],from=index*room-.5+edge,wide=(room-2*edge)/(rows.length||1),now=node.getAttribute('aria-pressed')==='true'?' now':'';
+      return skyMark('post',from,'from-'+id)+skyMark('post',from+room-2*edge,'to-'+id)+rows.map((row,part)=>{const {share,low}=diskState(row),start=from+part*wide+(part?.003:0);return (part?skyMark('post',start,'part-'+id):'')+(share===0?'':skySpan((share===null?'unknown':low?'low':'on')+now,start,start+(share??1)*(wide-(part?.003:0)),id+'-'+part));}).join('');
+    }).join(''));placeSky(section.querySelector('.sky-view'));fitNames();
+  }
   async function run(action){if(busy)return;const token=operationTurn;busy=true;const slow=setTimeout(controls,180);try{await action(()=>token===operationTurn);}catch(error){if(token===operationTurn){status(error.message);toast(error.message);}}finally{clearTimeout(slow);if(token===operationTurn){busy=false;controls();}}}
   async function loadCard(id,refresh=false){
     const node=card(id),meter=gauge(id),token=turn;if(!node||node.dataset.loading==='true')return;node.dataset.loading='true';
@@ -114,7 +127,8 @@ export function datasetsUI(store,toast){
           // Workspace and datasets on one filesystem share a single measured disk.
           const volume=kind=>result.volumes?.find(row=>row.kind===kind),shared=volume('shared'),datasets=meter.querySelector('[data-volume="datasets"]');
           patch(meter.querySelector('[data-volume="workspace"]'),gaugeDiskHTML(diskLabel(shared||volume('workspace')||{kind:'workspace'}),shared||volume('workspace')));
-          datasets.hidden=!!shared;patch(datasets,shared?'':gaugeDiskHTML(diskLabel(volume('datasets')||{kind:'datasets'}),volume('datasets')));fills(meter);
+          datasets.hidden=!!shared;patch(datasets,shared?'':gaugeDiskHTML(diskLabel(volume('datasets')||{kind:'datasets'}),volume('datasets')));
+          disks.set(id,shared?[shared]:[volume('workspace'),volume('datasets')]);drawDisks();
           find('[data-ds-where]').textContent=diskMediaLabel((shared||volume('datasets'))?.media)+' /datasets';
         }
         if(first||!snapshot.refreshing){
@@ -144,7 +158,7 @@ export function datasetsUI(store,toast){
         first=false;await new Promise(resolve=>setTimeout(resolve,1000));
       }while(current());
     }catch(error){if(current()){
-      meter.querySelector('[data-volume="datasets"]').hidden=false;for(const kind of ['workspace','datasets'])patch(meter.querySelector(`[data-volume="${kind}"]`),gaugeDiskHTML(diskLabel({kind})));find('[data-ds-where]').textContent='/datasets';
+      meter.querySelector('[data-volume="datasets"]').hidden=false;for(const kind of ['workspace','datasets'])patch(meter.querySelector(`[data-volume="${kind}"]`),gaugeDiskHTML(diskLabel({kind})));disks.set(id,[null]);drawDisks();find('[data-ds-where]').textContent='/datasets';
       for(const list of ['projects','datasets','owners'])patch(find(`[data-storage-${list}]`),'<p class="storage-empty">未知，请刷新重试。</p>');patch(find('[data-storage-mix]'),'');
       node.dataset.checkedAt='';find('[data-storage-caption]').textContent='统计时间未知';toast(error.message);
     }}finally{if(current()){node.dataset.loading='false';find('[data-storage-refresh]').disabled=false;controls();}}
@@ -182,7 +196,7 @@ export function datasetsUI(store,toast){
   }
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();
-    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}<div class="dr-gauges">${machines.map(row=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>
+    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}${machines.length?`<div class="sky-view dr-sky">${skyBand()}`:''}<div class="dr-gauges sky-names">${machines.map((row,index)=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" data-x="${((index+.5)/machines.length-.5).toFixed(4)}" data-w="${(1/machines.length).toFixed(4)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>${machines.length?'</div>':''}
       <div class="dr-cards">${machines.map(row=>`<article class="dr-machine" data-storage-machine="${esc(row.id)}" hidden>
         <div class="dr-mixes" data-storage-mix aria-label="空间构成"></div>
         <div class="dr-toolbar"><h2>数据集</h2><span class="dr-where">${esc(short(row.id))} · <span data-ds-where>/datasets</span></span><span class="dr-flex"></span><span class="dr-stat"><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-refresh>刷新</button></span><span class="dr-tools"><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-trash>回收站</button></span></div>
@@ -200,6 +214,7 @@ export function datasetsUI(store,toast){
       <dialog class="pr-sheet dr-wide" id="dr-import-sheet" aria-label="导入"><div class="pr-sheet-in">${sheetHead('导入','从链接或云盘拿数据')}<div class="storage-import">${cloudImportHTML(store.users||store.data?.users||[])}</div></div></dialog>
       <dialog class="pr-sheet dr-wide" id="dr-local-import-sheet" aria-label="机房硬盘导入"><div class="pr-sheet-in">${sheetHead('机房硬盘导入 · <span data-local-import-machine></span>','选择服务器上的文件夹')}${localImportHTML()}</div></dialog>
       <dialog class="pr-sheet" id="dr-trash-sheet" aria-label="回收站"><div class="pr-sheet-in">${sheetHead('回收站','7 天内可恢复')}</div></dialog>`;
+    {const view=section.querySelector('.dr-sky');fits?.disconnect();if(view)fits?.observe(view);}
     storageLimitUI(section,store,id=>loadCard(id,true),toast);
     trash=createTrashUI({call:(...args)=>store.call(...args),getContext:()=>({owner:store.principal?.userId,machine:machine(),enabled:!!store.principal&&!!machine(),isAdmin:store.principal?.role==='admin'}),changed:(row,result)=>{if(row.kind==='dataset'&&!row.inboxSource&&result.state==='RESTORED')showDataset(row.dataset||row.originalPath.split('/').pop());status(result.state==='RESTORED'?'已恢复，统计将在后台更新。':result.state==='PURGED'?'已彻底删除。':'结果未知，请按原编号查询：'+row.key);},toast});
     q('#dr-trash-sheet .pr-sheet-in').append(trash.element);trash.element.querySelector('summary').hidden=true;cloud ||= cloudImportUI(store,section,toast);

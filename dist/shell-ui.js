@@ -2,7 +2,7 @@ import {quotaLedgerHTML} from './workbench-ui.js';
 import {controlUI} from './control-ui.js';
 import {roomForPage,roomOrder} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
-import {skyReading} from './sky-ui.js';
+import {skyReading,placeSky} from './sky-ui.js';
 import {installWordmark} from './startup-ui.js';
 import {installFlow,quiet,picture,arm,carried,shutting} from './flow-ui.js';
 import {patch} from './patch-ui.js';
@@ -21,7 +21,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     const page=getPage(),room=roomForPage(page);document.body.dataset.room=room;
     for(const item of nav.querySelectorAll('[data-nav]')){const active=item.dataset.nav===room;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
     q('[data-shell-action=quota]').hidden=!store.principal;q('.help-links').hidden=true;
-    if(page==='me')patch(q('#me-content'),store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>');
+    if(page==='me')patch(q('#me-content'),store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>'),placeSky(q('#me-content'));
     control.update();updateIndicator();
   }
   // Rooms stand side by side in the order of the bar, with the account's own pages at the far right. The old room goes out

@@ -45,9 +45,10 @@ try{
     const login=await page.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:'alice',password,client:'browser'}});assert.equal(login.ok(),true);
     await page.goto(origin+'/#jobs');await page.locator('[data-nav=jobs][aria-current=page]').waitFor();await page.locator('.jr-row').nth(4).waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
-    // The eyebrow names the filter in use.
-    assert.equal(await page.locator('#page-eyebrow').textContent(),'我提交的');
-    await page.locator('[data-scope=all]').click();assert.equal(await page.locator('#page-eyebrow').textContent(),'全队共用');
+    // Beside the title: every task the horizon counts. Over the list: whose tasks it shows, and as many as it has rows.
+    const total=await page.locator('.jr-tele b').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+Number(node.textContent),0)),shown=async()=>[await page.locator('#page-eyebrow').textContent(),await page.locator('.jr-scope').textContent()].join(' / ');
+    assert.equal(await shown(),`全部 ${total} 个任务 / 我提交的 ${await page.locator('.jr-row').count()} 个`);
+    await page.locator('[data-scope=all]').click();assert.equal(await shown(),`全部 ${total} 个任务 / 全部 ${total} 个`);
     await page.locator('[data-scope=mine]').click();
     // Every state sits in the same right-hand column; on wide screens the header lines up with each row.
     const rights=await page.locator('.jr-row .jr-state').evaluateAll(nodes=>nodes.map(node=>Math.round(node.getBoundingClientRect().right)));
