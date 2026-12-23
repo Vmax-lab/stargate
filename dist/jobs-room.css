@@ -349,7 +349,7 @@
   .sb .jr-row>.jr-progress{grid-column:2/-1;grid-row:2}
   .sb .jr-row>.jr-progress.na{display:none}
   .sb .jr-head{display:none}
-  .sb .jr-tele li{grid-template-columns:auto;width:16.6%;justify-items:center;white-space:normal}
+  .sb .jr-tele li{grid-template-columns:auto;width:16.6%;justify-items:center;white-space:normal;word-break:keep-all}
   .sb .jr-tele .jr-dot{display:none}
   .sb .jr-tele b{font-size:24px}
   .sb .jr-tele span:last-child{grid-column:1;line-height:1.35}
