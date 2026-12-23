@@ -26,7 +26,7 @@ function gpuStatus(gpu){
   const raw=Array.isArray(gpu.processes)?gpu.processes:[],valid=raw.filter(p=>p&&Number.isSafeInteger(p.pid)&&p.pid>0&&p.pid<=2147483647),incomplete=valid.length!==raw.length||valid.length>128;
   return {...gpuMetrics(gpu),processesAvailable:gpu.processesAvailable===true&&!incomplete,
     ...(incomplete?{processesError:'GPU process list incomplete'}:gpu.processesError?{processesError:text(gpu.processesError)}:{}),
-    processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
+    processes:valid.slice(0,128).map(p=>({pid:p.pid,name:text(p.name)?.split(/[\\/]/).pop()||null,owner:text(p.owner,80),memoryUsedMiB:number(p.memoryUsedMiB),type:p.type==='graphics'?'graphics':'compute',...(scheduling(p.scheduling)?{scheduling:scheduling(p.scheduling)}:{})}))};
 }
 
 // Only for local observers. Keep this round's collector result separate from

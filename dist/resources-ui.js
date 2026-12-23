@@ -10,7 +10,7 @@ const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
 function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/></svg></summary><div class="resource-info-content" role="note">${text}</div></details>`;}
-const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未检测到进程不等于能立即开始训练。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'提交者只在服务器确认进程所属任务后显示，其他显示未知。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
+const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未采到进程时仍可能有任务占卡。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'卡位显示调度器已分配的任务，进程归属另按节点确认。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
 function clock(value,seconds=false){return Number.isFinite(Date.parse(value))?new Date(value).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{})}):'—';}
 // Each server says in one line why its cards are not offered as free.
 function rowBand(view,open,production){
@@ -45,9 +45,9 @@ function processList(gpu,admin,key,jobs,metricsOnly){
     return `<div class="resource-process-progress"><progress max="100" value="${esc(percent)}" aria-label="${esc((job.name||task.name||job.id)+' 的训练进度')}">${esc(percent+'%')}</progress><small>${esc(percent+'% · '+remainingText(remainingTime(job)))}</small></div>`;
   };
   const list=Array.isArray(gpu.processes)?gpu.processes:[],available=gpu.processesAvailable===true&&Array.isArray(gpu.processes);
-  const rows=!list.length?`<p class="muted">${available?'未检测到进程。':'采集失败，请稍后刷新。'}</p>`
+  const rows=!list.length?`<p class="muted">${available?'暂未采到计算或图形进程。':'采集失败，请稍后刷新。'}</p>`
     :metricsOnly?`<table class="process-table resource-redacted-processes"><thead><tr><th>状态</th><th>显存 MiB</th></tr></thead><tbody>${list.map(p=>`<tr><td>使用中</td><td>${metric(p.memoryUsedMiB)}</td></tr>`).join('')}</tbody></table>`
-    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 MiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid??'—')}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${metric(p.memoryUsedMiB)}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
+    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 MiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid??'—')}${p.type==='graphics'?' · 图形':''}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${metric(p.memoryUsedMiB)}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
   return `<details open class="gpu-processes" data-resource-detail="${esc(key)}"><summary>${available?`${list.length} 个进程`:list.length?`${list.length} 个 · 列表不完整`:'采集不可用'}</summary><div class="process-content">${gpu.processesError?'<p class="monitor-warning">进程采集不完整。</p>':''}${rows}</div></details>`;
 }
 const waitingStates=new Set(['PENDING','QUEUED']);
@@ -124,9 +124,18 @@ export function resourceServerView(machine,{limits={},snapshot,admin=false,produ
 function gpuLevel(gpu){return gpu&&known(gpu.memoryUsedMiB)&&known(gpu.memoryTotalMiB)&&gpu.memoryTotalMiB>0&&gpu.memoryUsedMiB<=gpu.memoryTotalMiB?gpu.memoryUsedMiB/gpu.memoryTotalMiB*100:null;}
 function processEvidence(gpu,view){
   const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=sliceCardNote(gpu,view.host)||migCardNote(gpu);
+  if(!list.length&&gpu&&leasedJobs(view,gpu.index).length)return gpu.processesAvailable?'已分配 · 暂未采到进程':'已分配 · 进程占用未确认';
   if(gpu?.available&&cardState(gpu,view,new Set())==='free')return '空闲';
-  const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'未检测到进程':'进程占用未确认';
+  const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'暂未采到进程':'进程占用未确认';
   return note?(list.length?note+' · '+evidence:note):evidence;
+}
+function holdsCard(job,index){
+  return !job.gpu_release&&job.assigned_gpu_indices?.includes(index);
+}
+function leasedJobs(view,index){
+  const scheduler=view.host?.gpuq;
+  if(!view.fresh||!view.validInventory||view.host.metricsOnly||!scheduler?.connected)return [];
+  return (scheduler.jobs||[]).filter(job=>holdsCard(job,index));
 }
 export function cardState(gpu,view,mine){
   if(!view.fresh||!view.validInventory||!gpu)return 'unknown';
@@ -138,8 +147,7 @@ export function cardState(gpu,view,mine){
   if(gpu.mig?.enabled===true)return 'split';
   if(!gpu.processes.length){
     const scheduler=view.host?.gpuq;
-    const leased=(scheduler?.jobs||[]).some(job=>!job.gpu_release&&job.assigned_gpu_indices?.includes(gpu.index));
-    if(leased)return 'used';
+    if((scheduler?.jobs||[]).some(job=>holdsCard(job,gpu.index)))return 'used';
     if(view.host?.metricsOnly)return gpu.available?'free':'unknown';
     if(!scheduler?.connected||scheduler.health!=='ok'||scheduler.observeOnly===true)return 'unknown';
     return scheduler.schedulableIndices?.includes(gpu.index)?'free':'unknown';
@@ -190,7 +198,11 @@ function towers(view,mine,{selectedGPU=null,metricMode='memory'}={}){
 // A loan can still hold its lease before CUDA starts or while descendants drain.
 function cardTasks(gpu,view,index){
   const processes=(gpu?.processes||[]).map(p=>p.task).filter(Boolean);
-  return [...new Map([...loansOn(view,index),...processes].map(t=>[t.id,t])).values()];
+  // A confirmed allocation counts even before the task creates a GPU context.
+  // Never infer who owns an unattributed process from the card it is on.
+  const ids=new Set(gpu?leasedJobs(view,index).map(job=>job.id).filter(Boolean):[]);
+  const leased=ids.size&&Array.isArray(view.host?.tasks)?view.host.tasks.filter(t=>ids.has(t.nodeJobId)&&!JOB_TERMINAL.has(t.state)&&!t.gpuRelease):[];
+  return [...new Map([...loansOn(view,index),...processes,...leased].map(t=>[t.id,t])).values()];
 }
 function gpuFacts(view,index,mine){
   const gpu=view.gpus.find(row=>row.index===index),tasks=cardTasks(gpu,view,index);
