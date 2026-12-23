@@ -174,7 +174,7 @@
 .sb #page-community .chat-topline .copy-caption{min-width:0;gap:8px;justify-content:flex-start}
 .sb #page-community #chat-room-private{font-size:11px;white-space:nowrap;flex:none}
 .sb #page-community #chat-room-title{min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sb #page-community .chat-rooms{display:flex;flex-wrap:nowrap;gap:8px;min-width:0;overflow-x:auto;padding:6px 0 6px 14px;border-bottom:1px solid var(--line-2);scrollbar-width:none;flex:none}
+.sb #page-community .chat-rooms{display:flex;flex-wrap:nowrap;gap:8px;min-width:0;overflow-x:auto;scroll-padding-inline:var(--s-4);padding:6px 0 6px 14px;border-bottom:1px solid var(--line-2);scrollbar-width:none;flex:none}
 .sb #page-community .chat-rooms[hidden]{display:none}
 .sb #page-community .chat-room{display:flex;align-items:center;flex:none;min-height:32px;height:32px;max-width:12em;overflow:hidden;text-overflow:ellipsis;position:relative;padding:0 var(--s-2);border:0;border-radius:0;background:none;color:var(--ink-3);font-size:var(--fs-meta);white-space:nowrap;transition:none}
 .sb #page-community .chat-room:hover{color:var(--ink)}

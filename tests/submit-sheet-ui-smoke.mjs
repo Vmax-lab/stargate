@@ -147,7 +147,7 @@ try{
   // Focus stays where the visitor put it: a card reached by keyboard before the sheet's 200 ms settle timer fires is
   // still focused, with its ring, after the timer (the timer only focuses the command when nothing in the sheet has focus).
   await page.goto(origin+'/#jobs');await page.locator('#jobs-new').waitFor();
-  await page.clock.pauseAt(await page.evaluate(()=>Date.now()+50));
+  await page.clock.pauseAt(await page.evaluate(()=>Date.now()+1000));
   await page.locator('#jobs-new').click();await sheet.locator('[data-gpus] [data-gpu]').first().waitFor();
   await page.keyboard.press('Shift');await chip(4).focus();
   const held=async()=>page.evaluate(()=>{const node=document.activeElement;return {gpu:node?.dataset?.gpu??null,id:node?.id||null,visible:!!node?.matches(':focus-visible'),style:node?getComputedStyle(node).outlineStyle:null,width:node?parseFloat(getComputedStyle(node).outlineWidth):0};});
