@@ -11,7 +11,7 @@ import {deleteJobOutputs,deletableResultJob,ownResultJob,resultPullCommand} from
 import {reducedMotion,flyLight,RISE,GLOW} from './motion-ui.js';
 import {confirmSheet} from './sheet-ui.js';
 import {patch} from './patch-ui.js';
-import {arm} from './flow-ui.js';
+import {arm,bring,settled} from './flow-ui.js';
 import {installJobHistory} from './job-history-ui.js';
 import {backfillText,preparationText,progressPercent,remainingTime} from './job-progress.js';
 import {resourceServerView,cardReading,loanLines,resourceTotals,returnable} from './resources-ui.js';
@@ -476,7 +476,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});if(!reducedMotion()){sheet.classList.add('lift');setTimeout(()=>sheet.classList.remove('lift'),450);}close();await store.refresh().catch(()=>{});render();toast(capMessage(job,me)||'已提交，正在排队',{launch:true});if(!job?.id)return;
         // A light goes from the button to where the task now is: its row here, or its cards on the compute page. The detail waits for it, never longer.
         const sent={machine:job.machine||where.machine,gpus:where.machine==='auto'?[]:[...gpus],from,flight:null},dot=getPage()==='jobs'&&host.querySelector(`[data-job="${CSS.escape(job.id)}"] .jr-dot`);
-        if(dot){dot.closest('.jr-row').scrollIntoView({block:'nearest'});const box=dot.getBoundingClientRect();sent.flight=flyLight(from,{x:box.left+box.width/2,y:box.top+box.height/2}).then(flown=>flown&&lightRow(job.id));}
+        if(dot){bring(dot.closest('.jr-row'),{block:'nearest'});const box=settled(dot,()=>dot.getBoundingClientRect());sent.flight=flyLight(from,{x:box.left+box.width/2,y:box.top+box.height/2}).then(flown=>flown&&lightRow(job.id));}
         else document.dispatchEvent(new CustomEvent('sg-job-sent',{detail:sent}));
         await Promise.race([sent.flight,new Promise(done=>setTimeout(done,sent.flight&&!reducedMotion()?1000:0))]);setTimeout(()=>openJob(job.id),reducedMotion()?0:sent.flight?60:500);}
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；不改内容直接重试会沿用原编号，修改后会作为新任务提交。';error.hidden=false;}
@@ -506,7 +506,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(event.target.closest('[data-see-server]')){
       const detail={userId:store.principal?.userId,machine:job.machine,gpu:missionGPUs(job,store.data?.gpuq,machines)[0]?.index},go=()=>document.dispatchEvent(new CustomEvent('gpuq-open-resource',{detail}));
       close();if(getPage()==='resources')go();else{document.addEventListener('gpuq-route-entered',()=>setTimeout(go),{once:true});location.hash='#resources';}return;}
-    const goTab=event.target.closest('[data-goto-tab]');if(goTab){const target=drawer.querySelector(`[role=tab][data-tab="${goTab.dataset.gotoTab}"]`);target?.click();target?.focus({preventScroll:true});target?.closest('.jr-tabs').scrollIntoView({block:'start',behavior:reducedMotion()?'auto':'smooth'});return;}
+    const goTab=event.target.closest('[data-goto-tab]');if(goTab){const target=drawer.querySelector(`[role=tab][data-tab="${goTab.dataset.gotoTab}"]`);target?.click();target?.focus({preventScroll:true});bring(target?.closest('.jr-tabs'),{block:'start',behavior:reducedMotion()?'auto':'smooth'});return;}
     const tabButton=event.target.closest('[data-tab]');if(tabButton){tab=tabButton.dataset.tab;for(const b of drawer.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',b===tabButton);for(const pane of drawer.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==tab;placeTabs();loadTab(job);return;}
     const p=event.target.closest('[data-priority]');if(p&&p.getAttribute('aria-pressed')!=='true'){try{
       const result=await store.call('jobs.priority',{jobId:job.id,priority:p.dataset.priority});

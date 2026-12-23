@@ -7,6 +7,7 @@ import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {infoHTML} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {identityPortalLink,ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
+import {bring} from './flow-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
 const roleLabel=u=>!u.enabled?'已停用':u.role==='admin'?'管理员':pending(u)?'待审批':'成员';
@@ -61,7 +62,7 @@ export function adminRoomUI(store,{machines,refresh}){
       patch(el,head+body.join('')+tail);
       const key=notice?`${targetId}:${notice.state}`:null;if(key===locatedKey)return;locatedKey=key;
       const row=notice&&(el.querySelector('[data-adm-located]')||el.querySelector('[data-adm-locate-notice]'));
-      row?.scrollIntoView({block:row.matches('tr')?'center':'start',behavior:'instant'});
+      bring(row,{block:row?.matches('tr')?'center':'start',behavior:'instant'});
     }
     function editLimits(user){
       const draft=store.get(user.id);
@@ -73,7 +74,7 @@ export function adminRoomUI(store,{machines,refresh}){
         <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="button" class="jr-btn primary" data-adm-save>${pending(user)?'批准授权':'保存'}</button></div></div>`;
       const error=sheet.querySelector('[data-adm-error]');
       const showError=message=>{
-        error.textContent=message;error.hidden=false;error.scrollIntoView({block:'nearest'});
+        error.textContent=message;error.hidden=false;bring(error,{block:'nearest'});
       };
       sheet.oninput=()=>{error.hidden=true;};
       sheet.onchange=event=>{const id=event.target.dataset.admMachine;if(!id)return;const input=sheet.querySelector(`[data-adm-limit="${CSS.escape(id)}"]`);input.disabled=!event.target.checked;};

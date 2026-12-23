@@ -10,7 +10,7 @@ import {copyHelp} from './copy-help-ui.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {usableMachines} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
-import {arm,leaving} from './flow-ui.js';
+import {arm,leaving,bring} from './flow-ui.js';
 import {reducedMotion} from './motion-ui.js';
 import {storageBytes as bytes,statisticsTime,usageText,projectUsage,usagePartsText,projectOwnerLabel,itemBytes,ownerUsage} from './storage-usage.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -178,7 +178,7 @@ export function datasetsUI(store,toast){
     if(selected===dataset&&!q('[data-dataset-files]').hidden){closeBrowse();return;}
     const files=q('[data-dataset-files]'),place=card(machine())?.querySelector('[data-storage-datasets]'),row=[...place?.querySelectorAll('[data-dataset-row]')||[]].find(node=>node.dataset.datasetRow===dataset);
     arm({user:true});if(!files.hidden)leaving(files);files.hidden=true;selected=dataset;path='.';if(row)row.after(files);else place?.append(files);markOpen();
-    void run(async()=>{await browse();files.scrollIntoView({block:'nearest',behavior:reducedMotion()?'instant':'smooth'});});
+    void run(async()=>{await browse();bring(files,{block:'nearest',behavior:reducedMotion()?'instant':'smooth'});});
   }
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();

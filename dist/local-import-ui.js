@@ -3,7 +3,7 @@ import {copyHelp} from './copy-help-ui.js';
 import {storageBytes} from './storage-usage.js';
 import {duration} from './dataset-upload-ui.js';
 import {patch} from './patch-ui.js';
-import {arm} from './flow-ui.js';
+import {arm,bring} from './flow-ui.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN'):'时间未知';};
@@ -240,7 +240,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     $('[name=local-import-mode]').value='new';
     $('[name=local-import-dataset]').value=source.defaultName||'';
     syncMode();controls();
-    form.scrollIntoView({block:'nearest'});
+    bring(form,{block:'nearest'});
     $('[name=local-import-dataset]').focus({preventScroll:true});
   }
 
@@ -387,7 +387,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     observe(args.machine,{...args,operationId:args.key,...result},true);save();schedule();
     if(success(result))await loadAll(call,{keepStatus:true});
     else await refreshTasks(call);
-    if(expected===context())$('#local-import-list').scrollIntoView({block:'nearest'});
+    if(expected===context())bring($('#local-import-list'),{block:'nearest'});
   }
 
   section.addEventListener('input',event=>{if(event.target.closest('#local-import-form'))syncMode();});

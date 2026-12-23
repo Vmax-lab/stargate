@@ -51,6 +51,19 @@ try{
   // Nothing but translate and opacity moves.
   assert.deepEqual(await page.evaluate(()=>[...new Set(document.getAnimations({subtree:true}).flatMap(motion=>motion.effect.getKeyframes().flatMap(frame=>Object.keys(frame))))].filter(key=>!['offset','computedOffset','easing','composite','translate','opacity'].includes(key))),[]);
   assert.deepEqual(page.problems,[]);
+  // Further down the page, the row being read stays where it is while rows come and go above it, and nothing in view slides.
+  const down=await open();
+  assert.deepEqual(await down.evaluate(async()=>{
+    const rows=Array.from({length:60},(_,index)=>'r'+index),out=[],note=async()=>{await hold(0);const start=top_('r20');finish();await hold(0);out.push([start,top_('r20')]);};
+    draw(rows);await hold(0);finish();scrollTo({top:800,behavior:'instant'});await hold(0);
+    draw(['new','newer',...rows]);await note();draw(rows.filter(id=>!['r2','r3','r4'].includes(id)));await note();
+    // The same while the page is still on the move.
+    draw([...rows.slice(0,22),'mid',...rows.slice(22)]);await hold(120);draw(['up',...rows.slice(0,22),'mid',...rows.slice(22)]);await note();
+    // Scrolling to a row that is still on its way ends where the row ends.
+    const place=scrollY,{bring}=await import('/flow-ui.js');draw(['tall','up',...rows]);await hold(0);bring(document.querySelector('[data-key=r30]'),{block:'start'});finish();await hold(0);
+    return [out,place,top_('r30')];
+  }),[[[0,0],[0,0],[0,0]],840,0]);
+  assert.deepEqual(down.problems,[]);
   // With less motion asked for, the change is simply there.
   const still=await open({reducedMotion:'reduce'});
   assert.deepEqual(await still.evaluate(async()=>{draw(['c','a','x']);await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);return [document.getAnimations({subtree:true}).length,document.querySelectorAll('.ghosts').length,['c','a','x'].map(top_)];}),[0,0,[0,40,80]]);

@@ -3,6 +3,7 @@ import {routePresentation} from './data-route.js';
 import {storageBytes} from './storage-usage.js';
 import {usableMachines} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
+import {bring} from './flow-ui.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const done=new Set(['SUCCEEDED','CANCELED']);
 const stateNames={PENDING:'等待开始',QUEUED:'等待开始',STARTING:'正在连接',DISPATCHING:'正在连接',WAITING_CLIENT:'等待客户端',RUNNING:'传输中',RETRYING:'正在重试',UNKNOWN:'状态待确认',PAUSED:'已暂停',FAILED:'需要处理',SUCCEEDED:'已完成',CANCELED:'已终止',CANCELING:'正在停止'};
@@ -69,7 +70,7 @@ export function transfersUI(store,toast){
     if(busy&&!fresh||!pendingReveal||pendingReveal.userId!==store.principal?.userId)return;
     const card=[...section.querySelectorAll('[data-transfer-id]')].find(row=>row.dataset.transferId===pendingReveal.id);if(!card)return;
     pendingReveal=null;for(let parent=card.parentElement;parent&&parent!==section;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
-    card.querySelector('.transfer-details').open=true;viewed(card.dataset.transferId);requestAnimationFrame(()=>card.scrollIntoView({block:'center'}));
+    card.querySelector('.transfer-details').open=true;viewed(card.dataset.transferId);requestAnimationFrame(()=>bring(card,{block:'center'}));
   }
   section.addEventListener('toggle',event=>{if(event.target.matches('.transfer-details')&&event.target.open)viewed(event.target.closest('[data-transfer-id]')?.dataset.transferId);},true);
   document.addEventListener('gpuq-reveal-data-activity',event=>{if(!store.principal||event.detail?.userId!==store.principal.userId)return;pendingReveal={id:event.detail.id,userId:event.detail.userId};revealPending();});

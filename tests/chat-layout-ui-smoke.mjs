@@ -113,7 +113,15 @@ try{
   if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();const count=calls.filter(c=>c.op==='community.notes.list').length;await page.waitForTimeout(5500);assert.equal(calls.filter(c=>c.op==='community.notes.list').length,count,'hidden notes stop polling');}
   // History controls float above the list without covering its date separator.
   earlier=true;await page.locator('#chat-refresh').click();await page.locator('#chat-older').waitFor({state:'visible'});assert.ok(await page.locator('#community-messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2),'history controls keep latest messages in view');await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);
-  const historyFits=async()=>assert.ok(await page.locator('.chat-history').evaluate(n=>[...n.querySelectorAll('button:not([hidden])')].every(b=>b.getBoundingClientRect().bottom<=document.querySelector('.chat-day').getBoundingClientRect().top)),'history controls must not cover the first date');
+  // Watched until everything has come to rest: from the moment a control can be seen it stands clear of the first date.
+  const historyFits=async()=>assert.deepEqual(await page.locator('.chat-history').evaluate(async bar=>{
+    const covered=[],moving=()=>document.getAnimations().some(motion=>motion.effect.target?.closest('.chat-timeline')&&motion.playState==='running');let seen=0;
+    do{
+      await new Promise(requestAnimationFrame);const date=document.querySelector('.chat-day').getBoundingClientRect().top;seen=0;
+      for(const button of bar.querySelectorAll('button:not([hidden])')){if(getComputedStyle(button).opacity<.15)continue;seen++;const under=button.getBoundingClientRect().bottom-date;if(under>.5)covered.push(button.id+' '+under);}
+    }while(moving());
+    return seen?covered:['nothing to see'];
+  }),[],'history controls must not cover the first date');
   await historyFits();await page.locator('#chat-older').click();await page.locator('[data-message-id="0"]').waitFor();await page.locator('#chat-latest').waitFor({state:'visible'});await historyFits();await page.waitForFunction(()=>document.querySelector('#community-chat-form').getBoundingClientRect().bottom<=(innerWidth<900?document.querySelector('#room-nav').getBoundingClientRect().top:innerHeight));await shot('history');
   const historyCalls=calls.filter(c=>c.op==='community.chat.list').length;await page.waitForTimeout(5500);assert.equal(calls.filter(c=>c.op==='community.chat.list').length,historyCalls,'history mode pauses polling');
   earlier=false;await page.locator('#chat-latest').click();await page.locator('#chat-latest').waitFor({state:'hidden'});assert.equal(await page.locator('[data-message-id="0"]').count(),0,'latest mode replaces older history');

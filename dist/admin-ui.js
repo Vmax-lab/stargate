@@ -1,5 +1,6 @@
 // Section modules own their requests and controls. The frame owns access and lifetime.
 import {memberForRoute} from './navigation.js';
+import {bring} from './flow-ui.js';
 export const ADMIN_SECTIONS=Object.freeze([
   {id:'members',title:'成员与额度',order:10},
   {id:'maintenance',title:'维护模式',order:20},
@@ -100,7 +101,7 @@ export function createAdminUI(store,{getPage,navigate,toast},sections=registry){
     if(requested&&!sections.get(requested))history.replaceState(null,'','#admin/'+id);
     if(!root.hidden&&scrolledRoute!==location.hash){
       scrolledRoute=location.hash;
-      if(!targetMember)mounted.get(id)?.el.scrollIntoView({block:'start',behavior:'instant'});
+      if(!targetMember)bring(mounted.get(id)?.el,{block:'start',behavior:'instant'});
     }
   }
   const unsubscribe=sections.subscribe(update),authCleanup=store.onAuthChange?.(()=>{stopAll();frame.hidden=true;denied.hidden=false;});

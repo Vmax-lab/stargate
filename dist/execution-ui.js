@@ -17,7 +17,7 @@ import {trainingStorageMessage,trainingSelectionHTML} from './training-storage-u
 import {dismissSheet,sharedObject} from './motion-ui.js';
 import {openSheet,closeSheet,afterExit} from './sheet-ui.js';
 import {patch} from './patch-ui.js';
-import {arm} from './flow-ui.js';
+import {arm,bring} from './flow-ui.js';
 import {createTaskNotesUI} from './task-notes-ui.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -784,7 +784,7 @@ export function executionUI(store,refresh,toast){
     if(!entry&&detail.refresh){activateProjectActivity();await loadDirectory();if(!matches())return;entries=directoryEntries();entry=entries.find(requested);}
     if(!entry){toast('项目暂不可用，请刷新。');return;}
     await selectProject(projectDirectoryValue(entry,entries,machine));
-    if(matches()&&detail.view==='trash'&&machine===detail.machine&&project===detail.project){const trash=projectManagement.element.querySelector('.project-trash');if(trash){projectManagement.element.open=true;trash.open=true;trash.scrollIntoView({block:'nearest'});}else toast('回收站暂不可用');}
+    if(matches()&&detail.view==='trash'&&machine===detail.machine&&project===detail.project){const trash=projectManagement.element.querySelector('.project-trash');if(trash){projectManagement.element.open=true;trash.open=true;bring(trash,{block:'nearest'});}else toast('回收站暂不可用');}
     return context();
   };
   return render;

@@ -10,6 +10,7 @@ import {defaultAppearance,applyAnnouncementAppearance} from './announcement-appe
 import {chatSegments} from './chat-content.js';
 import {createChatComposer} from './chat-compose-ui.js';
 import {createRoomDialog} from './chat-rooms-ui.js';
+import {bring,settled} from './flow-ui.js';
 export {createSubmissionKeys} from './submission-keys.js';
 const kinds={announcement:'公告',feedback:'问题反馈',discussion:'讨论'};
 const statuses={open:'待处理',investigating:'处理中',resolved:'已解决',closed:'已关闭'};
@@ -55,10 +56,10 @@ export function createCommunityUI(store,toast){
     cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(()=>{
       const rail=q('#community-chat');if(!rail||!visible||!chatShown())return;
       const strip=document.querySelector('#room-nav'),bottom=strip&&getComputedStyle(strip).position==='fixed'?innerHeight-strip.getBoundingClientRect().top+8:0;
-      rail.style.setProperty('--chat-top',Math.ceil(Math.max(wide.matches?88:0,rail.getBoundingClientRect().top))+'px');rail.style.setProperty('--chat-bottom',bottom+'px');
+      rail.style.setProperty('--chat-top',Math.ceil(Math.max(wide.matches?88:0,settled(rail,()=>rail.getBoundingClientRect().top)))+'px');rail.style.setProperty('--chat-bottom',bottom+'px');
     });
   }
-  function showChatCard(){if(!wide.matches)requestAnimationFrame(()=>{const card=q('#community-chat');if(card&&card.getBoundingClientRect().bottom>innerHeight-parseFloat(card.style.getPropertyValue('--chat-bottom')||0))card.scrollIntoView({block:'start'});});}
+  function showChatCard(){if(!wide.matches)requestAnimationFrame(()=>{const card=q('#community-chat');if(card&&settled(card,()=>card.getBoundingClientRect().bottom)>innerHeight-parseFloat(card.style.getPropertyValue('--chat-bottom')||0))bring(card,{block:'start'});});}
   const railObserver=new ResizeObserver(fitChat);
   for(const node of document.querySelectorAll('.page-heading,.demo-note,#operational-maintenance,#room-nav'))railObserver.observe(node);
   addEventListener('resize',fitChat);addEventListener('scroll',fitChat,{passive:true});
