@@ -291,7 +291,6 @@
 }
 @media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge::after,.sb .dr-row::before,.sb .dr-row::after,.sb .dr-mix-bar::after{transition:none}}
 .sb :is([data-upload-to],[data-local-import-machine]){overflow-wrap:anywhere}
-/* Transfers: the servers stand on the horizon and every transfer that is not over is a line between two of them. */
-.sb .sky-view.tr-sky{--top:52px;height:calc(var(--top) + 44px + 100cqw * .034);margin:0 0 var(--s-5)}
-.sb .tr-sky .sky-names li{width:max-content;max-width:calc(var(--w) * 100% - 8px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
-@media (max-width:759px){.sb .sky-view.tr-sky{--top:56px;height:calc(var(--top) + 44px + 100cqw * .078)}.sb .tr-sky .many{display:none}}
+/* Transfers: under the tabs, the servers and the lines between them. */
+.sb .sky-view.tr-sky{margin:0 0 var(--s-5)}
+@media (max-width:759px){.sb .sky-view.tr-sky{--top:56px}}

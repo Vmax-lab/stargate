@@ -140,3 +140,5 @@
 .sb #page-community .community-post:not(.is-focal) .community-sync{grid-column:1/-1;grid-row:3}
 .sb .community-dialog #community-dingtalk{min-height:44px;cursor:pointer}
 .sb .community-dialog #community-dingtalk-note:empty{display:none}
+/* Collaboration: whose words are on this page, and who answered whom. */
+@media (max-width:759px){.sb .sky-view.cm-sky{--top:34px;height:calc(var(--top) + 38px + 100cqw * .078);margin-bottom:0}}

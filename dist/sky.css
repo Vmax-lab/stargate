@@ -50,6 +50,9 @@
 /* The other pages look at the same planet from lower down: a flatter limb between the page's name and its list. --top is
    where the limb's highest point stands; the names under it follow the curve. */
 .sb .sky-view{--k:2.6;--r:calc(100cqw * var(--k));--top:52px;position:relative;z-index:-1;container-type:inline-size;height:calc(var(--top) + 58px + 100cqw * .034);margin:-40px 0 var(--s-6)}
+/* Under a notice the band starts below it, trails and all. */
+.sb #operational-maintenance:has(.maintenance-banner)~[data-page] .sky-view:is(:first-child,.cm-sky){margin-top:0}
+.sb #operational-maintenance:has(.maintenance-banner)~[data-page] .data-room-tabs{margin-top:0}
 /* It is gone before the list begins: rows and their words stand on plain black. */
 .sb .sky-limb{top:calc(var(--top) - 200px);height:calc(290px + 100cqw * .05);opacity:.92;--fade:linear-gradient(var(--void) calc(100% - 130px),transparent);-webkit-mask-image:var(--sunlit),var(--fade);mask-image:var(--sunlit),var(--fade);-webkit-mask-composite:source-in;mask-composite:intersect}
 .sb [data-page]:has(>*>.sky-view,>.sky-view){position:relative;z-index:0}
@@ -93,13 +96,26 @@
 .sb .sky-links .ahead{stroke:var(--sky-mist);stroke-width:1.2;stroke-dasharray:.1 5;opacity:.8}
 .sb .sky-links .head{stroke:var(--ray);stroke-width:6}
 .sb .sky-links .halt .head{stroke:var(--queue)}.sb .sky-links .err .head{stroke:var(--err)}
+.sb .sky-links .past{opacity:.38}
+/* Places with their names under them: servers, people. */
+.sb .sky-view.stands{--top:52px;height:calc(var(--top) + 44px + 100cqw * .034)}
+.sb .stands .sky-names li{width:max-content;max-width:calc(var(--w) * 100% - 8px);font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
+.sb .stands .sky-names span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.sb .stands .sky-names small{display:block;font-size:inherit;color:var(--queue)}
+/* Under maintenance: paused. */
+.sb .stands .sky-arc i.closed{width:9px;height:11px;margin-left:-4.5px;opacity:1;background:linear-gradient(to right,var(--queue) 3px,transparent 3px 6px,var(--queue) 6px)}
+/* Someone who has spoken: a small lamp on the limb, one's own in the colour of the sun. */
+.sb .sky-arc i.person{bottom:3px;width:6px;height:6px;margin-left:-3px;border-radius:50%;transform-origin:50% calc(100% + 3px);background:var(--ray)}
+.sb .sky-arc i.person::after{bottom:-12px;width:30px;height:30px;margin-left:-15px;opacity:.75;background:radial-gradient(closest-side,color-mix(in srgb,var(--ray-glow) 60%,transparent),transparent)}
+.sb .sky-arc i.person.here{background:var(--dawn-2)}
+@media (max-width:759px){.sb .sky-view.stands{height:calc(var(--top) + 44px + 100cqw * .078)}.sb .stands.many .sky-names{display:none}}
 /* Before signing in and after signing out one stands on the ground itself, where the opening leaves the limb: the sun is
    about to come up over the sign-in page, and it is night once one has left. */
 .sb .horizon{--k:1.5;--top:168px;--sun:.66;--day:.75;height:auto;margin:-120px 0 0;overflow:hidden;pointer-events:none}
 .sb .horizon .sky-limb{height:calc(100% + 32px);-webkit-mask-image:var(--sunlit);mask-image:var(--sunlit)}
-.sb .horizon.night{--sun:.5;--day:0}
-.sb .horizon.night::after{content:none}
-.sb .horizon.night .sky-limb{opacity:.6}
+.sb .horizon.night,.sb.sky-paused :is(.resource-horizon,.sky-view){--sun:.5;--day:0}
+.sb .horizon.night::after,.sb.sky-paused :is(.resource-horizon,.sky-view)::after{content:none}
+.sb .horizon.night .sky-limb,.sb.sky-paused :is(.resource-limb,.sky-limb){opacity:.6}
 @media (prefers-reduced-motion:no-preference){.sb .horizon{animation:horizon 1.4s var(--ease-precise) both}@keyframes horizon{from{opacity:0;transform:translateY(36px)}}}
 @media (max-width:759px){
  .sb .horizon{--k:1.12}
