@@ -298,7 +298,7 @@ function horizon(views,{mine,open,jump,size,selected,production}){
       const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state!=='unknown'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
       cards.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-card="${esc(view.machine.id)}:${index}" data-x="${at(lead+index+.5)}"></i>`);
     }
-    marks.push(`<div class="sky-place" data-key="${esc(view.machine.id)}" data-from="${at(-ARC_GAP/2)}" data-to="${at(span+ARC_GAP/2)}" data-need="${Math.min(168,Math.max(ARC_ROOM,Math.round([...view.machine.id].length*7.2+14)))}" data-note="${note}">${cards.join('')}</div>`);
+    marks.push(`<div class="sky-place" data-key="${esc(view.machine.id)}" data-from="${at(-ARC_GAP/2)}" data-to="${at(span+ARC_GAP/2)}" data-need="${Math.min(150,Math.round(Math.max([...view.machine.id].length*7.2,size(view)?98:52)))}" data-note="${note}">${cards.join('')}</div>`);
     buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc="${vars({x:+at(span/2),w:span/total,n:letters[order],c:cell(span),
       // At either end the page margin is free too.
       l:order?cell(span)+cell(spans[order-1]):(from+span/2)/total,ln:order?letters[order-1]:-8,r:order<views.length-1?cell(span)+cell(spans[order+1]):1-(from+span/2)/total,rn:order<views.length-1?letters[order+1]:-8})}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}<span class="resource-jump-size">${size(view)}</span></span></button>`);

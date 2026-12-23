@@ -1,7 +1,7 @@
 /* Data room: every server has its stretch of the horizon (sky.css), lit as far as its disks are full, and picks the server;
    under it, what fills those disks, then the datasets, projects and people on them. */
 .sb :is(#page-datasets,#page-transfers) .data-room-tabs{position:relative;z-index:1;margin:calc(-1 * var(--s-5)) 0 0;border-bottom-color:transparent}
-.sb .sky-view.dr-sky{--top:38px;height:calc(var(--top) + 84px + 100cqw * .034);margin:0}
+.sb .sky-view.dr-sky{--top:38px;--low:84px;--fall:.034;height:calc(var(--top) + var(--low) + var(--more,0px) + 100cqw * var(--fall));margin:0}
 .sb #page-datasets .dr-gauge{transform:translate(-50%,calc(var(--drop) * 100cqw))}
 .sb .dr-gauge{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-content:start;justify-items:center;gap:2px var(--s-2);width:calc(var(--w) * 100% - 12px);min-width:0;min-height:var(--h-touch);padding:0 0 var(--s-2);border:0;border-radius:0;background:none;color:var(--ink);font:inherit;cursor:pointer}
 .sb .dr-gauge>[data-volume]{min-width:0;width:100%}
@@ -28,8 +28,8 @@
 .sb .storage-warning{color:var(--queue)}
 .sb .dr-unk{display:inline-block;padding:1px 10px;border:1px solid var(--line-3);border-radius:var(--r-2);font-size:var(--fs-meta);line-height:1.6;color:var(--ink);background:var(--jr-hatch)}
 /* Many servers with two disks each: the two numbers stand one above the other, each name still under its own stretch. */
-.sb .sky-view.dr-sky.stack{height:calc(var(--top) + 98px + 100cqw * .034)}
-.sb .sky-view.dr-sky.stack:has(.storage-warning){height:calc(var(--top) + 116px + 100cqw * .034)}
+.sb .sky-view.dr-sky.stack{--low:98px}
+.sb .sky-view.dr-sky.stack:has(.storage-warning){--low:116px}
 .sb .dr-sky.stack .two{grid-auto-flow:row;grid-template-columns:auto auto;justify-content:center;align-items:baseline;gap:2px 6px}
 .sb .dr-sky.stack .two :is([data-volume],.dr-disk){display:contents}
 .sb .dr-sky.stack .two :is(.dr-role,.num,.dr-unk){justify-self:start}
@@ -43,6 +43,7 @@
 .sb .dr-sky.stack .dr-md{display:none}
 /* Turned (sky.css): as many as can be read stand on the limb, the rest are behind its edge. */
 .sb .sky-view.dr-sky.turns .dr-gauge{width:calc(var(--g) - 12px);margin-left:calc(var(--g) / -2 + 6px)}
+.sb .dr-sky.stack .two .dr-role{overflow:visible}
 /* Another team's servers, for administrators who borrow them: a quiet line under the horizon, never a place on it. */
 .sb .dr-lent{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s-6);margin-top:var(--s-4);font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
 .sb .dr-loan{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s-3);min-width:0;min-height:var(--h-touch);padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
@@ -265,9 +266,14 @@
   .sb .dr-mix:only-child .dr-mix-free b{font-size:var(--num-xl)}
 }
 @media (max-width:760px){
-  .sb .sky-view.dr-sky{--top:30px;height:calc(var(--top) + 112px + 100cqw * .05)}
+  .sb .sky-view.dr-sky{--top:30px;--low:104px;--fall:.05}
+  .sb .sky-view.dr-sky.stack{--low:112px}
+  .sb .sky-view.dr-sky.stack:has(.storage-warning){--low:130px}
+  .sb .dr-sky:has(.dr-nm.long){--more:18px}
   .sb .dr-gauge .dr-nm{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:var(--fs-body);line-height:20px;white-space:normal;overflow-wrap:anywhere}
   .sb .dr-gauge .dr-nm.long{line-height:17px}
+  .sb .turns .dr-gauge .dr-nm{font-size:var(--fs-meta)}
+  .sb .turns.stack .dr-disk b{font-size:17px}
   .sb .dr-disk .dr-k{display:none}
   .sb .dr-disk b{font-size:20px}
   .sb .dr-mixes{margin-top:var(--s-8);gap:var(--s-8)}

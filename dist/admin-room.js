@@ -117,7 +117,7 @@ export function adminRoomUI(store,{machines,refresh}){
     sky=document.createElement('div');sky.className='sky-view stands adm-sky';sky.innerHTML=SKY_PLACES;document.querySelector('#admin-frame').prepend(sky);
     const showSky=()=>{
       const waiting=store.users.filter(pending).length,view=machine=>resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production});
-      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting}]:[]),...own().map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知'};})],patch);
+      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting,apart:true}]:[]),...own().map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知',flag:paused?'维护':known?'':'未知'};})],patch,'台');
     };
     ctx.subscribe(()=>{render();showSky();});
   },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;sky?.remove();sky=null;}});

@@ -107,9 +107,14 @@ export function datasetsUI(store,toast){
   // Every name stands under its own stretch, two disks side by side or one above the other; when even that is too narrow
   // the horizon is turned (turn-ui.js).
   function roomFor(wide,count){
-    const view=section.querySelector('.dr-sky'),least=wide<720?112:136,room=count*least>wide?least+(wide<720?4:9):wide/count;let two=false;
-    for(const node of view.querySelectorAll('[data-gauge]')){const both=!!node.querySelector('[data-volume=datasets]:not([hidden])')&&!!node.querySelector('.dr-disk:not(.unk,.wait)');node.classList.toggle('two',both);two||=both;}
-    view.classList.toggle('stack',two&&room<210);return {fit:count*least,full:count*room};
+    const view=section.querySelector('.dr-sky');let two=false,name=0;
+    for(const node of view.querySelectorAll('[data-gauge]')){
+      const both=!!node.querySelector('[data-volume=datasets]:not([hidden])')&&!!node.querySelector('.dr-disk:not(.unk,.wait)'),label=node.querySelector('.dr-nm');
+      node.classList.toggle('two',both);two||=both;if(!label.classList.contains('long'))name=Math.max(name,label.textContent.length);
+    }
+    // Between two of them there is always a clear gap, whatever they are called.
+    const least=wide<720?Math.max(116,name*7.2+16):Math.max(two?152:136,name*8.8+36);
+    view.classList.toggle('stack',two&&Math.max(wide/count,least)<210);return {fit:count*least,full:count*least};
   }
   function drawDisks(){
     const arc=section.querySelector('.sky-arc');if(!arc)return;

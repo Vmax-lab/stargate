@@ -7,6 +7,7 @@ import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,join,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
+import {toTheEnd} from './horizon-geometry.mjs';
 import {waitForMotion} from './layout-geometry.mjs';
 
 const root=resolve(import.meta.dirname,'../dist'),origin='https://resources-v2-fixture.test';
@@ -59,11 +60,13 @@ try{
       assert.equal(await overflow(),0,label);
       // The horizon: one mark per card, in the rows' order and with the bays' states; a paused, closed or unread card
       // never carries the light of a free one, and every mark stands inside the page column.
-      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,pad:getComputedStyle(node,'::after').content,x:node.parentNode.getBoundingClientRect().x+node.offsetLeft+node.offsetWidth/2})));
+      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,pad:getComputedStyle(node,'::after').content})));
       assert.deepEqual(marks.map(mark=>mark.state),['mine','free','free','unknown','pause','used','closed used','closed used','unknown','unknown'],label);
       assert.deepEqual(marks.map(mark=>mark.beam!=='none'),marks.map(mark=>mark.state==='free'),'only free cards carry a light');
       assert.ok(marks.every(mark=>!mark.state.startsWith('closed')||mark.pad==='none'),'nothing is lit on a server that is not open');
-      assert.ok(marks.every((mark,index)=>mark.x>=0&&mark.x<width&&(!index||mark.x>marks[index-1].x)),label+' marks run left to right');
+      // Four servers are more than a phone has room for: there the horizon is turned until the last one has come by.
+      const passed=new Set();await toTheEnd(page,'.resource-horizon',({seen,feet})=>{const places=seen.flatMap(key=>feet[key].map(({x})=>x));assert.ok(places.every((x,index)=>x>=0&&x<width&&(!index||x>places[index-1])),label+' marks run left to right');for(const key of seen)passed.add(key);});
+      assert.deepEqual([...passed],machines.map(({id})=>id),label+' every server comes by');
       assert.equal(await page.locator('.resource-arc').getAttribute('aria-hidden'),'true','the marks repeat what the rows and buttons say');
       // Card labels follow the metric and carry the unit.
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/显存 GiB/);

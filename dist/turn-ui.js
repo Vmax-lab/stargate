@@ -10,10 +10,10 @@ const chevron=path=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path
 const turnTo=(at,radius)=>`rotate(${(-at/radius).toFixed(6)}rad)`;
 
 // `size(width)` gives the width the whole of it needs at least (`fit`) and the width it takes once it is turned (`full`).
-// The marks of one place are a .sky-place with its stretch (data-from, data-to), the room its name needs (data-need) and
-// what is wrong there (data-note); the names stand in the same order.
+// The marks of one place are a .sky-place with its stretch (data-from, data-to), how wide its name is (data-need) and
+// what is wrong there (data-note); what is not one of the count says so itself (data-apart). The names stand in the same order.
 export function turner(view,{size,unit='台',turned=()=>{}}){
-  let places=[],stops=[],at=0,radius=1,half=0,edge=0,under=0,shape='',motion=null,hand=null,told='';
+  let places=[],stops=[],at=0,radius=1,half=0,edge=0,under=0,roomy=false,shape='',motion=null,hand=null,told='';
   const controls=document.createElement('div');controls.className='sky-turns';controls.dataset.guest='';controls.setAttribute('role','group');controls.setAttribute('aria-label','转动地平线');
   controls.innerHTML=[[-1,'M15 4.5 7.5 12l7.5 7.5'],[1,'m9 4.5 7.5 7.5L9 19.5']].map(([dir,path])=>`<button type="button" class="sky-turn" data-turn="${dir}">${chevron(path)}<span><b></b><small></small></span></button>`).join('')+'<span class="sr-only" role="status"></span>';
   const css=name=>getComputedStyle(view).getPropertyValue(name),layers=()=>view.querySelectorAll('.sky-ground,.resource-arc,.sky-arc,.sky-links');
@@ -30,11 +30,12 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
     for(const place of places)place.label.style.transform=stand(place,t,whole);
     cull(t);
   }
-  // What passes the edge loses its name first, then its light; what is behind the edge is not drawn at all. Both go by where it is, not by the clock.
+  // What passes the edge loses its name first, then its light; what is behind the edge is not drawn at all. Both go by where it is, not by the
+  // clock, so a name comes in with its own stretch. Beside the arrows it has to be gone sooner; half a place is never in sight when the turn has stopped.
   function cull(t){
     const behind=[[],[]];
     for(const place of places){
-      const off=Math.abs(place.at-t),over=off+place.wide/2-half-1,near=off-place.wide/2<edge,name=over<0?'':clamp(1-over/22,0,1).toFixed(2),light=over<0?'':clamp(1-over/place.wide,.3,1).toFixed(2);
+      const off=Math.abs(place.at-t),over=off+place.wide/2-half-1,near=off-place.wide/2<edge,name=over<0?'':clamp(1-over/(roomy?place.wide/2:26),0,1).toFixed(2),light=over<0?'':clamp(1-over/place.wide,.3,1).toFixed(2);
       if(over>0)behind[place.at<t?0:1].push(place);
       if(place.near!==near){place.near=near;place.marks.style.visibility=near?'':'hidden';}
       if(place.name!==name){place.name=name;place.label.style.opacity=name;place.label.style.pointerEvents=name?'none':'';}
@@ -44,15 +45,15 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
   }
   function tell(behind){
     const texts=behind.map((rows,side)=>{
-      const notes=new Map();for(const {note} of rows)if(note)notes.set(note,(notes.get(note)||0)+1);
-      const worry=[...notes].map(([note,count])=>`${count} ${unit}${note}`),here=rows.some(row=>row.label.matches('[aria-current=true],[aria-pressed=true]')),way=side?'右':'左';
-      return {count:rows.length,worry,here,say:rows.length?`向${way}转，那边还有 ${rows.length} ${unit}${worry.length?'，其中 '+worry.join('、'):''}${here?'，当前选中的也在那边':''}`:`${way}边到头了`};
+      const counted=rows.filter(row=>!row.apart),count=counted.length&&`${counted.length} ${unit}`,notes=new Map();for(const {note} of rows)if(note)notes.set(note,(notes.get(note)||0)+1);
+      const worry=[...notes].map(([note,count])=>`${count} ${unit}${note}`),lines=[count,...rows.map(row=>row.apart)].filter(Boolean),here=rows.some(row=>row.label.matches('[aria-current=true],[aria-pressed=true]')),way=side?'右':'左';
+      return {lines,worry,here,say:lines.length?`向${way}转，那边还有 ${lines.join('、')}${worry.length?'，其中 '+worry.join('、'):''}${here?'，当前选中的也在那边':''}`:`${way}边到头了`};
     }),next=JSON.stringify(texts);
     if(next===told)return;told=next;
     for(const [side,button] of [...controls.querySelectorAll('button')].entries()){
-      const {count,worry,here,say}=texts[side];
-      button.setAttribute('aria-disabled',String(!count));button.setAttribute('aria-label',say);button.querySelector('b').textContent=count?`${count} ${unit}`:'到头了';
-      button.querySelector('small').replaceChildren(...worry.map(text=>Object.assign(document.createElement('span'),{textContent:text})));button.classList.toggle('here',here);
+      const {lines:[first,...rest],worry,here,say}=texts[side];
+      button.setAttribute('aria-disabled',String(!first));button.setAttribute('aria-label',say);button.querySelector('b').textContent=first||'到头了';
+      button.querySelector('small').replaceChildren(...[...rest,...worry].map((text,index)=>Object.assign(document.createElement('span'),{textContent:text,className:index<rest.length?'plain':''})));button.classList.toggle('here',here);
     }
   }
   const now=()=>motion?motion.from+(motion.to-motion.from)*(motion.plays[0].effect.getComputedTiming().progress??1):at;
@@ -73,7 +74,7 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
     return plays[0].finished.then(()=>{if(motion===mine){motion=null;cull(at);turned();}},()=>{});
   }
   const nearest=t=>stops.reduce((best,row)=>Math.abs(row.at-t)<Math.abs(best.at-t)?row:best);
-  function announce(){const {first,last}=nearest(at);controls.lastElementChild.textContent=`第 ${first+1} 到 ${last+1} ${unit}，共 ${places.length} ${unit}`;}
+  function announce(){const {first,last}=nearest(at),count=end=>places.slice(0,end).filter(place=>!place.apart).length;controls.lastElementChild.textContent=`第 ${count(first)+1} 到 ${count(last+1)} ${unit}，共 ${count()} ${unit}`;}
   // As far as one can see, less one that stays in sight when there are many. At the end the planet gives a little and comes back.
   function step(dir){
     const here=nearest(at),keep=here.last-here.first>2?1:0;
@@ -108,11 +109,11 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
       for(const node of [...marks,...labels])for(const name of ['transform','opacity','visibility','pointer-events'])node.style.removeProperty(name);
       places=[];shape='';return;
     }
-    const k=Number(css('--k')),inset=parseFloat(css('--inset'))||0,before=places,was=stops.length?nearest(at):null;
-    radius=wide*k;under=parseFloat(css('--under'))||0;view.style.setProperty('--full',full.toFixed(1)+'px');half=radius*Math.asin(Math.min(.98,(wide/2-inset)/radius));edge=radius*Math.asin(Math.min(.98,(innerWidth/2+70)/radius));
+    const k=Number(css('--k')),inset=parseFloat(css('--inset'))||0,gap=parseFloat(css('--gap'))||0,before=places,was=stops.length?nearest(at):null;
+    radius=wide*k;roomy=inset<20;under=parseFloat(css('--under'))||0;view.style.setProperty('--full',full.toFixed(1)+'px');half=radius*Math.asin(Math.min(.98,(wide/2-inset)/radius));edge=radius*Math.asin(Math.min(.98,(innerWidth/2+70)/radius));
     // Where two or three are seen at a time, what is left over between them is shared out: below the limb the names stand closer than their places do.
-    const rooms=marks.map(node=>Math.max((node.dataset.to-node.dataset.from)*full,Number(node.dataset.need)||0)),most=Math.max(...rooms),seen=Math.floor(2*half/most),share=seen&&seen<4?Math.min(1.2,2*half/(seen*most)):1;
-    let end=0;places=marks.map((node,index)=>{const room=rooms[index]*share,place={key:node.dataset.key,marks:node,label:labels[index],note:node.dataset.note||'',wide:room,at:end+room/2};end+=room;return place;});
+    const rooms=marks.map(node=>Math.max((node.dataset.to-node.dataset.from)*full,(Number(node.dataset.need)||0)+gap)),most=Math.max(...rooms),seen=Math.floor(2*half/most),share=seen&&seen<4?Math.min(1.2,2*half/(seen*most)):1;
+    let end=0;places=marks.map((node,index)=>{const room=rooms[index]*share,place={key:node.dataset.key,marks:node,label:labels[index],note:node.dataset.note||'',apart:node.dataset.apart||'',wide:room,at:end+room/2};end+=room;return place;});
     for(const place of places){place.marks.style.transform=`rotate(${(place.at/radius).toFixed(6)}rad)`;place.label.style.setProperty('--g',place.wide.toFixed(1)+'px');}
     const next=JSON.stringify([wide,innerWidth,k,places.map(place=>[place.key,place.wide])]);
     if(next!==shape){
@@ -164,5 +165,7 @@ export function turner(view,{size,unit='台',turned=()=>{}}){
     else if(event.target.closest('.sky-turn')&&Number.isFinite(dir)){event.preventDefault();step(dir);}
   });
   if(globalThis.ResizeObserver)new ResizeObserver(update).observe(view);
-  return {update,reveal,get at(){return now();}};
+  // Where the place stands that would be at x (-.5 to .5) if everything fitted: pixels along the limb, and the limb's radius.
+  const along=x=>places[clamp(Math.round((x+.5)*places.length-.5),0,places.length-1)].at;
+  return {update,reveal,get turned(){return turning()?{radius,along}:null;}};
 }

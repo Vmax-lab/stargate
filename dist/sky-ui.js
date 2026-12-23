@@ -1,5 +1,6 @@
 // The sky the pages share (sky.css): the planet's limb with what this page counts standing on it. A mark says how things
 // are, the words beside it say how many. x runs from -.5 at the left end of the limb to .5 at the right.
+import {turner} from './turn-ui.js';
 export const skyBand=(marks='')=>`<div class="sky-limb" aria-hidden="true"></div><div class="sky-arc rise" aria-hidden="true">${marks}</div>`;
 export const skyMark=(state,x,key)=>`<i class="${state}" data-key="${key}" data-x="${x.toFixed(4)}"></i>`;
 // Marks around x, closer together the more there are, never wider than `room`.
@@ -7,15 +8,22 @@ export function skyGroup(marks,x,room,gap=.012){
   const step=marks.length>1?Math.min(gap,room/(marks.length-1)):0;
   return marks.map(([state,key],index)=>skyMark(state,x+(index-(marks.length-1)/2)*step,key)).join('');
 }
-// Places side by side on the limb, each with its name under it. `at` says where each stands, for the lines between them.
+// Places side by side on the limb, each with its name under it; more of them than there is room for are turned to (turn-ui.js).
+// `note` stands under the name, `flag` is what the arrows say of it while it is out of sight, and `apart` is no server of its own.
+// `at` says where each stands, for the lines between them.
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const SKY_PLACES=`${skyBand()}<svg class="sky-links" aria-hidden="true"></svg><ul class="sky-names" aria-hidden="true"></ul>`;
-export function showPlaces(view,rows,patch){
-  const at=new Map(rows.map(({key},index)=>[key,(index+.5)/rows.length-.5]));
-  view.classList.toggle('many',rows.length>6);
-  patch(view.querySelector('.sky-arc'),rows.map(({key,state,count=1})=>count>1?skyGroup(Array.from({length:Math.min(count,6)},(_,index)=>[state,key+index]),at.get(key),.6/rows.length):skyMark(state,at.get(key),key)).join(''));
-  patch(view.querySelector('.sky-names'),rows.map(({key,name,note=''})=>`<li data-key="${esc(key)}" data-x="${at.get(key).toFixed(4)}" data-w="${(1/rows.length).toFixed(4)}" title="${esc(name)}"><span>${esc(String(name).replace(/^amax-/,''))}</span>${note?`<small>${esc(note)}</small>`:''}</li>`).join(''));
-  placeSky(view);return at;
+export const SKY_PLACES=`${skyBand()}<div class="sky-over" aria-hidden="true"><svg class="sky-links"></svg></div><ul class="sky-names" aria-hidden="true"></ul>`;
+const globes=new WeakMap(),letters=text=>[...text].reduce((sum,char)=>sum+(char>'\u2e80'?12:7),0);
+function roomFor(view,wide,count){
+  const least=wide<720?76:96;let fit=0;for(const place of view.querySelectorAll('.sky-place'))fit+=Math.max(least,Number(place.dataset.need)+(wide<720?14:32));
+  return {fit,full:count*least};
+}
+export function showPlaces(view,rows,patch,unit){
+  const at=new Map(rows.map(({key},index)=>[key,(index+.5)/rows.length-.5])),half=.5/rows.length,short=name=>String(name).replace(/^amax-/,'');
+  patch(view.querySelector('.sky-arc'),rows.map(({key,name,state,count=1,note='',flag=note,apart=false})=>`<div class="sky-place" data-key="${esc(key)}" data-from="${(at.get(key)-half).toFixed(5)}" data-to="${(at.get(key)+half).toFixed(5)}" data-need="${Math.min(140,letters(short(name)))}" data-note="${esc(flag)}"${apart?` data-apart="${esc(name)}"`:''}>${count>1?skyGroup(Array.from({length:Math.min(count,6)},(_,index)=>[state,key+index]),at.get(key),.6/rows.length):skyMark(state,at.get(key),key)}</div>`).join(''));
+  patch(view.querySelector('.sky-names'),rows.map(({key,name,note=''})=>`<li data-key="${esc(key)}" data-x="${at.get(key).toFixed(4)}" data-w="${(1/rows.length).toFixed(4)}" title="${esc(name)}"><span>${esc(short(name))}</span>${note?`<small>${esc(note)}</small>`:''}</li>`).join(''));
+  placeSky(view);if(!globes.has(view))globes.set(view,turner(view,{unit,size:(wide,count)=>roomFor(view,wide,count)}));
+  globes.get(view).update();return at;
 }
 // A stretch of the limb itself, lit from one place to another.
 export const skySpan=(state,from,to,key)=>`<b class="sky-span ${state}" data-key="${key}" data-from="${from.toFixed(4)}" data-to="${to.toFixed(4)}"></b>`;
@@ -26,8 +34,12 @@ export function placeSky(view){for(const node of view?.querySelectorAll('[data-x
 const drawn=new WeakMap(),widths=globalThis.ResizeObserver&&new ResizeObserver(rows=>{for(const {target} of rows)drawLinks(target);});
 function drawLinks(view){
   const wide=view.clientWidth,k=Number(getComputedStyle(view).getPropertyValue('--k')),svg=view.querySelector('.sky-links');if(!wide||!k||!svg)return;
-  const fall=x=>(x*x/(2*k)+x**4/(8*k**3))*wide,n=value=>value.toFixed(1);
+  const fall=x=>(x*x/(2*k)+x**4/(8*k**3))*wide,n=value=>value.toFixed(1),turned=globes.get(view)?.turned;
+  // On a limb that is turned a line goes round the planet's centre too: as far along it as its ends are, and up and down again on the way.
+  const bend=(name,from,to,a,b)=>{const start=turned.along(from),way=turned.along(to)-start,lift=Math.min(wide<720?30:58,12+Math.abs(way)*.18);
+    return `<path class="${name}" d="M${Array.from({length:a===b?1:25},(_,index)=>{const u=a+(b-a)*index/24,angle=(start+way*u)/turned.radius,far=turned.radius+4*lift*u*(1-u);return n(wide/2+far*Math.sin(angle))+' '+n(turned.radius-far*Math.cos(angle));}).join('L')}${a===b?'h0':''}"/>`;};
   svg.innerHTML=drawn.get(view).map(({from,to,share,state})=>{
+    if(turned)return `<g class="${state}">${share===null?bend('ahead',from,to,0,1):(share<1?bend('ahead',from,to,share,1):'')+(share>0?bend('come',from,to,0,share):'')+(share<1?bend('head',from,to,share,share):'')}</g>`;
     const x0=(from+.5)*wide,x2=(to+.5)*wide,y0=fall(from),y2=fall(to),lift=Math.min(wide<600?30:58,12+Math.abs(x2-x0)*.18),cx=(x0+x2)/2,cy=2*(fall((from+to)/2)-lift)-(y0+y2)/2;
     const at=(a,b)=>[(1-a)*(1-b)*x0+(a+b-2*a*b)*cx+a*b*x2,(1-a)*(1-b)*y0+(a+b-2*a*b)*cy+a*b*y2].map(n).join(' '),part=(name,a,b)=>`<path class="${name}" d="M${at(a,a)}Q${at(a,b)} ${at(b,b)}"/>`;
     return `<g class="${state}">${share===null?part('ahead',0,1):(share<1?part('ahead',share,1):'')+(share>0?part('come',0,share):'')+(share<1?`<path class="head" d="M${at(share,share)}h0"/>`:'')}</g>`;
