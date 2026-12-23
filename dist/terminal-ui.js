@@ -246,7 +246,7 @@ export function terminalUI(store,toast){
     const host=document.querySelector('#project-terminal-host'),inline=!!host&&!host.closest('[hidden]');
     dialog.classList.toggle('inline',inline);
     if(inline){if(dialog.parentElement!==host)host.append(dialog);dialog.show();}
-    else{if(dialog.parentElement!==document.body)document.body.append(dialog);dialog.showModal();revealMotion();}
+    else{if(dialog.parentElement!==document.body)document.body.append(dialog);dialog.showModal();}
   }
   function ensureDialog(){
     if(dialog)return;dialog=document.createElement('dialog');dialog.className='terminal-dialog';dialog.setAttribute('aria-labelledby','terminal-title');
@@ -260,7 +260,6 @@ export function terminalUI(store,toast){
   });
   document.addEventListener('gpuq-route-leaving',cancelRecovery);
   window.addEventListener('pagehide',cancelRecovery);
-  function revealMotion(){const reduce=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion:reduce)').matches:true;dialog.animate?.(reduce?[{opacity:0},{opacity:1}]:[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],{duration:reduce?0:220,easing:'cubic-bezier(.16,1,.3,1)'});}
   async function openTerminal(button,knownTarget=null){
     button.disabled=true;let pendingOpen=null;
     try{

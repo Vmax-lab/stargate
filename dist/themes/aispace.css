@@ -23,8 +23,7 @@ body.sb[data-workshop-layout="aispace"] {
   & #app-topbar .brand {width:calc(var(--aispace-sidebar) - 22px);gap:8px;}
   & #app-topbar .brand-wordmark {width:126px;height:18px;}
   & #app-topbar .brand-ring {color:#fff;width:20px;}
-  & #app-topbar #sites :is(a,button,.brand-name,.brand-wordmark,svg):not(.site-panel *),& #app-topbar .acct * {color:#fff;}
-  & #app-topbar #sites.joined .brand {width:auto;}
+  & #app-topbar .brand :is(.brand-name,.brand-wordmark,svg),& #app-topbar .acct * {color:#fff;}
   & #app-topbar .topbar-right {margin-left:auto;gap:12px;}
   & #app-topbar :is(.command-trigger,.guide-top,.sync,.acct) {color:#fff;border-color:#ffffff60;border-radius:3px;}
   & #app-topbar :is(.command-trigger,.guide-top,.sync,.acct):hover {background:#ffffff20;color:#fff;}

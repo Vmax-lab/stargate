@@ -5,7 +5,7 @@ import {registerAdminSection} from './admin-ui.js';
 import {memberForRoute} from './navigation.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {infoHTML} from './workbench-ui.js';
-import {keepOpen} from './keep-open.js';
+import {patch} from './patch-ui.js';
 import {identityPortalLink,ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
@@ -26,42 +26,14 @@ export function adminRoomUI(store,{machines,refresh}){
     let filter='all',invite=null;const sheet=document.createElement('dialog');sheet.className='pr-sheet adm-sheet';sheet.setAttribute('aria-label','服务器额度');document.body.append(sheet);memberSheet=sheet;
     el.className='adm-sec';
     function rows(){return [...store.users].filter(u=>filter!=='pending'||pending(u)).sort((a,b)=>Number(pending(b))-Number(pending(a))||a.username.localeCompare(b.username,'zh-CN'));}
-    // A refresh rewrites only the rows that changed and leaves the rest of the section in place: rewriting the
-    // whole section every 15 s made Safari throw the page back toward the top.
-    let shown=null,locatedKey=null,autoSwitchedFor=null;
-    function syncLocatedMember(targetId){
-      const existingNotice=el.querySelector('[data-adm-locate-notice]');
-      for(const tr of el.querySelectorAll('tr[data-adm-located]')){
-        if(tr.dataset.admUser!==targetId){tr.removeAttribute('data-adm-located');tr.removeAttribute('aria-current');}
-      }
-      if(!targetId){existingNotice?.remove();locatedKey=null;return;}
-      const user=store.users.find(u=>u.id===targetId)||null;
-      const row=user?el.querySelector(`.adm-tbl>tbody>tr[data-adm-user="${CSS.escape(targetId)}"]`):null;
-      if(row){row.dataset.admLocated='true';row.setAttribute('aria-current','true');}
-      let notice=existingNotice;
-      if(!notice){
-        notice=document.createElement('p');
-        notice.className='jr-hint adm-lede';
-        notice.dataset.admLocateNotice='1';
-        notice.setAttribute('role','status');
-        const headEl=el.querySelector('.adm-head');
-        if(headEl)headEl.after(notice);else el.prepend(notice);
-      }
-      if(row){
-        notice.textContent=`已定位成员：${user.name||user.username}（${user.username}）。如需调整额度，请点击该行的“编辑”或“批准全部额度”。`;
-        notice.dataset.admLocateState='found';
-      }else if(user){
-        notice.textContent=`成员 ${user.name||user.username}（${user.username}）不在当前筛选列表里，请切换到“全部”查看。`;
-        notice.dataset.admLocateState='filtered';
-      }else{
-        notice.textContent=`当前站点成员列表里找不到这位成员（ID：${targetId}），可能尚未同步到本站、尚未开通本站权限，或地址有误。`;
-        notice.dataset.admLocateState='missing';
-      }
-      const key=`${targetId}:${notice.dataset.admLocateState}`;
-      if(locatedKey!==key){
-        locatedKey=key;
-        (row||notice).scrollIntoView({block:row?'center':'start',behavior:'instant'});
-      }
+    let locatedKey=null,autoSwitchedFor=null;
+    // An address can name one member: that row is marked and brought into view once, or the page says why it is not here.
+    function located(targetId,list){
+      if(!targetId)return null;
+      const user=store.users.find(u=>u.id===targetId),who=user&&`${user.name||user.username}（${user.username}）`;
+      if(!user)return {state:'missing',text:`当前站点成员列表里找不到这位成员（ID：${targetId}），可能尚未同步到本站、尚未开通本站权限，或地址有误。`};
+      return list.includes(user)?{state:'found',text:`已定位成员：${who}。如需调整额度，请点击该行的“编辑”或“批准全部额度”。`}
+        :{state:'filtered',text:`成员 ${who}不在当前筛选列表里，请切换到“全部”查看。`};
     }
     function render(){
       const targetId=memberForRoute(location.hash);
@@ -70,31 +42,26 @@ export function adminRoomUI(store,{machines,refresh}){
         autoSwitchedFor=targetId;
         if(filter==='pending'&&store.users.some(u=>u.id===targetId))filter='all';
       }
-      const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage');
+      const list=rows(),waiting=store.users.filter(pending).length,manage=identityPortalLink('/manage'),notice=located(targetId,list);
       const accounts=ownAccounts()?inviteLine(invite):manage?`<p class="jr-hint adm-lede">账号、角色和停用在 <a class="jr-link" href="${esc(manage)}" target="_blank" rel="noopener">J4RV1S 主站</a> 管理。</p>`:'';
       const head=`<div class="adm-head"><h2>成员与额度</h2><div class="jr-seg" role="group" aria-label="成员范围"><button type="button" data-adm-filter="all" aria-pressed="${filter==='all'}">全部 ${store.users.length}</button><button type="button" data-adm-filter="pending" aria-pressed="${filter==='pending'}">待审批 ${waiting}</button></div></div>
+        ${notice?`<p class="jr-hint adm-lede" data-key="located" data-adm-locate-notice="1" data-adm-locate-state="${notice.state}" role="status">${esc(notice.text)}</p>`:''}
         ${accounts}
         <div class="adm-scroll"><table class="adm-tbl adm-members"><thead><tr><th>成员</th><th>角色</th><th>同时最多</th><th>每台最多</th><th>正在用</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>`;
       const body=list.length?list.map(u=>{
           const admin=u.role==='admin',limits=Object.entries(u.limits||{}).filter(([,n])=>n>0);
-          return `<tr data-adm-user="${esc(u.id)}"><td><div class="adm-name">${esc(u.name||u.username)}</div><div class="adm-sub">${esc(u.username)}</div></td><td class="adm-sub">${roleLabel(u)}</td>
+          return `<tr data-adm-user="${esc(u.id)}"${u.id===targetId?' data-adm-located="true" aria-current="true"':''}><td><div class="adm-name">${esc(u.name||u.username)}</div><div class="adm-sub">${esc(u.username)}</div></td><td class="adm-sub">${roleLabel(u)}</td>
             <td>${admin?'<span class="adm-sub">不限（管理员）</span>':`<span class="adm-n">${u.total} 张</span>`}</td>
             <td class="adm-sub adm-caps">${admin?'全部':limits.length?limits.map(([m,n])=>`<span class="adm-cap">${esc(short(m))} <b>${n}</b></span>`).join(' '):'未授权'}</td>
             <td class="adm-n${!admin&&u.total>0&&store.usage(u.id)>u.total?' over':''}">${store.usage(u.id)} 张</td>
             <td class="adm-acts${ownAccounts()?' adm-own':''}">${admin?'':`${pending(u)?'<button type="button" class="jr-btn primary" data-adm-full>批准全部额度</button>':''}<button type="button" class="jr-link" data-adm-edit>编辑</button>`}${accountButtons(u)}</td></tr>`;}):['<tr><td colspan="6" class="adm-sub">暂无待审批成员。</td></tr>'];
       const tail=`</tbody></table></div>
         <div class="jr-hint">同卡共享算一张，超出额度先在平台排队；管理员不限。${infoHTML('额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。','用卡额度')}</div>`;
-      const before=shown;shown={head,body,tail};
-      if(before?.head===head&&before.tail===tail&&before.body.length===body.length){
-        const current=el.querySelectorAll('.adm-tbl>tbody>tr');
-        for(const [index,row] of body.entries())if(row!==before.body[index]&&current[index]){
-          const next=document.createElement('template');next.innerHTML=`<table><tbody>${row}</tbody></table>`;current[index].replaceWith(next.content.querySelector('tr'));
-        }
-        syncLocatedMember(targetId);
-        return;
-      }
-      keepOpen(el,()=>{el.innerHTML=head+body.join('')+tail;});
-      syncLocatedMember(targetId);
+      // Only what differs is touched: rewriting the section every 15 s made Safari throw the page back toward the top.
+      patch(el,head+body.join('')+tail);
+      const key=notice?`${targetId}:${notice.state}`:null;if(key===locatedKey)return;locatedKey=key;
+      const row=notice&&(el.querySelector('[data-adm-located]')||el.querySelector('[data-adm-locate-notice]'));
+      row?.scrollIntoView({block:row.matches('tr')?'center':'start',behavior:'instant'});
     }
     function editLimits(user){
       const draft=store.get(user.id);
@@ -153,13 +120,11 @@ export function adminRoomUI(store,{machines,refresh}){
     const focusToggle=()=>{if(!ctx.signal.aborted)table.querySelector(`[data-adm-scope="${CSS.escape(maintenanceScope)}"] [data-maintenance-settings]`)?.focus({preventScroll:true});};
     sheet.addEventListener('close',focusToggle,{signal:ctx.signal});
     const state=()=>store.data?.operationalMaintenance||{global:null,machines:{}};
-    // A refresh with nothing new leaves the table alone, as 成员与额度 does: rewriting it moved the page in Safari.
-    let shown='';
     function render(){
       const m=state(),rows=[{scope:'all',name:'全平台',entry:m.global},...machines.map(machine=>({scope:machine.id,name:machine.id,entry:m.machines?.[machine.id]||null}))];
       const html=`<div class="adm-head"><h2>维护模式</h2></div><p class="jr-hint adm-lede">开启后不再接新任务，正在跑的任务继续。</p>
         <div class="adm-scroll"><table class="adm-tbl adm-scopes"><tbody>${rows.map(row=>`<tr data-adm-scope="${esc(row.scope)}"><td><div class="adm-name">${esc(row.name)}</div>${row.entry?`<div class="adm-sub">${esc(row.entry.reason||'未写原因')}${row.entry.since?' · 自 '+esc(when(row.entry.since)):''}</div>`:''}</td><td class="adm-sub">${row.entry?'<span class="jr-chip queue">维护中</span>':m.global&&row.scope!=='all'?'随全平台维护':''}</td><td class="adm-acts"><button type="button" class="adm-tog" role="switch" aria-checked="${!!row.entry}" aria-label="${esc(row.name)} 维护模式" data-maintenance-settings></button></td></tr>`).join('')}</tbody></table></div>`;
-      if(html===shown)return;shown=html;table.innerHTML=html;
+      patch(table,html);
     }
     function enable(scope,name){
       maintenanceScope=scope;
@@ -188,12 +153,11 @@ export function adminRoomUI(store,{machines,refresh}){
     let info=null,login=null,busy=false,note='';
     function render(){
       const connected=info?.aliyunConnected===true,known=typeof info?.aliyunConnected==='boolean',off=busy?'disabled':'';
-      el.innerHTML=`<div class="adm-head"><h2>云盘连接</h2></div><p class="jr-hint adm-lede">成员导入阿里云盘分享时用这个账号。扫码授权可能允许访问整个云盘，只连接你有权使用的账号。</p>
+      patch(el,`<div class="adm-head"><h2>云盘连接</h2></div><p class="jr-hint adm-lede">成员导入阿里云盘分享时用这个账号。扫码授权可能允许访问整个云盘，只连接你有权使用的账号。</p>
         <div class="adm-scroll"><table class="adm-tbl"><tbody><tr><td><div class="adm-name">阿里云盘</div><div class="adm-sub" id="cloud-auth-status" role="status">${esc(note)}</div></td>
           <td class="adm-sub">${connected?'<span class="jr-chip run">已连接</span>':known?'未连接':'状态未知'}</td>
           <td class="adm-acts"><button type="button" class="jr-btn ${connected?'ghost':'primary'}" id="cloud-auth-begin" ${off}>${connected?'重新授权':'连接'}</button>${connected?`<button type="button" class="jr-link" id="cloud-auth-disconnect" ${off}>断开</button>`:''}${known?'':`<button type="button" class="jr-link" id="cloud-auth-info" ${off}>重新查询</button>`}</td></tr></tbody></table></div>
-        ${login?`<div class="adm-qr"><img id="cloud-auth-qr" alt="用阿里云盘 App 扫码授权" width="200" height="200"><button type="button" class="jr-btn" id="cloud-auth-check" ${off}>我已确认，检查状态</button></div>`:''}`;
-      if(login)el.querySelector('#cloud-auth-qr').src=login.image;
+        ${login?`<div class="adm-qr"><img id="cloud-auth-qr" src="${esc(login.image)}" alt="用阿里云盘 App 扫码授权" width="200" height="200"><button type="button" class="jr-btn" id="cloud-auth-check" ${off}>我已确认，检查状态</button></div>`:''}`);
     }
     const call=(operation,args={})=>store.call(operation,args,{signal:ctx.signal});
     const query=async()=>{info=null;info=await call('cloud.info');};

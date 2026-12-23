@@ -1,3 +1,4 @@
+import {patch} from './patch-ui.js';
 import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} from './maintenance-state.js';
 import {copyHelp} from './copy-help-ui.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -12,7 +13,7 @@ export function checkedImportURL(value){
 export function importRows(rows=[]){return rows.map(r=>{
   const stopped=['PAUSED','FAILED','CANCELED','READY','SUCCEEDED'].includes(r.state);
   const hint=r.state==='READY'||r.state==='SUCCEEDED'?copyHelp('已完成','数据已入库，可在项目终端中使用。'):r.state==='CANCELING'?copyHelp('正在取消','等待进程停止；临时文件仍保留，请稍后刷新确认。'):r.state==='CANCELED'?copyHelp('已取消','临时文件仍占用空间；可继续同一任务，取消不会删除已完成内容。'):'';
-  return `<li><div><strong>${esc(r.path)}</strong><p>${esc(labels[r.state]||'状态未确认')}${hint}${Number.isFinite(r.bytes)?' · '+size(r.bytes)+(Number.isFinite(r.totalBytes)?' / '+size(r.totalBytes):''):''}</p>
+  return `<li data-key="import-${esc(r.operationId)}"><div><strong>${esc(r.path)}</strong><p>${esc(labels[r.state]||'状态未确认')}${hint}${Number.isFinite(r.bytes)?' · '+size(r.bytes)+(Number.isFinite(r.totalBytes)?' / '+size(r.totalBytes):''):''}</p>
     ${r.error?`<p class="form-error">${esc(r.error)}</p>`:''}
     ${stopped&&r.canResume&&r.sourceKind==='https'?`<details data-import-replace-panel="${esc(r.operationId)}"><summary>链接过期？换链接继续</summary><form data-import-replace="${esc(r.operationId)}"><label class="field">同一文件的新 HTTPS 链接<input name="cloud-resume-url" type="url" maxlength="16384" autocomplete="off" spellcheck="false" placeholder="https://…" required></label><p class="muted">只更新下载地址；仍保存到原位置。</p><button class="button" type="submit">换链接并继续</button></form></details>`:''}
     </div><div class="file-actions">
@@ -64,9 +65,7 @@ export function cloudImportUI(store,section,toast){
     const result=await call('cloud.import.list',{machine:machine()}),rows=result?.imports,held=pending.get(scope());
     if(!Array.isArray(rows))throw Error('导入列表未确认，请重新查询。');
     if(held&&rows.some(r=>r.operationId===held.args.key&&Object.hasOwn(labels,r.state)&&r.state!=='UNKNOWN')){pending.delete(scope());report('已找到原导入任务，没有重复创建。');}
-    const drafts=new Map([...section.querySelectorAll('[data-import-replace-panel]')].map(el=>[el.dataset.importReplacePanel,{open:el.open,value:el.querySelector('input').value}]));
-    $('#cloud-import-list').innerHTML=importRows(rows);
-    for(const el of section.querySelectorAll('[data-import-replace-panel]')){const draft=drafts.get(el.dataset.importReplacePanel);if(draft){el.open=draft.open;el.querySelector('input').value=draft.value;}}
+    patch($('#cloud-import-list'),importRows(rows));
     clearTimeout(timer);
     if(rows.some(r=>['PENDING','QUEUED','RUNNING','TAGGING','CANCELING','UNKNOWN'].includes(r.state)))timer=setTimeout(()=>{if(!document.hidden&&!section.hidden)run(list);},8000);
   }

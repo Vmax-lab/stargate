@@ -1,6 +1,7 @@
 // Private chat rooms: create one (platform admins), invite, remove and name room
 // admins. The server decides who may do what; this dialog only offers the
 // buttons that apply to the viewer's room role.
+import {swap} from './patch-ui.js';
 const ROLES={owner:'群主',admin:'管理员',member:'成员'};
 function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
 function button(text,action,className='button'){const node=el('button',className,text);node.type='button';node.addEventListener('click',action);return node;}
@@ -29,14 +30,14 @@ export function createRoomDialog(store,{create,toast,onChange,onDelete}){
     const creating=!current,mine=current?.role,manager=creating||mine==='owner'||mine==='admin';
     q('#chat-room-dialog-title').textContent=creating?'新建私密聊天室':`「${current.name}」成员与设置`;
     q('#chat-room-name-field').hidden=!manager;form.elements.name.value=current?.name||'';save.hidden=creating||!manager;remove.hidden=mine!=='owner';q('#chat-room-member-list').hidden=creating;q('#chat-room-error').textContent='';
-    const list=q('#chat-room-member-list');list.replaceChildren();
-    for(const member of current?.members||[]){
+    const list=q('#chat-room-member-list');
+    swap(list,(current?.members||[]).map(member=>{
       const row=el('li'),who=el('span','chat-room-member',label(member));who.append(el('span','community-tag',ROLES[member.role]||'成员'));row.append(who);
       const actions=el('span','chat-room-member-actions');
       if(mine==='owner'&&member.role!=='owner')actions.append(button(member.role==='admin'?'取消管理员':'设为管理员',()=>change('community.rooms.members.role',{userId:member.id,role:member.role==='admin'?'member':'admin'}),'community-text-button'));
       if(member.role!=='owner'&&(mine==='owner'||mine==='admin'&&member.role==='member'))actions.append(button('移出',()=>{if(window.confirm(`确定把 ${label(member)} 移出「${current.name}」？`))change('community.rooms.members.remove',{userId:member.id});},'community-text-button danger'));
-      row.append(actions);list.append(row);
-    }
+      row.dataset.key='member-'+member.id;row.append(actions);return row;
+    }));
     q('#chat-room-invite').hidden=!manager;
     const open=manager?candidates(new Set(creating?[store.principal?.userId]:current.members.map(m=>m.id))):0;
     q('#chat-room-submit').hidden=!manager||!creating&&!open;q('#chat-room-submit').textContent=creating?'创建':'拉进聊天室';

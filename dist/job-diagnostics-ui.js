@@ -1,5 +1,6 @@
 // Owner-bound log/diagnostic viewer. Log evidence never rewrites task state.
 import {formatTimestamp} from './time-format.js';
+import {afterExit} from './sheet-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const statusNames={STARTING:'正在启动采集',CAPTURING:'采集中',COMPLETE:'本轮快照已保存',PARTIAL:'部分可用',UNAVAILABLE:'没有可用采集'};
 const shown=value=>value===null||value===undefined?'未知':String(value);
@@ -122,7 +123,7 @@ export function createJobDiagnostics(store,getDialog,toast,options={}){
       if(!bundle||principal()!==bundleIdentity)return;
       const url=URL.createObjectURL(new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download='gpuq-diagnostics-'+jobId+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     });
-    dialog.addEventListener('close',()=>{if(dialog.open)return;clearRecovery();generation++;diagnosticsRequest++;bundle=null;bundleIdentity=null;displayIdentity=null;jobId=null;pre.textContent='';body.innerHTML='';element('#job-diagnostic-download').disabled=true;if(options.drawer){document.dispatchEvent(new Event('gpuq-job-drawer-close'));for(const key of ['overview','output','notes'])element('#job-'+key+'-view').replaceChildren();const url=new URL(location.href);url.searchParams.delete('job');history.replaceState(null,'',url);}});
+    dialog.addEventListener('close',()=>{if(dialog.open)return;clearRecovery();generation++;diagnosticsRequest++;bundle=null;bundleIdentity=null;displayIdentity=null;jobId=null;element('#job-diagnostic-download').disabled=true;void afterExit(dialog,()=>{pre.textContent='';body.innerHTML='';if(options.drawer)for(const key of ['overview','output','notes'])element('#job-'+key+'-view').replaceChildren();});if(options.drawer){document.dispatchEvent(new Event('gpuq-job-drawer-close'));const url=new URL(location.href);url.searchParams.delete('job');history.replaceState(null,'',url);}});
   }
   async function openLogs(id,next='logs',origin=null){
     install();clearRecovery();readingLogs=false;loadedLogs=false;const identity=principal(),request=++generation;diagnosticsRequest++;displayIdentity=identity;jobId=id;bundle=null;bundleIdentity=null;element('#job-diagnostic-download').disabled=true;element('#job-diagnostic-view').innerHTML='';

@@ -1,4 +1,5 @@
 import {maintenanceFor,maintenanceInfoHTML} from './maintenance-state.js';
+import {patch} from './patch-ui.js';
 const visible=v=>String(v??'').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,c=>c==='\n'?c:'\\u{'+c.codePointAt(0).toString(16).padStart(4,'0')+'}');
 const esc=v=>visible(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function operationalMaintenanceHTML(value,machine,{unknown=false}={}){
@@ -13,7 +14,7 @@ export function operationalMaintenanceUI(store){
     if(!host)return;
     if(!store.principal){host.replaceChildren();return;}
     const machine=document.querySelector('#context-machine')?.value||document.querySelector('[name=workspace-machine]')?.value||workspaceMachine;
-    host.innerHTML=operationalMaintenanceHTML(store.data?.operationalMaintenance,machine,{unknown:store.maintenanceStatusUnknown});
+    patch(host,operationalMaintenanceHTML(store.data?.operationalMaintenance,machine,{unknown:store.maintenanceStatusUnknown}));
   };
   document.addEventListener('gpuq-workspace-context',event=>{workspaceMachine=event.detail?.userId===store.principal?.userId?event.detail.machine:null;render();});
   document.addEventListener('gpuq-maintenance-observation',render);

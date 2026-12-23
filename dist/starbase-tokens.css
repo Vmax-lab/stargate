@@ -73,7 +73,7 @@
   /* corners (v3 option B, 4 / 6 / 8): only dots and switch parts can exceed 8px.
      ctl: buttons and fields; card: cards and panels; overlay: menus, palette, toast and the desktop sheet.
      r-1 to r-3 preserve existing small details; --r-s is the v2 name of r-ctl. */
-  --r-0:0;--r-1:1px;--r-2:2px;--r-3:3px;--r-xs:4px;--r-ctl:6px;--r-card:8px;--r-overlay:8px;--r-meter:2px;
+  --r-0:0;--r-1:1px;--r-2:2px;--r-3:3px;--r-xs:4px;--r-ctl:6px;--r-card:8px;--r-overlay:8px;--r-panel:14px;--r-meter:2px;
   --r-pill:999px;--r-switch:999px;--r-knob:999px;
   --r-s:var(--r-ctl);
   /* control heights (DESIGN-V3 §3.5): sm 32 for row and toolbar actions, ctl 36 the default for buttons and fields,
@@ -81,11 +81,11 @@
   --h-sm:32px;--h-ctl:36px;--h-lg:44px;--h-touch:44px;
   --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
   /* motion: transform and opacity only */
-  --t-fast:90ms;      /* press feedback */
+  --t-fast:120ms;      /* press feedback */
   --t-instant:var(--t-fast); /* v2 name */
-  --t-quick:140ms;    /* hover, colour, small text swaps */
-  --t-base:220ms;--t-panel:220ms;--t-slow:420ms;--t-pulse:2400ms; /* t-panel: drawers and sheets, which read t-base today */
-  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);
+  --t-quick:200ms;    /* hover, colour, small text swaps */
+  --t-base:380ms;--t-panel:520ms;--t-slow:640ms;--t-pulse:2400ms; /* t-panel: drawers and sheets */
+  --ease-out:cubic-bezier(.2,.8,.2,1);--ease-precise:cubic-bezier(.16,1,.3,1);--ease-io:cubic-bezier(.65,0,.35,1);--ease-move:cubic-bezier(.32,.72,0,1);--ease-exit:cubic-bezier(.4,0,.6,1);
   /* measured value, symmetric */
   font-family:var(--sans);color:var(--ink);background:var(--bg);
   font-size:var(--fs-body);line-height:1.6;letter-spacing:.005em;

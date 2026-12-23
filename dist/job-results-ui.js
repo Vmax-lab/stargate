@@ -27,10 +27,10 @@ export function resultFilesHTML(entries,directory,{deletable=false}={}){
  const size=value=>Number.isSafeInteger(value)&&value>=0?(value>=1024**2?(value/1024**2).toFixed(1)+' MiB':value>=1024?(value/1024).toFixed(1)+' KiB':value+' B'):'未知';
  const rows=entries.filter(row=>['file','directory'].includes(row?.type)).map(row=>{
   const path=resultFilePath(directory,row.name),folder=row.type==='directory';
-  const item=`<button type="button" class="job-result-file" data-result-path="${esc(path)}" data-result-type="${folder?'directory':'file'}" title="${esc(row.name)}"><span aria-hidden="true">${folder?'▱':'□'}</span><span>${esc(row.name)}</span><span class="mono">${folder?'':size(row.size)}</span></button>`;
-  return deletable?`<div class="job-result-entry">${item}<button class="button danger quiet" type="button" data-result-delete="${esc(path)}" data-delete-recursive="${folder}" aria-label="删除 ${esc(row.name)}">删除</button></div>`:item;
+  const item=`<button type="button" class="job-result-file" data-key="${esc(path)}" data-result-path="${esc(path)}" data-result-type="${folder?'directory':'file'}" title="${esc(row.name)}"><span aria-hidden="true">${folder?'▱':'□'}</span><span>${esc(row.name)}</span><span class="mono">${folder?'':size(row.size)}</span></button>`;
+  return deletable?`<div class="job-result-entry" data-key="entry-${esc(path)}">${item}<button class="button danger quiet" type="button" data-result-delete="${esc(path)}" data-delete-recursive="${folder}" aria-label="删除 ${esc(row.name)}">删除</button></div>`:item;
  });
- if(directory!=='.'){const parent=directory.includes('/')?directory.slice(0,directory.lastIndexOf('/')):'.';rows.unshift(`<button type="button" class="job-result-file" data-result-path="${esc(parent)}" data-result-type="directory"><span aria-hidden="true">↑</span><span>上一级</span><span></span></button>`);}
+ if(directory!=='.'){const parent=directory.includes('/')?directory.slice(0,directory.lastIndexOf('/')):'.';rows.unshift(`<button type="button" class="job-result-file" data-key="up" data-result-path="${esc(parent)}" data-result-type="directory"><span aria-hidden="true">↑</span><span>上一级</span><span></span></button>`);}
  return rows.join('');
 }
 export function createJobResultAccess({store,changed=()=>{}}){

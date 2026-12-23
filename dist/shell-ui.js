@@ -1,13 +1,14 @@
 import {quotaLedgerHTML} from './workbench-ui.js';
-import {keepOpen} from './keep-open.js';
 import {controlUI} from './control-ui.js';
-import {roomForPage} from './navigation.js';
+import {roomForPage,roomOrder} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
 import {skyReading} from './sky-ui.js';
 import {installWordmark} from './startup-ui.js';
+import {installFlow,quiet,picture,arm} from './flow-ui.js';
+import {patch} from './patch-ui.js';
 
 export function shellUI(store,{navigate,getPage,toast}){
-  const q=selector=>document.querySelector(selector),account=q('#account-menu'),nav=q('#room-nav'),menus=()=>[account,q('#site-menu')].filter(Boolean);
+  const q=selector=>document.querySelector(selector),account=q('#account-menu'),nav=q('#room-nav'),menus=()=>[account];
   const indicator=document.createElement('span');indicator.className='nav-indicator';indicator.setAttribute('aria-hidden','true');nav.prepend(indicator);
   const control=controlUI(store,{navigate,toast,openSubmit:()=>{navigate('jobs');q('#jobs-new')?.click();},openJob:id=>{navigate('jobs');document.dispatchEvent(new CustomEvent('sg-open-job',{detail:{id}}));}});
   const scrolls=new Map();let entrance=[],underline;
@@ -20,20 +21,35 @@ export function shellUI(store,{navigate,getPage,toast}){
     const page=getPage(),room=roomForPage(page);document.body.dataset.room=room;
     for(const item of nav.querySelectorAll('[data-nav]')){const active=item.dataset.nav===room;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
     q('[data-shell-action=quota]').hidden=!store.principal;q('.help-links').hidden=true;
-    if(page==='me'){const box=q('#me-content');keepOpen(box,()=>{box.innerHTML=store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>';});}
+    if(page==='me')patch(q('#me-content'),store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>');
     control.update();updateIndicator();
+  }
+  // Rooms stand side by side in the order of the bar, with the account's own pages at the far right. The old room goes out
+  // on one side while the new one comes in from the other, heading first.
+  const ORDER=[...roomOrder.filter(room=>room!=='workshop'),'workshop','me','admin'];let clear=null;
+  function depart(previous,side){
+    const page=q(`[data-page="${CSS.escape(previous)}"]`),heading=q('.page-heading'),old=picture(heading);if(!page)return ()=>{};
+    const at=page.getBoundingClientRect(),head=heading.getBoundingClientRect(),layer=document.createElement('div');layer.className='ghosts room-leaving';layer.setAttribute('aria-hidden','true');
+    return ()=>{
+      if(old){Object.assign(old.style,{position:'absolute',margin:'0',left:head.left+'px',top:head.top+'px',width:head.width+'px',height:head.height+'px'});layer.append(old);document.body.append(layer);}
+      page.classList.add('leaving');page.inert=true;Object.assign(page.style,{left:at.left+'px',top:at.top+'px',width:at.width+'px'});
+      const away=[page,layer].flatMap(node=>[node.animate([{transform:'none'},{transform:`translateX(${side*-72}px)`}],{duration:320,easing:'cubic-bezier(.2,0,0,1)',fill:'forwards'}),node.animate([{opacity:1},{opacity:0}],{duration:170,easing:'ease-out',fill:'forwards'})]);
+      clear=()=>{clear=null;for(const motion of away)motion.cancel();layer.remove();page.classList.remove('leaving');page.inert=false;for(const name of ['left','top','width'])page.style.removeProperty(name);};
+      const own=clear;away[0].finished.then(()=>{if(clear===own)clear();},()=>{});
+    };
   }
   function route(next,apply){
     const previous=getPage();if(next===previous){apply();return;}
     document.dispatchEvent(new CustomEvent('gpuq-route-leaving',{detail:{previous,next}}));scrolls.set(previous,scrollY);
-    const before=indicator.getBoundingClientRect();for(const animation of entrance)animation.cancel();underline?.cancel();apply();scrollTo({top:scrolls.get(next)||0,behavior:'instant'});
+    quiet();clear?.();
+    const still=reducedMotion(),side=ORDER.indexOf(roomForPage(next))<ORDER.indexOf(roomForPage(previous))||next==='datasets'&&previous==='transfers'?-1:1,go=still?null:depart(previous,side);
+    const before=indicator.getBoundingClientRect();for(const animation of entrance)animation.cancel();underline?.cancel();apply();scrollTo({top:scrolls.get(next)||0,behavior:'instant'});go?.();
     document.dispatchEvent(new CustomEvent('gpuq-route-entered',{detail:{previous,next}}));
-    if(reducedMotion())return;
-    // Rooms enter as in the approved design: the heading and the first blocks rise in turn.
+    if(still)return;
     const target=q(`[data-page="${CSS.escape(next)}"]`);
-    if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,5);
-      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:480,delay:index*45,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}));}
-    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:500,easing:'cubic-bezier(.16,1,.3,1)'});
+    if(target){let root=target;while(root.children.length===1)root=root.firstElementChild;const heading=q('.page-heading'),blocks=[...(heading&&getComputedStyle(heading).display!=='none'?[heading]:[]),...[...root.children].filter(node=>!node.hidden&&node.tagName!=='DIALOG')].slice(0,7);
+      entrance=blocks.map((node,index)=>node.animate([{opacity:0,transform:`translateX(${side*96}px)`},{opacity:1,transform:'none'}],{duration:620,delay:90+index*45,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}));}
+    const after=indicator.getBoundingClientRect();if(before.width&&after.width&&!indicator.hidden)underline=indicator.animate([{transform:`translateX(${before.left-nav.getBoundingClientRect().left}px) scaleX(${before.width/after.width})`},{transform:indicator.style.transform}],{duration:560,easing:'cubic-bezier(.32,.72,0,1)'});
   }
   document.addEventListener('click',event=>{
     for(const menu of menus())if(!menu.contains(event.target))menu.open=false;
@@ -56,7 +72,9 @@ export function shellUI(store,{navigate,getPage,toast}){
   }
   sun();sky();setInterval(()=>{if(!document.hidden){sky();sun();}},1000);
   addEventListener('scroll',()=>q('#app-topbar')?.classList.toggle('scrolled',scrollY>4),{passive:true});
-  installWordmark();new ResizeObserver(updateIndicator).observe(nav);addEventListener('resize',()=>{for(const animation of entrance)animation.cancel();underline?.cancel();updateIndicator();});document.fonts?.ready.then(updateIndicator);
+  installWordmark();installFlow();
+  // An answer from the server may change the page, so places are noted before anyone hears of it.
+  const ask=store.call.bind(store);store.call=async(...args)=>{try{return await ask(...args);}finally{arm();}};new ResizeObserver(updateIndicator).observe(nav);addEventListener('resize',()=>{for(const animation of entrance)animation.cancel();underline?.cancel();updateIndicator();});document.fonts?.ready.then(updateIndicator);
   matchMedia('(prefers-reduced-motion:reduce)').addEventListener('change',event=>{if(event.matches){for(const animation of document.getAnimations())if(Number.isFinite(animation.effect?.getComputedTiming().endTime))animation.finish();q('#startup-wordmark').hidden=true;}});
   store.onAuthChange(()=>{control.close();for(const menu of menus())menu.open=false;scrolls.clear();});
   return {update,route,control,syncStatus(state,time){q('#refresh-state').dataset.state=state;q('#sync-label').textContent=state==='syncing'?'正在同步':state==='failed'?'同步失败，请刷新':'已同步 '+new Date(time||Date.now()).toLocaleTimeString('zh-CN',{hour12:false});q('#refresh-state').title=q('#sync-label').textContent;}};

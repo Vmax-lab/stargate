@@ -1,6 +1,7 @@
 // The server selects recipients. This module only presents and acknowledges
 // that selection; dismissing locally never fabricates a server read receipt.
 import {applyAnnouncementAppearance} from './announcement-appearance.js';
+import {afterExit} from './sheet-ui.js';
 export function createAnnouncementUI(store){
   const dialog=document.createElement('dialog');dialog.id='announcement-dialog';dialog.className='announcement-dialog';
   dialog.setAttribute('aria-labelledby','announcement-title');dialog.setAttribute('aria-describedby','announcement-body');
@@ -19,7 +20,7 @@ export function createAnnouncementUI(store){
   const actor=()=>store.principal?`${store.principal.userId}:${store.authGeneration||0}`:'';
   const pending=()=>store.data?.announcements?.pending||[];
   const key=item=>`${item.id}:${item.revision}`;
-  function clear(){request++;current=null;loading=false;dialog.close();q('#announcement-body').textContent='';q('#announcement-error').textContent='';}
+  function clear(){request++;current=null;loading=false;dialog.close();void afterExit(dialog,()=>{q('#announcement-body').textContent='';q('#announcement-error').textContent='';});}
   function later(){if(current)deferred.add(key(current));clear();}
   async function show(item){
     const stamp=actor(),turn=++request;current={...item};loading=true;

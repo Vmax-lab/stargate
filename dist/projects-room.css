@@ -18,8 +18,6 @@
 .sb .pr-room.pr-none>.pr-head{grid-column:1/-1;border:0;padding-bottom:0}
 .sb .pr-no-server{margin:var(--s-2) 0 0;color:var(--ink-2);font-size:var(--fs-body)}
 .sb .pr-pane{padding-top:var(--s-5);min-width:0}
-.sb .pr-pane[data-pp=term],.sb .pr-pane[data-pp=files]{animation:jr-rise .45s var(--jr-out) both}
-
 /* 终端: nothing but the black ground. Before a terminal is open the way in stands in its middle. */
 .sb .pr-pane[data-pp=term]{padding-top:0}
 .sb .pr-pane[data-pp=term]:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr)}

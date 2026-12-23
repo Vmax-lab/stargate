@@ -13,8 +13,7 @@
 .sb #page-community .community-toolbar-actions>.button{--btn-bg:transparent;--btn-fg:var(--ink-2);--btn-line:transparent;--btn-hi:none}
 .sb #page-community .community-posts{border-top:1px solid var(--line-2)}
 .sb #page-community .community-posts:empty{border-top:0}
-.sb #page-community .community-post{position:relative;animation:jr-rise .45s var(--jr-out) both}
-.sb #page-community .community-post:nth-child(2){animation-delay:.04s}.sb #page-community .community-post:nth-child(3){animation-delay:.08s}.sb #page-community .community-post:nth-child(n+4){animation-delay:.12s}
+.sb #page-community .community-post{position:relative}
 .sb #page-community .community-post::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--ink);transform:scaleY(0);transition:transform var(--t-base) var(--ease-precise);pointer-events:none}
 .sb #page-community .community-post::after{content:"";position:absolute;inset:0;background:var(--ink);opacity:0;transition:opacity var(--t-base) var(--ease-out);pointer-events:none}
 @media (hover:hover){.sb #page-community .community-post:hover::before{transform:none}.sb #page-community .community-post:hover::after{opacity:.05}}
@@ -60,7 +59,6 @@
 .sb #page-community .chat-history button{pointer-events:auto;min-height:var(--h-sm);padding:0 10px;font-size:var(--fs-small);background:var(--bg);border-radius:var(--r-s);color:var(--ink-3)}
 .sb #page-community .community-messages{flex:1;min-height:0;height:auto;overflow:auto;padding:16px 14px;display:flex;flex-direction:column;gap:0;border:0;overflow-anchor:none}
 .sb #page-community .chat-history:has(button:not([hidden]))+.community-messages{padding-top:48px}
-.sb #page-community .community-messages.chat-swapping{animation:sb-swap 220ms var(--jr-out)}
 .sb #page-community .chat-day{flex:none;text-align:center;color:var(--ink-3);font-size:var(--fs-small);margin:8px 0 16px}
 .sb #page-community .chat-message{position:relative;display:flex;gap:8px;flex:none;max-width:75%;border:0;padding:0 0 0 36px;margin:14px 0 0;background:none;animation:none;align-self:flex-start;min-width:0}
 .sb #page-community .chat-day+.chat-message{margin-top:0}
@@ -85,8 +83,6 @@
 .sb #page-community .mentions-me .chat-bubble{padding-left:12px;box-shadow:inset 2px 0 var(--ink)}
 .sb #page-community .mentions-me .chat-bubble::after{content:"";position:absolute;inset:0;background:var(--ink-3);opacity:0;pointer-events:none}
 .sb #page-community .mention-arrival .chat-bubble::after{animation:chat-mention-glow 900ms var(--jr-out)}
-.sb #page-community .chat-message.is-new{animation:jr-rise 240ms var(--jr-out)}
-.sb #page-community .chat-message.own.is-new{animation:chat-sent 200ms var(--jr-out)}
 .sb #page-community .chat-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px 0}
 .sb #page-community .chat-empty strong{font-size:15px;font-weight:500;color:var(--ink)}
 .sb #page-community .chat-empty>span:last-child{font-size:12px;color:var(--ink-3)}
@@ -117,7 +113,6 @@
 .sb #page-community .chat-send.is-ready>span{animation:chat-send-ready 240ms var(--ease-precise)}
 .sb #page-community #chat-error{margin:4px 0 0}
 .sb #page-community #chat-error:empty{display:none}
-@keyframes chat-sent{from{opacity:0;transform:translateY(8px) scale(.98)}}
 @keyframes chat-send-ready{from{transform:translateY(-2px)}}
 @keyframes chat-unread{from{opacity:0;transform:translate(-50%,6px)}}
 @keyframes chat-mention-glow{0%,100%{opacity:0}45%{opacity:.6}}

@@ -197,10 +197,13 @@
 .sb .resource-row.maintenance .resource-tower.free::before{--c:var(--line-ctl)}
 .sb .resource-row:is(.maintenance,.closed) .resource-tower.free :is(.resource-bay-label,.resource-bay-word){color:var(--ink-3)}
 .sb .resource-row.closed .resource-tower.free::before{content:none}
-.sb .resource-tower[aria-pressed=true]{border-color:var(--ink);background:var(--bg-2)}
+.sb .resource-tower[aria-pressed=true]{background:var(--bg-2)}
+/* The frame around the open card closes in on it, and lets go outwards. */
+.sb .resource-ring{position:absolute;inset:-1px;border:1px solid var(--ink);pointer-events:none;opacity:0;transform:scale(1.14,1.22);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out}
+.sb .resource-tower[aria-pressed=true] .resource-ring{opacity:1;transform:none}
 .sb .resource-tower[aria-pressed=true]::before{opacity:0}
 .sb .resource-row.closed .resource-tower{border-top:1px dashed var(--line-ctl)}
-.sb .resource-tower>:not(.resource-tower-bar){grid-column:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .resource-tower>:not(.resource-tower-bar,.resource-ring){grid-column:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .resource-bay-label{font:var(--w-reg) var(--fs-small)/16px var(--display);letter-spacing:.06em;font-variant-numeric:tabular-nums;color:var(--ink-3)}
 .sb .resource-tower.free .resource-bay-label{color:var(--ink)}
 /* The slot: open at the top like the mark, its floor drawn. */
@@ -238,7 +241,8 @@
 .sb .resource-row.closed .resource-tower :is(.resource-bay-value,.resource-bay-label){color:var(--ink-3)}
 
 /* The chosen card: four readings, who is on it, its processes, disks and queue. */
-.sb .resource-detail{grid-column:1/-1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-6);min-width:0;margin-top:var(--s-3);padding-top:var(--s-6);border-top:1px solid var(--line-2)}
+.sb .resource-row>.fold{grid-column:1/-1}
+.sb .resource-detail{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-6);min-width:0;margin-top:var(--s-3);padding-top:var(--s-6);border-top:1px solid var(--line-2)}
 .sb .resource-detail>*{grid-column:4/-1;min-width:0}
 .sb .resource-detail>.resource-detail-head{grid-column:1/span 3;grid-row:1/span 3;align-self:start;display:flex;flex-direction:column;align-items:flex-start;gap:var(--s-1)}
 .sb .resource-detail-head>p:first-child{margin:0;font-size:var(--fs-small);letter-spacing:.06em;color:var(--ink-3)}
@@ -378,6 +382,7 @@
  .sb .resource-gpu-who .button{width:100%;margin-left:0}
 }
 @media (prefers-reduced-motion:reduce){
+ .sb .resource-ring{transition:none;transform:none}
  .sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow,.resource-tower,.resource-tower-bar,.resource-metric-switch>button,.resource-strip button,.resource-ticks i,.resource-arc i)::after,.sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow),.sb .resource-tower::before{transition:none}
  .sb .resource-select:hover .resource-swap-arrow,.sb .resource-tower.free.lit::before{transform:none}
  .sb .resource-strip{transform:none;transition:none}

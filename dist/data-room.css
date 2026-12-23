@@ -109,8 +109,7 @@
 .sb .dr-split>section{min-width:0}
 @media (min-width:1200px){.sb .dr-split{grid-template-columns:minmax(0,1.9fr) minmax(0,1fr)}}
 .sb .dr-rows{border-top:1px solid var(--line-2)}
-.sb .dr-row{display:grid;grid-template-columns:minmax(0,1.5fr) 7.5rem minmax(0,1.3fr) auto;gap:var(--s-10);align-items:center;min-height:64px;padding:var(--s-2) var(--s-2);border-bottom:1px solid var(--line);position:relative;isolation:isolate;animation:jr-rise .45s var(--jr-out) both}
-.sb .dr-row:nth-child(2){animation-delay:.04s}.sb .dr-row:nth-child(3){animation-delay:.08s}.sb .dr-row:nth-child(4){animation-delay:.12s}.sb .dr-row:nth-child(5){animation-delay:.16s}.sb .dr-row:nth-child(n+6){animation-delay:.2s}
+.sb .dr-row{display:grid;grid-template-columns:minmax(0,1.5fr) 7.5rem minmax(0,1.3fr) auto;gap:var(--s-10);align-items:center;min-height:64px;padding:var(--s-2) var(--s-2);border-bottom:1px solid var(--line);position:relative;isolation:isolate}
 /* The hover of the task list: an overlay that only changes opacity, and the bar on the left. */
 .sb .dr-row::after{content:"";position:absolute;inset:0;z-index:-1;background:var(--ink);opacity:0;transition:opacity var(--t-quick) var(--ease-out);pointer-events:none}
 .sb .dr-row::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;background:var(--ink);transform:scaleY(0);transition:transform var(--t-base) var(--ease-precise)}
@@ -140,7 +139,7 @@
 .sb .dr-unknown-bar{display:block;height:7px;background:var(--jr-hatch)}
 .sb .dr-rows .storage-empty{color:var(--ink-2);font-size:var(--fs-meta);padding:var(--s-6) var(--s-2);margin:0;border-bottom:1px solid var(--line)}
 /* Files open under the list they belong to. */
-.sb .dr-browse{padding:0 var(--s-2) 0 var(--s-6);border-left:2px solid var(--line-3);animation:jr-rise .45s var(--jr-out) both}
+.sb .dr-browse{padding:0 var(--s-2) 0 var(--s-6);border-left:2px solid var(--line-3)}
 .sb .dr-browse .dr-toolbar{margin:var(--s-4) 0 0}
 .sb .dr-browse .dr-toolbar h2{font:var(--fs-body) var(--mono);overflow-wrap:anywhere}
 .sb .dr-files{border-top:1px solid var(--line-2)}

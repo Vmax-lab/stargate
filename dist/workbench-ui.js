@@ -1,6 +1,8 @@
 import {progressPercent,progressText,jobTiming,preparationText} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
+import {patch} from './patch-ui.js';
+import {afterExit} from './sheet-ui.js';
 import {captureObject,sharedObject,reducedMotion} from './motion-ui.js';
 import {occupiesGpu,isSlice,isCpuOnly,SLICE_WEIGHT,gpuReleaseText} from './gpu-allocation.js';
 
@@ -237,10 +239,10 @@ export function taskMissionUI(store,{onOpen=()=>{},toast=()=>{},resultAction=()=
     (opener?.isConnected?opener:row?.querySelector('[data-job-mission]')||row?.querySelector('.wb-job-name'))?.focus({preventScroll:true});
   }
   function sync(){
-    const job=owned();if(!job){close(false);dialog.replaceChildren();id=null;html='';return;}
+    const job=owned();if(!job){if(html){close(false);empty();}return;}
     if(!dialog.open)return;
     const next=missionHTML(job,{snapshot:store.data?.gpuq,machines:store.data?.machines,resultAction:resultAction(job)});
-    if(next!==html){const hooks=['data-mission-close','data-copy-job','data-job-logs','data-job-output','data-job-pull','data-job-cancel'],focus=dialog.contains(document.activeElement)?hooks.find(hook=>document.activeElement?.hasAttribute(hook)):null;html=next;dialog.innerHTML=next;if(focus)dialog.querySelector(`[${focus}]`)?.focus({preventScroll:true});}
+    if(next!==html){html=next;patch(dialog,next);}
   }
   function open(jobId,source){
     if(!store.jobs.some(job=>job.id===jobId))return;
@@ -253,5 +255,6 @@ export function taskMissionUI(store,{onOpen=()=>{},toast=()=>{},resultAction=()=
   dialog.addEventListener('click',event=>{const button=event.target.closest('[data-copy-job]');if(button&&owned()?.id===button.dataset.copyJob)navigator.clipboard.writeText(button.dataset.copyJob).then(()=>toast('已复制任务 ID'),()=>toast('复制失败，请手动复制。'));});
   dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
   store.onAuthChange?.(()=>{close(false);dialog.replaceChildren();id=null;html='';});
+  function empty(){id=null;html='';void afterExit(dialog,()=>dialog.replaceChildren());}
   return {sync,close};
 }

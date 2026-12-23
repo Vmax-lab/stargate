@@ -8,7 +8,7 @@
 .sb{--surface:var(--bg-1);--border:var(--line)}.sb .user-row{color:var(--ink)}.sb .user-row.selected{background:var(--bg-3);border-color:var(--line-3)}.sb .user-row:not(.selected):hover{background:var(--bg-2)}
 .sb :is(.user-meta,.user-chevron,.username,.permission-spec,.permission-bottom,.save-state,.user-footnote){color:var(--ink-2)}.sb :is(.permission,.permission.granted,.editor-footer,.team-jobs){background:var(--bg-1);border-color:var(--line);color:var(--ink)}.sb .permission.granted{border-color:var(--line-3)}.sb .permission-bottom{border-color:var(--line)}
 .sb .filter-tabs{background:var(--bg-2);border-color:var(--line)}.sb .filter-tabs button{color:var(--ink-2);background:none}.sb .filter-tabs button[aria-pressed=true]{background:var(--bg-3);color:var(--ink);box-shadow:none}
-.room-transition-layer{position:fixed;inset:0;overflow:clip;pointer-events:none;z-index:1}
+.sb>.shell{overflow-x:clip}.sb .room-leaving{position:fixed;inset:0;z-index:4}.sb #main-content>.leaving[hidden]{display:block!important;position:fixed;z-index:4;margin:0;pointer-events:none}
 /* Mobile geometry must not depend on the asynchronous resize cleanup. A
    desktop Web Animation can still be on its first frame at this breakpoint. */
 @media(max-width:759px){
