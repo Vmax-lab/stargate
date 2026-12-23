@@ -24,6 +24,7 @@
 
 .sb .jr-toolbar{display:flex;align-items:center;gap:var(--s-3);flex-wrap:wrap;margin-bottom:var(--s-5)}
 .sb .jr-search{flex:1;min-width:180px;max-width:360px;height:var(--h-ctl);border-radius:var(--r-ctl);background:var(--bg-2);border:1px solid var(--line-ctl);padding:0 var(--s-3);outline:none;color:var(--ink);font:inherit;font-size:var(--fs-body)}
+.sb .jr-scope{order:1;margin-left:auto;padding-right:var(--s-2);font-size:var(--fs-body);font-variant-numeric:tabular-nums;color:var(--ink)}
 /* The job list and its recovery drawer keep their 44px targets even on desktop. */
 .sb #jobs-room :is(.jr-btn,.jr-seg button,.jr-search),.sb #jobs-new,.sb .jr-next-acts .jr-btn{height:var(--h-lg)}
 /* Count band: one number per state mark, the same marks as the list; it stands on the limb (sky.css). */
@@ -386,6 +387,8 @@
   .sb .jr-ros .jr-ro-v{font-size:26px;gap:3px}
   .sb :is(.jr-ros .jr-ro-k,.jr-ro-u){font-size:var(--fs-micro)}
   .sb .jr-search{max-width:none}
+  .sb .jr-toolbar :is(.jr-search,#jobs-history-trash){order:2}
+  .sb .jr-scope{padding-right:0}
 }
 @media (max-width:900px){.sb .jr-sh-body{grid-template-columns:minmax(0,1fr)}.sb .jr-sh-col+.jr-sh-col{border-left:0;border-top:1px solid var(--line)}}
 @media (max-width:359px){.sb .jr-ros .jr-ro-v{font-size:22px}}

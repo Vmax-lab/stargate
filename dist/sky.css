@@ -39,6 +39,8 @@
 @media (prefers-reduced-motion:no-preference){
  .sb .rise i.free::before{animation:resource-beam 700ms var(--ease-precise) calc((var(--x) + .5) * 420ms + 120ms) backwards}
  .sb .rise i:is(.mine,.used):not(.closed){animation:resource-climb 1100ms var(--ease-out) calc((var(--x) + .5) * 420ms) backwards}
+ .sb .rise .sky-span{animation:sky-light 900ms var(--ease-precise) calc((var(--from) + .5) * 420ms + 120ms) backwards}
+ @keyframes sky-light{from{opacity:0}}
  @keyframes resource-beam{from{transform:scaleY(0);opacity:0}}
  @keyframes resource-climb{from{transform:translateY(calc(var(--drop) * 100cqw + 34px)) rotate(calc(var(--x) / var(--k) * 1rad));opacity:0}}
  /* While the opening still covers the page, they wait for it. */
@@ -47,7 +49,7 @@
 
 /* The other pages look at the same planet from lower down: a flatter limb between the page's name and its list. --top is
    where the limb's highest point stands; the names under it follow the curve. */
-.sb .sky-view{--k:2.6;--top:52px;position:relative;z-index:-1;container-type:inline-size;height:calc(var(--top) + 58px + 100cqw * .034);margin:-40px 0 var(--s-6)}
+.sb .sky-view{--k:2.6;--r:calc(100cqw * var(--k));--top:52px;position:relative;z-index:-1;container-type:inline-size;height:calc(var(--top) + 58px + 100cqw * .034);margin:-40px 0 var(--s-6)}
 /* It is gone before the list begins: rows and their words stand on plain black. */
 .sb .sky-limb{top:calc(var(--top) - 200px);height:calc(290px + 100cqw * .05);opacity:.92;--fade:linear-gradient(var(--void) calc(100% - 130px),transparent);-webkit-mask-image:var(--sunlit),var(--fade);mask-image:var(--sunlit),var(--fade);-webkit-mask-composite:source-in;mask-composite:intersect}
 .sb [data-page]:has(>*>.sky-view,>.sky-view){position:relative;z-index:0}
@@ -66,6 +68,31 @@
 .sb .sky-arc i.done{bottom:38px;width:4px;height:4px;margin-left:-2px;border-radius:50%;transform-origin:50% calc(100% + 38px);background:var(--ray)}
 .sb .sky-arc i.done::after{bottom:-7px;width:18px;height:18px;margin-left:-9px;opacity:.7;background:radial-gradient(closest-side,color-mix(in srgb,var(--ray-glow) 70%,transparent),transparent)}
 .sb .sky-arc i.gone{width:3px;height:6px;margin-left:-1.5px;background:var(--ink-3)}
+/* A place where something stands: the bounds of a disk, a server a transfer comes to. */
+.sb .sky-arc i.post{width:1px;height:9px;margin-left:-.5px;background:var(--sky-mist);opacity:.8}
+.sb .sky-arc i.station{width:3px;height:9px;margin-left:-1.5px;background:var(--ray-1)}
+.sb .sky-arc i.station::after{bottom:-12px;height:36px;opacity:.55;background:radial-gradient(ellipse 14px 4px at 50% 24px,color-mix(in srgb,var(--ray-pad) 90%,transparent),transparent)}
+.sb .sky-arc i.here{background:var(--dawn-2)}
+.sb .sky-arc i.half{--beam:6px}
+.sb .sky-arc i.over::after{opacity:1;background:radial-gradient(ellipse 13px 4px at 50% 53px,var(--queue),transparent),radial-gradient(ellipse 13px 26px at 50% 53px,color-mix(in srgb,var(--queue) 45%,transparent),transparent)}
+/* A lit stretch: light along the limb and a curtain of it above, from --from to --to. Dotted, without a curtain, is unknown. */
+.sb .sky-span{--tone:var(--ray-2);--a:calc((var(--from) + .5) * 100%);--b:calc((var(--to) + .5) * 100%);position:absolute;left:0;right:0;top:-64px;height:calc(84px + 100cqw * .055);opacity:.62;pointer-events:none;
+  background:radial-gradient(circle at 50% calc(64px + var(--r)),transparent calc(var(--r) - 2px),var(--ray) calc(var(--r) - .8px),var(--ray) calc(var(--r) + 1.4px),color-mix(in srgb,var(--tone) 60%,transparent) calc(var(--r) + 3px),transparent calc(var(--r) + 9px));
+  -webkit-mask-image:linear-gradient(to right,transparent var(--a),var(--void) calc(var(--a) + 1px) calc(var(--b) - 1px),transparent var(--b));mask-image:linear-gradient(to right,transparent var(--a),var(--void) calc(var(--a) + 1px) calc(var(--b) - 1px),transparent var(--b))}
+.sb .sky-span::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 50% calc(64px + var(--r)),transparent var(--r),color-mix(in srgb,var(--tone) 52%,transparent) calc(var(--r) + 1px),color-mix(in srgb,var(--tone) 20%,transparent) calc(var(--r) + 16px),transparent calc(var(--r) + 46px));
+  -webkit-mask-image:repeating-linear-gradient(to right,var(--void) 0 3px,color-mix(in srgb,var(--void) 45%,transparent) 7px 10px,color-mix(in srgb,var(--void) 80%,transparent) 14px,color-mix(in srgb,var(--void) 30%,transparent) 19px 22px,var(--void) 27px);mask-image:repeating-linear-gradient(to right,var(--void) 0 3px,color-mix(in srgb,var(--void) 45%,transparent) 7px 10px,color-mix(in srgb,var(--void) 80%,transparent) 14px,color-mix(in srgb,var(--void) 30%,transparent) 19px 22px,var(--void) 27px)}
+.sb .sky-span.now{opacity:1}
+.sb .sky-span.low{--tone:var(--queue)}
+.sb .sky-span.unknown{opacity:.9;background:radial-gradient(circle at 50% calc(64px + var(--r)),transparent calc(var(--r) - 2px),var(--sky-mist) calc(var(--r) - 1px) calc(var(--r) + 3px),transparent calc(var(--r) + 4px));
+  -webkit-mask-image:linear-gradient(to right,transparent var(--a),var(--void) 0 var(--b),transparent 0),repeating-linear-gradient(to right,var(--void) 0 2px,transparent 2px 7px);mask-image:linear-gradient(to right,transparent var(--a),var(--void) 0 var(--b),transparent 0),repeating-linear-gradient(to right,var(--void) 0 2px,transparent 2px 7px);-webkit-mask-composite:source-in;mask-composite:intersect}
+.sb .sky-span.unknown::before{content:none}
+/* Lines over the limb: solid as far as it is known to have come, dotted for the rest. */
+.sb .sky-links{position:absolute;left:0;top:var(--top);width:100%;height:1px;overflow:visible;pointer-events:none}
+.sb .sky-links path{fill:none;stroke:var(--ray-1);stroke-width:1.6;stroke-linecap:round}
+.sb .sky-links .ahead{stroke:var(--sky-mist);stroke-width:1.2;stroke-dasharray:.1 5;opacity:.8}
+.sb .sky-links .head{stroke:var(--ray);stroke-width:6}
+.sb .sky-links .halt .head{stroke:var(--queue)}.sb .sky-links .err .head{stroke:var(--err)}
 /* Before signing in and after signing out one stands on the ground itself, where the opening leaves the limb: the sun is
    about to come up over the sign-in page, and it is night once one has left. */
 .sb .horizon{--k:1.5;--top:168px;--sun:.66;--day:.75;height:auto;margin:-120px 0 0;overflow:hidden;pointer-events:none}
@@ -76,7 +103,7 @@
 @media (prefers-reduced-motion:no-preference){.sb .horizon{animation:horizon 1.4s var(--ease-precise) both}@keyframes horizon{from{opacity:0;transform:translateY(36px)}}}
 @media (max-width:759px){
  .sb .horizon{--k:1.12}
- .sb .sky-view:not(.horizon){--k:1.7;--top:44px;height:calc(var(--top) + 78px + 100cqw * .05);margin:-28px 0 var(--s-5)}
+ .sb .sky-view:where(:not(.horizon)){--k:1.7;--top:44px;height:calc(var(--top) + 78px + 100cqw * .05);margin:-28px 0 var(--s-5)}
  .sb .sky-arc i:is(.free,.mine){--beam:8px}
  .sb .sky-arc i.done{bottom:26px;transform-origin:50% calc(100% + 26px)}
  .sb :is(.resource-limb,.sky-limb){--u:calc(100cqw / 350 * var(--k) / .92);height:calc(200px + var(--u) * 300);--earth:url(sky/earth-tall.webp);--wide:430}

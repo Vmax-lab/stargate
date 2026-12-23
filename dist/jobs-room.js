@@ -16,7 +16,7 @@ import {installJobHistory} from './job-history-ui.js';
 import {backfillText,preparationText,progressPercent,remainingTime} from './job-progress.js';
 import {resourceServerView,cardReading,loanLines,resourceTotals,returnable} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
-import {SKY_BAND,skyGroup,placeSky} from './sky-ui.js';
+import {skyBand,skyGroup,placeSky} from './sky-ui.js';
 import {QUEUED,LIVE,jobDot as dotClass,jobStage as stage,jobTimes,jobDuration,jobUnknown,jobReadoutApplies,jobFailure,jobSubmitter,jobProgress,jobCounts,JOB_COUNTS,ago} from './job-state-ui.js';
 import {formatTimestamp} from './time-format.js';
 import {isCpuOnly,gpuReleaseText} from './gpu-allocation.js';
@@ -75,7 +75,7 @@ const at=x=>`data-x="${x.toFixed(4)}" data-y="${pathY(x).toFixed(2)}"`;
 export function jobsRoom(store,{toast,machines,getPage}){
   const host=document.querySelector('#jobs-room'),actions=document.querySelector('.heading-actions');
   let scope='mine',search='',openId=null,tab='log',logTimer=0,clockTimer=0,noteKey=crypto.randomUUID(),lastRows='',lastCounts='',lastMarks='';
-  host.innerHTML=`<div class="sky-view">${SKY_BAND}<ul class="jr-tele sky-names" aria-label="按状态计数"></ul></div><div class="jr-toolbar"><div class="jr-seg" role="group" aria-label="任务范围"><span class="jr-pill" aria-hidden="true"></span><button type="button" data-scope="mine" aria-pressed="true">我的</button><button type="button" data-scope="project" aria-pressed="false">本项目</button><button type="button" data-scope="all" aria-pressed="false">全部</button></div><input class="jr-search" type="search" placeholder="搜索任务" aria-label="搜索任务"></div><div class="jr-head" aria-hidden="true"><span></span><span>任务</span><span>提交人 · 项目</span><span>位置</span><span>进度</span><span>状态</span></div><div class="jr-rows" role="list" aria-label="任务列表"></div>`;
+  host.innerHTML=`<div class="sky-view">${skyBand()}<ul class="jr-tele sky-names" aria-label="按状态计数"></ul></div><div class="jr-toolbar"><div class="jr-seg" role="group" aria-label="任务范围"><span class="jr-pill" aria-hidden="true"></span><button type="button" data-scope="mine" aria-pressed="true">我的</button><button type="button" data-scope="project" aria-pressed="false">本项目</button><button type="button" data-scope="all" aria-pressed="false">全部</button></div><input class="jr-search" type="search" placeholder="搜索任务" aria-label="搜索任务"><span class="jr-scope"></span></div><div class="jr-head" aria-hidden="true"><span></span><span>任务</span><span>提交人 · 项目</span><span>位置</span><span>进度</span><span>状态</span></div><div class="jr-rows" role="list" aria-label="任务列表"></div>`;
   const newButton=document.createElement('button');newButton.type='button';newButton.className='jr-btn primary';newButton.id='jobs-new';newButton.hidden=true;
   newButton.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建任务';actions.prepend(newButton);
   const history=installJobHistory(store,host,toast);
@@ -94,9 +94,12 @@ export function jobsRoom(store,{toast,machines,getPage}){
     return [...store.jobs].filter(job=>(scope==='all'||(scope==='mine'?job.userId===me:!!current&&job.machine===current.machine&&job.project===current.project))&&(!text||[job.id,job.name,job.username,jobSubmitter(job,store.users),job.project,job.machine,stateWord(job)].some(v=>String(v||'').toLocaleLowerCase().includes(text))))
       .sort((a,b)=>group(a)-group(b)||(group(a)===1?(seconds(a.createdAt)||0)-(seconds(b.createdAt)||0):(seconds(b.createdAt)||0)-(seconds(a.createdAt)||0)));
   }
-  // The eyebrow says which tasks the list shows.
-  const EYEBROW={mine:'我提交的',project:'本项目',all:'全队共用'};
-  function showScope(){host.dataset.eyebrow=EYEBROW[scope];const eyebrow=document.querySelector('#page-eyebrow');if(eyebrow&&getPage?.()==='jobs')eyebrow.textContent=EYEBROW[scope];}
+  // Beside the title: how many the horizon counts. Over the list: whose it shows, and how many of them.
+  const SCOPE={mine:'我提交的',project:'本项目',all:'全部'};
+  function showScope(){
+    const total=`全部 ${store.jobs.length} 个任务`,eyebrow=document.querySelector('#page-eyebrow');host.dataset.eyebrow=total;if(eyebrow&&getPage?.()==='jobs'){eyebrow.textContent=total;eyebrow.hidden=false;}
+    $('.jr-scope').textContent=`${SCOPE[scope]}${search.trim()?' · 搜到':''} ${visible().length} 个`;
+  }
   // Every row uses the header's tracks; the state word and its time sit in the fixed right column.
   function stateCell(job){
     const time=LIVE.includes(job.state)&&!job.cancelRequested?tplus(elapsedTraining(job)):endedJob(job)&&finishedWhen(job)?'结束 '+finishedWhen(job):'';
@@ -142,7 +145,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     }).join(''):'';
     const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-key="more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty" data-key="empty">${emptyPad}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
     if(html!==lastRows){patch($('.jr-rows'),html);lastRows=html;fillTapes($('.jr-rows'));}
-    renderCounts();
+    renderCounts();showScope();
     if(document.hidden)return;
     // Seen by someone: a row whose state changed since the last look lights once, and a new sample is one beat of every
     // running dot. No samples, no beat.
@@ -497,7 +500,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
 
   host.addEventListener('click',event=>{
     if(event.target.closest('[data-more]')){limit+=PAGE;renderRows();return;}
-    const scopeButton=event.target.closest('[data-scope]');if(scopeButton){scope=scopeButton.dataset.scope;limit=PAGE;for(const b of host.querySelectorAll('[data-scope]'))b.setAttribute('aria-pressed',b===scopeButton);placePill();showScope();renderRows();return;}
+    const scopeButton=event.target.closest('[data-scope]');if(scopeButton){scope=scopeButton.dataset.scope;limit=PAGE;for(const b of host.querySelectorAll('[data-scope]'))b.setAttribute('aria-pressed',b===scopeButton);placePill();renderRows();return;}
     const row=event.target.closest('[data-job]');if(row){tab='log';openJob(row.dataset.job);return;}
     if(event.target.closest('[data-empty-new]'))openSheet();
   });
