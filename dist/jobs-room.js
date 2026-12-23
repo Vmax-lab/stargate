@@ -10,6 +10,8 @@ import {diagnosticsHTML,nativeObservationHTML,completionHTML} from './job-diagno
 import {deleteJobOutputs,deletableResultJob,ownResultJob,resultPullCommand} from './job-results-ui.js';
 import {reducedMotion,flyLight,RISE,GLOW} from './motion-ui.js';
 import {confirmSheet} from './sheet-ui.js';
+import {patch} from './patch-ui.js';
+import {arm,bring,settled} from './flow-ui.js';
 import {installJobHistory} from './job-history-ui.js';
 import {backfillText,preparationText,progressPercent,remainingTime} from './job-progress.js';
 import {resourceServerView,cardReading,loanLines,resourceTotals,returnable} from './resources-ui.js';
@@ -95,7 +97,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   // Every row uses the header's tracks; the state word and its time sit in the fixed right column.
   function stateCell(job){
     const time=LIVE.includes(job.state)&&!job.cancelRequested?tplus(elapsedTraining(job)):endedJob(job)&&finishedWhen(job)?'结束 '+finishedWhen(job):'';
-    return `<span class="jr-state"><span class="jr-word ${dotClass(job)}">${esc(stateWord(job))}</span>${time?`<span class="jr-when mono">${esc(time)}</span>`:''}</span>`;
+    return `<span class="jr-state"><span class="jr-word ${dotClass(job)}">${esc(stateWord(job))}</span>${time?`<span class="jr-when mono" data-tick>${esc(time)}</span>`:''}</span>`;
   }
   // Progress column: a band gauge with the raw count; old progress greyed with the time of its last report.
   function progressCell(job){
@@ -118,12 +120,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   // One number per state mark. The band counts every task in the list (store.jobs), whatever the scope or search shows below it.
   function renderCounts(){
     const count=jobCounts(store.jobs),html=JOB_COUNTS.map(([key,word])=>`<li${count[key]?'':' class="zero"'}><span class="jr-dot ${key}" aria-hidden="true"></span><b>${count[key]}</b><span>${word}</span></li>`).join('');
-    if(html!==lastCounts){$('.jr-tele').innerHTML=html;lastCounts=html;}
-  }
-  function renderWithLoans(target,html){
-    const open=new Set([...target.querySelectorAll('.resource-loans[open]')].map(d=>d.dataset.resourceDetail));
-    target.innerHTML=html;
-    for(const d of target.querySelectorAll('.resource-loans'))d.open=open.has(d.dataset.resourceDetail);
+    if(html!==lastCounts){patch($('.jr-tele'),html);lastCounts=html;}
   }
   let seen=new Map(),sampleSeen=null;
   const beat=root=>{if(!reducedMotion())for(const dot of root.querySelectorAll('.jr-dot.run,.jr-craft:not(.gone,.dim),.jr-sky:not(.flown) .now .jr-mk'))dot.animate([{transform:'none',opacity:1},{transform:'scale(3)',opacity:0}],{...GLOW,pseudoElement:'::after'});};
@@ -133,10 +130,10 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const loans=scope==='all'?(store.data?.gpuq?.hosts||[]).map(host=>{
       const fresh=!host.samplingStale&&!store.data.gpuq.stale;
       const lines=loanLines({host,fresh,loans:borrowedTasks(host)},search.trim().toLocaleLowerCase());
-      return lines?`<div role="listitem" class="jr-note" data-loan>${esc(host.id)} · 只读，不计入本队任务。<br>${lines}</div>`:'';
+      return lines?`<div role="listitem" class="jr-note" data-key="loan-${esc(host.id)}" data-loan>${esc(host.id)} · 只读，不计入本队任务。<br>${lines}</div>`:'';
     }).join(''):'';
-    const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty">${emptyPad}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
-    if(html!==lastRows){renderWithLoans($('.jr-rows'),html);lastRows=html;fillTapes($('.jr-rows'));}
+    const rows=visible(),more=rows.length-limit,html=loans+(rows.length?rows.slice(0,limit).map(rowHTML).join('')+(more>0?`<button type="button" class="jr-more" data-key="more" data-more>再显示 ${Math.min(more,PAGE)} 个 · 共 ${rows.length} 个</button>`:''):loans?'':`<div class="jr-empty" data-key="empty">${emptyPad}<p>${search||scope!=='all'&&store.jobs.length?'没有符合条件的任务。':'发射台是空的。'}<br>新建一个任务，几秒后就会排上。</p><button type="button" class="jr-btn ghost" data-empty-new>新建任务</button></div>`);
+    if(html!==lastRows){patch($('.jr-rows'),html);lastRows=html;fillTapes($('.jr-rows'));}
     renderCounts();
     if(document.hidden)return;
     // Seen by someone: a row whose state changed since the last look lights once, and a new sample is one beat of every
@@ -256,17 +253,17 @@ export function jobsRoom(store,{toast,machines,getPage}){
   let parts={};
   function refreshParts(job){
     const next=drawerParts(job),from=Number(drawer.querySelector('.jr-sky')?.dataset.at);
-    for(const [key,html] of Object.entries(next)){const box=drawer.querySelector(`[data-part="${key}"]`);if(box&&parts[key]!==html){box.innerHTML=html;fillTapes(box);}}
+    for(const [key,html] of Object.entries(next)){const box=drawer.querySelector(`[data-part="${key}"]`);if(box&&parts[key]!==html){patch(box,html);fillTapes(box);}}
     parts=next;if(Number.isFinite(from))flyTrack(from);
   }
   function drawerHTML(job){
     const queued=inQueue(job),r=rank(job);parts=drawerParts(job);
     return `${Object.entries(parts).map(([key,html])=>`<div data-part="${key}">${html}</div>`).join('')}
       <div class="jr-tabs" role="tablist"><button role="tab" data-tab="log" aria-selected="${tab==='log'}">日志</button><button role="tab" data-tab="out" aria-selected="${tab==='out'}">输出</button><button role="tab" data-tab="diag" aria-selected="${tab==='diag'}">诊断</button><button role="tab" data-tab="note" aria-selected="${tab==='note'}">留言</button><span class="jr-ul" aria-hidden="true"></span></div>
-      <div class="jr-pane" data-pane="log" ${tab==='log'?'':'hidden'}><div class="jr-log" data-log role="log"><div>读取中…</div></div></div>
-      <div class="jr-pane" data-pane="out" ${tab==='out'?'':'hidden'}><div data-outputs class="jr-files">读取中…</div><p class="jr-hint">同一台服务器上的新任务，可以直接读写 /job-outputs/${esc(job.id)}/。</p></div>
-      <div class="jr-pane" data-pane="diag" ${tab==='diag'?'':'hidden'}><div data-diag>读取中…</div><div class="jr-recovery"><div data-recovery-result></div><div class="jr-recovery-actions"><button type="button" class="jr-btn ghost" data-recover="jobs.watch">刷新观察</button><button type="button" class="jr-btn ghost" data-recover="jobs.completion">查询完成状态</button><button type="button" class="jr-btn ghost" data-recover="jobs.reconcile-resources">任务资源收尾</button></div><p class="jr-hint">只读取服务器此刻的观察，不会改写历史或重新提交。</p></div></div>
-      <div class="jr-pane" data-pane="note" ${tab==='note'?'':'hidden'}><div data-notes class="jr-notes"></div><form class="jr-note-form" data-note-form><textarea class="jr-input" name="body" maxlength="2000" placeholder="给这个任务留言，团队都能看到" aria-label="任务留言"></textarea><button class="jr-btn ghost" type="submit">发布留言</button></form></div>
+      <div class="jr-pane" data-pane="log" ${tab==='log'?'':'hidden'}><div class="jr-log" data-log data-still data-keep="${esc(job.id)}" role="log"><div>读取中…</div></div></div>
+      <div class="jr-pane" data-pane="out" ${tab==='out'?'':'hidden'}><div data-outputs data-keep="${esc(job.id)}" class="jr-files">读取中…</div><p class="jr-hint">同一台服务器上的新任务，可以直接读写 /job-outputs/${esc(job.id)}/。</p></div>
+      <div class="jr-pane" data-pane="diag" ${tab==='diag'?'':'hidden'}><div data-diag data-keep="${esc(job.id)}">读取中…</div><div class="jr-recovery"><div data-recovery-result data-keep="${esc(job.id)}"></div><div class="jr-recovery-actions"><button type="button" class="jr-btn ghost" data-recover="jobs.watch">刷新观察</button><button type="button" class="jr-btn ghost" data-recover="jobs.completion">查询完成状态</button><button type="button" class="jr-btn ghost" data-recover="jobs.reconcile-resources">任务资源收尾</button></div><p class="jr-hint">只读取服务器此刻的观察，不会改写历史或重新提交。</p></div></div>
+      <div class="jr-pane" data-pane="note" ${tab==='note'?'':'hidden'}><div data-notes data-keep="${esc(job.id)}" class="jr-notes"></div><form class="jr-note-form" data-note-form data-key="note-${esc(job.id)}"><textarea class="jr-input" name="body" maxlength="2000" placeholder="给这个任务留言，团队都能看到" aria-label="任务留言"></textarea><button class="jr-btn ghost" type="submit">发布留言</button></form></div>
       <div class="jr-foot">${job.borrow&&!job.gpuRelease?`<span class="jr-hint">${job.latestAttempt?.gpusReturned?'显卡已被对方团队收回：终端保留，用显卡的程序已停止；空出来后自动接回':job.interactive?'借用 · 随时让出：对方要用卡时停掉用卡的程序，终端保留':'借用 · 随时让出：对方要用卡时让出，自动重新排队'}</span>`:queued&&!job.cancelRequested?`<div class="jr-seg" role="group" aria-label="优先级"><span class="jr-pill" aria-hidden="true"></span>${[0,1,2,3,4].map(p=>`<button type="button" data-priority="P${p}" aria-pressed="${p===r}">P${p}</button>`).join('')}</div>`:endedJob(job)?'':`<span class="jr-hint">优先级 ${r===null?'未知':'P'+r} · 只有排队中的任务能改</span>`}<span class="jr-foot-r">${job.interactive&&job.state==='RUNNING'&&job.userId===store.principal?.userId?`<button type="button" class="jr-btn ghost" data-gpu-shell="${esc(job.id)}">打开 GPU 终端</button>`:''}${job.userId===store.principal?.userId?`<button type="button" class="jr-link" data-notify aria-pressed="${job.notifications?.enabled===true}">${job.notifications?.enabled===true?'Telegram 通知 · 已开':'结束时 Telegram 通知我'}</button>`:''}${!endedJob(job)&&!job.cancelRequested?'<button type="button" class="jr-link danger" data-cancel>取消任务</button>':''}</span></div>`;
   }
   function animateDrawer(){
@@ -283,33 +280,34 @@ export function jobsRoom(store,{toast,machines,getPage}){
     catch(error){if(openId===id){const box=drawer.querySelector('[data-log]');if(box){const row=document.createElement('div');row.textContent='日志暂时读不到：'+error.message;box.replaceChildren(row);}}}
   }
   function outputTarget(job){return {machine:job.machine,project:job.project,ownerId:job.ownerId||job.userId,area:'output',runId:job.id};}
-  async function loadOutputs(job,path='.'){
-    const box=drawer.querySelector('[data-outputs]');if(!box)return;box.textContent='读取中…';
+  // A folder opens from the right and its parent comes back from the left; the list on show stays until the next one is there.
+  async function loadOutputs(job,path='.',dir=0){
+    const box=drawer.querySelector('[data-outputs]');if(!box)return;box.setAttribute('aria-busy','true');
     try{
       const result=await store.call('files.list',{...outputTarget(job),path});if(openId!==job.id)return;
       const entries=result.entries||[];
       const tier={archive:'归档盘',workspace:'工作盘'}[result.outputStorage];
-      box.innerHTML=(tier?`<p class="jr-hint">${esc(job.project)} · ${esc(job.name)} · ${esc(tier)}</p>`:'')+(path!=='.'?`<div class="jr-file"><button type="button" class="jr-link" data-out-path="${esc(path.split('/').slice(0,-1).join('/')||'.')}" data-out-dir>← 上一级</button><span></span><span></span></div>`:'')+(entries.length?entries.map(entry=>{const full=path==='.'?entry.name:path+'/'+entry.name,dir=entry.type==='directory';return `<div class="jr-file"><button type="button" class="jr-link mono" data-out-path="${esc(full)}" ${dir?'data-out-dir':''}>${esc(entry.name)}${dir?'/':''}</button><span class="jr-s">${dir?'目录':bytes(entry.size)}</span><span class="jr-file-acts"><button type="button" class="jr-link" data-out-download="${esc(full)}" ${dir?'data-out-dir-download':''}>下载</button>${!dir&&ownResultJob(store,job)?`<button type="button" class="jr-link" data-out-copy="${esc(full)}">复制命令</button>`:''}${deletableResultJob(store,job)?`<button type="button" class="jr-link danger" data-out-delete="${esc(full)}" ${dir?'data-out-dir-delete':''}>删除</button>`:''}</span></div>`;}).join(''):'<p class="jr-hint">还没有输出。</p>');
-    }catch(error){if(openId===job.id)box.textContent='输出暂时读不到：'+error.message;}
+      if(dir)arm({user:true,dir});patch(box,(tier?`<p class="jr-hint">${esc(job.project)} · ${esc(job.name)} · ${esc(tier)}</p>`:'')+(path!=='.'?`<div class="jr-file" data-key="up"><button type="button" class="jr-link" data-out-path="${esc(path.split('/').slice(0,-1).join('/')||'.')}" data-out-dir>← 上一级</button><span></span><span></span></div>`:'')+(entries.length?entries.map(entry=>{const full=path==='.'?entry.name:path+'/'+entry.name,dir=entry.type==='directory';return `<div class="jr-file" data-path="${esc(full)}"><button type="button" class="jr-link mono" data-out-path="${esc(full)}" ${dir?'data-out-dir':''}>${esc(entry.name)}${dir?'/':''}</button><span class="jr-s">${dir?'目录':bytes(entry.size)}</span><span class="jr-file-acts"><button type="button" class="jr-link" data-out-download="${esc(full)}" ${dir?'data-out-dir-download':''}>下载</button>${!dir&&ownResultJob(store,job)?`<button type="button" class="jr-link" data-out-copy="${esc(full)}">复制命令</button>`:''}${deletableResultJob(store,job)?`<button type="button" class="jr-link danger" data-out-delete="${esc(full)}" ${dir?'data-out-dir-delete':''}>删除</button>`:''}</span></div>`;}).join(''):'<p class="jr-hint">还没有输出。</p>'));
+    }catch(error){if(openId===job.id)patch(box,'输出暂时读不到：'+esc(error.message));}finally{box.removeAttribute('aria-busy');}
   }
   async function loadDiagnostics(id){
     const box=drawer.querySelector('[data-diag]');if(!box)return;
-    try{const result=await store.call('jobs.diagnostics',{jobId:id});if(openId===id)box.innerHTML=diagnosticsHTML(result);}
-    catch(error){if(openId===id)box.textContent='诊断暂时读不到：'+error.message;}
+    try{const result=await store.call('jobs.diagnostics',{jobId:id});if(openId===id)patch(box,diagnosticsHTML(result));}
+    catch(error){if(openId===id)patch(box,'诊断暂时读不到：'+esc(error.message));}
   }
   async function loadNotes(id){
     const box=drawer.querySelector('[data-notes]');if(!box)return;
     try{const result=await store.call('community.notes.list',{limit:50});if(openId!==id)return;const notes=(result.notes||[]).filter(note=>note.jobId===id);
-      box.innerHTML=notes.length?notes.map(note=>`<div class="jr-note"><div class="jr-s">${esc(note.authorName||note.username||'成员')} · ${clock(note.createdAt)}</div><div>${esc(note.body)}</div></div>`).join(''):'<p class="jr-hint">还没有留言。</p>';}
-    catch(error){if(openId===id)box.textContent='留言暂时读不到：'+error.message;}
+      patch(box,notes.length?notes.map(note=>`<div class="jr-note" data-key="${esc(note.id)}"><div class="jr-s">${esc(note.authorName||note.username||'成员')} · ${clock(note.createdAt)}</div><div>${esc(note.body)}</div></div>`).join(''):'<p class="jr-hint">还没有留言。</p>');}
+    catch(error){if(openId===id)patch(box,'留言暂时读不到：'+esc(error.message));}
   }
   function loadTab(job){if(tab==='log')loadLog(job.id);if(tab==='out')loadOutputs(job);if(tab==='diag')loadDiagnostics(job.id);if(tab==='note')loadNotes(job.id);}
   const ownServer=job=>machines.some(machine=>machine.id===job.machine&&machine.borrowed!==true);
   function openJob(id,{from=STAGE_X[2]}={}){
     const job=store.jobs.find(item=>item.id===id);if(!job)return;openId=id;
     const r=rank(job);
-    drawer.querySelector('.jr-dr-title').innerHTML=`<div class="jr-eyebrow mono">${esc(String(job.id).slice(0,8))} · ${ownServer(job)?`<button type="button" class="jr-see" data-see-server title="到算力页看这台服务器">${esc(shortServer(job.machine))}</button>`:esc(shortServer(job.machine))} · ${cardLabel(job)}${r!==null?' · P'+r:''}</div><div class="jr-dr-name">${esc(job.name||'训练')}</div><div class="jr-dr-meta"><span class="jr-chip ${dotClass(job)}">${esc(stateWord(job))}</span><span class="jr-hint">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span></div>`;
-    drawer.querySelector('.jr-dr-b').innerHTML=drawerHTML(job);openDrawer();animateDrawer(job);flyTrack(from);loadTab(job);
+    patch(drawer.querySelector('.jr-dr-title'),`<div class="jr-eyebrow mono">${esc(String(job.id).slice(0,8))} · ${ownServer(job)?`<button type="button" class="jr-see" data-see-server title="到算力页看这台服务器">${esc(shortServer(job.machine))}</button>`:esc(shortServer(job.machine))} · ${cardLabel(job)}${r!==null?' · P'+r:''}</div><div class="jr-dr-name">${esc(job.name||'训练')}</div><div class="jr-dr-meta"><span class="jr-chip ${dotClass(job)}">${esc(stateWord(job))}</span><span class="jr-hint">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span></div>`);
+    patch(drawer.querySelector('.jr-dr-b'),drawerHTML(job));openDrawer();animateDrawer(job);flyTrack(from);loadTab(job);
     // The address names this task, so it can be shared or reopened.
     if(getPage?.()==='jobs'&&location.hash!=='#jobs/'+id)globalThis.history.replaceState(null,'','#jobs/'+id);
     clearInterval(logTimer);clearInterval(clockTimer);
@@ -333,7 +331,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     const remembered=list.find(p=>last&&p.machine===last.machine&&p.project===last.project&&p.ownerId===last.ownerId);
     const chosen=pre?(remembered?.machine===pre.machine?remembered:list.find(p=>p.machine===pre.machine&&p.ownerId===me)||list.find(p=>p.machine===pre.machine))||remembered||list[0]:remembered||list[0];
     // Two columns on a wide screen (01 the task, 02 the cards), one on a phone; the bottom bar says what will happen.
-    sheet.querySelector('.jr-sheet-in').innerHTML=`<form class="jr-sh" data-submit-form>
+    arm();sheet.querySelector('.jr-sheet-in').innerHTML=`<form class="jr-sh" data-submit-form>
       <header class="jr-sh-head"><div><div class="jr-eyebrow">新建任务 · <span data-sheet-where>${chosen?esc(chosen.project)+' · '+esc(shortServer(chosen.machine)):''}</span></div><h2 class="jr-sheet-title">在 <span data-sheet-project>${esc(chosen?.project||'项目')}</span> 里训练</h2></div><button type="button" class="jr-x" data-sheet-x aria-label="关闭新建任务">✕</button></header>
       <div class="jr-sh-body">
         <section class="jr-sh-col" aria-labelledby="jr-sh-1"><div class="jr-rule"><h3 class="jr-rule-name" id="jr-sh-1">任务</h3></div>
@@ -390,16 +388,16 @@ export function jobsRoom(store,{toast,machines,getPage}){
       const user=store.users.find(row=>row.id===store.principal?.userId),view=resourceServerView(machine,{limits:user?.limits||{},snapshot:store.data?.gpuq,admin:store.principal?.role==='admin',production:store.production,maintenance:store.data?.operationalMaintenance});
       const mine=new Set(store.jobs.filter(job=>job.userId===store.principal?.userId).map(job=>job.id)),count={};
       meta.textContent=shortServer(machine.id)+' · 采样 '+clockS(view.checkedAt);
-      sheet.querySelector('[data-gpus]').innerHTML=Array.from({length:machine.cards},(_,i)=>{const card=cardReading(view,i,mine),word=card.loans&&card.state!=='unknown'?(card.state==='split'?'半卡借用':'借用'):card.state==='free'&&view.maintenance?'空闲 · 暂停':WORD[card.state],memory=card.memory?`${card.memory.used.toFixed(1)} / ${card.memory.total.toFixed(1)} GiB`:'读数未知';states.set(i,card.reclaimable&&view.fresh?'reclaimable':card.state);count[card.state]=(count[card.state]||0)+1;
+      patch(sheet.querySelector('[data-gpus]'),Array.from({length:machine.cards},(_,i)=>{const card=cardReading(view,i,mine),word=card.loans&&card.state!=='unknown'?(card.state==='split'?'半卡借用':'借用'):card.state==='free'&&view.maintenance?'空闲 · 暂停':WORD[card.state],memory=card.memory?`${card.memory.used.toFixed(1)} / ${card.memory.total.toFixed(1)} GiB`:'读数未知';states.set(i,card.reclaimable&&view.fresh?'reclaimable':card.state);count[card.state]=(count[card.state]||0)+1;
         const label=card.loans?card.loans.map(task=>borrowedText(task,borrowedReadings(view.host,task,i))).join('。'):`GPU ${i} · ${word}${card.who?' · '+card.who:''} · ${memory}`;
-        return `<button type="button" class="jr-gpu jr-card s-${card.state}${card.lent?' s-lent':''}" data-gpu="${i}" aria-pressed="${!off&&gpus.has(i)}"${off?' disabled':''} aria-label="${esc(label)}"><span class="jr-card-i"><span>${String(i).padStart(2,'0')}</span><span class="jr-ck">${check}</span></span><span class="jr-card-w">${word}${card.who?`<span class="jr-who"> · ${esc(card.who)}</span>`:''}</span>${card.memory?tape(card.memory.used/card.memory.total,{label:'显存占用',dim:card.state!=='free'}):unknownTape('显存')}<span class="jr-card-m">${memory}</span></button>`;}).join('');
+        return `<button type="button" class="jr-gpu jr-card s-${card.state}${card.lent?' s-lent':''}" data-gpu="${i}" aria-pressed="${!off&&gpus.has(i)}"${off?' disabled':''} aria-label="${esc(label)}"><span class="jr-card-i"><span>${String(i).padStart(2,'0')}</span><span class="jr-ck">${check}</span></span><span class="jr-card-w">${word}${card.who?`<span class="jr-who"> · ${esc(card.who)}</span>`:''}</span>${card.memory?tape(card.memory.used/card.memory.total,{label:'显存占用',dim:card.state!=='free'}):unknownTape('显存')}<span class="jr-card-m">${memory}</span></button>`;}).join(''));
       fillTapes(sheet.querySelector('[data-gpus]'));
       const legend=Object.keys(WORD).filter(key=>count[key]).map(key=>WORD[key]+' '+count[key]).join(' · ');
       const loans=loanLines(view),totals=loans?resourceTotals([view],{mine}):{},back=returnable(totals);
       const wait=count.used>(totals.reclaimable||0)||count.mine||count.unknown||count.split;
       const hint=wait?(loans?'。其他在用或未知的卡可能要排队。':'。指定在用或未知的卡会排队等待。'):'';
       const note=auto?'自动选择服务器时不能指定 GPU。':cpu?'仅 CPU 时不占显卡。':half?'半张卡由服务器分一个 MIG 切片，不指定 GPU。':legend+(back?' · '+back:'')+hint;
-      renderWithLoans(sheet.querySelector('[data-gpu-note]'),note+(loans?'<br>'+loans:''));};
+      patch(sheet.querySelector('[data-gpu-note]'),note+(loans?'<br>'+loans:''));};
     // One line of what will happen; it informs, it is not another step.
     const PRIORITY={normal:'普通优先级',high:'高优先级',idle:'最低优先级 · 可中断'};
     // A server under maintenance takes no new task: the line says so, the button stays (the server decides, as before).
@@ -478,7 +476,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
       try{const job=await store.call('jobs.submit',args);if(!form.isConnected||me!==store.principal?.userId)return;remember({machine:p.machine,project:p.project,ownerId:p.ownerId});if(!reducedMotion()){sheet.classList.add('lift');setTimeout(()=>sheet.classList.remove('lift'),450);}close();await store.refresh().catch(()=>{});render();toast(capMessage(job,me)||'已提交，正在排队',{launch:true});if(!job?.id)return;
         // A light goes from the button to where the task now is: its row here, or its cards on the compute page. The detail waits for it, never longer.
         const sent={machine:job.machine||where.machine,gpus:where.machine==='auto'?[]:[...gpus],from,flight:null},dot=getPage()==='jobs'&&host.querySelector(`[data-job="${CSS.escape(job.id)}"] .jr-dot`);
-        if(dot){dot.closest('.jr-row').scrollIntoView({block:'nearest'});const box=dot.getBoundingClientRect();sent.flight=flyLight(from,{x:box.left+box.width/2,y:box.top+box.height/2}).then(flown=>flown&&lightRow(job.id));}
+        if(dot){bring(dot.closest('.jr-row'),{block:'nearest'});const box=settled(dot,()=>dot.getBoundingClientRect());sent.flight=flyLight(from,{x:box.left+box.width/2,y:box.top+box.height/2}).then(flown=>flown&&lightRow(job.id));}
         else document.dispatchEvent(new CustomEvent('sg-job-sent',{detail:sent}));
         await Promise.race([sent.flight,new Promise(done=>setTimeout(done,sent.flight&&!reducedMotion()?1000:0))]);setTimeout(()=>openJob(job.id),reducedMotion()?0:sent.flight?60:500);}
       catch(problem){error.textContent=problem.status&&problem.status<500?problem.message:'提交结果未知。请稍后在列表里查看；不改内容直接重试会沿用原编号，修改后会作为新任务提交。';error.hidden=false;}
@@ -508,7 +506,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(event.target.closest('[data-see-server]')){
       const detail={userId:store.principal?.userId,machine:job.machine,gpu:missionGPUs(job,store.data?.gpuq,machines)[0]?.index},go=()=>document.dispatchEvent(new CustomEvent('gpuq-open-resource',{detail}));
       close();if(getPage()==='resources')go();else{document.addEventListener('gpuq-route-entered',()=>setTimeout(go),{once:true});location.hash='#resources';}return;}
-    const goTab=event.target.closest('[data-goto-tab]');if(goTab){const target=drawer.querySelector(`[role=tab][data-tab="${goTab.dataset.gotoTab}"]`);target?.click();target?.focus({preventScroll:true});target?.closest('.jr-tabs').scrollIntoView({block:'start',behavior:reducedMotion()?'auto':'smooth'});return;}
+    const goTab=event.target.closest('[data-goto-tab]');if(goTab){const target=drawer.querySelector(`[role=tab][data-tab="${goTab.dataset.gotoTab}"]`);target?.click();target?.focus({preventScroll:true});bring(target?.closest('.jr-tabs'),{block:'start',behavior:reducedMotion()?'auto':'smooth'});return;}
     const tabButton=event.target.closest('[data-tab]');if(tabButton){tab=tabButton.dataset.tab;for(const b of drawer.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',b===tabButton);for(const pane of drawer.querySelectorAll('[data-pane]'))pane.hidden=pane.dataset.pane!==tab;placeTabs();loadTab(job);return;}
     const p=event.target.closest('[data-priority]');if(p&&p.getAttribute('aria-pressed')!=='true'){try{
       const result=await store.call('jobs.priority',{jobId:job.id,priority:p.dataset.priority});
@@ -521,14 +519,14 @@ export function jobsRoom(store,{toast,machines,getPage}){
       }
     }catch(error){toast(error.message);}return;}
     if(event.target.closest('[data-cancel]')){confirmSheet({title:'取消这个任务？',body:'占用的卡会马上释放，输出保留。',action:'取消任务',run:async()=>{await store.call('jobs.cancel',{jobId:job.id});toast('已请求取消，占用的卡会释放');await store.refresh().catch(()=>{});render();openJob(job.id);}});return;}
-    const out=event.target.closest('[data-out-path]');if(out&&out.hasAttribute('data-out-dir')){loadOutputs(job,out.dataset.outPath);return;}
+    const out=event.target.closest('[data-out-path]');if(out&&out.hasAttribute('data-out-dir')){loadOutputs(job,out.dataset.outPath,out.closest('[data-key=up]')?-1:1);return;}
     const copy=event.target.closest('[data-out-copy]');if(copy){try{await navigator.clipboard.writeText(resultPullCommand(job,copy.dataset.outCopy));toast('已复制下载命令，把 LOCAL_FILE 换成本地路径');}catch{toast(resultPullCommand(job,copy.dataset.outCopy));}return;}
     const remove=event.target.closest('[data-out-delete]');if(remove){if(!remove.dataset.confirm){remove.dataset.confirm='1';remove.textContent='确认删除';setTimeout(()=>{if(remove.isConnected){delete remove.dataset.confirm;remove.textContent='删除';}},4000);return;}
       try{await deleteJobOutputs(store,job,{path:remove.dataset.outDelete,recursive:remove.hasAttribute('data-out-dir-delete'),current:()=>openId===job.id});toast('已删除，7 天内可在项目回收站恢复');const parent=remove.dataset.outDelete.split('/').slice(0,-1).join('/')||'.';loadOutputs(job,parent);}catch(error){toast(error.message);}return;}
-    const recover=event.target.closest('[data-recover]');if(recover){const box=drawer.querySelector('[data-recovery-result]'),buttons=drawer.querySelectorAll('[data-recover]');for(const b of buttons)b.disabled=true;box.innerHTML='<p class="jr-hint">查询中…</p>';
+    const recover=event.target.closest('[data-recover]');if(recover){const box=drawer.querySelector('[data-recovery-result]'),buttons=drawer.querySelectorAll('[data-recover]');for(const b of buttons)b.disabled=true;patch(box,'<p class="jr-hint">查询中…</p>');
       try{const result=await store.call(recover.dataset.recover,{jobId:job.id});if(openId!==job.id)return;
-        box.innerHTML=recover.dataset.recover==='jobs.watch'?nativeObservationHTML(result.nativeObservation):recover.dataset.recover==='jobs.completion'?completionHTML(result)+nativeObservationHTML(result.nativeObservation):(result?.resourcesReleased===true?'<p>任务资源已收尾</p>':'<p class="jr-error">资源尚未收尾，请稍后再试。</p>')+(result?.completion?completionHTML(result.completion):'');}
-      catch(error){if(openId===job.id)box.innerHTML=`<p class="jr-error">${esc(recover.dataset.recover==='jobs.reconcile-resources'?'收尾结果未知：'+error.message+' 请先查询完成状态。':error.message)}</p>`;}
+        patch(box,recover.dataset.recover==='jobs.watch'?nativeObservationHTML(result.nativeObservation):recover.dataset.recover==='jobs.completion'?completionHTML(result)+nativeObservationHTML(result.nativeObservation):(result?.resourcesReleased===true?'<p>任务资源已收尾</p>':'<p class="jr-error">资源尚未收尾，请稍后再试。</p>')+(result?.completion?completionHTML(result.completion):''));}
+      catch(error){if(openId===job.id)patch(box,`<p class="jr-error">${esc(recover.dataset.recover==='jobs.reconcile-resources'?'收尾结果未知：'+error.message+' 请先查询完成状态。':error.message)}</p>`);}
       finally{for(const b of buttons)b.disabled=false;}return;}
     if(event.target.closest('[data-notify]')){const enabled=job.notifications?.enabled!==true;try{await store.call('notifications.job',{jobId:job.id,enabled});toast(enabled?'Telegram 任务通知已开启':'Telegram 任务通知已关闭');await store.refresh().catch(()=>{});openJob(job.id);}catch(error){toast(error.message);}return;}
     const download=event.target.closest('[data-out-download]');if(download){try{toast('开始下载');await downloadBrowserPath((op,args)=>store.call(op,args),outputTarget(job),download.dataset.outDownload,{directory:download.hasAttribute('data-out-dir-download'),onRoute:toast});}catch(error){toast(error.message);}return;}

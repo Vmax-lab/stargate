@@ -116,10 +116,9 @@
 /* Drawer: square, a thin edge, a plain scrim (no blur: it costs frames on slow machines). */
 .sb .jr-scrim{position:fixed;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity var(--t-base) var(--ease-out);z-index:var(--z-drawer)}
 .sb .jr-scrim.on{opacity:1;pointer-events:auto}
-.sb .jr-drawer{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:var(--bg);border-left:1px solid var(--line-2);z-index:calc(var(--z-drawer) + 1);transform:translateX(100%);visibility:hidden;transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base);display:flex;flex-direction:column;color:var(--ink);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
+.sb .jr-drawer{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);background:var(--bg);border-left:1px solid var(--line-2);z-index:calc(var(--z-drawer) + 1);transform:translateX(100%);visibility:hidden;transition:transform 320ms var(--ease-exit),visibility 0s 320ms;display:flex;flex-direction:column;color:var(--ink);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
 .sb :is(.jr-drawer,.jr-sheet):focus{outline:none}
-.sb .jr-drawer.on{transform:none;visibility:visible;transition:transform var(--t-base) var(--ease-precise)}
-@keyframes jr-rise{from{opacity:0;transform:translateY(12px)}}
+.sb .jr-drawer.on{transform:none;visibility:visible;transition:transform var(--t-panel) var(--ease-move)}
 .sb .jr-dr-h{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-4);padding:var(--s-4) var(--s-8) 0}
 .sb .jr-dr-title{min-width:0;padding-top:12px}
 .sb .jr-dr-acts{display:flex;gap:4px;margin-right:-10px;flex:none}
@@ -131,8 +130,8 @@
 .sb .jr-x:hover{color:var(--ink);transform:rotate(90deg)}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon){width:var(--h-touch);height:var(--h-touch);border:0;border-radius:var(--r-s);display:grid;place-items:center;background:none;color:var(--ink-2);font-size:var(--fs-body);cursor:pointer}
 .sb :is(.jr-drawer,.jr-sheet) :is(.jr-x,.jr-icon):hover{color:var(--ink);background:var(--bg-2);transform:none}
-.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 12px));opacity:0;pointer-events:none;visibility:hidden;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out),visibility 0s var(--t-base)}
-.sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform var(--t-base) var(--ease-precise),opacity var(--t-base) var(--ease-out)}
+.sb .jr-sheet{position:fixed;left:50%;top:50%;width:min(1120px,calc(100% - 64px));max-height:calc(100% - 48px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);z-index:var(--z-sheet);transform:translate(-50%,calc(-50% + 64px));opacity:0;pointer-events:none;visibility:hidden;transition:transform 260ms var(--ease-exit),opacity 200ms ease-in,visibility 0s 260ms}
+.sb .jr-sheet.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto;visibility:visible;transition:transform var(--t-panel) var(--ease-move),opacity 200ms ease-out}
 /* Submitted: the sheet lifts off the top of the screen. */
 .sb .jr-sheet.lift{visibility:visible;opacity:0;transform:translate(-50%,calc(-50% - 60vh));transition:transform 420ms cubic-bezier(.55,0,.85,.36),opacity 180ms linear 240ms,visibility 0s 420ms}
 /* New-task sheet: a head, two columns (01 the task, 02 the cards) and a bottom bar with the summary and the buttons. */
@@ -356,7 +355,7 @@
   .sb .jr-tele b{font-size:30px}
   .sb .jr-row,.sb .jr-row.live,.sb .jr-row.past{min-height:64px}
   /* Full-screen sheet on a phone: one column, cards 4×2, the bottom bar stays at the bottom. */
-  .sb .jr-sheet{inset:0;width:100%;height:100%;max-height:none;border:0;transform:translateY(12px)}
+  .sb .jr-sheet{inset:0;width:100%;height:100%;max-height:none;border:0;opacity:1;transform:translateY(100%)}
   .sb .jr-sheet.on{transform:none}
   .sb .jr-sheet.lift{transform:translateY(-70vh)}
   .sb .jr-sh-head{padding:calc(var(--s-3) + env(safe-area-inset-top)) var(--s-5) var(--s-4)}

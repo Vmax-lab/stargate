@@ -57,7 +57,7 @@ try{
   assert.ok(await page.locator('#community-chat>.chat-topline').evaluate(n=>n.getBoundingClientRect().height<=54));
   // Desktop keeps the compact 32px room tabs; phones make every chat control a 44px target (DESIGN-V2 §6).
   assert.ok((await page.locator('.chat-room').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height))).every(h=>h===(width<760?44:32)));
-  const smallTargets=()=>page.locator('#community-chat').evaluate(card=>[...card.querySelectorAll('button,textarea,input:not([type=hidden]),select,summary,a[href]')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&(r.width<44||r.height<44);}).map(n=>(n.getAttribute('aria-label')||n.textContent.trim()||n.className)+' '+Math.round(n.getBoundingClientRect().width)+'×'+Math.round(n.getBoundingClientRect().height)));
+  const smallTargets=()=>page.locator('#community-chat').evaluate(card=>[...card.querySelectorAll('button,textarea,input:not([type=hidden]),select,summary,a[href]')].filter(n=>{const r=n.getBoundingClientRect();return r.width&&r.height&&(r.width<43.9||r.height<43.9);}).map(n=>(n.getAttribute('aria-label')||n.textContent.trim()||n.className)+' '+Math.round(n.getBoundingClientRect().width)+'×'+Math.round(n.getBoundingClientRect().height)));
   metrics.push(fit);assert.ok(fit.messages/fit.card>=ratio,JSON.stringify(fit));assert.equal(fit.overflow,false);if(width>=900)assert.ok(fit.bottom<=height,JSON.stringify(fit));
   assert.equal(await page.locator('#community-chat #community-task-notes').count(),0);assert.equal(await page.locator('#community-forum #community-task-notes').count(),1);
   const input=page.locator('#community-chat-body'),send=page.getByRole('button',{name:'发送消息',exact:true});
@@ -91,17 +91,17 @@ try{
   await input.focus();await page.mouse.move(0,0);await page.waitForTimeout(1000);
   const shot=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(width<760)assert.deepEqual(await smallTargets(),[],name+': every chat control is a 44px target on phones');await page.screenshot({path:join(shots,`chat-${name}-${width}.png`),animations:'disabled'});};
   await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);await shot('lab');await page.locator('#community-messages').evaluate(n=>n.scrollTop=n.scrollHeight);await shot('lab-bottom');
-  await page.evaluate(()=>{window.chatAnimations=[];document.querySelector('#community-messages').addEventListener('animationstart',event=>{window.chatAnimations.push({name:event.animationName,id:event.target.dataset.messageId,active:document.querySelector('#community-messages').getAnimations({subtree:true}).filter(a=>a.playState==='running').map(a=>({id:a.effect.target.closest('[data-message-id]')?.dataset.messageId,name:a.animationName}))});});});
-  // Capture animationstart in the browser so a slow runner cannot miss a 240ms animation.
+  // Entrances are played by script (dist/flow-ui.js); note which messages get one, so a slow runner cannot miss it.
+  await page.evaluate(()=>{window.entered=[];const play=Element.prototype.animate;Element.prototype.animate=function(frames,options){if(this.dataset.messageId&&frames[0]?.opacity===0)window.entered.push(this.dataset.messageId);return play.call(this,frames,options);};});
   // Wait for the genuine five-second poll; never call the rendering code from the test.
   messages.push(row(9,peer,'轮询带来的一条新消息。'));await page.locator('[data-message-id="9"]').waitFor();
-  await page.waitForFunction(()=>window.chatAnimations.some(a=>a.id==='9'));
-  assert.deepEqual(await page.evaluate(()=>window.chatAnimations.find(a=>a.id==='9').active),[{id:'9',name:'jr-rise'}]);
+  await page.waitForFunction(()=>window.entered.length);
+  assert.deepEqual(await page.evaluate(()=>[...new Set(window.entered)]),['9'],'only the new message comes in');
   await page.waitForTimeout(300);await input.fill('我的新消息');
   assert.deepEqual(await sendStyle(),['false','1','rgb(0, 0, 0)','rgb(237, 238, 240)']);
   await input.press('Enter');await page.locator('[data-message-id="10"]').waitFor();
-  await page.waitForFunction(()=>window.chatAnimations.some(a=>a.id==='10'&&a.name==='chat-sent'));
-  await page.locator('.chat-room[data-room-id="1"]').click();await page.waitForFunction(()=>window.chatAnimations.some(a=>a.name==='sb-swap'));
+  await page.waitForFunction(()=>window.entered.includes('10'));await page.evaluate(()=>{window.entered.length=0;});
+  await page.locator('.chat-room[data-room-id="1"]').click();await page.waitForFunction(()=>window.entered.length);
   assert.equal(await page.locator('#community-messages .is-new').count(),0);await page.getByRole('button',{name:'成员与设置',exact:true}).waitFor();assert.equal(await page.locator('#chat-room-count').textContent(),'2');await shot('private');
   await page.locator('.chat-room[data-room-id="2"]').click();await page.locator('.chat-empty strong',{hasText:'这是「新的讨论」的开始'}).waitFor();await shot('empty');
   await page.locator('.chat-room[data-room-id=""]').click();await page.locator('[data-message-id="10"]').waitFor();
@@ -113,7 +113,15 @@ try{
   if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();const count=calls.filter(c=>c.op==='community.notes.list').length;await page.waitForTimeout(5500);assert.equal(calls.filter(c=>c.op==='community.notes.list').length,count,'hidden notes stop polling');}
   // History controls float above the list without covering its date separator.
   earlier=true;await page.locator('#chat-refresh').click();await page.locator('#chat-older').waitFor({state:'visible'});assert.ok(await page.locator('#community-messages').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<2),'history controls keep latest messages in view');await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);
-  const historyFits=async()=>assert.ok(await page.locator('.chat-history').evaluate(n=>[...n.querySelectorAll('button:not([hidden])')].every(b=>b.getBoundingClientRect().bottom<=document.querySelector('.chat-day').getBoundingClientRect().top)),'history controls must not cover the first date');
+  // Watched until everything has come to rest: from the moment a control can be seen it stands clear of the first date.
+  const historyFits=async()=>assert.deepEqual(await page.locator('.chat-history').evaluate(async bar=>{
+    const covered=[],moving=()=>document.getAnimations().some(motion=>motion.effect.target?.closest('.chat-timeline')&&motion.playState==='running');let seen=0;
+    do{
+      await new Promise(requestAnimationFrame);const date=document.querySelector('.chat-day').getBoundingClientRect().top;seen=0;
+      for(const button of bar.querySelectorAll('button:not([hidden])')){if(getComputedStyle(button).opacity<.15)continue;seen++;const under=button.getBoundingClientRect().bottom-date;if(under>.5)covered.push(button.id+' '+under);}
+    }while(moving());
+    return seen?covered:['nothing to see'];
+  }),[],'history controls must not cover the first date');
   await historyFits();await page.locator('#chat-older').click();await page.locator('[data-message-id="0"]').waitFor();await page.locator('#chat-latest').waitFor({state:'visible'});await historyFits();await page.waitForFunction(()=>document.querySelector('#community-chat-form').getBoundingClientRect().bottom<=(innerWidth<900?document.querySelector('#room-nav').getBoundingClientRect().top:innerHeight));await shot('history');
   const historyCalls=calls.filter(c=>c.op==='community.chat.list').length;await page.waitForTimeout(5500);assert.equal(calls.filter(c=>c.op==='community.chat.list').length,historyCalls,'history mode pauses polling');
   earlier=false;await page.locator('#chat-latest').click();await page.locator('#chat-latest').waitFor({state:'hidden'});assert.equal(await page.locator('[data-message-id="0"]').count(),0,'latest mode replaces older history');

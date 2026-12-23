@@ -65,17 +65,18 @@ try{
     assert.equal(await page.locator('#mention-list li').first().locator('.chat-mention.me').textContent(),'@鲍勃');
     assert.match(await page.locator('#mention-list li').first().textContent(),/爱丽丝 · .*\[图片\]/);
     assert.equal(await page.evaluate(()=>document.activeElement.id),'mention-open');
+    await dialog.evaluate(node=>Promise.all(node.getAnimations().map(motion=>motion.finished)));  // it rises into place
     const box=await dialog.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0&&box.y+box.height<=800,'the pop-up fits the screen');
     for(const id of ['mention-later','mention-ack','mention-open']){const b=await page.locator('#'+id).boundingBox();assert.ok(b.x>=box.x&&b.x+b.width<=box.x+box.width+1&&b.height>=44,id+' is a full-size button inside the pop-up');}
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.screenshot({path:join(shots,`mention-popup-${width}.png`)});
     // 稍后再看 quiets this page until someone mentions again.
-    await page.locator('#mention-later').click();assert.equal(await dialog.isVisible(),false);
+    await page.locator('#mention-later').click();await dialog.waitFor({state:'hidden'});
     await page.evaluate(()=>poll());await page.waitForTimeout(150);assert.equal(await dialog.isVisible(),false);
     await send({body:'@bob 新的一条'});await page.evaluate(()=>poll());await dialog.waitFor({state:'visible'});
     assert.match(await page.locator('#mention-meta').textContent(),/共 8 条未读/);
     // 去聊天室 hands over to the chat, which clears the mentions once seen.
-    await page.locator('#mention-open').click();assert.equal(await dialog.isVisible(),false);assert.equal(await page.evaluate(()=>opened),1);
+    await page.locator('#mention-open').click();await dialog.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>opened),1);
     assert.equal(await unread(),8);await page.close();
     // A fresh visit shows them again; 我知道了 clears them on the server.
     const again=await open(width);await again.dialog.waitFor({state:'visible'});

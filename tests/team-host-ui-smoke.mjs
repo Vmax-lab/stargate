@@ -92,8 +92,7 @@ try{
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
   assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
   assert.equal(await page.locator('#current-account .current-account-role').textContent(),'成员');
-  assert.equal(await page.locator('#sites-home').evaluate(link=>link.textContent+link.href),'回团队首页'+team+'/');
-  assert.equal(await page.locator('#site-menu').count(),0,'no way to our portal or other sites from a team site');assert.ok(await page.locator('#pass-devices').isHidden());
+  assert.deepEqual(await page.locator('#sites a').evaluateAll(links=>links.map(link=>link.querySelector('b').textContent+' '+link.href)),['团队首页 '+team+'/'],'no way to our portal or other sites from a team site');assert.ok(await page.locator('#pass-devices').isHidden());
   assert.equal(await page.locator('#pass-scope').textContent(),'只退出当前团队站。');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
@@ -251,8 +250,8 @@ try{
     assert.equal(await admin.locator('#brand-site').textContent(),'正在代管视觉组');assert.equal(await admin.locator('#switch-label').textContent(),'结束代管并返回');
   };
   await enterTeam();
-  const back=admin.locator('#sites-home',{hasText:'返回 STARGATE'});
-  assert.ok(await back.isVisible());assert.equal(await back.evaluate(link=>link.href),home+'/');
+  const back=admin.locator('#sites a',{hasText:'返回 STARGATE'});
+  await back.waitFor();assert.equal(await back.evaluate(link=>link.href),home+'/');
   for(const width of [1440,390,320]){
     await admin.setViewportSize({width,height:900});
     const box=await back.boundingBox();assert.ok(box.height>=44&&box.x>=0&&box.x+box.width<=width,'返回 STARGATE at '+width+': '+JSON.stringify(box));
@@ -265,7 +264,7 @@ try{
   await admin.locator('#switch-account').click();await admin.waitForURL(home+'/');
   await admin.locator('#startup-wordmark').waitFor({state:'hidden'});
   await admin.locator('#account-menu-toggle').click();
-  assert.ok(await admin.locator('#site-links a',{hasText:'进入团队'}).isVisible(),'back on our site as our administrator');
+  await admin.locator('#site-links a',{hasText:'进入团队'}).waitFor();  // back on our site as our administrator
   // Our own site keeps no account buttons in its console: no 停用, no 删除.
   await admin.keyboard.press('Escape');
   await admin.evaluate(()=>{location.hash='#admin/members';});await admin.locator('[data-adm-user]').first().waitFor();

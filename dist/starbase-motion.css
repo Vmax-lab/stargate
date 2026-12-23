@@ -1,35 +1,61 @@
-/* ── 22 motion ─────────────────────────────────────────────────────────────────────
-   Opt-in: add "motion" to the root (class="sb root motion"). Without it every comp is a
-   still of its settled end state. Only real state diffs move; nothing counts up from 0;
-   nothing loops except the in-flight dashed ring, the skeleton breath, live transfer dots
-   and a focused cursor. Unknown, stale and hatch never move (guard below). Replays in DC
-   prototypes: remount the node through <sc-if> so its one-shot animation starts again. */
-@keyframes sb-fade-in{from{opacity:0}}
-@keyframes sb-fade-out{to{opacity:0}}
-@keyframes sb-rise{from{opacity:0;transform:translateY(6px)}}
-@keyframes sb-swap{from{opacity:0;transform:translateY(3px)}}
-@keyframes sb-sheet-in{from{transform:translateX(100%)}}
-@keyframes sb-sheet-out{to{transform:translateX(100%)}}
-@keyframes sb-sheet-under{from{transform:none}}
-@keyframes sb-up-in{from{transform:translateY(100%)}}
-@keyframes sb-up-out{to{transform:translateY(100%)}}
-@keyframes sb-dialog-in{from{opacity:0;transform:translateY(8px) scale(.985)}}
-@keyframes sb-toast-in{from{opacity:0;transform:translateY(8px)}}
-@keyframes sb-tick-up{from{opacity:.25;transform:translateY(.18em)}}
-@keyframes sb-tick-down{from{opacity:.25;transform:translateY(-.18em)}}
-@keyframes sb-ping{from{opacity:.7;transform:scale(1)}to{opacity:0;transform:scale(2.6)}}
-@keyframes sb-spin{to{transform:rotate(360deg)}}
-@keyframes sb-draw-x{from{transform:scaleX(0)}}
-@keyframes sb-draw-y{from{transform:scaleY(0)}}
-@keyframes sb-node-in{from{opacity:0;transform:scale(.3)}}
-@keyframes sb-diamond-in{from{opacity:0;transform:rotate(45deg) scale(.6)}to{opacity:1;transform:rotate(45deg) scale(1)}}
-@keyframes sb-breathe{from{opacity:.45}to{opacity:.85}}
-@keyframes sb-mark{0%{opacity:1;transform:scaleX(0)}18%,55%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(1)}}
-@keyframes sb-blink{50%{opacity:0}}
-@keyframes sb-show{to{opacity:1}}
-@keyframes sb-push-in{from{transform:translateX(100%)}}
-@keyframes sb-push-under{to{transform:translateX(-30%)}}
-@keyframes sb-rail-in{from{opacity:0;transform:translateX(16px)}}
+/* ── motion ────────────────────────────────────────────────────────────────────────
+   Everything that opens also closes the same way back, and either can be turned round halfway. Only transform and
+   opacity move. `display`, `overlay` and `content-visibility` are listed so that a closed sheet or menu stays in view
+   until it has gone; they switch, they do not move. What changes place inside a page is flow-ui.js. */
+.sb .ghosts{position:absolute;top:0;left:0;z-index:5;margin:0;padding:0;overflow:clip;pointer-events:none}
+.sb .ghosts *{transition:none!important;animation:none!important}
+.sb .fold{display:flow-root;min-width:0}
+@media (prefers-reduced-motion:no-preference){
+ /* Everything that can be pressed gives a little under the finger. */
+ .sb :is(button,summary,.button,a[data-nav],[role=tab]){transition:transform var(--t-quick) var(--ease-precise),scale var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out!important}
+ .sb :is(button,summary,.button,a[data-nav],[role=tab]):not(:disabled):active{scale:.95;transition-duration:var(--t-fast)!important}
+ .sb :is(.jr-row,.dr-row,.community-post-open,.site-tile,.palette-result):not(:disabled):active{scale:.99}
+ /* Menus and notes grow out of the corner they hang from. */
+ .sb :is(.account-menu,.resource-info,.ui-info)::details-content{transition:content-visibility var(--t-quick) allow-discrete}
+ .sb :is(.account-popover,.resource-info-content,.ui-info-content){transition:transform var(--t-base) var(--ease-move),opacity var(--t-fast) ease-out}
+ .sb .account-popover{transition-duration:var(--t-panel),var(--t-fast)}
+ .sb :is(.account-menu,.resource-info,.ui-info):not([open])>:is(.account-popover,.resource-info-content,.ui-info-content){opacity:0;transform:translateY(-14px) scale(.94);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms}
+ .sb .account-menu:not([open])>.account-popover{transform:translateY(-20px) scale(.86)}
+ @starting-style{.sb [open]>:is(.account-popover,.resource-info-content,.ui-info-content){opacity:0;transform:translateY(-18px) scale(.92)}}
+ .sb .copy-help-popup{opacity:0;transform:translateY(-10px) scale(.95);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms,overlay var(--t-quick) allow-discrete,display var(--t-quick) allow-discrete}
+ .sb .copy-help-popup:is(:popover-open,.is-open){opacity:1;transform:none;transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,overlay var(--t-base) allow-discrete,display var(--t-base) allow-discrete}
+ @starting-style{.sb .copy-help-popup:is(:popover-open,.is-open){opacity:0;transform:translateY(-14px) scale(.92)}}
+ .sb .maintenance-info-body{opacity:0;transform:translateY(-10px) scale(.95);transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 60ms,display var(--t-quick) allow-discrete}
+ .sb .maintenance-info:is(:hover,.is-open)>.maintenance-info-body{opacity:1;transform:none;transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,display var(--t-base) allow-discrete}
+ @starting-style{.sb .maintenance-info:is(:hover,.is-open)>.maintenance-info-body{opacity:0;transform:translateY(-14px) scale(.92)}}
+ /* The emoji and the names to mention come up out of the line being written, and go back into it. */
+ .sb #page-community .chat-popover{transition:transform var(--t-base) var(--ease-move),opacity 90ms linear,display var(--t-base) allow-discrete}
+ .sb #page-community .chat-popover[hidden]{opacity:0;transform:translateY(12px);pointer-events:none;transition:transform var(--t-quick) var(--ease-exit),opacity 120ms linear 40ms,display var(--t-quick) allow-discrete}
+ @starting-style{.sb #page-community .chat-popover:not([hidden]){opacity:0;transform:translateY(22px)}}
+ /* Waiting for an answer, a list steps back a little and comes forward again with what arrived. A message leaves the way it came. */
+ .sb :is(.dr-files,#community-posts,#workspace-output-files,[data-outputs]){transition:opacity var(--t-base) ease-out}
+ .sb :is(.dr-files,#community-posts,#workspace-output-files,[data-outputs])[aria-busy=true]{opacity:.5;transition-delay:.15s}
+ .sb #toast.toast{transition:transform 260ms var(--ease-exit),opacity 220ms linear}
+ .sb #toast.toast:not(.visible){transform:translateY(14px)}
+ /* Sheets rise into the middle; drawers slide from their edge. */
+ .sb dialog:not(.inline){--away:translateY(24px);opacity:0;transform:var(--away);transition:transform 260ms var(--ease-exit),opacity 170ms linear 70ms,overlay 260ms allow-discrete,display 260ms allow-discrete}
+ .sb dialog[open]:not(.inline){opacity:1;transform:none;transition:transform var(--t-panel) var(--ease-move),opacity 100ms linear,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
+ @starting-style{.sb dialog[open]:not(.inline){opacity:0;transform:translateY(64px)}}
+ .sb dialog:not([open]){pointer-events:none}
+ .sb dialog::backdrop{opacity:0;transition:opacity 260ms ease-in,overlay 260ms allow-discrete,display 260ms allow-discrete}
+ .sb dialog[open]::backdrop{opacity:1;transition:opacity var(--t-base) ease-out,overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
+ @starting-style{.sb dialog[open]::backdrop{opacity:0}}
+ /* A surface is solid before its words appear and loses them before it fades, so no words ever stand over other words. */
+ .sb :is(.resource-info-content,.ui-info-content,.copy-help-popup,.maintenance-info-body)>*,.sb dialog:not(.inline)>*{transition:opacity 40ms linear}
+ .sb :is(:is(.resource-info,.ui-info):not([open])>*,.copy-help-popup:not(:popover-open,.is-open),.maintenance-info:not(:hover,.is-open)>.maintenance-info-body,dialog:not([open],.inline))>*{opacity:0}
+ .sb :is(.copy-help-popup:is(:popover-open,.is-open),.maintenance-info:is(:hover,.is-open)>.maintenance-info-body,dialog[open]:not(.inline))>*{transition:opacity 180ms ease-out 80ms}
+ .sb [open]>:is(.resource-info-content,.ui-info-content)>*{animation:words-in 180ms ease-out 80ms backwards}
+ @keyframes words-in{from{opacity:0}}
+ @starting-style{.sb :is(.copy-help-popup:is(:popover-open,.is-open),.maintenance-info:is(:hover,.is-open)>.maintenance-info-body,dialog[open]:not(.inline))>*{opacity:0}}
+ .sb dialog:is(.work-sheet,.community-detail,.community-composer)>*{opacity:1!important;transition:none}
+ .sb dialog:is(.work-sheet,.community-detail,.community-composer){--away:translateX(100%);opacity:1;transition:transform 340ms var(--ease-exit),overlay 340ms allow-discrete,display 340ms allow-discrete}
+ .sb dialog:is(.work-sheet,.community-detail,.community-composer)[open]{transition:transform var(--t-panel) var(--ease-move),overlay var(--t-panel) allow-discrete,display var(--t-panel) allow-discrete}
+ @starting-style{.sb dialog:is(.work-sheet,.community-detail,.community-composer)[open]{opacity:1;transform:translateX(100%)}}
+ @media (max-width:759px){
+  .sb dialog:is(.submit-sheet,.community-composer){--away:translateY(100%)}
+  @starting-style{.sb dialog:is(.submit-sheet,.community-composer)[open]{transform:translateY(100%)}}
+ }
+}
 .sb :is(.unk,.stale,.hatch,.st-unk .g,.tl .cur.unk .d,.diagram),
 .sb :is(.unk,.stale,.diagram) *,.sb :is(.unk,.stale) ::before,.sb :is(.unk,.stale) ::after{animation:none!important;transition:none!important}
 /* hidden tab or hidden panel: pause everything */

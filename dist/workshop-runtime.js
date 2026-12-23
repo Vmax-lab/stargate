@@ -1,4 +1,5 @@
 import {platformCall} from './workshop-platform.js';
+import {afterExit} from './sheet-ui.js';
 import {THEME_TOKENS} from './workshop-package.js';
 
 const permissions = new Set(['resources.read', 'jobs.read', 'jobs.cancel', 'ui.navigate', 'platform.read', 'platform.write', 'platform.ui']);
@@ -97,7 +98,7 @@ export function createWorkshopRuntime({store, root, navigate, toast, exitInterfa
       const actions = document.createElement('div'); actions.className = 'modal-actions';
       const cancel = document.createElement('button'); cancel.className = 'button'; cancel.textContent = '不取消';
       const accept = document.createElement('button'); accept.className = 'button danger'; accept.textContent = '确认取消训练';
-      const finish = result => { if (confirmation?.dialog !== dialog) return; clearTimeout(timer); confirmation = null; dialog.close(); dialog.remove(); resolve(result); };
+      const finish = result => { if (confirmation?.dialog !== dialog) return; clearTimeout(timer); confirmation = null; dialog.close(); void afterExit(dialog, () => dialog.remove()); resolve(result); };
       const timer = setTimeout(() => finish(false), 45000);
       confirmation = {dialog, finish, instance};
       cancel.addEventListener('click', () => finish(false));

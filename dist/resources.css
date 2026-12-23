@@ -7,7 +7,9 @@
 /* The opening screen: the free cards as the one large number, three quiet readings level with its label, and under
    them the limb of a planet carrying every card. The right half of the sky stays empty for the beams. */
 .sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
-.sb:has(#page-resources:not([hidden])) .heading-actions{display:block;min-width:0}
+/* No box of its own: a box on its way would become what the button hangs from, and drop it by the height of the title. */
+.sb:has(#page-resources:not([hidden])) .heading-actions{display:contents}
+@media (max-width:759px){.sb .resource-summary{margin-top:20px}}
 .sb:has(#page-resources:not([hidden])) #jobs-new{position:absolute;top:0;right:0}
 .sb .resource-summary{--hero:clamp(136px,13vw,208px);--rise:clamp(0px,3.4vw - 26px,40px)}
 .sb .resource-summary dl{position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
@@ -120,8 +122,8 @@
 
 /* The horizon laid flat: a line under the top bar with the free count and every card, once the sky has scrolled away.
    The ticks stand up as it arrives; nothing on it moves after that. */
-.sb .resource-strip{position:fixed;z-index:var(--z-sticky);top:var(--topbar-height);left:0;right:0;display:flex;align-items:stretch;height:48px;padding:0 var(--page-edge,var(--gutter));border-bottom:1px solid var(--line-2);background:var(--bg);visibility:hidden;opacity:0;transform:translateY(-100%);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick),visibility 0s var(--t-base)}
-.sb #machine-grid.flat .resource-strip{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+.sb .resource-strip{position:fixed;z-index:var(--z-sticky);top:var(--topbar-height);left:0;right:0;display:flex;align-items:stretch;height:48px;padding:0 var(--page-edge,var(--gutter));border-bottom:1px solid var(--line-2);background:var(--bg);visibility:hidden;transform:translateY(-102%);transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base)}
+.sb #machine-grid.flat .resource-strip{visibility:visible;transform:none;transition-delay:0s}
 .sb .resource-strip button{position:relative;display:flex;align-items:center;gap:var(--s-2);min-width:var(--h-touch);padding:0 var(--s-3);border:0;background:none;font:var(--fs-meta)/1 var(--sans);color:var(--ink-2);white-space:nowrap;cursor:pointer}
 .sb .resource-strip button:not(.resource-strip-top){flex:1 1 0;min-width:0;justify-content:center}
 .sb .resource-strip b{font:var(--w-reg) var(--fs-row)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
@@ -197,10 +199,13 @@
 .sb .resource-row.maintenance .resource-tower.free::before{--c:var(--line-ctl)}
 .sb .resource-row:is(.maintenance,.closed) .resource-tower.free :is(.resource-bay-label,.resource-bay-word){color:var(--ink-3)}
 .sb .resource-row.closed .resource-tower.free::before{content:none}
-.sb .resource-tower[aria-pressed=true]{border-color:var(--ink);background:var(--bg-2)}
+.sb .resource-tower[aria-pressed=true]{background:var(--bg-2)}
+/* The frame around the open card closes in on it, and lets go outwards. */
+.sb .resource-ring{position:absolute;inset:-1px;border:1px solid var(--ink);pointer-events:none;opacity:0;transform:scale(1.14,1.22);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out}
+.sb .resource-tower[aria-pressed=true] .resource-ring{opacity:1;transform:none}
 .sb .resource-tower[aria-pressed=true]::before{opacity:0}
 .sb .resource-row.closed .resource-tower{border-top:1px dashed var(--line-ctl)}
-.sb .resource-tower>:not(.resource-tower-bar){grid-column:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb .resource-tower>:not(.resource-tower-bar,.resource-ring){grid-column:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .resource-bay-label{font:var(--w-reg) var(--fs-small)/16px var(--display);letter-spacing:.06em;font-variant-numeric:tabular-nums;color:var(--ink-3)}
 .sb .resource-tower.free .resource-bay-label{color:var(--ink)}
 /* The slot: open at the top like the mark, its floor drawn. */
@@ -238,7 +243,8 @@
 .sb .resource-row.closed .resource-tower :is(.resource-bay-value,.resource-bay-label){color:var(--ink-3)}
 
 /* The chosen card: four readings, who is on it, its processes, disks and queue. */
-.sb .resource-detail{grid-column:1/-1;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-6);min-width:0;margin-top:var(--s-3);padding-top:var(--s-6);border-top:1px solid var(--line-2)}
+.sb .resource-row>.fold{grid-column:1/-1}
+.sb .resource-detail{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-6);min-width:0;margin-top:var(--s-3);padding-top:var(--s-6);border-top:1px solid var(--line-2)}
 .sb .resource-detail>*{grid-column:4/-1;min-width:0}
 .sb .resource-detail>.resource-detail-head{grid-column:1/span 3;grid-row:1/span 3;align-self:start;display:flex;flex-direction:column;align-items:flex-start;gap:var(--s-1)}
 .sb .resource-detail-head>p:first-child{margin:0;font-size:var(--fs-small);letter-spacing:.06em;color:var(--ink-3)}
@@ -378,6 +384,7 @@
  .sb .resource-gpu-who .button{width:100%;margin-left:0}
 }
 @media (prefers-reduced-motion:reduce){
+ .sb .resource-ring{transition:none;transform:none}
  .sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow,.resource-tower,.resource-tower-bar,.resource-metric-switch>button,.resource-strip button,.resource-ticks i,.resource-arc i)::after,.sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow),.sb .resource-tower::before{transition:none}
  .sb .resource-select:hover .resource-swap-arrow,.sb .resource-tower.free.lit::before{transform:none}
  .sb .resource-strip{transform:none;transition:none}

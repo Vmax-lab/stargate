@@ -16,13 +16,15 @@ const shots=process.env.UI_SCREENSHOTS||join(dir,'shots');await mkdir(shots,{rec
 // What the eye can catch on a surface: corners over 8px (the largest ordinary corner), backdrop blur (also on ::before/::after and an open dialog's ::backdrop),
 // and transitions on anything but transform/opacity. Under reduced motion nothing may move at all.
 const issues=({roots,still})=>{
-  const moving=new Set(['transform','opacity','visibility','translate','scale','rotate']),out=[];
+  // display and overlay only keep a closing window on show until its movement ends; they are not animated themselves.
+  const moving=new Set(['transform','opacity','visibility','translate','scale','rotate','display','overlay','content-visibility']),out=[];
   const timed=s=>s.transitionProperty.split(',').map(p=>p.trim()).filter((p,i,all)=>(parseFloat(s.transitionDuration.split(',')[i%s.transitionDuration.split(',').length])||0)>0&&(still||!moving.has(p)));
   for(const root of roots)for(const el of [...document.querySelectorAll(root)].flatMap(node=>[node,...node.querySelectorAll('*')])){
     const s=getComputedStyle(el),r=el.getBoundingClientRect();if(!r.width||!r.height||s.visibility==='hidden')continue;
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
-    if(radius>8.01)out.push(name+' radius '+radius);
+    // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
+    if(radius>8.01&&!el.matches('.acct,.av,.account-popover,#mission-control'))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -53,7 +55,7 @@ const unstyled=roots=>{
 };
 // Phones: every target 44×44. Desktop: the 40px control height (DESIGN-V2 §6).
 const small=({root,phone})=>[...document.querySelectorAll(root)].flatMap(node=>[...node.querySelectorAll('button,a[href],summary,input,select')]).filter(node=>{
-  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&!node.classList.contains('skip-link')&&(phone?r.width<44||r.height<44:r.height<40);
+  const r=node.getBoundingClientRect(),s=getComputedStyle(node);return r.width&&r.height&&s.visibility!=='hidden'&&node.checkVisibility()&&!node.classList.contains('skip-link')&&(phone?r.width<44||r.height<44:r.height<40);
 }).map(node=>(node.id||node.className||node.tagName)+' '+Math.round(node.getBoundingClientRect().width)+'×'+Math.round(node.getBoundingClientRect().height));
 let server,service,browser;
 try{

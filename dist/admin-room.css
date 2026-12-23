@@ -76,6 +76,7 @@
 .sb .adm-sheet form{display:grid;gap:var(--s-5)}
 .sb .pr-sheet .adm-field{display:grid;gap:var(--s-2);font-size:var(--fs-meta);color:var(--ink-2)}
 .sb .adm-field textarea{min-height:88px}
+.sb .adm-note{margin:0}.sb .adm-note:not(:empty){margin-top:var(--s-3)}
 .sb .adm-qr{display:flex;align-items:center;gap:var(--s-4);flex-wrap:wrap;margin-top:var(--s-4)}
 .sb .adm-qr img{width:200px;height:200px;border-radius:var(--r-xs);background:#fff}
 .sb .adm-own .jr-link{margin-left:var(--s-2)}

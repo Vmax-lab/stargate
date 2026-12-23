@@ -98,6 +98,7 @@ try{
   assert.equal(await sheet.locator('.jr-card.s-free').count(),3);
   assert.equal(await summary(),'将提交到 node-a · 1 张卡（GPU 5） · 普通优先级');assert.match(await tone(),/\brun\b/);
   assert.equal(await sheet.locator('[data-submit-label]').textContent(),'提交到 node-a');
+  await sheet.evaluate(node=>Promise.all(node.getAnimations().map(motion=>motion.finished.catch(()=>{}))));
   // Layout: two columns side by side on a wide screen; a full-screen single column on a phone; the buttons always on screen.
   const [first,second]=await sheet.locator('.jr-sh-col').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
   if(width>=1440)assert.ok(second.left>=first.right-1&&Math.abs(second.top-first.top)<1,'two columns at '+width);
@@ -115,7 +116,7 @@ try{
   // Motion: only transform and opacity move, and nothing moves when the system asks for less motion.
   const moves=await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *')].flatMap(node=>[getComputedStyle(node),getComputedStyle(node,'::after')]).filter(style=>style.transitionDuration.split(',').some(value=>parseFloat(value)>0)).flatMap(style=>style.transitionProperty.split(',').map(value=>value.trim())));
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
-  else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
+  else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','scale','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
   for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
     assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
   // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.

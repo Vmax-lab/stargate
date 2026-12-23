@@ -31,7 +31,6 @@
 .sb #account-menu{position:relative}
 .sb #account-menu-toggle:after{display:none}
 .sb #account-menu .account-popover{position:absolute;top:52px;right:0;width:224px;max-width:calc(100vw - 32px);display:flex;flex-direction:column;gap:2px;padding:12px;border:1px solid var(--line-2);border-radius:var(--r-0);background:var(--bg-1);backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:var(--shadow-pop)}
-.sb #account-menu:not([open]) .account-popover{display:none}
 .sb #account-menu .site-links:not([hidden]){display:contents}
 .sb .account-popover #current-account{display:flex;justify-content:space-between;gap:12px;padding:6px 10px 12px;overflow-wrap:anywhere}
 .sb #account-menu .account-popover :is(button,a){display:flex;align-items:center;justify-content:flex-start;min-height:44px;min-width:44px;width:100%;padding:0 10px;border-radius:var(--r-xs);border:0;font-size:var(--fs-body);background:none;color:var(--ink-2)}
@@ -53,14 +52,14 @@
 .sb .sky-moon svg{width:14px;height:14px;stroke:var(--line-3);stroke-width:1}
 .sb #sky-moon-path{fill:var(--ink-2);stroke:none}
 .sb #sky-mars:before{content:'';display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#e08a5c,#9b4426 70%)}
-.sb #mission-control{position:fixed;inset:14vh auto auto 50%;margin:0;translate:-50% 0;width:min(640px,calc(100% - 32px));height:auto;max-height:72dvh;padding:0;border:1px solid var(--line-2);border-radius:var(--r-0);background:var(--bg-1);color:var(--ink);box-shadow:var(--shadow);backdrop-filter:none;overflow:hidden;container-type:normal}
+.sb #mission-control{position:fixed;inset:14vh auto auto 50%;margin:0;translate:-50% 0;width:min(640px,calc(100% - 32px));height:auto;max-height:72dvh;padding:0;border:1px solid var(--line-2);border-radius:var(--r-panel);background:var(--bg-1);color:var(--ink);box-shadow:var(--shadow);backdrop-filter:none;overflow:hidden;container-type:normal}
 .sb #mission-control::backdrop{background:var(--scrim);backdrop-filter:none;-webkit-backdrop-filter:none}
 .sb #mission-control-content{display:flex;flex-direction:column;max-height:72dvh;min-height:0}
 .sb .palette-head{display:flex;align-items:center;border-bottom:1px solid var(--line-2);padding:8px 16px;gap:8px}
 .sb #control-command{width:100%;min-width:0;height:48px;min-height:44px;background:none;border:0;outline:0;padding:0 4px;color:var(--ink);font:16px var(--sans);border-radius:0}
-.sb .palette-head button{min-width:44px;min-height:44px;border:1px solid var(--line-2);border-radius:var(--r-s);font:var(--fs-micro) var(--mono);color:var(--ink-3)}
+.sb .palette-head button{min-width:44px;min-height:44px;border:0;border-radius:var(--r-s);font:var(--fs-micro) var(--mono);color:var(--ink-3)}
 .sb #control-suggestions{padding:8px;overflow-y:auto;min-height:0;overscroll-behavior:contain}
-.sb .palette-result{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto 20px;align-items:center;gap:12px;min-height:52px;padding:10px 14px;text-align:left;border-radius:var(--r-xs);color:var(--ink-2);animation:palette-rise var(--t-base) var(--ease-precise) var(--result-delay,0ms) both}
+.sb .palette-result{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto 20px;align-items:center;gap:12px;min-height:52px;padding:10px 14px;text-align:left;border-radius:var(--r-xs);color:var(--ink-2)}
 .sb .palette-result.selected,.sb .palette-result:hover{background:var(--bg-3);color:var(--ink)}
 .sb .palette-result :is(span,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb .palette-result small{font-size:var(--fs-small);color:var(--ink-3);max-width:220px}
@@ -71,7 +70,6 @@
 .sb .palette-egg strong{font-weight:500}
 .sb .palette-egg p{font-size:var(--fs-small);color:var(--ink-3);margin-top:6px}
 .sb :is(.egg-mars,.egg-moon){font-size:42px;line-height:1}.sb .egg-mars{color:#bd704b}
-@keyframes palette-rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @media(max-width:1000px) and (min-width:760px){.sb #app-topbar{gap:12px}.sb #app-topbar .brand-wordmark{width:120px}.sb #room-nav .nav-item{min-width:52px;padding:0 10px}.sb .command-trigger>span{display:none}}
 @media(max-width:759px),(pointer:coarse){
  /* Keep this below the specificity of task rows and GPU cards, which are also buttons. */
@@ -81,8 +79,8 @@
 @media(max-width:759px){
  .sb.root{--gutter:20px;--bottom-reserve:88px}
  .sb #app-topbar{gap:8px;padding-inline:max(20px,env(safe-area-inset-left))}
- .sb #sites{margin-right:auto}.sb #app-topbar .brand-wordmark{width:132px}
- .sb #app-topbar .topbar-right{gap:4px}.sb .command-trigger{padding:0 10px;min-width:44px}.sb .command-trigger>span{display:none}
+ .sb #app-topbar .brand-wordmark{width:132px}
+ .sb #app-topbar .topbar-right{gap:4px}.sb .command-trigger{padding:0 10px;min-width:44px;border-color:transparent}.sb .command-trigger>span{display:none}
  .sb #room-nav{position:fixed;inset:auto 0 0;z-index:40;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:auto;min-height:0;padding:6px max(8px,env(safe-area-inset-left)) calc(8px + env(safe-area-inset-bottom));gap:0;background:var(--bg);border-top:1px solid var(--line);backdrop-filter:none;-webkit-backdrop-filter:none}
  .sb #room-nav .nav-item{min-width:0;min-height:52px;height:auto;padding:4px 0;display:flex;flex-direction:column;gap:4px;font-size:var(--fs-small);line-height:1.3}
  .sb #room-nav .nav-item svg{display:block;width:20px;height:20px}
@@ -90,7 +88,7 @@
  .sb #page-title{font-size:28px}.sb .page-heading{margin-bottom:24px}
  .sb .workspace-context-grid{grid-template-columns:1fr;gap:12px}
  .sb .sky-footer{margin-top:36px;gap:16px}.sb .sky-readouts{gap:12px;width:100%}
- .sb #mission-control{inset:12vh auto auto 50%;width:calc(100% - 24px);max-height:74dvh;border-radius:var(--r-0)}
+ .sb #mission-control{inset:12vh auto auto 50%;width:calc(100% - 24px);max-height:74dvh}
  .sb #mission-control-content{max-height:74dvh}.sb .palette-head{padding:8px 12px}.sb #control-command{font-size:16px}
  .sb .palette-result{grid-template-columns:minmax(0,1fr) 16px;gap:4px;padding:12px}.sb .palette-result small{grid-column:1;grid-row:2;max-width:none}.sb .palette-result>span:last-child{grid-column:2;grid-row:1 / span 2}
  .sb .palette-footer{font-size:var(--fs-micro);padding-inline:16px}
@@ -133,8 +131,7 @@
 @media (prefers-reduced-motion:no-preference){.sb .button:active:not(:disabled){transform:translateY(1px)}}
 .sb #app-topbar .av{transition:transform var(--t-quick) var(--ease-out)}
 .sb #account-menu-toggle:hover .av{transform:scale(1.06)}
-.sb #account-menu[open] .account-popover{transform-origin:top right;animation:sg-menu var(--t-base) var(--ease-precise)}
-@keyframes sg-menu{from{transform:scale(.94) translateY(-6px);opacity:0}}
+.sb #account-menu .account-popover{transform-origin:top right}
 @media (max-width:759px){
   .sb #room-nav .nav-item svg{transition:transform var(--t-base) var(--ease-precise)}
   .sb #room-nav .nav-item[aria-current=page] svg{transform:translateY(-2px)}
@@ -145,7 +142,7 @@
 .sb .session-expired p{margin:0;line-height:1.5}
 .sb .session-expired-actions{display:flex;flex-wrap:wrap;gap:8px}
 .sb .session-expired .button{min-height:44px;display:inline-flex;align-items:center}
-@media (prefers-reduced-motion:reduce){.sb .seg-pill,.sb #app-topbar,.sb .button,.sb #app-topbar .av{transition:none}.sb #account-menu[open] .account-popover{animation:none}}
+@media (prefers-reduced-motion:reduce){.sb .seg-pill,.sb #app-topbar,.sb .button,.sb #app-topbar .av{transition:none}}
 
 /* Typography (user feedback 2026-10-16: too thin and small). Regular weight below display
    sizes, small labels one step up, normal smoothing. Secondary text colours live in starbase-tokens.css. */
@@ -172,55 +169,79 @@
 @media (hover:hover){.sb .pr-room .personal-terminal .terminal-controls .button:not(:disabled):hover{--btn-fg:var(--ink)}}
 .sb .pr-room #terminal-open{--btn-bg:var(--bg-2);--btn-fg:var(--ink);--btn-line:var(--edge-2);--btn-ov:var(--ov-hover);--btn-hi:var(--hi)}
 .sb .pr-room .personal-terminal .terminal-controls{gap:16px}
-/* The way home and the way across, as one unit: 回主站 | the ring, which is this site's own home | the site's name, which
-   opens the list. The portal and Mission draw the same unit in their own materials. */
-.sb #sites{display:flex;align-items:center;flex:none;min-width:0}.sb #app-topbar #sites .brand{max-width:none}
-.sb #sites.joined{height:44px;border-radius:var(--r-s);box-shadow:inset 0 0 0 1px var(--line-2)}
-.sb #sites .brand-name{display:grid;align-content:center;gap:3px;min-width:0}
-.sb #app-topbar #sites .brand-wordmark{align-self:auto;margin:0;height:14px}
-.sb #sites .sites-home{display:flex;align-items:center;min-height:44px;padding:0 14px;font-size:var(--fs-row);color:var(--ink-2);white-space:nowrap;text-decoration:none}
-.sb #sites .sites-home:hover{color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
-.sb #sites.joined .brand{padding:0 2px 0 11px;border-left:1px solid var(--line-2)}
-.sb #sites.joined .brand:has(.brand-name){padding-right:14px}
+/* Top left there is only this site's mark and name. A team's site, or one with a name of its own, says so under it. */
+.sb #app-topbar .brand{gap:12px;max-width:none}
+.sb .brand-name{display:grid;align-content:center;gap:4px;min-width:0}
+.sb #app-topbar .brand:has(.brand-site:not([hidden])) .brand-wordmark{height:14px;margin:0;align-self:auto}
 .sb .brand-site :is(b,i){font-weight:inherit;font-style:normal}
 .sb .brand-site{font-size:var(--fs-small);line-height:1.25;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:16em}
-.sb .site-menu{position:relative}
-.sb .site-menu>summary{display:flex;align-items:center;gap:10px;height:44px;padding:0 14px 0 6px;border-radius:0 var(--r-s) var(--r-s) 0;list-style:none;cursor:pointer;user-select:none;color:var(--ink)}
-.sb .site-menu>summary::-webkit-details-marker{display:none}
-.sb .chev{flex:none;width:10px;height:6px;color:var(--ink-3);transition:transform var(--t-base) var(--ease-precise)}
-.sb [open]>summary .chev{transform:scaleY(-1)}
-/* Each site is an opening with its own light: the same five the portal's wall shows. */
-.sb .site-panel{position:absolute;z-index:1;top:52px;left:-124px;width:344px;padding:8px;border:1px solid var(--line-2);border-radius:var(--r-0);background:var(--bg-1);box-shadow:var(--shadow-pop);transform-origin:124px 0;animation:sg-menu var(--t-base) var(--ease-precise)}
-.sb .site-panel a{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:0 12px;min-height:60px;padding:0 12px 0 4px;border-radius:var(--r-xs);font-size:var(--fs-row);line-height:1.45;color:var(--ink);text-decoration:none}
-.sb .site-panel a:hover{background:var(--bg-3)}
-.sb .site-panel small{display:block;font-size:var(--fs-small);color:var(--ink-3)}
-.sb .site-panel em{font-size:var(--fs-small);font-style:normal;color:var(--ink-3)}
-.sb .site-panel [aria-current] em{color:var(--ink)}
-.sb .ap{display:block;justify-self:center}
-.sb .ap-portal{width:20px;height:40px;background:linear-gradient(90deg,transparent 42%,#ffe9c4 0 58%,transparent 0),linear-gradient(180deg,#5a5855,#33312f)}
-.sb .ap-amax{width:14px;height:42px;background:linear-gradient(180deg,#0a1226 8%,#0f3280 40%,#2a68e0 58%,#e6f1ff 61% 65%,#0a1226 67%)}
-.sb .ap-mission{width:24px;height:30px;background:linear-gradient(90deg,transparent calc(50% - .5px),#5b1a10 0 calc(50% + .5px),transparent 0) 50% 18%/100% 44% no-repeat,linear-gradient(90deg,transparent 22%,#fff1da 0 30%,transparent 0 68%,#fff1da 0 78%,transparent 0) 50% 34%/100% 22% no-repeat,linear-gradient(#cf3a22,#b92c18) 50% 18%/100% 44% no-repeat,linear-gradient(90deg,transparent calc(50% - .5px),rgb(109 90 65/.6) 0 calc(50% + .5px),transparent 0),linear-gradient(180deg,transparent 74%,rgb(109 90 65/.6) 0 calc(74% + 1px),transparent 0),#fbf0da}
-.sb .ap-media{width:40px;height:20px;background:linear-gradient(180deg,#ffe6c0,#f3a458) 50% 34%/72% 50% no-repeat,#4a2a14}
-.sb .ap-network{width:19px;height:34px;background:linear-gradient(#d9fff3,#d9fff3) 50% 56%/22% 24% no-repeat,linear-gradient(#58bd9f,#58bd9f) 50% 57%/46% 48% no-repeat,linear-gradient(#1d6553,#1d6553) 50% 58%/74% 76% no-repeat,#12453a}
 
-/* Account menu: who, the account itself (on the portal), this site's own things, then one way out with its scope. */
-.sb #account-menu .account-popover{width:min(326px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 72px);overflow-y:auto;overscroll-behavior:contain;gap:0;padding:8px}
-.sb #account-menu .pass-id{display:flex;align-items:center;gap:12px;padding:8px 10px 10px;text-align:left}
+/* The way to the other sites sits with the account, top right. The avatar wears the light of the morning those sites
+   share: a ring that turns when it is pointed at and is complete while the panel is open. */
+.sb #app-topbar #account-menu-toggle{border-radius:var(--r-pill)}
+.sb #account-menu-toggle .av{position:relative;border-radius:var(--r-pill)}
+.sb .has-places #account-menu-toggle .halo{position:absolute;inset:-5px;border-radius:var(--r-pill);background:conic-gradient(from 210deg,#1b2a4a 0 8%,#4a6fae 26%,#c7d6ee 40%,#ffe2b8 50%,#f3a369 60%,#6b5a78 78%,#1b2a4a);-webkit-mask:radial-gradient(closest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(closest-side,#0000 calc(100% - 2.5px),#000 calc(100% - 2px));transition:transform 900ms var(--ease-precise)}
+@media (hover:hover){.sb .has-places #account-menu-toggle:hover .halo{transform:rotate(100deg)}}
+.sb .has-places[open] #account-menu-toggle .halo{transform:rotate(180deg)}
+
+.sb .places{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:var(--bg-1)}
+.sb #account-menu .account-popover .place{position:relative;display:flex;align-items:flex-end;justify-content:flex-start;gap:12px;width:auto;height:118px;padding:0 16px 13px;border-radius:0;overflow:hidden;background:#0a0d16;color:#fff;text-align:left;text-decoration:none}
+.sb #account-menu .account-popover .place:first-child{grid-column:1 / -1;height:152px}
+.sb .place img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform 1.3s cubic-bezier(.22,.7,.2,1)}
+.sb .place[data-view=home] img{object-position:50% 42%}
+.sb .place::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(#05070d00 38%,#05070dc7)}
+.sb .place::after{content:"";position:absolute;inset:0;z-index:1;background:#05070d;opacity:0;transition:opacity var(--t-base) ease-out}
+.sb .place-words{position:relative;z-index:2;display:grid;gap:2px;min-width:0;flex:1;transition:transform var(--t-panel) var(--ease-precise)}
+.sb .place-words b{font-size:16px;font-weight:var(--w-med);line-height:1.3;letter-spacing:.01em}
+.sb .place:first-child .place-words b{font-size:21px}
+.sb .place-words small{font-size:var(--fs-small);line-height:1.4;color:#d9dce6}
+.sb .place-go{position:relative;z-index:2;flex:none;width:20px;height:20px;margin-bottom:2px;opacity:.75;transition:transform var(--t-panel) var(--ease-precise),opacity var(--t-quick) ease-out}
+.sb .place:not(:first-child) .place-go{display:none}
+.sb .place em{position:absolute;z-index:2;top:12px;left:16px;display:flex;align-items:center;gap:7px;font-size:var(--fs-small);font-style:normal;color:#fff}
+.sb .place em::before{content:"";width:6px;height:6px;border-radius:50%;background:#ffd9a8}
+@media (hover:hover){
+ .sb .place:hover img{transform:scale(1.07)}
+ .sb .place:hover .place-words{transform:translateY(-4px)}
+ .sb .place:hover .place-go{transform:translateX(5px);opacity:1}
+ .sb .places:has(.place:hover) .place:not(:hover)::after{opacity:.5}
+}
+.sb .place:focus-visible{outline:2px solid #fff;outline-offset:-4px;z-index:3}
+.sb .place:active img{transform:scale(1.03)}
+.sb .walk{position:fixed;inset:0;z-index:90;overflow:hidden;background:#0a0d16;transform-origin:0 0}
+.sb .walk img{position:absolute;max-width:none}
+.sb .walk p{position:absolute;left:max(20px,var(--page-edge));bottom:40px;font-size:20px;color:#fff;animation:walk-slow .4s 1.6s ease-out backwards}
+.sb .walk small{display:block;margin-top:6px;font-size:var(--fs-meta);color:#d9dce6}
+@keyframes walk-slow{from{opacity:0}}
+/* Opening: the pictures settle back from close up, and what is under them follows line by line. */
+@media (prefers-reduced-motion:no-preference){
+ .sb #account-menu .account-popover>:not(.places){transition:translate var(--t-slow) var(--ease-move) calc(var(--n,0)*34ms + 60ms),opacity var(--t-base) ease-out calc(var(--n,0)*34ms + 60ms),scale var(--t-base) var(--ease-precise),transform var(--t-quick) var(--ease-precise)!important}
+ .sb .account-popover>:nth-child(3){--n:1}.sb .account-popover>:nth-child(4){--n:2}.sb .account-popover>:nth-child(5){--n:3}.sb .account-popover>:nth-child(6){--n:4}.sb .account-popover>:nth-child(7){--n:5}.sb .account-popover>:nth-child(n+8){--n:6}
+ .sb #account-menu:not([open]) .account-popover>:not(.places){translate:0 26px;opacity:0;transition-delay:0s!important;transition-duration:var(--t-quick),60ms,0s,0s!important}
+ .sb #account-menu:not([open]) .place img{transform:scale(1.35);transition-duration:var(--t-quick)}
+ .sb .place :is(.place-words,em){transition:transform var(--t-panel) var(--ease-precise),opacity 200ms ease-out 110ms}
+ .sb #account-menu:not([open]) .place :is(.place-words,em){opacity:0;transition:transform var(--t-quick) ease-in,opacity 60ms linear}
+ .sb #account-menu:not([open]) .place-words{transform:translateY(16px)}
+}
+
+/* Below the sites: who, the account itself (on the main site), this site's own things, then one way out with its scope. */
+.sb #account-menu .account-popover{top:59px;width:min(384px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain;gap:0;padding:0 0 8px;border-radius:var(--r-panel)}
+.sb #account-menu .account-popover>:not(.places){margin-inline:8px;width:auto}
+.sb #account-menu .pass-id{display:flex;align-items:center;gap:14px;padding:16px 10px 12px;text-align:left}
 .sb #account-menu .account-popover #current-account{display:grid;gap:1px;flex:1;padding:0;min-width:0;justify-content:stretch;justify-items:start;text-align:left}
-.sb #account-menu .current-account-name{display:flex;align-items:baseline;gap:8px;max-width:100%;font-size:var(--fs-row);color:var(--ink)}
+.sb #account-menu .current-account-name{display:flex;align-items:baseline;gap:8px;max-width:100%;font-size:17px;color:var(--ink)}
 .sb #account-menu .current-account-name b{font-weight:var(--w-med);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sb #account-menu .current-account-name i{flex:none;font-style:normal;font-size:var(--fs-small);color:var(--ink-3)}
 .sb #account-menu .current-account-role{font-size:var(--fs-small);color:var(--ink-2)}
 .sb #account-menu .current-account-user{max-width:100%;font-family:var(--mono);font-size:var(--fs-micro);color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sb #account-menu .pass-rule{display:block;height:1px;margin:6px 10px;background:var(--line-2)}
-.sb #account-menu .pass-group{margin:6px 10px 0;padding-top:10px;border-top:1px solid var(--line-2);font-size:var(--fs-small);color:var(--ink-3)}
 .sb #account-menu .account-popover .pass-row{gap:8px}
-.sb #account-menu .account-popover .pass-two{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:54px;color:var(--ink);line-height:1.45;text-align:left;white-space:normal}
+.sb #account-menu .account-popover :is(button,a):not(.place){color:var(--ink);font-size:15px;font-weight:var(--w-reg,400)}
+.sb #account-menu .account-popover .pass-two{justify-content:space-between;gap:16px;line-height:1.45;text-align:left;white-space:normal}
+.sb #account-menu .account-popover #switch-account{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:58px}
 .sb #account-menu .pass-two small{font-size:var(--fs-small);color:var(--ink-3)}
 .sb #account-menu .pass-ext{margin-left:auto;font-size:var(--fs-small);color:var(--ink-3)}
 /* The same 7×7 identity mark as the portal; filled cells use the second ink. */
-.sb :is(#account-avatar,#pass-avatar){grid-template-columns:repeat(7,3px);grid-auto-rows:3px;font-size:0}
-.sb .pass-av{display:grid;place-content:center;flex:none;width:40px;height:40px;border-radius:50%;border:1px solid var(--line-2);background:var(--bg-2)}
+.sb #account-avatar{display:grid}.sb :is(#account-avatar,#pass-avatar){grid-template-columns:repeat(7,3px);grid-auto-rows:3px;font-size:0}
+.sb #app-topbar .pass-av{display:grid;place-content:center;flex:none;width:44px;height:44px;border-radius:var(--r-pill);border:1px solid var(--line-2);background:var(--bg-2)}
 .sb #pass-avatar{grid-template-columns:repeat(7,4px);grid-auto-rows:4px}
 .sb .id-cell{display:block;width:100%;height:100%}.sb .id-cell.on{background:var(--ink-2)}
 .sb .acct-name{display:none}
@@ -229,21 +250,15 @@
  .sb .acct-name{display:block;max-width:7em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-row);color:var(--ink-2)}
  .sb #account-menu-toggle:hover .acct-name{color:var(--ink)}
 }
-/* Narrower windows give up the search words and the name first, then the ring; 回主站 and the site's name stay. */
-@media (min-width:760px) and (max-width:1200px){.sb #app-topbar{gap:14px}.sb .command-trigger>span,.sb .command-trigger kbd{display:none}.sb #sites .sites-home{padding:0 10px}.sb #sites.joined .brand:not(:has(.brand-name)){display:none}.sb #sites.joined .site-menu{border-left:1px solid var(--line-2)}.sb #sites.joined .site-menu>summary{padding:0 10px}.sb #app-topbar #sites.joined .brand-wordmark{width:112px}.sb .site-panel{left:-80px}}
+/* Narrower windows give up the search words and the person's name first; the mark and the site's name stay whole. */
+@media (min-width:760px) and (max-width:1200px){.sb #app-topbar{gap:14px}.sb .command-trigger>span,.sb .command-trigger kbd{display:none}}
 @media (min-width:760px) and (max-width:900px){.sb #app-topbar{gap:8px}.sb #room-nav{gap:0}.sb #room-nav .nav-item{min-width:44px;padding:0 9px}.sb #app-topbar .topbar-right{gap:4px}}
 @media (max-width:1200px){
  /* A team's site: its name takes the wordmark's place, in two short lines. */
- .sb #sites.joined .brand{padding-inline:10px}.sb #sites.joined .brand :is(.brand-ring,.brand-wordmark){display:none}
- .sb #sites{flex:0 1 auto}.sb #sites.joined .brand{flex:0 1 auto;min-width:0}.sb #sites.joined .brand .brand-site :is(b,i){display:block;overflow:hidden;text-overflow:ellipsis}.sb #sites.joined .brand .brand-site{color:var(--ink)}.sb #sites.joined .brand .brand-site i:not(.who){color:var(--ink-3)}.sb #sites.joined .brand-dot{display:none}
+ .sb #app-topbar .brand:has(.brand-dot){flex:0 1 auto}.sb .brand:has(.brand-dot) .brand-wordmark{display:none}.sb .brand:has(.brand-dot) .brand-site :is(b,i){display:block;overflow:hidden;text-overflow:ellipsis}.sb .brand:has(.brand-dot) .brand-site{color:var(--ink)}.sb .brand:has(.brand-dot) .brand-site i:not(.who){color:var(--ink-3)}.sb .brand-dot{display:none}
 }
 @media (max-width:759px){
- .sb #sites .sites-home{padding:0 9px 0 11px;font-size:var(--fs-meta)}
- .sb #sites.joined .brand:not(:has(.brand-name)){display:none}
- .sb #sites.joined .site-menu{position:static;border-left:1px solid var(--line-2)}.sb #sites.joined .site-menu>summary{gap:8px;padding:0 10px}
- .sb #app-topbar #sites.joined .brand-wordmark{width:96px}
- .sb .site-panel,.sb #account-menu .account-popover{position:fixed;top:68px;left:8px;right:8px;width:auto;max-height:calc(100dvh - 76px - var(--bottom-reserve) - env(safe-area-inset-bottom,0px));overflow-y:auto;transform-origin:50% 0}
+ .sb #app-topbar .brand{margin-right:auto}
+ .sb #account-menu .account-popover{position:fixed;top:66px;left:8px;right:8px;width:auto;max-height:calc(100dvh - 74px - var(--bottom-reserve) - env(safe-area-inset-bottom,0px))}
+ .sb #account-menu .account-popover .place{height:104px}.sb #account-menu .account-popover .place:first-child{height:132px}
 }
-/* 320: 回主站, the name, search, refresh and the account all stay, closer together. */
-@media (max-width:359px){.sb #app-topbar:has(.joined){padding-inline:10px;gap:4px}.sb #app-topbar:has(.joined) .topbar-right{gap:0}.sb #sites .sites-home{padding:0 7px}.sb #sites:not(:has(.site-menu)) .sites-home{padding:0 6px;font-size:var(--fs-small)}.sb #app-topbar #sites.joined .brand-wordmark{width:78px}.sb #sites.joined .site-menu>summary{gap:5px;padding:0 7px}.sb #sites.joined .brand{padding-inline:7px 5px}.sb #sites.joined .brand .brand-site{font-size:var(--fs-micro)}}
-@media (prefers-reduced-motion:reduce){.sb .site-panel{animation:none}}

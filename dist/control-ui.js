@@ -1,6 +1,6 @@
 import {hasAdminSections} from './admin-ui.js';
 import {escapeUI as esc,stateWord,endedJob,personalQuotaReadout,usableMachines,noServerText} from './workbench-ui.js';
-import {openDialogs,reducedMotion} from './motion-ui.js';
+import {openDialogs} from './motion-ui.js';
 import {openSheet} from './sheet-ui.js';
 import {skyReading} from './sky-ui.js';
 import {recentFailure,failureReadKey} from './attention-state.js';
@@ -49,6 +49,7 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
     rows.push(jump('upload','上传数据集',()=>{navigate('datasets');if(!usableMachines(store).length)return void toast(noServerText);document.querySelector('#dr-upload-open')?.click();document.querySelector('#dataset-upload[open] [name=upload-dataset]')?.focus();},'动作'));
     rows.push(jump('transfers','传输与导入',()=>navigate('transfers')));
     if(store.principal?.role==='admin'&&hasAdminSections())rows.push(jump('admin','管理台',()=>navigate('admin')));
+    for(const link of document.querySelectorAll('#sites .place:is([data-site=portal],[data-site=team])'))rows.push(jump('site:'+link.dataset.site,link.querySelector('b').textContent,()=>link.click(),'站点'));
     for(const job of store.jobs)rows.push(jump('job:'+job.id,job.name||job.id,()=>{navigate('jobs');openJob(job.id);},'任务 · '+stateWord(job)+' · '+(job.machine||'未知')));
     return rows;
   }
@@ -63,7 +64,6 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
     list.innerHTML=shown.length?shown.map((row,index)=>`<button type="button" id="control-option-${index}" title="${esc(row.label+' · '+row.detail)}" class="palette-result ${index===cursor?'selected':''}" role="option" aria-selected="${index===cursor}" data-command-id="${esc(row.id)}"><span>${esc(row.label)}</span><small>${esc(row.detail)}</small><span aria-hidden="true">↵</span></button>`).join(''):`<p class="palette-empty" role="status">${loading?'正在搜索…':readFailed?'部分内容暂时读不到，请重新打开搜索。':'没有找到结果'}</p>`;
     if(shown.length)q('#control-command').setAttribute('aria-activedescendant','control-option-'+cursor);else q('#control-command').removeAttribute('aria-activedescendant');
     q('#palette-status').textContent=loading?'正在读取项目和数据集':readFailed?'部分内容暂时读不到':'↑ ↓ 选择 · Enter 打开 · Esc 关闭';
-    for(const [index,element] of [...list.querySelectorAll('button')].entries())element.style.setProperty('--result-delay',Math.min(index,8)*20+'ms');
   }
   async function readCatalog(){
     readController?.abort();const controller=new AbortController();readController=controller;const user=store.principal?.userId,generation=store.authGeneration;loading=true;readFailed=false;
@@ -84,7 +84,6 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
     returnFocus=document.activeElement;commands=baseCommands();cursor=0;actor=store.principal?.userId;
     content.innerHTML='<div class="palette-head"><label class="sr-only" id="mission-control-title" for="control-command">搜索与命令</label><input id="control-command" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="control-suggestions" autocomplete="off" placeholder="搜索项目、任务、数据集或动作…"><button type="button" data-control-close aria-label="关闭命令面板">Esc</button></div><div id="control-suggestions" role="listbox" aria-label="搜索结果"></div><p id="palette-status" class="palette-footer"></p>';
     dialog.showModal();render();q('#control-command').focus();
-    if(!reducedMotion())dialog.animate([{opacity:0,transform:'scale(.98)'},{opacity:1,transform:'none'}],{duration:280,easing:'cubic-bezier(.34,1.32,.5,1)'});
     void readCatalog();
   }
   function run(id){const command=shown.find(row=>row.id===id);if(command){close();command.run();}}

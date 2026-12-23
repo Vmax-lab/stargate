@@ -1,3 +1,4 @@
+import {afterExit} from './sheet-ui.js';
 // Mount existing platform views in a modal, preserving their controllers and transfer logic.
 export function createWorkshopNative({store,navigate,openProject,toast}){
  let active=null,opening=null,turn=0;
@@ -26,7 +27,7 @@ export function createWorkshopNative({store,navigate,openProject,toast}){
   const body=document.createElement('div');body.className='workshop-native-body';body.append(node);dialog.append(body);document.body.append(dialog);let finished=false,visibility=null;
   const finish=()=>{if(finished)return;finished=true;visibility?.disconnect();if(type==='submit'&&node.classList.contains('on')){const cancel=node.querySelector('[data-sheet-close]');if(cancel)cancel.click();else document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}if(type==='job'&&node.classList.contains('on'))node.querySelector('.jr-x')?.click();marker.replaceWith(node);dialog.remove();if(active?.dialog===dialog)active=null;};
   active={dialog,finish,type};
-  dialog.addEventListener('close',finish,{once:true});dialog.addEventListener('click',event=>{if(type==='job'&&event.target.closest('.jr-x'))dialog.close();});
+  dialog.addEventListener('close',()=>void afterExit(dialog,finish),{once:true});dialog.addEventListener('click',event=>{if(type==='job'&&event.target.closest('.jr-x'))dialog.close();});
   if(type==='job'||type==='submit'){visibility=new MutationObserver(()=>{if(!node.classList.contains('on'))dialog.close();});visibility.observe(node,{attributes:true,attributeFilter:['class']});}
   dialog.showModal();
   if(type==='project')node.querySelector(`[data-pt="${['term','files','settings'].includes(request.tab)?request.tab:'term'}"]`)?.click();

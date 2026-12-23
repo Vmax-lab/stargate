@@ -1,4 +1,6 @@
 // Task records only: restoring a row never dispatches a training job.
+import {afterExit} from './sheet-ui.js';
+import {swap} from './patch-ui.js';
 export function installJobHistory(store,host,toast){
   const button=document.createElement('button');button.type='button';button.className='jr-btn ghost';
   button.hidden=true;
@@ -14,29 +16,31 @@ export function installJobHistory(store,host,toast){
   async function load(reset=false){
     if(!dialog.open)return;
     const epoch=turn,request=++readTurn,fresh=()=>current(epoch)&&request===readTurn;
-    if(reset){cursor=null;list.replaceChildren();}
+    if(reset)cursor=null;const rows=[];
     error.textContent='';more.disabled=true;
     try{
       const result=await store.call('jobs.history.list',cursor?{cursor}:{});
       if(!fresh())return;
       for(const job of result.jobs){
-        const row=document.createElement('article');row.className='job-history-row';
+        const row=document.createElement('article');row.className='job-history-row';row.dataset.key=job.id;
         const text=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('small');
         name.textContent=job.name||job.id;detail.textContent=`${job.machine} · ${job.id} · 可恢复至 ${new Date(job.historyPurgeAt).toLocaleString()}`;
         text.append(name,detail);
         const restore=document.createElement('button');restore.type='button';restore.className='button';restore.textContent='恢复记录';restore.dataset.historyRestore=job.id;
         restore.addEventListener('click',async()=>{
-          restore.disabled=true;
+          const epoch=turn;restore.disabled=true;
           try{
             const result=await store.call('jobs.history.restore',{jobId:job.id});
             if(!current(epoch))return;
             toast(result.message);await store.refresh().catch(()=>{});await load(true);
-          }catch(reason){if(current(epoch)){error.textContent=reason.message;restore.disabled=false;}}
+          }catch(reason){if(current(epoch))error.textContent=reason.message;}finally{restore.disabled=false;}
         });
-        row.append(text,restore);list.append(row);
+        row.append(text,restore);rows.push(row);
       }
+      const shown=reset?rows:[...list.children,...rows];
+      if(!shown.length)shown.push(Object.assign(document.createElement('p'),{textContent:'任务记录回收站为空。'}));
+      swap(list,shown);
       cursor=result.nextCursor;more.hidden=!cursor;
-      if(!list.children.length)list.textContent='任务记录回收站为空。';
     }catch(reason){if(fresh())error.textContent=reason.message;}
     finally{if(fresh())more.disabled=false;}
   }
@@ -44,6 +48,6 @@ export function installJobHistory(store,host,toast){
   dialog.querySelector('[data-history-close]').addEventListener('click',()=>dialog.close());
   dialog.querySelector('[data-history-refresh]').addEventListener('click',()=>load(true));
   more.addEventListener('click',()=>load());
-  dialog.addEventListener('close',()=>{if(!dialog.open){turn++;cursor=null;list.replaceChildren();}});
-  return {sync(active){button.hidden=!active;if(dialog.open&&(!active||owner!==binding()))dialog.close();}};
+  dialog.addEventListener('close',()=>{if(!dialog.open){turn++;cursor=null;void afterExit(dialog,()=>list.replaceChildren());}});
+  return {sync(active){button.hidden=!active;if(dialog.open&&(!active||owner!==binding())){dialog.close();list.replaceChildren();}}};
 }

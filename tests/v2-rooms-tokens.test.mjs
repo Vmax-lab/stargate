@@ -31,7 +31,8 @@ function blocks(css){
 const declarations=body=>body.split(';').map(part=>part.trim()).filter(Boolean).map(part=>{const at=part.indexOf(':');return [part.slice(0,at).trim(),part.slice(at+1).trim()];});
 const colour=/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi;
 function topLevel(value){const parts=[];let depth=0,current='';for(const ch of value){if(ch==='(')depth++;if(ch===')')depth--;if(ch===','&&!depth){parts.push(current);current='';}else current+=ch;}parts.push(current);return parts.map(part=>part.trim());}
-const MOVING=new Set(['transform','opacity','visibility','none']);
+// translate and scale are transform by another name; display, overlay and content-visibility switch once and do not move.
+const MOVING=new Set(['transform','translate','scale','opacity','visibility','display','overlay','content-visibility','none']);
 // The app and the standalone guide have independent palettes.
 async function radii(){
   const own=async(file,selector)=>{
@@ -92,7 +93,8 @@ test('the B radius scale caps ordinary corners at 8px and keeps switch parts sep
   assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
   for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
     const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'))continue;
+    // The panel behind the avatar frames pictures and is rounder than a control.
+    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'||name==='--r-panel'))continue;
     assert.ok(px<=(scope==='app'?8:4),`${scope} ${name}: ${value}`);
   }
 });

@@ -2,7 +2,7 @@
 // responsible for maintenance changes.
 export function maintenanceInfoHTML(text,label='说明'){
   const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  return `<span class="maintenance-info"><button type="button" data-maintenance-info aria-expanded="false" aria-label="${escape(label)}">ⓘ</button><span class="maintenance-info-body" role="note">${escape(text)}</span></span>`;
+  return `<span class="maintenance-info"><button type="button" data-maintenance-info aria-expanded="false" aria-label="${escape(label)}">ⓘ</button><span class="maintenance-info-body" role="note"><span>${escape(text)}</span></span></span>`;
 }
 export function maintenanceClock(value){const date=new Date(value);return value&&Number.isFinite(date.getTime())?date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}):'未更新';}
 export function maintenanceFor(value,machine){return value?.global||value?.machines?.[machine]||null;}

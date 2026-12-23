@@ -1,6 +1,7 @@
 // The server selects recipients. This module only presents and acknowledges
 // that selection; dismissing locally never fabricates a server read receipt.
 import {applyAnnouncementAppearance} from './announcement-appearance.js';
+import {afterExit} from './sheet-ui.js';
 export function createAnnouncementUI(store){
   const dialog=document.createElement('dialog');dialog.id='announcement-dialog';dialog.className='announcement-dialog';
   dialog.setAttribute('aria-labelledby','announcement-title');dialog.setAttribute('aria-describedby','announcement-body');
@@ -19,7 +20,9 @@ export function createAnnouncementUI(store){
   const actor=()=>store.principal?`${store.principal.userId}:${store.authGeneration||0}`:'';
   const pending=()=>store.data?.announcements?.pending||[];
   const key=item=>`${item.id}:${item.revision}`;
-  function clear(){request++;current=null;loading=false;dialog.close();q('#announcement-body').textContent='';q('#announcement-error').textContent='';}
+  const wipe=()=>{q('#announcement-body').textContent='';q('#announcement-error').textContent='';};
+  // The words go with the window; when the account changes they go at once.
+  function clear(now){request++;current=null;loading=false;dialog.close();if(now)wipe();else void afterExit(dialog,wipe);}
   function later(){if(current)deferred.add(key(current));clear();}
   async function show(item){
     const stamp=actor(),turn=++request;current={...item};loading=true;
@@ -39,7 +42,7 @@ export function createAnnouncementUI(store){
     finally{if(turn===request)loading=false;}
   }
   function sync(){
-    if(identity!==actor()){identity=actor();deferred.clear();clear();}
+    if(identity!==actor()){identity=actor();deferred.clear();clear(true);}
     renderAlerts(identity?store.data?.announcements?.alerts:[]);
     if(!identity){clear();return;}
     if(current){
@@ -69,6 +72,6 @@ export function createAnnouncementUI(store){
   // they close, rather than hiding or interrupting their unfinished controls.
   document.addEventListener('close',()=>queueMicrotask(sync),true);
   document.addEventListener('visibilitychange',sync);
-  store.onAuthChange(()=>{identity='';renderAlerts();deferred.clear();clear();});
+  store.onAuthChange(()=>{identity='';renderAlerts();deferred.clear();clear(true);});
   return ()=>queueMicrotask(sync);
 }

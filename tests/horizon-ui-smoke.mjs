@@ -53,6 +53,9 @@ try{
     await page.route('**/*',async route=>{const path=new URL(route.request().url()).pathname;if(path==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
       return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[extname(path)]||'application/octet-stream',body:await readFile(join(root,path))});});
     await page.goto(origin);await page.waitForFunction(()=>window.ready);
+    // While the page moves into place the button stays level with the title instead of dropping under it.
+    const drop=await page.evaluate(()=>{const button=document.querySelector('#jobs-new'),host=button.parentElement,top=button.getBoundingClientRect().top;host.style.translate='0 12px';const moved=button.getBoundingClientRect().top;host.style.translate='';return Math.abs(moved-top);});
+    if(drop>12)problems.push(`${width} the new-task button drops ${drop}px while the page moves`);
     for(const [name,cards] of Object.entries(FLEETS))for(const state of ['mixed','free','silent']){
       await page.evaluate(([cards,state])=>window.fleet(cards,state),[cards,state]);await page.evaluate(()=>document.fonts.ready);
       const seen=await page.evaluate(measure),label=`${width} ${name} ${state}`;

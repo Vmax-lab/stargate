@@ -2,7 +2,8 @@ import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} fr
 import {routePresentation} from './data-route.js';
 import {storageBytes} from './storage-usage.js';
 import {usableMachines} from './workbench-ui.js';
-import {keepOpen} from './keep-open.js';
+import {patch} from './patch-ui.js';
+import {bring} from './flow-ui.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const done=new Set(['SUCCEEDED','CANCELED']);
 const stateNames={PENDING:'等待开始',QUEUED:'等待开始',STARTING:'正在连接',DISPATCHING:'正在连接',WAITING_CLIENT:'等待客户端',RUNNING:'传输中',RETRYING:'正在重试',UNKNOWN:'状态待确认',PAUSED:'已暂停',FAILED:'需要处理',SUCCEEDED:'已完成',CANCELED:'已终止',CANCELING:'正在停止'};
@@ -57,18 +58,11 @@ export function transfersUI(store,toast){
   section.addEventListener('input',event=>{if(event.target.closest('#transfer-copy-form')){pendingCopy=null;section.querySelector('#transfer-copy-form [type=submit]').textContent='开始后台复制';}});
   section.addEventListener('change',event=>{if(event.target.closest('#transfer-copy-form'))pendingCopy=null;if(['transfer-from','transfer-machine'].includes(event.target.name))maintenanceControls();});
   function renderRecords(){
-    const list=section.querySelector('#transfer-list');keepOpen(list,()=>{list.replaceChildren();
-    for(const group of transferGroups([...records.values()])){
-      const block=document.createElement('section');block.className='transfer-group';block.dataset.transferGroup=group.id;block.setAttribute('aria-labelledby','transfer-group-'+group.id);
-      block.innerHTML=`<div class="transfer-group-heading"><h3 id="transfer-group-${group.id}">${group.name}</h3><span>${group.rows.length} 项${cursor?' · 已加载':''}</span></div>`;
-      let parent=block;
-      for(const [index,row] of group.rows.entries()){
-        if(group.id==='attention'&&index===3){parent=document.createElement('details');parent.className='transfer-overflow';parent.innerHTML=`<summary>还有 ${group.rows.length-3} 项需要处理</summary>`;block.append(parent);}
-        const node=document.createElement('article');node.className='transfer-card';node.dataset.transferId=row.id;node.dataset.state=Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN';node.innerHTML=transferCard(row);parent.append(node);
-      }
-      list.append(block);
-    }
-    });
+    const card=row=>`<article class="transfer-card" data-transfer-id="${esc(row.id)}" data-state="${Object.hasOwn(stateNames,row.state)?row.state:'UNKNOWN'}">${transferCard(row)}</article>`;
+    patch(section.querySelector('#transfer-list'),transferGroups([...records.values()]).map(group=>{
+      const over=group.id==='attention'?group.rows.slice(3):[],rows=over.length?group.rows.slice(0,3):group.rows;
+      return `<section class="transfer-group" data-key="group-${group.id}" data-transfer-group="${group.id}" aria-labelledby="transfer-group-${group.id}"><div class="transfer-group-heading"><h3 id="transfer-group-${group.id}">${group.name}</h3><span>${group.rows.length} 项${cursor?' · 已加载':''}</span></div>${rows.map(card).join('')}${over.length?`<details class="transfer-overflow" data-key="overflow"><summary>还有 ${over.length} 项需要处理</summary>${over.map(card).join('')}</details>`:''}</section>`;
+    }).join(''));
     maintenanceControls();
   }
   function viewed(id){if(records.has(id))document.dispatchEvent(new CustomEvent('gpuq-attention-viewed',{detail:{userId:store.principal?.userId,kind:'data',id}}));}
@@ -76,7 +70,7 @@ export function transfersUI(store,toast){
     if(busy&&!fresh||!pendingReveal||pendingReveal.userId!==store.principal?.userId)return;
     const card=[...section.querySelectorAll('[data-transfer-id]')].find(row=>row.dataset.transferId===pendingReveal.id);if(!card)return;
     pendingReveal=null;for(let parent=card.parentElement;parent&&parent!==section;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
-    card.querySelector('.transfer-details').open=true;viewed(card.dataset.transferId);requestAnimationFrame(()=>card.scrollIntoView({block:'center'}));
+    card.querySelector('.transfer-details').open=true;viewed(card.dataset.transferId);requestAnimationFrame(()=>bring(card,{block:'center'}));
   }
   section.addEventListener('toggle',event=>{if(event.target.matches('.transfer-details')&&event.target.open)viewed(event.target.closest('[data-transfer-id]')?.dataset.transferId);},true);
   document.addEventListener('gpuq-reveal-data-activity',event=>{if(!store.principal||event.detail?.userId!==store.principal.userId)return;pendingReveal={id:event.detail.id,userId:event.detail.userId};revealPending();});

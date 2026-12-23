@@ -9,12 +9,15 @@ import {diskLabel,diskMediaLabel} from './disk-media.js';
 import {copyHelp} from './copy-help-ui.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
 import {usableMachines} from './workbench-ui.js';
+import {patch} from './patch-ui.js';
+import {arm,leaving,bring} from './flow-ui.js';
+import {reducedMotion} from './motion-ui.js';
 import {storageBytes as bytes,statisticsTime,usageText,projectUsage,usagePartsText,projectOwnerLabel,itemBytes,ownerUsage} from './storage-usage.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const short=id=>String(id||'').replace(/^amax-/,'');
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleDateString('zh-CN'):'时间未知';};
 export const directoryBytes=row=>!Number.isFinite(row?.size)?'未知':(row.complete===false?'至少 ':'')+bytes(row.size);
-export function datasetRows(rows){return rows.map(row=>`<div class="dr-row dr-ds" data-dataset-row="${esc(row.dataset)}"><div class="dr-main"><div class="dr-t mono">${esc(row.name||row.dataset)}</div><div class="dr-s">${esc(row.ownerName||row.uploadedBy||'上传人未知')} 上传 · ${esc(when(row.modifiedAt))}</div></div><div class="dr-size" data-directory-size>${directoryBytes(row)}</div><div class="dr-s dr-hide-m mono">/datasets/${esc(row.dataset)}</div><div class="dr-acts"><button type="button" class="jr-link" data-dataset-open="${esc(row.dataset)}">浏览</button><button type="button" class="jr-link" data-dataset-download="${esc(row.dataset)}">下载</button><button type="button" class="jr-link danger" data-dataset-delete="${esc(row.dataset)}">删除</button></div></div>`).join('');}
+export function datasetRows(rows){return rows.map(row=>`<div class="dr-row dr-ds" data-dataset-row="${esc(row.dataset)}"><div class="dr-main"><div class="dr-t mono">${esc(row.name||row.dataset)}</div><div class="dr-s">${esc(row.ownerName||row.uploadedBy||'上传人未知')} 上传 · ${esc(when(row.modifiedAt))}</div></div><div class="dr-size" data-directory-size>${directoryBytes(row)}</div><div class="dr-s dr-hide-m mono">/datasets/${esc(row.dataset)}</div><div class="dr-acts"><button type="button" class="jr-link" data-dataset-open="${esc(row.dataset)}" aria-expanded="false">浏览</button><button type="button" class="jr-link" data-dataset-download="${esc(row.dataset)}">下载</button><button type="button" class="jr-link danger" data-dataset-delete="${esc(row.dataset)}">删除</button></div></div>`).join('');}
 // One disk of a server as a dial: how much is used, with the free space inside the arc. Unknown capacity stays unknown.
 // The stroke scales with the drawing (no non-scaling-stroke): Chromium measures dashes in screen pixels otherwise,
 // and the arc would no longer match the number.
@@ -68,7 +71,7 @@ const largestOf=totals=>Math.max(1,...totals.map(total=>Number.isFinite(total.si
 export function projectStorageRows(rows,{admin=false}={}){
   rows=rows.map(row=>({row,usage:projectUsage(row)})).sort((a,b)=>(Number.isFinite(b.usage.total.size)?b.usage.total.size:-1)-(Number.isFinite(a.usage.total.size)?a.usage.total.size:-1));
   const largest=largestOf(rows.map(({usage})=>usage.total));
-  return rows.map(({row,usage})=>`<div class="dr-row dr-ct" data-project-row="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}"><div class="dr-main"><div class="dr-t mono">${esc(row.displayName||row.name||row.project)}</div><div class="dr-s">${esc(projectOwnerLabel(row))}${row.shared?'':' 的项目'}</div><div class="dr-s" data-project-parts>${usagePartsText(usage)}</div></div>${row.enforced===true&&row.limitBytes>0&&Number.isFinite(row.size)?`<div class="storage-bar dr-hide-m" aria-label="项目文件用量"><i data-fill="${Math.min(100,Math.max(0,row.size/row.limitBytes*100))}"></i></div>`:sizeCell(usage.total,largest)}<div class="dr-s" data-project-total>${usageText(usage.total)}</div><div class="dr-acts dr-acts-on">${admin?`<button type="button" class="jr-link" data-storage-limit="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}" data-desired-bytes="${esc(row.requestedLimitBytes??row.desiredLimitBytes??100_000_000_000)}">设上限</button>`:''}<button type="button" class="jr-link" data-storage-project="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}">打开</button></div></div>`).join('');
+  return rows.map(({row,usage})=>`<div class="dr-row dr-ct" data-key="project-${esc(row.ownerId)}/${esc(row.project)}" data-project-row="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}"><div class="dr-main"><div class="dr-t mono">${esc(row.displayName||row.name||row.project)}</div><div class="dr-s">${esc(projectOwnerLabel(row))}${row.shared?'':' 的项目'}</div><div class="dr-s" data-project-parts>${usagePartsText(usage)}</div></div>${row.enforced===true&&row.limitBytes>0&&Number.isFinite(row.size)?`<div class="storage-bar dr-hide-m" aria-label="项目文件用量"><i data-fill="${Math.min(100,Math.max(0,row.size/row.limitBytes*100))}"></i></div>`:sizeCell(usage.total,largest)}<div class="dr-s" data-project-total>${usageText(usage.total)}</div><div class="dr-acts dr-acts-on">${admin?`<button type="button" class="jr-link" data-storage-limit="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}" data-desired-bytes="${esc(row.requestedLimitBytes??row.desiredLimitBytes??100_000_000_000)}">设上限</button>`:''}<button type="button" class="jr-link" data-storage-project="${esc(row.project)}" data-owner-id="${esc(row.ownerId)}">打开</button></div></div>`).join('');
 }
 export function ownerStorageRows(owners){
   if(!owners)return '<p class="storage-empty">未知：这台服务器还没有项目记账数据。</p>';
@@ -81,6 +84,8 @@ const fills=root=>requestAnimationFrame(()=>{for(const bar of root.querySelector
 // The cover slides off only after fills() has set the widths.
 const reveal=node=>requestAnimationFrame(()=>requestAnimationFrame(()=>node.classList.add('on')));
 const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
+
+const PARTIAL='<p class="storage-empty" data-key="partial">部分目录暂时读不到，列表可能不全。</p>';
 
 export function datasetsUI(store,toast){
   const section=document.querySelector('#page-datasets');let identity='',machineIds='',turn=0,operationTurn=0,active=false,busy=false,selected='',path='.',cursor=null,cloud,localImport,trash,upload;
@@ -95,7 +100,7 @@ export function datasetsUI(store,toast){
     if(button.id==='dr-import-open')openSheet(q('#dr-import-sheet'));});
   const controls=()=>{for(const button of section.querySelectorAll('[data-dataset-open],[data-dataset-download],[data-dataset-delete],[data-storage-local-import],[data-storage-trash],[data-storage-project],#dataset-upload-form button[type=submit],[data-upload-local],[data-file-path],#dataset-file-up,#dataset-file-more'))button.disabled=busy||!store.principal||!machine();cloud?.controls();localImport?.controls();trash?.update();};
   function showMachine(){const id=machine();for(const node of section.querySelectorAll('[data-gauge]'))node.setAttribute('aria-pressed',String(node.dataset.gauge===id));for(const node of section.querySelectorAll('[data-storage-machine]'))node.hidden=node.dataset.storageMachine!==id;}
-  async function run(action){if(busy)return;const token=operationTurn;busy=true;controls();try{await action(()=>token===operationTurn);}catch(error){if(token===operationTurn){status(error.message);toast(error.message);}}finally{if(token===operationTurn){busy=false;controls();}}}
+  async function run(action){if(busy)return;const token=operationTurn;busy=true;const slow=setTimeout(controls,180);try{await action(()=>token===operationTurn);}catch(error){if(token===operationTurn){status(error.message);toast(error.message);}}finally{clearTimeout(slow);if(token===operationTurn){busy=false;controls();}}}
   async function loadCard(id,refresh=false){
     const node=card(id),meter=gauge(id),token=turn;if(!node||node.dataset.loading==='true')return;node.dataset.loading='true';
     const current=()=>token===turn&&node.isConnected,find=s=>node.querySelector(s);
@@ -108,28 +113,26 @@ export function datasetsUI(store,toast){
         {const result=snapshot.quota.error?{}:snapshot.quota;
           // Workspace and datasets on one filesystem share a single measured disk.
           const volume=kind=>result.volumes?.find(row=>row.kind===kind),shared=volume('shared'),datasets=meter.querySelector('[data-volume="datasets"]');
-          meter.querySelector('[data-volume="workspace"]').innerHTML=gaugeDiskHTML(diskLabel(shared||volume('workspace')||{kind:'workspace'}),shared||volume('workspace'));
-          datasets.hidden=!!shared;datasets.innerHTML=shared?'':gaugeDiskHTML(diskLabel(volume('datasets')||{kind:'datasets'}),volume('datasets'));fills(meter);
+          patch(meter.querySelector('[data-volume="workspace"]'),gaugeDiskHTML(diskLabel(shared||volume('workspace')||{kind:'workspace'}),shared||volume('workspace')));
+          datasets.hidden=!!shared;patch(datasets,shared?'':gaugeDiskHTML(diskLabel(volume('datasets')||{kind:'datasets'}),volume('datasets')));fills(meter);
           find('[data-ds-where]').textContent=diskMediaLabel((shared||volume('datasets'))?.media)+' /datasets';
         }
         if(first||!snapshot.refreshing){
           {const place=find('[data-storage-projects]'),owners=find('[data-storage-owners]'),result=snapshot.projects;
-            if(result.error){place.innerHTML='<p class="storage-empty">项目未知，请刷新重试。</p>';owners.innerHTML='<p class="storage-empty">按人汇总未知，请刷新重试。</p>';}
+            if(result.error){patch(place,'<p class="storage-empty">项目未知，请刷新重试。</p>');patch(owners,'<p class="storage-empty">按人汇总未知，请刷新重试。</p>');}
             else{
-              owners.innerHTML=ownerStorageRows(ownerUsage(result.disks));fills(owners);
-              place.innerHTML=projectStorageRows(result.projects||[],{admin:store.principal?.role==='admin'})||(result.complete===false?'<p class="storage-empty">项目未知，请刷新重试。</p>':'<p class="storage-empty">还没有项目。</p>');
-              if(result.complete===false)place.insertAdjacentHTML('beforeend','<p class="storage-empty">部分目录暂时读不到，列表可能不全。</p>');fills(place);
+              patch(owners,ownerStorageRows(ownerUsage(result.disks)));fills(owners);
+              patch(place,(projectStorageRows(result.projects||[],{admin:store.principal?.role==='admin'})||(result.complete===false?'<p class="storage-empty">项目未知，请刷新重试。</p>':'<p class="storage-empty">还没有项目。</p>'))+(result.complete===false?PARTIAL:''));fills(place);
             }
           }
           {const place=find('[data-storage-datasets]'),result=snapshot.datasets;
-            if(result.error)place.innerHTML='<p class="storage-empty">数据集未知，请刷新重试。</p>';
+            if(result.error)patch(place,'<p class="storage-empty">数据集未知，请刷新重试。</p>');
             else{
-              place.innerHTML=datasetRows(result.datasets||[])||(result.complete===false?'<p class="storage-empty">数据集未知，请刷新重试。</p>':'<p class="storage-empty">还没有数据集，上传文件即可新建。</p>');
-              if(result.complete===false)place.insertAdjacentHTML('beforeend','<p class="storage-empty">部分目录暂时读不到，列表可能不全。</p>');
+              patch(place,(datasetRows(result.datasets||[])||(result.complete===false?'<p class="storage-empty">数据集未知，请刷新重试。</p>':'<p class="storage-empty">还没有数据集，上传文件即可新建。</p>'))+(result.complete===false?PARTIAL:''));markOpen();
             }
           }
           {const place=find('[data-storage-mix]');
-            place.classList.remove('on');place.innerHTML=storageMixHTML(snapshot.projects);fills(place);reveal(place);
+            if(!place.childElementCount)place.classList.remove('on');patch(place,storageMixHTML(snapshot.projects));fills(place);reveal(place);
           }
           controls();
         }
@@ -141,8 +144,8 @@ export function datasetsUI(store,toast){
         first=false;await new Promise(resolve=>setTimeout(resolve,1000));
       }while(current());
     }catch(error){if(current()){
-      meter.querySelector('[data-volume="workspace"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'workspace'}));meter.querySelector('[data-volume="datasets"]').hidden=false;meter.querySelector('[data-volume="datasets"]').innerHTML=gaugeDiskHTML(diskLabel({kind:'datasets'}));find('[data-ds-where]').textContent='/datasets';
-      for(const list of ['projects','datasets','owners'])find(`[data-storage-${list}]`).innerHTML='<p class="storage-empty">未知，请刷新重试。</p>';find('[data-storage-mix]').innerHTML='';
+      meter.querySelector('[data-volume="datasets"]').hidden=false;for(const kind of ['workspace','datasets'])patch(meter.querySelector(`[data-volume="${kind}"]`),gaugeDiskHTML(diskLabel({kind})));find('[data-ds-where]').textContent='/datasets';
+      for(const list of ['projects','datasets','owners'])patch(find(`[data-storage-${list}]`),'<p class="storage-empty">未知，请刷新重试。</p>');patch(find('[data-storage-mix]'),'');
       node.dataset.checkedAt='';find('[data-storage-caption]').textContent='统计时间未知';toast(error.message);
     }}finally{if(current()){node.dataset.loading='false';find('[data-storage-refresh]').disabled=false;controls();}}
   }
@@ -150,12 +153,33 @@ export function datasetsUI(store,toast){
   function showDataset(dataset,meta={},id=machine()){
     const place=card(id)?.querySelector('[data-storage-datasets]');if(!place)return;
     const row=[...place.querySelectorAll('[data-dataset-row]')].find(node=>node.dataset.datasetRow===dataset);
-    if(row)row.querySelector('[data-directory-size]').textContent='未知';
+    arm({user:true});if(row)row.querySelector('[data-directory-size]').textContent='未知';
     else{place.querySelector('.storage-empty')?.remove();place.insertAdjacentHTML('beforeend',datasetRows([{dataset,size:null,...meta}]));}
     controls();
   }
-  async function browse(target='.',next=false){const token=operationTurn;path=target;q('[data-dataset-current]').textContent=selected+(path==='.'?'':' / '+path);q('[data-dataset-files]').hidden=false;if(!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">读取中…</p>';let page;try{page=await store.call('files.list',{...scope(),path,limit:1000,...(next&&cursor?{cursor}:{})});}catch(error){if(token===operationTurn&&!next)q('[data-dataset-file-list]').innerHTML='<p class="storage-empty">文件列表未知，请重试。</p>';throw error;}if(token!==operationTurn)return;cursor=page.hasMore?page.nextCursor:null;const html=(page.entries||[]).filter(row=>['file','directory'].includes(row.type)).map(row=>`<button type="button" class="pr-file dr-file" data-file-path="${esc(filePath(path,row.name))}" data-file-type="${row.type}"><span class="pr-file-name mono">${esc(row.name)}${row.type==='directory'?'/':''}</span><span class="pr-file-size">${row.type==='file'?transferBytes(row.size):'目录'}</span><span class="pr-file-get">${row.type==='file'?'下载':'打开'}</span></button>`).join('');if(next)q('[data-dataset-file-list]').insertAdjacentHTML('beforeend',html);else q('[data-dataset-file-list]').innerHTML=html||'<p class="storage-empty">空目录。</p>';q('#dataset-file-up').hidden=path==='.';q('#dataset-file-more').hidden=!cursor;q('[name=upload-dataset]').value=selected;}
-  function openDataset(dataset){selected=dataset;card(machine())?.querySelector('[data-storage-datasets]').after(q('[data-dataset-files]'));void run(async()=>{await browse();q('[data-dataset-files]').scrollIntoView({block:'nearest',behavior:'smooth'});});}
+  // The files of a dataset open right under its row; pressing 浏览 again folds them away.
+  function markOpen(){for(const button of section.querySelectorAll('[data-dataset-open]')){const open=!!selected&&button.dataset.datasetOpen===selected&&button.closest('[data-storage-machine]')?.dataset.storageMachine===machine();button.setAttribute('aria-expanded',String(open));button.textContent=open?'收起':'浏览';}}
+  function closeBrowse(){const back=[...section.querySelectorAll('[data-dataset-open]')].find(button=>button.dataset.datasetOpen===selected),held=q('[data-dataset-files]').contains(document.activeElement);arm({user:true});selected='';q('[data-dataset-files]').hidden=true;markOpen();if(held)back?.focus({preventScroll:true});}
+  async function browse(target='.',next=false){
+    const token=operationTurn,list=q('[data-dataset-file-list]'),deeper=target.length-path.length,named=()=>{q('[data-dataset-current]').textContent=selected+(path==='.'?'':' / '+path);};
+    const first=q('[data-dataset-files]').hidden;path=target;list.setAttribute('aria-busy','true');
+    // The section opens with its files in it; only a slow answer shows it waiting.
+    const show=()=>{arm({user:true});named();q('[data-dataset-files]').hidden=false;},slow=first?setTimeout(()=>{if(token===operationTurn&&selected){show();patch(list,'<p class="storage-empty">读取中…</p>');}},280):0;
+    try{
+      const page=await store.call('files.list',{...scope(),path,limit:1000,...(next&&cursor?{cursor}:{})});if(token!==operationTurn||!selected)return;
+      clearTimeout(slow);cursor=page.hasMore?page.nextCursor:null;if(first)show();else{arm({user:true,dir:next?0:Math.sign(deeper)});named();}
+      const html=(page.entries||[]).filter(row=>['file','directory'].includes(row.type)).map(row=>`<button type="button" class="pr-file dr-file" data-path="${esc(filePath(path,row.name))}" data-file-path="${esc(filePath(path,row.name))}" data-file-type="${row.type}"><span class="pr-file-name mono">${esc(row.name)}${row.type==='directory'?'/':''}</span><span class="pr-file-size">${row.type==='file'?transferBytes(row.size):'目录'}</span><span class="pr-file-get">${row.type==='file'?'下载':'打开'}</span></button>`).join('');
+      if(next)list.insertAdjacentHTML('beforeend',html);else patch(list,html||'<p class="storage-empty">空目录。</p>');
+      q('#dataset-file-up').hidden=path==='.';q('#dataset-file-more').hidden=!cursor;q('[name=upload-dataset]').value=selected;
+    }catch(error){clearTimeout(slow);if(token===operationTurn&&first&&selected)show();if(token===operationTurn&&!next)patch(list,'<p class="storage-empty">文件列表未知，请重试。</p>');throw error;}
+    finally{list.removeAttribute('aria-busy');}
+  }
+  function openDataset(dataset){
+    if(selected===dataset&&!q('[data-dataset-files]').hidden){closeBrowse();return;}
+    const files=q('[data-dataset-files]'),place=card(machine())?.querySelector('[data-storage-datasets]'),row=[...place?.querySelectorAll('[data-dataset-row]')||[]].find(node=>node.dataset.datasetRow===dataset);
+    arm({user:true});if(!files.hidden)leaving(files);files.hidden=true;selected=dataset;path='.';if(row)row.after(files);else place?.append(files);markOpen();
+    void run(async()=>{await browse();bring(files,{block:'nearest',behavior:reducedMotion()?'instant':'smooth'});});
+  }
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();
     section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}<div class="dr-gauges">${machines.map(row=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div><div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div></button>`).join('')}</div>
@@ -168,7 +192,7 @@ export function datasetsUI(store,toast){
         <section><div class="dr-toolbar"><h2>按人汇总</h2><span class="dr-flex"></span>${copyHelp('按人汇总','每人名下的项目（按创建人，含回收站里尚未清空的项目）加上本人的镜像与容器引擎，合计这台服务器所有数据盘。有盘未开启项目记账时标至少。')}</div>
         <div class="dr-rows" data-storage-owners></div></section></div>
       </article>`).join('')}</div>
-      <section class="dr-browse" data-dataset-files hidden><div class="dr-toolbar"><h2 class="mono" data-dataset-current></h2><span class="dr-flex"></span><button type="button" class="jr-link" id="dataset-file-up" hidden>← 上一级</button><button type="button" class="jr-link" data-browse-close>收起</button></div><div class="dr-files" data-dataset-file-list></div><button type="button" class="jr-btn ghost" id="dataset-file-more" hidden>下一页</button></section>
+      <div class="fold" data-fold="dataset-files" data-guest data-dataset-files hidden><section class="dr-browse"><div class="dr-toolbar"><h2 class="mono" data-dataset-current></h2><span class="dr-flex"></span><button type="button" class="jr-link" id="dataset-file-up" hidden>← 上一级</button></div><div class="dr-files" data-dataset-file-list></div><button type="button" class="jr-btn ghost" id="dataset-file-more" hidden>下一页</button></section></div>
       <p class="dr-status" data-dataset-status role="status"></p>
       <dialog class="pr-sheet" id="dataset-upload" aria-label="上传数据集"><div class="pr-sheet-in">${sheetHead('上传数据集','到 <span data-upload-to></span>')}
         <form id="dataset-upload-form"><label hidden>服务器<select name="dataset-machine">${machines.map(row=>`<option value="${esc(row.id)}">${esc(row.id)}</option>`).join('')}</select></label>
@@ -183,7 +207,7 @@ export function datasetsUI(store,toast){
       const owner=store.data?.users?.find(u=>u.id===row.userId);
       showDataset(dataset,row.mode==='merge'?{}:{uploadedBy:row.userId,ownerName:owner?.name,modifiedAt:row.finishedAt||Date.now()/1000},id);
     },toast});
-    q('[name=dataset-machine]').addEventListener('change',()=>{operationTurn++;busy=false;upload.reset();selected='';q('[data-dataset-files]').hidden=true;q('[data-dataset-file-list]').replaceChildren();status('');showMachine();controls();});
+    q('[name=dataset-machine]').addEventListener('change',()=>{operationTurn++;busy=false;upload.reset();selected='';q('[data-dataset-files]').hidden=true;q('[data-dataset-file-list]').replaceChildren();markOpen();status('');showMachine();controls();});
     for(const dialog of section.querySelectorAll('dialog'))dialog.addEventListener('cancel',event=>{event.preventDefault();closeSheet(dialog);});
     upload=datasetUploadUI(q('#dataset-upload-form'),{store,machine,run,status,showDataset,toast,
       exists:dataset=>[...card(machine())?.querySelectorAll('[data-dataset-row]')||[]].some(row=>row.dataset.datasetRow===dataset)});
@@ -192,7 +216,6 @@ export function datasetsUI(store,toast){
       if(b.hasAttribute('data-sheet-close'))return void closeSheet(b.closest('dialog'));
       if(b.hasAttribute('data-pick-files'))return void q('[name=upload-files]').click();
       if(b.hasAttribute('data-pick-folder'))return void q('[name=upload-folder]').click();
-      if(b.hasAttribute('data-browse-close')){selected='';q('[data-dataset-files]').hidden=true;return;}
       const target=b.closest('[data-storage-machine]')?.dataset.storageMachine;
       if(b.hasAttribute('data-storage-local-import')||b.hasAttribute('data-upload-local')){if(target)selectMachine(target);if(b.closest('#dataset-upload'))closeSheet(q('#dataset-upload'));openSheet(q('#dr-local-import-sheet'));localImport?.open();return;}
       if(b.hasAttribute('data-storage-refresh'))return void loadCard(target,true);
@@ -200,7 +223,7 @@ export function datasetsUI(store,toast){
       if(b.dataset.storageProject)return document.dispatchEvent(new CustomEvent('gpuq-open-project',{detail:{userId:store.principal.userId,authGeneration:store.authGeneration,machine:target,project:b.dataset.storageProject,ownerId:b.dataset.ownerId}}));
       if(b.dataset.datasetOpen)return openDataset(b.dataset.datasetOpen);
       if(b.dataset.datasetDownload)return void run(()=>downloadBrowserPath((...args)=>store.call(...args),{machine:machine(),area:'dataset',dataset:b.dataset.datasetDownload},'.',{directory:true,onRoute:status,onProgress:row=>status(row.path+' · '+row.offset+' / '+row.size)}));
-      if(b.dataset.datasetDelete){const dataset=b.dataset.datasetDelete;return void confirmSheet({title:`删除 ${dataset}？`,body:'所有人共用这个数据集。删除后在回收站保留 7 天，正在用它的任务可能受影响。',action:'删除',run:()=>{void run(async current=>{const cache='dataset-delete:'+store.principal.userId+':'+machine()+':'+dataset,key=sessionStorage.getItem(cache)||crypto.randomUUID();sessionStorage.setItem(cache,key);status('正在删除…');const result=await store.call('datasets.delete',{machine:machine(),dataset,key});if(!current())return;if(result.state==='TRASHED'){sessionStorage.removeItem(cache);b.closest('[data-dataset-row]')?.remove();if(selected===dataset){selected='';q('[data-dataset-files]').hidden=true;}status('已删除，7 天内可在回收站恢复。');toast('已移到回收站');}else status('结果未知，请按原编号查询：'+key);});}});}
+      if(b.dataset.datasetDelete){const dataset=b.dataset.datasetDelete;return void confirmSheet({title:`删除 ${dataset}？`,body:'所有人共用这个数据集。删除后在回收站保留 7 天，正在用它的任务可能受影响。',action:'删除',run:()=>{void run(async current=>{const cache='dataset-delete:'+store.principal.userId+':'+machine()+':'+dataset,key=sessionStorage.getItem(cache)||crypto.randomUUID();sessionStorage.setItem(cache,key);status('正在删除…');const result=await store.call('datasets.delete',{machine:machine(),dataset,key});if(!current())return;if(result.state==='TRASHED'){sessionStorage.removeItem(cache);arm({user:true});const row=[...section.querySelectorAll('[data-dataset-row]')].find(node=>node.dataset.datasetRow===dataset&&node.isConnected&&node.closest('[data-storage-machine]').dataset.storageMachine===machine());if(selected===dataset)closeBrowse();if(row){leaving(row);row.remove();}status('已删除，7 天内可在回收站恢复。');toast('已移到回收站');}else status('结果未知，请按原编号查询：'+key);});}});}
       if(b.dataset.filePath)return void run(()=>b.dataset.fileType==='directory'?browse(b.dataset.filePath):downloadBrowserPath((...args)=>store.call(...args),scope(),b.dataset.filePath,{onRoute:status,onProgress:row=>status(row.path+' · '+row.offset+' / '+row.size)}));
       if(b.id==='dataset-file-up')return void run(()=>browse(path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.'));
       if(b.id==='dataset-file-more')return void run(()=>browse(path,true));
@@ -208,6 +231,7 @@ export function datasetsUI(store,toast){
 
   }
   document.addEventListener('gpuq-open-dataset',event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||!q('[name=dataset-machine]'))return;if(busy){toast('请等待当前数据操作完成，再打开数据集。');return;}selectMachine(detail.machine);openDataset(detail.dataset);});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&selected&&!section.hidden&&!q('[data-dataset-files]').hidden&&!document.querySelector('dialog[open],details[open]>summary:focus'))closeBrowse();});
   return ()=>{
     const next=JSON.stringify([store.authGeneration,store.principal?.userId]),machines=usableMachines(store),ids=machines.map(row=>row.id).join(',');
     if(next!==identity||ids!==machineIds||!q('[name=dataset-machine]')){identity=next;machineIds=ids;turn++;operationTurn++;busy=false;active=false;build(machines);showMachine();}

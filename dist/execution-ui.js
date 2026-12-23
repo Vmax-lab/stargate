@@ -14,8 +14,10 @@ import {installTaskLabelEditor,taskLabelEditorHTML} from './task-display-ui.js';
 import {createProjectManagement,projectSelectHTML} from './project-management-ui.js';
 import {escapeUI as escape,jobOverviewHTML,stateHTML,personalQuotaReadout,usableMachines,borrowedMachine,BORROWED_NOTE,taskMissionUI,infoHTML,discloseInfo,projectEnvironmentLabel,createProjectActivity} from './workbench-ui.js';
 import {trainingStorageMessage,trainingSelectionHTML} from './training-storage-ui.js';
-import {revealSheet,dismissSheet,sharedObject} from './motion-ui.js';
-import {openSheet,closeSheet} from './sheet-ui.js';
+import {dismissSheet,sharedObject} from './motion-ui.js';
+import {openSheet,closeSheet,afterExit} from './sheet-ui.js';
+import {patch} from './patch-ui.js';
+import {arm,bring} from './flow-ui.js';
 import {createTaskNotesUI} from './task-notes-ui.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -124,7 +126,7 @@ export function executionUI(store,refresh,toast){
   installTaskLabelEditor(store,{toast,refresh});
   const jobHeading=id=>[...document.querySelectorAll('[data-workbench-job]')].find(row=>row.dataset.workbenchJob===id)?.querySelector('.wb-job-heading');
   const overviewWithLabels=(job,options)=>resultAccess.markup(job)+jobOverviewHTML(job,options)+taskLabelEditorHTML(job,store.principal);
-  const diagnostics=createJobDiagnostics(store,()=>log,toast,{drawer:true,header:job=>`<span class="sheet-object">${stateHTML(job,false)}<span>${escape(job.name||'训练详情')}</span></span>`,reveal:(dialog,job,origin)=>{sharedObject(origin||jobHeading(job.id),dialog.querySelector('.sheet-object'));revealSheet(dialog,{drilldown:true});},dismiss:dialog=>dismissSheet(dialog,{drilldown:true,target:jobHeading(focusedJob)}),overview:job=>overviewWithLabels(job,{owned:!!store.principal,schedulingHTML:allocationSummary(job)+placementSummary(job)+`<span>排队优先级：${escape(priorityRankLabel(job))}</span>`+schedulingSummary(job)+`<span>${escape(schedulingContractLabel(job.schedulerPolicy??{yield_policy:job.yieldPolicy,restart_policy:job.restartPolicy}))}</span><span>状态：${escape(job.schedulerState||'未提供')}</span><span>更新于 ${escape(sampleTime(job.schedulerCheckedAt))}</span>`}),output:showOutput,notes:showNotes,onCompletion:(value,job)=>resultAccess.accept(job,value),onView:next=>{if(next!=='notes')notes?.sync(false,true);}});
+  const diagnostics=createJobDiagnostics(store,()=>log,toast,{drawer:true,header:job=>`<span class="sheet-object">${stateHTML(job,false)}<span>${escape(job.name||'训练详情')}</span></span>`,reveal:(dialog,job,origin)=>{sharedObject(origin||jobHeading(job.id),dialog.querySelector('.sheet-object'));},dismiss:dialog=>dismissSheet(dialog,{target:jobHeading(focusedJob)}),overview:job=>overviewWithLabels(job,{owned:!!store.principal,schedulingHTML:allocationSummary(job)+placementSummary(job)+`<span>排队优先级：${escape(priorityRankLabel(job))}</span>`+schedulingSummary(job)+`<span>${escape(schedulingContractLabel(job.schedulerPolicy??{yield_policy:job.yieldPolicy,restart_policy:job.restartPolicy}))}</span><span>状态：${escape(job.schedulerState||'未提供')}</span><span>更新于 ${escape(sampleTime(job.schedulerCheckedAt))}</span>`}),output:showOutput,notes:showNotes,onCompletion:(value,job)=>resultAccess.accept(job,value),onView:next=>{if(next!=='notes')notes?.sync(false,true);}});
   const call=(operation,args)=>store.call(operation,{...(projectOwner?{ownerId:projectOwner}:{}),...args}),query=selector=>section?.querySelector(selector)||submitDialog?.querySelector(selector)||settingsDialog?.querySelector(selector)||log?.querySelector(selector);
   const context=()=>({machine,...(project?{project,...(projectOwner?{ownerId:projectOwner}:{})}:{})}),currentProject=()=>catalog.find(item=>item.project===project&&(!projectOwner||item.ownerId===projectOwner));
   const projectReadKey=()=>JSON.stringify([store.authGeneration,actor,machine,projectOwner,project]);
@@ -197,9 +199,11 @@ export function executionUI(store,refresh,toast){
   }
   function notifyContext(){document.dispatchEvent(new CustomEvent('gpuq-workspace-context',{detail:{userId:actor,...context()}}));}
   const reduced=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
-  function showSheet(dialog,options={}){if(dialog.open)return;dialog.showModal();if(dialog===submitDialog||dialog===settingsDialog){activateProjectActivity();}revealSheet(dialog,options);}
-  function closeSettings(){if(!settingsSource)return;const source=settingsSource;settingsSource=null;source.append(...settingsDialog.querySelector('.sheet-scroll').children);source.open=false;settingsDialog.close();}
-  function settings(source){closeSettings();settingsSource=source;settingsDialog.querySelector('h2').textContent=source.querySelector('summary').textContent;for(const control of source.querySelectorAll('input,select,textarea'))control.setAttribute('form','train-form');settingsDialog.querySelector('.sheet-scroll').append(...[...source.children].filter(child=>child.tagName!=='SUMMARY'));showSheet(settingsDialog,{drilldown:true});}
+  function showSheet(dialog){if(dialog.open)return;dialog.showModal();if(dialog===submitDialog||dialog===settingsDialog){activateProjectActivity();}}
+  // The fields go back into the form once the sheet has gone, or at once when another group is opened first.
+  let giveBack=null;
+  function closeSettings(){if(!settingsSource)return;const source=settingsSource,fields=[...settingsDialog.querySelector('.sheet-scroll').children];settingsSource=null;source.open=false;giveBack=()=>{giveBack=null;source.append(...fields);};settingsDialog.close();void afterExit(settingsDialog,()=>giveBack?.());}
+  function settings(source){closeSettings();giveBack?.();settingsSource=source;settingsDialog.querySelector('h2').textContent=source.querySelector('summary').textContent;for(const control of source.querySelectorAll('input,select,textarea'))control.setAttribute('form','train-form');settingsDialog.querySelector('.sheet-scroll').append(...[...source.children].filter(child=>child.tagName!=='SUMMARY'));showSheet(settingsDialog);}
   function adaptWorkspace(){
     for(const name of ['machine','project'])query('[name=workspace-'+name+']').id='context-'+name;
     section.querySelector('.workspace-context-heading').querySelector('.eyebrow').textContent='代码与环境';
@@ -225,7 +229,7 @@ export function executionUI(store,refresh,toast){
     submitDialog.addEventListener('close',()=>{if(submitDialog.open)return;submitSelection.invalidate();closeSettings();panel.open=false;});
     submitDialog.addEventListener('cancel',event=>{event.preventDefault();submitSelection.invalidate();closeSettings();dismissSheet(submitDialog);});
     settingsDialog=document.createElement('dialog');settingsDialog.id='work-submit-panel';settingsDialog.className='work-sheet settings-sheet';settingsDialog.setAttribute('aria-labelledby','submit-panel-title');settingsDialog.innerHTML='<header class="sheet-header glass"><h2 id="submit-panel-title">提交设置</h2><button class="button quiet" id="close-submit-panel" type="button">返回提交</button></header><div class="sheet-scroll"></div>';document.body.append(settingsDialog);
-    settingsDialog.addEventListener('cancel',event=>{event.preventDefault();dismissSheet(settingsDialog,{drilldown:true});closeSettings();});settingsDialog.addEventListener('close',()=>{if(!settingsDialog.open)closeSettings();});
+    settingsDialog.addEventListener('cancel',event=>{event.preventDefault();dismissSheet(settingsDialog);closeSettings();});settingsDialog.addEventListener('close',()=>{if(!settingsDialog.open)closeSettings();});
     for(const detail of train.querySelectorAll('.training-advanced>details'))detail.querySelector('summary').addEventListener('click',event=>{event.preventDefault();settings(detail);});
     const jobs=document.createElement('section');jobs.className='wb-jobs';jobs.hidden=true;jobs.setAttribute('aria-label','我的训练');
     // Approved project room: the project name and switch on top, then 终端 / 文件 / 设置.
@@ -275,8 +279,8 @@ export function executionUI(store,refresh,toast){
     const retryAllowed=!operationBusy&&store.production&&store.data?.executionEnabled===true&&!maintenanceFor(store.data?.operationalMaintenance,receipt.args.machine),errorClass=receipt.maintenance?'maintenance-held':'form-error';
     const job=receipt.job,word={pending:'正在提交',confirmed:'已提交',unknown:'提交结果待确认',rejected:'未提交'}[receipt.status];
     const selection=receipt.status==='confirmed'&&receipt.args.machine==='auto'?trainingSelectionHTML(job):'';
-    const sheet=query('#submit-receipt-actions');if(sheet)sheet.innerHTML=`${selection}${receipt.error?`<p class="${errorClass}">${escape(receipt.error)}</p>`:''}${receipt.status==='unknown'?`<button class="button quiet" type="button" data-receipt-refresh ${operationBusy?'disabled':''}>刷新核对</button><button class="button quiet" type="button" data-receipt-retry ${retryAllowed?'':'disabled'}>原样重试</button>`:receipt.status==='confirmed'?'<button class="button quiet" type="button" data-receipt-new-draft>再次使用配置</button>':''}`;
-    root.innerHTML=`<div><strong>${word}</strong><span>${escape(job?.machine||(receipt.args.machine==='auto'?'自动选机':receipt.args.machine))} · ${escape(receipt.args.name)}${job?.createdAt?' · '+escape(sampleTime(job.createdAt)):''}${job?.id?' · '+escape(job.id.slice(0,8)):''}</span>${selection}${receipt.error?`<p class="${errorClass}">${escape(receipt.error)}</p>`:''}</div><div class="job-acts">${job?.id?`<button class="button quiet" type="button" data-job-detail="${escape(job.id)}">查看任务</button><button class="button quiet" type="button" id="submission-new-draft">再次使用配置</button>`:''}${receipt.status==='unknown'?`<button class="button quiet" type="button" id="submission-refresh" ${operationBusy?'disabled':''}>刷新核对</button><button class="button quiet" type="button" id="submission-retry" ${retryAllowed?'':'disabled'}>原样重试</button>${infoHTML('重试使用原服务器、原请求和同一个提交标识。不会重复创建同一次提交。','重试说明')}`:''}</div>`;
+    const sheet=query('#submit-receipt-actions');if(sheet)patch(sheet,`${selection}${receipt.error?`<p class="${errorClass}">${escape(receipt.error)}</p>`:''}${receipt.status==='unknown'?`<button class="button quiet" type="button" data-receipt-refresh ${operationBusy?'disabled':''}>刷新核对</button><button class="button quiet" type="button" data-receipt-retry ${retryAllowed?'':'disabled'}>原样重试</button>`:receipt.status==='confirmed'?'<button class="button quiet" type="button" data-receipt-new-draft>再次使用配置</button>':''}`);
+    patch(root,`<div><strong>${word}</strong><span>${escape(job?.machine||(receipt.args.machine==='auto'?'自动选机':receipt.args.machine))} · ${escape(receipt.args.name)}${job?.createdAt?' · '+escape(sampleTime(job.createdAt)):''}${job?.id?' · '+escape(job.id.slice(0,8)):''}</span>${selection}${receipt.error?`<p class="${errorClass}">${escape(receipt.error)}</p>`:''}</div><div class="job-acts">${job?.id?`<button class="button quiet" type="button" data-job-detail="${escape(job.id)}">查看任务</button><button class="button quiet" type="button" id="submission-new-draft">再次使用配置</button>`:''}${receipt.status==='unknown'?`<button class="button quiet" type="button" id="submission-refresh" ${operationBusy?'disabled':''}>刷新核对</button><button class="button quiet" type="button" id="submission-retry" ${retryAllowed?'':'disabled'}>原样重试</button>${infoHTML('重试使用原服务器、原请求和同一个提交标识。不会重复创建同一次提交。','重试说明')}`:''}</div>`);
     updatePreflight();
   }
   async function submitRequest(args){
@@ -324,13 +328,13 @@ export function executionUI(store,refresh,toast){
     if(automatic)rows[0]=['训练服务器','自动选择 · 开发仍在 '+machine,authorized];
     const unavailable=trainingUnavailable(store.data?.gpuq,trainingHosts());
     if(unavailable)rows.unshift(['等待调度','节点状态更新后继续',true]);
-    query('#submit-check-list').innerHTML=rows.map(([label,text,ok])=>`<li><span class="what">${escape(label)}<small>${escape(text)}</small></span></li>`).join('');
+    patch(query('#submit-check-list'),rows.map(([label,text])=>`<li><span class="what">${escape(label)}<small>${escape(text)}</small></span></li>`).join(''));
     const entry=maintenanceFor(store.data?.operationalMaintenance,machine);
     let maintenance=query('#submit-maintenance');if(!maintenance){maintenance=document.createElement('div');maintenance.id='submit-maintenance';query('#train-form .sheet-scroll').prepend(maintenance);}
     maintenance.hidden=!entry;
-    if(entry){const alternatives=projectMachines().filter(item=>!maintenanceFor(store.data?.operationalMaintenance,item.id));maintenance.innerHTML=`<p><span class="maintenance-pause" aria-hidden="true"></span> ${escape(store.data.operationalMaintenance.global?'全平台':machine)}维护中 · 自 ${escape(maintenanceTime(entry.since))}</p><p>${escape(entry.reason)}</p>${maintenanceInfoHTML("换机后请检查代码、环境和数据。不会自动提交。","换机说明")}${alternatives.length?`<label>改用其他服务器<select id="submit-maintenance-machine" aria-label="选择其他服务器">${alternatives.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('')}</select></label><button type="button" class="button" id="submit-maintenance-switch">改用其他服务器</button>`:'<p>没有其他可用服务器。</p>'}`;}
+    if(entry){const alternatives=projectMachines().filter(item=>!maintenanceFor(store.data?.operationalMaintenance,item.id));patch(maintenance,`<p><span class="maintenance-pause" aria-hidden="true"></span> ${escape(store.data.operationalMaintenance.global?'全平台':machine)}维护中 · 自 ${escape(maintenanceTime(entry.since))}</p><p>${escape(entry.reason)}</p>${maintenanceInfoHTML("换机后请检查代码、环境和数据。不会自动提交。","换机说明")}${alternatives.length?`<label>改用其他服务器<select id="submit-maintenance-machine" aria-label="选择其他服务器">${alternatives.map(item=>`<option value="${escape(item.id)}">${escape(item.id)}</option>`).join('')}</select></label><button type="button" class="button" id="submit-maintenance-switch">改用其他服务器</button>`:'<p>没有其他可用服务器。</p>'}`);}
     query('#submit-summary').textContent=submitReceipt?.actor===receiptActor()&&submitReceipt.status==='rejected'?'未提交':entry?'维护中，暂停提交':unavailable?'等待调度':submitReceipt?.actor===receiptActor()&&['pending','unknown'].includes(submitReceipt.status)?(submitReceipt.status==='pending'?'正在提交':'提交结果待确认'):acceptedDraft&&submitReceipt?.job?'已提交 · '+submitReceipt.job.machine+' · '+submitReceipt.job.id.slice(0,8):automatic?'自动选机 · 排队':'提交到 '+machine;
-    const prefill=query('#submit-prefill');prefill.hidden=!parsedTarget;if(parsedTarget)prefill.innerHTML=`<span>已预填 · ${escape(parsedTarget.machine)} / ${escape(parsedTarget.project||'选择项目')}</span>${infoHTML('识别只预填配置，不会提交训练。目标改变后，需明确改用当前目标。','预填说明')}<button type="button" class="button quiet" id="clear-training-prefill">改用当前目标</button>`;
+    const prefill=query('#submit-prefill');prefill.hidden=!parsedTarget;if(parsedTarget)patch(prefill,`<span>已预填 · ${escape(parsedTarget.machine)} / ${escape(parsedTarget.project||'选择项目')}</span>${infoHTML('识别只预填配置，不会提交训练。目标改变后，需明确改用当前目标。','预填说明')}<button type="button" class="button quiet" id="clear-training-prefill">改用当前目标</button>`);
     const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'",get=name=>query(`[name=${name}]`).value;
     const choice=trainingCards();
     showCapHint(query('#training-server-cap'),projectHint(store,query('#train-form'),choice,automatic?'auto':machine,borrowedTarget(),acceptedDraft&&submitReceipt?.job));
@@ -450,7 +454,7 @@ export function executionUI(store,refresh,toast){
     const entries=directoryEntries(),selected=entries.find(item=>item.machine===machine&&item.info.project===project&&(!projectOwner||item.info.ownerId===projectOwner));
     const value=selected?projectDirectoryValue(selected,entries,machine):'';
     const usable=projectMachines(),limits=store.users.find(user=>user.id===actor)?.limits||{},list=query('#pr-usable');
-    if(list){query('.pr-room').classList.toggle('pr-none',!usable.length);query('#pr-no-server').hidden=!!usable.length;list.hidden=!usable.length||store.principal.role==='admin';list.innerHTML='<span>可用服务器</span>'+usable.map(item=>`<span><span class="mono">${escape(item.id)}</span> ${escape(limits[item.id])} 张</span>`).join('');}
+    if(list){query('.pr-room').classList.toggle('pr-none',!usable.length);query('#pr-no-server').hidden=!!usable.length;list.hidden=!usable.length||store.principal.role==='admin';patch(list,'<span>可用服务器</span>'+usable.map(item=>`<span data-key="${escape(item.id)}"><span class="mono">${escape(item.id)}</span> ${escape(limits[item.id])} 张</span>`).join(''));}
     const title=query('#pr-name');if(title){title.textContent=selected?(selected.info.displayName||selected.info.project):usable.length?'选择项目':'还没有开通服务器';query('#pr-srv').textContent=selected?selected.machine.replace(/^amax-/,''):'';const where=query('#personal-terminal-title');if(where)where.textContent=selected?selected.machine.replace(/^amax-/,'')+' · '+selected.info.project:'开发终端';}
     query('[name=workspace-project]').innerHTML=projectSelectHTML(entries.map(entry=>({...entry.info,machine:entry.machine,selectionValue:projectDirectoryValue(entry,entries,machine)})),value,projectManagement?.includeArchived(),projectEnvironmentLabel);
     query('[name=workspace-project]').value=value;
@@ -542,20 +546,24 @@ export function executionUI(store,refresh,toast){
   function fileContext(){const target=assertContext();const area=query('[name=file-area]').value;if(area==='code')return {...target,area};const runId=query('[name=file-run-id]').value.trim();if(!uuidPattern.test(runId))throw Error('请选择本项目任务，或输入完整任务 ID。');const job=store.jobs.find(job=>job.id===runId);return {...target,...(job?{ownerId:job.ownerId||job.userId}:{}),area:'output',runId};}
   function resultJob(){const id=query('[name=file-run-id]')?.value,job=ownJobs().find(row=>row.id===id&&row.machine===machine&&row.project===project);return resultAccess.allowed(job)?job:null;}
   function outputSelectionJob(){const id=query('[name=file-run-id]')?.value;return ownJobs().find(row=>row.id===id&&row.machine===machine&&row.project===project);}
-  function stopFileRead(){fileReadTurn++;fileReadController?.abort();fileReadController=null;resultFilePath=null;const tree=query('#workspace-output-files');if(tree){tree.hidden=true;tree.replaceChildren();}const copy=query('#workspace-pull-command');if(copy)copy.hidden=true;const result=query('#workspace-result');if(result)result.hidden=false;}
+  // The listing on show stays, dimmed, until the next one arrives; `clear` is for another project or area.
+  let listedPath='.';
+  function stopFileRead({clear=true}={}){fileReadTurn++;fileReadController?.abort();fileReadController=null;resultFilePath=null;const tree=query('#workspace-output-files');if(tree){tree.removeAttribute('aria-busy');if(clear){tree.hidden=true;tree.replaceChildren();listedPath='.';}}const copy=query('#workspace-pull-command');if(copy)copy.hidden=true;const result=query('#workspace-result');if(result)result.hidden=false;}
   function codeFilesHTML(entries,directory){
     const size=value=>Number.isSafeInteger(value)&&value>=0?(value>=1024**2?(value/1024**2).toFixed(1)+' MB':value>=1024?(value/1024).toFixed(1)+' KB':value+' B'):'未知';
     const rows=entries.filter(row=>['file','directory'].includes(row?.type)).map(row=>{const path=directory==='.'?row.name:directory+'/'+row.name,folder=row.type==='directory';
-      return `<div class="pr-file"><button type="button" class="pr-file-name mono" data-code-path="${escape(path)}" data-code-type="${folder?'directory':'file'}">${escape(row.name)}${folder?'/':''}</button><span class="pr-file-size">${folder?'目录':size(row.size)}</span>${folder?'<span></span>':`<button type="button" class="pr-file-get" data-code-download="${escape(path)}">下载</button>`}</div>`;});
-    if(directory!=='.')rows.unshift(`<div class="pr-file"><button type="button" class="pr-file-name mono" data-code-path="${escape(directory.includes('/')?directory.slice(0,directory.lastIndexOf('/')):'.')}" data-code-type="directory">← 上一级</button><span></span><span></span></div>`);
+      return `<div class="pr-file" data-path="${escape(path)}"><button type="button" class="pr-file-name mono" data-code-path="${escape(path)}" data-code-type="${folder?'directory':'file'}">${escape(row.name)}${folder?'/':''}</button><span class="pr-file-size">${folder?'目录':size(row.size)}</span>${folder?'<span></span>':`<button type="button" class="pr-file-get" data-code-download="${escape(path)}">下载</button>`}</div>`;});
+    if(directory!=='.')rows.unshift(`<div class="pr-file" data-key="up"><button type="button" class="pr-file-name mono" data-code-path="${escape(directory.includes('/')?directory.slice(0,directory.lastIndexOf('/')):'.')}" data-code-type="directory">← 上一级</button><span></span><span></span></div>`);
     return rows.join('')||'<p class="pr-file-empty">目录是空的。把文件拖进来就上传。</p>';
   }
   async function listFiles(){
-    stopFileRead();const target=fileContext(),path=query('[name=file-path]').value||'.',token=currentToken(),turn=fileReadTurn,controller=new AbortController();fileReadController=controller;
-    const result=await store.call('files.list',{...target,path},{signal:controller.signal});
+    const target=fileContext(),path=query('[name=file-path]').value||'.',tree=query('#workspace-output-files');stopFileRead({clear:tree.hidden});const token=currentToken(),turn=fileReadTurn,controller=new AbortController();fileReadController=controller;
+    tree.setAttribute('aria-busy','true');
+    let result;try{result=await store.call('files.list',{...target,path},{signal:controller.signal});}catch(error){if(turn===fileReadTurn){tree.hidden=true;tree.replaceChildren();}throw error;}finally{if(turn===fileReadTurn)tree.removeAttribute('aria-busy');}
     if(controller.signal.aborted||turn!==fileReadTurn||token!==currentToken()||target.area==='output'&&query('[name=file-run-id]').value!==target.runId)return;
-    if(target.area==='output'&&(resultJob()||deletableResultJob(store,outputSelectionJob()))){query('#workspace-output-files').innerHTML=resultFilesHTML(result.entries,path,{deletable:deletableResultJob(store,outputSelectionJob())});query('#workspace-output-files').hidden=false;query('#workspace-result').textContent='';query('#workspace-result').hidden=true;query('#workspace-pull-command').hidden=!resultJob();query('#workspace-pull-command').disabled=true;}
-    else{query('#workspace-output-files').innerHTML=codeFilesHTML(result.entries,path);query('#workspace-output-files').hidden=false;query('#workspace-result').hidden=false;query('#workspace-result').textContent=(path==='.'?'/workspace':'/workspace/'+path)+' · '+result.entries.length+' 项';}
+    arm({user:true,dir:tree.hidden?0:Math.sign(path.length-listedPath.length)});listedPath=path;
+    if(target.area==='output'&&(resultJob()||deletableResultJob(store,outputSelectionJob()))){patch(tree,resultFilesHTML(result.entries,path,{deletable:deletableResultJob(store,outputSelectionJob())}));query('#workspace-output-files').hidden=false;query('#workspace-result').textContent='';query('#workspace-result').hidden=true;query('#workspace-pull-command').hidden=!resultJob();query('#workspace-pull-command').disabled=true;}
+    else{patch(tree,codeFilesHTML(result.entries,path));query('#workspace-output-files').hidden=false;query('#workspace-result').hidden=false;query('#workspace-result').textContent=(path==='.'?'/workspace':'/workspace/'+path)+' · '+result.entries.length+' 项';}
   }
   document.addEventListener('click',event=>{
     const button=event.target.closest('button');if(!button||button.disabled)return;
@@ -566,13 +574,13 @@ export function executionUI(store,refresh,toast){
     if(button.id==='open-submit'){if(!submissionMode())return;submitSelection.invalidate();if(submitDialog)query('#train-panel').open=true;return;}
     if(button.id==='submit-maintenance-switch'){const target=query('#submit-maintenance-machine')?.value;if(target&&projectMachines().some(item=>item.id===target)&&!maintenanceFor(store.data?.operationalMaintenance,target))guarded(button,async()=>{await selectMachine(target);updatePreflight();toast('已按你的选择换机。请检查项目和训练参数后提交。');});return;}
     if(button.id==='close-submit'){submitSelection.invalidate();dismissSheet(submitDialog);return;}
-    if(button.id==='close-submit-panel'){dismissSheet(settingsDialog,{drilldown:true});closeSettings();updatePreflight();return;}
+    if(button.id==='close-submit-panel'){dismissSheet(settingsDialog);closeSettings();updatePreflight();return;}
     if(button.id==='submit-check-refresh'){document.querySelector('#refresh-state').click();if(project)loadProjectStatus();updatePreflight();return;}
     if(button.id==='copy-submit-command'){navigator.clipboard.writeText(query('#submit-command').textContent).then(()=>toast('完整命令已复制。'),()=>toast('复制失败；请选中命令手动复制。'));return;}
     if(button.dataset.jobDetail){focusedJob=button.dataset.jobDetail;document.dispatchEvent(new CustomEvent('gpuq-focused-job',{detail:{id:focusedJob}}));guarded(button,()=>diagnostics.openLogs(focusedJob,button.dataset.jobView||'overview',jobHeading(focusedJob)));return;}
     if(button.dataset.jobLogs){focusedJob=button.dataset.jobLogs;guarded(button,()=>diagnostics.openLogs(focusedJob,'logs',jobHeading(focusedJob)));}
     if(button.dataset.jobCancel)guarded(button,async()=>{await call('jobs.cancel',{jobId:button.dataset.jobCancel});refresh();toast('已请求取消；等待服务器确认停止。');});
-    if(button.id==='close-job-log')dismissSheet(log,{drilldown:true,target:jobHeading(focusedJob)});
+    if(button.id==='close-job-log')dismissSheet(log,{target:jobHeading(focusedJob)});
     if(button.id==='projects-refresh'){activateProjectActivity();projectManagement?.invalidate();void loadDirectory().then(()=>loadProjectStatus(true));if(query('#project-disk-quota').open)void loadDiskQuota(true);}
     if(button.id==='project-network-check')guarded(button,async()=>{const target=context(),token=currentToken(),result=await call('projects.status',{...target,diagnoseNetwork:true});if(token!==currentToken())return;query('#project-network-result').hidden=false;query('#project-network-result').textContent=result.network?JSON.stringify(result.network,null,2):'网络状态未知，请稍后重试。';});
     if(button.id==='workspace-list')guarded(button,listFiles);
@@ -694,7 +702,8 @@ export function executionUI(store,refresh,toast){
 
       }
       if(config){query('[name=training-target]').value='current';query('[name=training-candidates]').value='';resetTrainingCards(config.cards??null);query('[name=command]').value=config.command;parsedTarget={machine,project};acceptedDraft=false;updateControls();}
-      query('#train-panel').open=true;updatePreflight();
+      // Closed a moment ago, the sheet's own close event may still be on its way.
+      const panel=query('#train-panel');if(panel.open)showSheet(submitDialog);else panel.open=true;updatePreflight();
       if(origin)requestAnimationFrame(()=>{if(valid()&&submitDialog?.open)sharedObject(origin,query('#training-data-field'));});
       if(machine)loadProjectStatus();
     }catch(error){if(valid())toast(error.message);}
@@ -775,7 +784,7 @@ export function executionUI(store,refresh,toast){
     if(!entry&&detail.refresh){activateProjectActivity();await loadDirectory();if(!matches())return;entries=directoryEntries();entry=entries.find(requested);}
     if(!entry){toast('项目暂不可用，请刷新。');return;}
     await selectProject(projectDirectoryValue(entry,entries,machine));
-    if(matches()&&detail.view==='trash'&&machine===detail.machine&&project===detail.project){const trash=projectManagement.element.querySelector('.project-trash');if(trash){projectManagement.element.open=true;trash.open=true;trash.scrollIntoView({block:'nearest'});}else toast('回收站暂不可用');}
+    if(matches()&&detail.view==='trash'&&machine===detail.machine&&project===detail.project){const trash=projectManagement.element.querySelector('.project-trash');if(trash){projectManagement.element.open=true;trash.open=true;bring(trash,{block:'nearest'});}else toast('回收站暂不可用');}
     return context();
   };
   return render;

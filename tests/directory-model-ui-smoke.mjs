@@ -405,13 +405,16 @@ try{
   await page.evaluate(()=>{location.hash='jobs';});await page.locator('[data-nav=jobs][aria-current=page]').waitFor();await page.locator('#account-menu').evaluate(node=>{node.open=true;});
   await page.locator('#edit-profile').click();await page.waitForURL(identityOrigin+'/account?from=amax');
   await page.goto(origin+'/#resources');assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),RESUME_STORAGE_KEY),'/#jobs');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
-  // The top bar leads home and across, in the same order as on the other sites; the menu has one way out and names what
-  // it leaves signed in; it lands on our own signed-out page.
-  assert.equal(await page.locator('#sites-home').getAttribute('href'),identityOrigin+'/');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
-  assert.deepEqual(await page.locator('#site-menu a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null],['media',identityOrigin+'/account?from=amax#media',null],['network',identityOrigin+'/account?from=amax#network',null]]);
-  await page.locator('#site-menu>summary').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'one panel at a time');
-  await page.locator('#site-menu [aria-current]').click();assert.equal(await page.locator('#site-menu').getAttribute('open'),null,'the current site only closes the list');
-  await page.keyboard.press('Enter');assert.ok(await page.locator('#site-menu [data-site=portal]').isVisible());await page.keyboard.press('Escape');assert.ok(await page.locator('#site-menu>summary').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
+  // Top left there is only this site's own mark; the other sites, in the same order as there, are behind the avatar. The
+  // menu has one way out and names what it leaves signed in; it lands on our own signed-out page.
+  assert.equal(await page.locator('#brand').getAttribute('href'),'#resources');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
+  assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/?from=amax',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
+  assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=44),'every site is a full touch target');
+  await page.locator('#sites [aria-current]').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'the current site only closes the panel');
+  await page.keyboard.press('Enter');assert.ok(await page.locator('#sites [data-site=portal]').isVisible());// Walking to another site takes a moment; Esc meanwhile stays here, with the panel open and the keyboard where it was.
+  await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#sites [data-site=portal] img').evaluate(picture=>picture.decode());await page.locator('#sites [data-site=portal]').focus();await page.evaluate(()=>{document.activeElement.click();const walking=document.querySelectorAll('.walk').length;document.querySelector('.walk')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));if(walking!==1)throw Error('no walk');});
+  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('.walk').length,document.activeElement.dataset.site,document.querySelector('#account-menu').open]),[0,'portal',true]);await page.waitForTimeout(450);assert.equal(await page.locator('#account-menu').evaluate(menu=>menu.open),true,'and nothing is opened later');
+  await page.emulateMedia({reducedMotion:'reduce'});await page.keyboard.press('Escape');assert.ok(await page.locator('#account-menu-toggle').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，其他网站已有的登录不受影响。');
   await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);
@@ -424,7 +427,7 @@ try{
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
     assert.equal(await page.locator('.adm-lede a').count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
-    assert.equal(await page.locator('#sites-home,#site-menu').count(),0);assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
+    assert.equal(await page.locator('#sites a').count(),0);assert.ok(await page.locator('#sites').isHidden());assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
     assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
    }

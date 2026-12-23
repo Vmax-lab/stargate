@@ -15,6 +15,7 @@ import {operationalMaintenanceUI} from './maintenance-ui.js';
 import {transfersUI} from './transfers-ui.js';
 import {shellUI} from './shell-ui.js';
 import {reducedMotion} from './motion-ui.js';
+import {arm} from './flow-ui.js';
 import {copyHelp} from './copy-help-ui.js';
 import {pageForRoute,hashForPage,jobForRoute,postForRoute,returnRoute} from './navigation.js';
 import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} from './admin-ui.js';
@@ -78,6 +79,7 @@ function openPendingDetail(){
 function choosePage(route){const next=pageForRoute(route);if(!next)return;pendingPost=postForRoute(route);const job=jobForRoute(route);if(job)pendingJob=job;const hash=next==='admin'?adminHashForRoute(route):hashForPage(next);if(next===page){if(!store.principal)pendingRoute=hash;history.replaceState(null,'',hash);if(next==='admin')adminConsole.update();openPendingDetail();return;}if(!store.principal)pendingRoute=hash;shell.route(next,()=>{page=next;history.replaceState(null,'',hash);render();openPendingDetail();});}
 function defaultPage(){const route=pendingRoute||'resources';page=pageForRoute(route)||'resources';pendingRoute=null;history.replaceState(null,'',page==='admin'?adminHashForRoute(route):hashForPage(page));}
 function render(preserve=false){
+  arm();
   const logged=!!store.principal,admin=isAdmin(),u=own();
   if(logged)for(const node of document.querySelectorAll('[data-public-maintenance]')){node.textContent=store.data?.operationalMaintenance?.global?.reason||'';node.hidden=!node.textContent;}
   document.body.classList.toggle('not-admin',!admin);

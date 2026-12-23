@@ -2,7 +2,8 @@ import {maintenanceFor,restoreMaintenanceControls,disableMaintenanceControls} fr
 import {copyHelp} from './copy-help-ui.js';
 import {storageBytes} from './storage-usage.js';
 import {duration} from './dataset-upload-ui.js';
-import {keepOpen} from './keep-open.js';
+import {patch} from './patch-ui.js';
+import {arm,bring} from './flow-ui.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when=value=>{if(!value)return '时间未知';const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN'):'时间未知';};
@@ -188,44 +189,44 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     $('[data-copy-inbox]').hidden=!inbox.available||!inbox.path;
     const inboxBox=$('[data-local-inbox-list]');
     if(!inbox.available){
-      inboxBox.innerHTML=`<p class="dr-local-unavailable" data-local-inbox-reason>${esc(inbox.reason||'本节点暂不提供数据集入口。')}</p>`;
+      patch(inboxBox,`<p class="dr-local-unavailable" data-local-inbox-reason>${esc(inbox.reason||'本节点暂不提供数据集入口。')}</p>`);
     }else if(!inbox.items?.length){
-      inboxBox.innerHTML='<p class="storage-empty">入口里暂无文件夹。把数据集目录放进桌面「数据集入口」后点刷新。</p>';
+      patch(inboxBox,'<p class="storage-empty">入口里暂无文件夹。把数据集目录放进桌面「数据集入口」后点刷新。</p>');
     }else{
-      inboxBox.innerHTML=`<ul class="dr-local-sources">${inbox.items.map(item=>`<li class="dr-local-source" data-inbox-item="${esc(item.name)}">
+      patch(inboxBox,`<ul class="dr-local-sources">${inbox.items.map(item=>`<li class="dr-local-source" data-inbox-item="${esc(item.name)}">
         <div class="dr-local-source-main">
           <div class="dr-local-source-title"><strong class="mono">${esc(item.name)}</strong>${item.possiblyCopying?'<span class="dr-local-warn">可能还在拷贝</span>':''}</div>
           <p class="dr-local-meta">${esc(sizeText(item))} · 修改于 ${esc(when(item.modifiedAt))}</p>
         </div>
         <div class="dr-local-actions"><button type="button" class="jr-btn ghost" data-pick-inbox="${esc(item.name)}" data-copying="${item.possiblyCopying?'true':'false'}">导入</button></div>
-      </li>`).join('')}</ul>${inbox.complete===false?'<p class="storage-empty">部分目录暂时读不到，列表可能不全。</p>':''}`;
+      </li>`).join('')}</ul>${inbox.complete===false?'<p class="storage-empty">部分目录暂时读不到，列表可能不全。</p>':''}`);
     }
     const usbBox=$('[data-local-usb-list]');
     if(!usb.length){
-      usbBox.innerHTML='<p class="storage-empty">没找到盘。请在服务器桌面打开硬盘，再点「刷新来源」。</p>';
+      patch(usbBox,'<p class="storage-empty">没找到盘。请在服务器桌面打开硬盘，再点「刷新来源」。</p>');
     }else{
-      usbBox.innerHTML=`<ul class="dr-local-sources">${usb.map(drive=>`<li class="dr-local-source" data-usb-drive="${esc(drive.mountId)}">
+      patch(usbBox,`<ul class="dr-local-sources">${usb.map(drive=>`<li class="dr-local-source" data-usb-drive="${esc(drive.mountId)}">
         <div class="dr-local-source-main">
           <div class="dr-local-source-title"><strong class="mono">${esc(drive.name)}</strong></div>
           <p class="dr-local-meta">${Number.isFinite(drive.usedBytes)&&Number.isFinite(drive.totalBytes)?`已用 ${storageBytes(drive.usedBytes)} / ${storageBytes(drive.totalBytes)}`:'只读 U 盘'}</p>
         </div>
         <div class="dr-local-actions"><button type="button" class="jr-btn ghost" data-usb-browse="${esc(drive.mountId)}" data-usb-name="${esc(drive.name)}">浏览目录</button><button type="button" class="jr-btn ghost" data-pick-usb-root="${esc(drive.mountId)}" data-usb-name="${esc(drive.name)}">导入整盘</button></div>
-      </li>`).join('')}</ul>`;
+      </li>`).join('')}</ul>`);
     }
   }
 
   function renderUsbBrowser(listing){
-    usbBrowse=listing;
-    const box=$('[data-local-usb-browser]');if(!box)return;
+    const box=$('[data-local-usb-browser]'),before=usbBrowse;usbBrowse=listing;if(!box)return;
+    arm({user:true,dir:before?.mountId===listing.mountId&&!box.hidden?Math.sign((listing.path||'').length-(before.path||'').length):0});
     box.hidden=false;
     $('[data-local-usb-current]').textContent=listing.name+(listing.path?' / '+listing.path:'');
     $('#local-usb-up').hidden=!listing.path;
     const entries=Array.isArray(listing.entries)?listing.entries:[];
-    $('[data-local-usb-entries]').innerHTML=entries.length
+    patch($('[data-local-usb-entries]'),entries.length
       ?`<ul class="dr-local-usb-list">${entries.map(entry=>entry.type==='directory'
-        ?`<li class="dr-local-usb-row"><span class="mono">${esc(entry.name)}/</span><div class="dr-local-actions"><button type="button" class="jr-btn ghost" data-usb-enter="${esc(entry.path)}">打开</button><button type="button" class="jr-btn ghost" data-pick-usb-dir="${esc(entry.path)}" data-usb-dir-name="${esc(entry.name)}">选择</button></div></li>`
+        ?`<li class="dr-local-usb-row" data-path="${esc(entry.path)}"><span class="mono">${esc(entry.name)}/</span><div class="dr-local-actions"><button type="button" class="jr-btn ghost" data-usb-enter="${esc(entry.path)}">打开</button><button type="button" class="jr-btn ghost" data-pick-usb-dir="${esc(entry.path)}" data-usb-dir-name="${esc(entry.name)}">选择</button></div></li>`
         :`<li class="dr-local-usb-row is-file"><span class="mono">${esc(entry.name)}</span><span class="dr-local-meta">${storageBytes(entry.size)}</span></li>`).join('')}</ul>`
-      :'<p class="storage-empty">空目录。</p>';
+      :'<p class="storage-empty">空目录。</p>');
   }
 
   function chooseSource(source){
@@ -239,7 +240,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     $('[name=local-import-mode]').value='new';
     $('[name=local-import-dataset]').value=source.defaultName||'';
     syncMode();controls();
-    form.scrollIntoView({block:'nearest'});
+    bring(form,{block:'nearest'});
     $('[name=local-import-dataset]').focus({preventScroll:true});
   }
 
@@ -314,8 +315,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
       }
     }
     if(here){
-      const list=$('#local-import-list');
-      keepOpen(list,()=>{list.innerHTML=localImportRows(rows,estimates);});
+      patch($('#local-import-list'),localImportRows(rows,estimates));
       controls();
     }
     save();schedule();
@@ -387,7 +387,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     observe(args.machine,{...args,operationId:args.key,...result},true);save();schedule();
     if(success(result))await loadAll(call,{keepStatus:true});
     else await refreshTasks(call);
-    if(expected===context())$('#local-import-list').scrollIntoView({block:'nearest'});
+    if(expected===context())bring($('#local-import-list'),{block:'nearest'});
   }
 
   section.addEventListener('input',event=>{if(event.target.closest('#local-import-form'))syncMode();});
