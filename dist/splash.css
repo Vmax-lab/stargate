@@ -65,10 +65,11 @@ body:has(#startup-wordmark.meeting:not([hidden])) .resource-limb{animation:start
 @keyframes startup-fallback{to{opacity:0;visibility:hidden}}
 @media (max-width:759px){#startup-wordmark{--r:112vw}}
 /* Come from the main site (#from-home): its camera stops on this very horizon, so the first frame here is its last one.
-   The limb already stands in full light; the beam goes up at once and the wordmark follows. :where keeps .leaving in charge. */
+   The limb already stands in full light and so does the beam: the trail over there drew together into it. The wordmark follows. :where keeps .leaving in charge. */
 :where(#from-home:target)~#startup-wordmark .lift-limb,:where(#from-home:target)~#startup-wordmark .lift-limb .lift-air{animation:none}
 :where(#from-home:target)~#startup-wordmark .lift-limb .lift-dusk{display:none}
-:where(#from-home:target)~#startup-wordmark .lift-beam{animation-duration:.5s;animation-delay:0s}
+:where(#from-home:target)~#startup-wordmark .lift-beam{animation:lift-beam-stands .5s linear both}
+@keyframes lift-beam-stands{0%,24%{opacity:.9}to{opacity:0}}
 :where(#from-home:target)~#startup-wordmark :is(.lift-word,.lift-shut){animation-duration:.4s;animation-delay:.08s}
 :where(#from-home:target)~#startup-wordmark :is(.auth-lambda,.lift-veil){animation-duration:.34s;animation-delay:.16s}
 /* Reduced motion: the finished wordmark over its horizon holds still until the platform is ready. */
