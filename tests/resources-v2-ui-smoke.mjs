@@ -7,6 +7,7 @@ import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,join,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
+import {waitForMotion} from './layout-geometry.mjs';
 
 const root=resolve(import.meta.dirname,'../dist'),origin='https://resources-v2-fixture.test';
 const temporary=await mkdtemp(join(tmpdir(),'resources-v2-')),shots=process.env.UI_SCREENSHOTS||temporary;
@@ -137,7 +138,7 @@ try{
       if(motion==='reduce')assert.equal(moving.filter(property=>property!=='opacity').length,0,'reduced motion does not move the fills');
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/利用率 %/);
       assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-bay-value`).textContent(),'70%');
-      await page.waitForTimeout(500);
+      await waitForMotion(page);
       assert.equal(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-fill`).evaluate(async node=>{await Promise.all(node.getAnimations().map(motion=>motion.finished));return getComputedStyle(node).transform;}),'matrix(1, 0, 0, 0.7, 0, 0)');
       assert.equal(await overflow(),0,label);
       await page.screenshot({path:join(shots,`resources-v2-${width}-${motion}.png`),fullPage:true,animations:'disabled'});

@@ -17,6 +17,12 @@ export async function waitForFontLayout(page) {
   });
 }
 
+// Whatever slides reads a fraction of a pixel off, so sizes and places are taken once nothing moves any more.
+export async function waitForMotion(page) {
+  await waitForFontLayout(page);
+  await page.waitForFunction(() => document.getAnimations().every(motion => motion.playState !== 'running' || motion.effect?.getComputedTiming().iterations === Infinity));
+}
+
 export async function inspectGeometry(page, specification = {}) {
   await waitForFontLayout(page);
   return page.evaluate(spec => {

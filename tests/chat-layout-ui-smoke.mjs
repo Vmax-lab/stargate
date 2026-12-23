@@ -4,6 +4,7 @@ import {readFile,mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join,resolve,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
+import {waitForMotion} from './layout-geometry.mjs';
 const root=resolve(import.meta.dirname,'../dist'),temporary=await mkdtemp(join(tmpdir(),'chat-layout-'));
 const shots=process.env.CHAT_SHOTS||temporary;await mkdir(shots,{recursive:true});
 const origin='https://chat-layout.test',metrics=[];
@@ -52,7 +53,7 @@ try{
   });
   await page.goto(origin+'/#community');await page.locator('#startup-wordmark').waitFor({state:'hidden'});await page.emulateMedia({reducedMotion:'no-preference'});
   if(width<900)await page.getByRole('tab',{name:'聊天',exact:true}).click();
-  await page.locator('[data-message-id="8"]').waitFor();await page.waitForTimeout(1000);
+  await page.locator('[data-message-id="8"]').waitFor();await waitForMotion(page);
   const fit=await page.evaluate(()=>{const c=document.querySelector('#community-chat').getBoundingClientRect(),m=document.querySelector('#community-messages').getBoundingClientRect();return {width:innerWidth,height:innerHeight,top:c.top,card:c.height,messages:m.height,bottom:c.bottom,overflow:document.documentElement.scrollWidth>innerWidth};});
   assert.ok(await page.locator('#community-chat>.chat-topline').evaluate(n=>n.getBoundingClientRect().height<=54));
   // Desktop keeps the compact 32px room tabs; phones make every chat control a 44px target (DESIGN-V2 §6).
@@ -88,7 +89,7 @@ try{
    await page.mouse.move(0,0);await page.locator('#community-messages').focus();await page.keyboard.press('Tab');await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-message-id="5"] .community-item-actions')).opacity==='1');
    assert.equal(await own.locator('button:focus').count(),1);
   }else assert.equal(await actions.evaluate(n=>getComputedStyle(n).opacity),'1','touch actions remain visible');
-  await input.focus();await page.mouse.move(0,0);await page.waitForTimeout(1000);
+  await input.focus();await page.mouse.move(0,0);await waitForMotion(page);
   const shot=async name=>{assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if(width<760)assert.deepEqual(await smallTargets(),[],name+': every chat control is a 44px target on phones');await page.screenshot({path:join(shots,`chat-${name}-${width}.png`),animations:'disabled'});};
   await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);await shot('lab');await page.locator('#community-messages').evaluate(n=>n.scrollTop=n.scrollHeight);await shot('lab-bottom');
   // Entrances are played by script (dist/flow-ui.js); note which messages get one, so a slow runner cannot miss it.
