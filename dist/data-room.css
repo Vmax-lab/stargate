@@ -7,9 +7,9 @@
 .sb .dr-gauge>[data-volume]{min-width:0;width:100%}
 .sb .dr-gauge.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 /* One shared disk needs no caption: 空间构成 says which disk it is for the server chosen. */
-.sb :is(.dr-gauge,.dr-loan)>[data-volume]:has(+[hidden]) .dr-role{display:none}
+.sb .dr-gauge>[data-volume]:has(+[hidden]) .dr-role{display:none}
 /* Nothing read from this server at all: one unknown says it. */
-.sb :is(.dr-gauge,.dr-loan):not(:has(.dr-disk:not(.unk,.wait)))>[data-volume=datasets],.sb :is(.dr-gauge,.dr-loan):not(:has(.dr-disk:not(.unk,.wait))) .dr-role{display:none}
+.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait)))>[data-volume=datasets],.sb .dr-gauge:not(:has(.dr-disk:not(.unk,.wait))) .dr-role{display:none}
 .sb .dr-gauge::after{content:"";position:absolute;left:50%;bottom:0;width:min(120px,80%);height:2px;margin-left:calc(min(120px,80%) / -2);background:var(--ink);transform:scaleX(0);transition:transform var(--t-base) var(--ease-precise)}
 .sb .dr-gauge[aria-pressed="true"]::after{transform:none}
 @media (hover:hover){.sb .dr-gauge:not([aria-pressed="true"]):hover::after{transform:scaleX(.3)}.sb .dr-gauge:hover .dr-nm{color:var(--ink)}}
@@ -44,18 +44,6 @@
 /* Turned (sky.css): as many as can be read stand on the limb, the rest are behind its edge. */
 .sb .sky-view.dr-sky.turns .dr-gauge{width:calc(var(--g) - 12px);margin-left:calc(var(--g) / -2 + 6px)}
 .sb .dr-sky.stack .two .dr-role{overflow:visible}
-/* Another team's servers, for administrators who borrow them: a quiet line under the horizon, never a place on it. */
-.sb .dr-lent{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s-6);margin-top:var(--s-4);font-size:var(--fs-small);line-height:1.4;color:var(--ink-2)}
-.sb .dr-loan{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s-3);min-width:0;min-height:var(--h-touch);padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.sb .dr-loan::after{content:"";position:absolute;left:0;right:0;bottom:4px;height:1px;background:var(--ink);transform:scaleX(0);transform-origin:0 50%;transition:transform var(--t-base) var(--ease-precise)}
-.sb .dr-loan[aria-pressed="true"]::after{transform:none}
-@media (hover:hover){.sb .dr-loan:not([aria-pressed="true"]):hover::after{transform:scaleX(.3)}}
-.sb .dr-loan .dr-nm{font-size:var(--fs-body)}
-.sb .dr-loan:is(:hover,[aria-pressed="true"]) .dr-nm{color:var(--ink)}
-.sb .dr-loan .dr-disk{display:flex;align-items:baseline;gap:5px}
-.sb .dr-loan .dr-disk b{font:inherit;color:inherit}
-.sb .dr-loan .dr-role{order:-1}
-.sb .dr-loan .dr-md{display:none}
 /* No granted server: nothing to measure or upload yet. */
 .sb .dr-none{padding:var(--s-6) 0}
 .sb .dr-none h2{margin:0;font:var(--w-reg) var(--num-l)/1.25 var(--display);color:var(--ink)}
@@ -315,7 +303,7 @@
   .sb .dr-mix-legend{grid-template-columns:minmax(0,1fr);gap:var(--s-3)}
   .sb .dr-mix-g[data-k=external]{grid-column:auto}
 }
-@media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb :is(.dr-gauge,.dr-loan)::after,.sb .dr-row::before,.sb .dr-row::after,.sb .dr-mix-bar::after{transition:none}}
+@media (prefers-reduced-motion:reduce){.sb .dr-skbar::after,.sb .dr-row,.sb .dr-browse,.sb .dr-drop.over{animation:none}.sb .dr-gauge::after,.sb .dr-row::before,.sb .dr-row::after,.sb .dr-mix-bar::after{transition:none}}
 .sb :is([data-upload-to],[data-local-import-machine]){overflow-wrap:anywhere}
 /* Transfers: under the tabs, the servers and the lines between them. */
 .sb .sky-view.tr-sky{margin:0 0 var(--s-5)}

@@ -8,7 +8,7 @@ import {transferBytes} from './data-route.js';
 import {diskLabel,diskMediaLabel} from './disk-media.js';
 import {copyHelp} from './copy-help-ui.js';
 import {openSheet,closeSheet,confirmSheet} from './sheet-ui.js';
-import {usableMachines,ownServers} from './workbench-ui.js';
+import {usableMachines,ownServers,borrowedMachine} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {arm,leaving,bring} from './flow-ui.js';
 import {skyBand,skyMark,skySpan,placeSky} from './sky-ui.js';
@@ -101,7 +101,7 @@ export function datasetsUI(store,toast){
     if(button.id==='dr-import-open')openSheet(q('#dr-import-sheet'));});
   const controls=()=>{for(const button of section.querySelectorAll('[data-dataset-open],[data-dataset-download],[data-dataset-delete],[data-storage-local-import],[data-storage-trash],[data-storage-project],#dataset-upload-form button[type=submit],[data-upload-local],[data-file-path],#dataset-file-up,#dataset-file-more'))button.disabled=busy||!store.principal||!machine();cloud?.controls();localImport?.controls();trash?.update();};
   function showMachine(){const id=machine();for(const node of section.querySelectorAll('[data-gauge]'))node.setAttribute('aria-pressed',String(node.dataset.gauge===id));for(const node of section.querySelectorAll('[data-storage-machine]'))node.hidden=node.dataset.storageMachine!==id;drawDisks();void horizon?.reveal(id);}
-  // Every server of ours has its stretch of the limb and every disk a part of it (another team's stand in a line below): the light over it covers what is used. Dotted
+  // Every server has its stretch of the limb and every disk a part of it: the light over it covers what is used. Dotted
   // is a disk that could not be read; one that is still being read has nothing on it yet.
   const disks=new Map();let horizon=null;
   // Every name stands under its own stretch, two disks side by side or one above the other; when even that is too narrow
@@ -118,7 +118,7 @@ export function datasetsUI(store,toast){
   }
   function drawDisks(){
     const arc=section.querySelector('.sky-arc');if(!arc)return;
-    const gauges=[...section.querySelectorAll('.dr-gauges [data-gauge]')],room=1/gauges.length,edge=Math.min(.012,room*.08);
+    const gauges=[...section.querySelectorAll('[data-gauge]')],room=1/gauges.length,edge=Math.min(.012,room*.08);
     patch(arc,gauges.map((node,index)=>{
       const id=node.dataset.gauge,rows=disks.get(id)||[],states=rows.map(diskState),note=states.some(({share})=>share===null)?'未知':states.some(({low})=>low)?'快满':'',from=index*room-.5+edge,wide=(room-2*edge)/(rows.length||1),now=node.getAttribute('aria-pressed')==='true'?' now':'';
       return `<div class="sky-place" data-key="${esc(id)}" data-from="${(from-edge).toFixed(5)}" data-to="${(from-edge+room).toFixed(5)}" data-note="${note}">`+skyMark('post',from,'from-'+id)+skyMark('post',from+room-2*edge,'to-'+id)+states.map(({share,low},part)=>{const start=from+part*wide+(part?.003:0);return (part?skyMark('post',start,'part-'+id):'')+(share===0?'':skySpan((share===null?'unknown':low?'low':'on')+now,start,start+(share??1)*(wide-(part?.003:0)),id+'-'+part));}).join('')+'</div>';
@@ -207,9 +207,8 @@ export function datasetsUI(store,toast){
   }
   function build(machines){
     upload?.reset();cloud?.reset();localImport?.reset();
-    const own=ownServers(machines),lent=machines.slice(own.length),volumes=`<div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div>`;
-    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}${own.length?`<div class="sky-view dr-sky">${skyBand()}`:''}<div class="dr-gauges sky-names">${own.map((row,index)=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" data-x="${((index+.5)/own.length-.5).toFixed(4)}" data-w="${(1/own.length).toFixed(4)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div>${volumes}</button>`).join('')}</div>${own.length?'</div>':''}
-      ${lent.length?`<div class="dr-lent" role="group" aria-labelledby="dr-lent"><span id="dr-lent">其他团队（借用）</span>${lent.map(row=>`<button type="button" class="dr-loan" data-gauge="${esc(row.id)}" aria-pressed="false"><span class="dr-nm" title="${esc(row.id)}">${esc(short(row.id))}</span>${volumes}</button>`).join('')}</div>`:''}
+    const volumes=`<div data-volume="workspace">${gaugeDiskHTML(diskLabel({kind:'workspace'}),null,{loading:true})}</div><div data-volume="datasets">${gaugeDiskHTML(diskLabel({kind:'datasets'}),null,{loading:true})}</div>`;
+    section.innerHTML=`<nav class="data-room-tabs" aria-label="数据内容"><a href="#datasets" aria-current="page">数据集</a><a href="#datasets/transfers">传输与导入</a></nav>${machines.length?'':'<section class="dr-none"><h2>还没有开通服务器</h2><p>请联系管理员审批额度后，再上传数据集。</p></section>'}${machines.length?`<div class="sky-view dr-sky">${skyBand()}`:''}<div class="dr-gauges sky-names">${machines.map((row,index)=>`<button type="button" class="dr-gauge" data-gauge="${esc(row.id)}" data-x="${((index+.5)/machines.length-.5).toFixed(4)}" data-w="${(1/machines.length).toFixed(4)}" aria-pressed="false"><div class="dr-nm${short(row.id).length>15?' long':''}" title="${esc(row.id)}">${esc(short(row.id))}</div>${volumes}</button>`).join('')}</div>${machines.length?'</div>':''}
       <div class="dr-cards">${machines.map(row=>`<article class="dr-machine" data-storage-machine="${esc(row.id)}" hidden>
         <div class="dr-mixes" data-storage-mix aria-label="空间构成"></div>
         <div class="dr-toolbar"><h2>数据集</h2><span class="dr-where">${esc(short(row.id))} · <span data-ds-where>/datasets</span></span><span class="dr-flex"></span><span class="dr-stat"><small class="dr-caption" data-storage-caption></small><button type="button" class="jr-link" data-storage-refresh>刷新</button></span><span class="dr-tools"><button type="button" class="jr-link" data-storage-local-import>机房硬盘导入</button><button type="button" class="jr-link" data-storage-trash>回收站</button></span></div>
@@ -258,10 +257,13 @@ export function datasetsUI(store,toast){
     };
 
   }
-  document.addEventListener('gpuq-open-dataset',event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||!q('[name=dataset-machine]'))return;if(busy){toast('请等待当前数据操作完成，再打开数据集。');return;}selectMachine(detail.machine);openDataset(detail.dataset);});
+  document.addEventListener('gpuq-open-dataset',event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||!q('[name=dataset-machine]'))return;const id=detail.machine;
+    // Whoever is sent to a server this page does not have hears where to go instead; the page stays as it is.
+    if(!card(id))return void toast(borrowedMachine(store,id)?`${id} 是其他团队的服务器，数据页不显示。上面的数据集请用命令行管理：gpuctl data list --machine ${id}`:'这台服务器还没有对你开通，请联系管理员。');
+    if(busy){toast('请等待当前数据操作完成，再打开数据集。');return;}selectMachine(id);if(detail.dataset)openDataset(detail.dataset);});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&selected&&!section.hidden&&!q('[data-dataset-files]').hidden&&!document.querySelector('dialog[open],details[open]>summary:focus'))closeBrowse();});
   return ()=>{
-    const next=JSON.stringify([store.authGeneration,store.principal?.userId]),open=usableMachines(store),own=ownServers(open),machines=[...own,...open.filter(row=>!own.includes(row))],ids=machines.map(row=>row.id).join(',');
+    const next=JSON.stringify([store.authGeneration,store.principal?.userId]),machines=ownServers(usableMachines(store)),ids=machines.map(row=>row.id).join(',');
     if(next!==identity||ids!==machineIds||!q('[name=dataset-machine]')){identity=next;machineIds=ids;turn++;operationTurn++;busy=false;active=false;build(machines);showMachine();}
     localImport.restore();
     const visible=!!store.principal&&!section.hidden;for(const action of actions)action.hidden=!visible||!machines.length;

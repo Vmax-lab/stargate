@@ -1,5 +1,5 @@
 import {hasAdminSections} from './admin-ui.js';
-import {escapeUI as esc,stateWord,endedJob,personalQuotaReadout,usableMachines,noServerText} from './workbench-ui.js';
+import {escapeUI as esc,stateWord,endedJob,personalQuotaReadout,usableMachines,ownServers,noServerText} from './workbench-ui.js';
 import {openDialogs} from './motion-ui.js';
 import {openSheet} from './sheet-ui.js';
 import {skyReading} from './sky-ui.js';
@@ -46,7 +46,7 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
     if(store.production&&store.data?.executionEnabled===true)rows.push(jump('submit','新建任务',()=>{navigate('jobs');openSubmit();},'动作'));
     rows.push(jump('new-project','新建项目',()=>{navigate('work');if(!usableMachines(store).length)return void toast(noServerText);const sheet=document.querySelector('#pr-switch-sheet'),panel=sheet?.querySelector('#project-create');if(!panel)return;openSheet(sheet);panel.open=true;panel.querySelector('[name=new-project]').focus();},'动作'));
     rows.push(jump('terminal','打开终端',()=>{navigate('work');if(!usableMachines(store).length)return void toast(noServerText);const button=document.querySelector('#terminal-open');if(!button||button.disabled){toast('先选择一个项目，再打开终端。');document.querySelector('[name=workspace-project]')?.focus();return;}for(let parent=button.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;button.click();},'动作'));
-    rows.push(jump('upload','上传数据集',()=>{navigate('datasets');if(!usableMachines(store).length)return void toast(noServerText);document.querySelector('#dr-upload-open')?.click();document.querySelector('#dataset-upload[open] [name=upload-dataset]')?.focus();},'动作'));
+    rows.push(jump('upload','上传数据集',()=>{navigate('datasets');if(!ownServers(usableMachines(store)).length)return void toast(noServerText);document.querySelector('#dr-upload-open')?.click();document.querySelector('#dataset-upload[open] [name=upload-dataset]')?.focus();},'动作'));
     rows.push(jump('transfers','传输与导入',()=>navigate('transfers')));
     if(store.principal?.role==='admin'&&hasAdminSections())rows.push(jump('admin','管理台',()=>navigate('admin')));
     for(const link of document.querySelectorAll('#sites .place:is([data-site=portal],[data-site=team])'))rows.push(jump('site:'+link.dataset.site,link.querySelector('b').textContent,()=>link.click(),'站点'));
@@ -67,7 +67,8 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
   }
   async function readCatalog(){
     readController?.abort();const controller=new AbortController();readController=controller;const user=store.principal?.userId,generation=store.authGeneration;loading=true;readFailed=false;
-    const results=await Promise.allSettled(usableMachines(store).flatMap(machine=>['projects.list','datasets.list'].map(async operation=>({machine:machine.id,operation,result:await store.call(operation,{machine:machine.id},{signal:controller.signal})}))));
+    // The data page has our own servers only, so nothing on another team's disks is found here.
+    const results=await Promise.allSettled(usableMachines(store).flatMap(machine=>(machine.borrowed?['projects.list']:['projects.list','datasets.list']).map(async operation=>({machine:machine.id,operation,result:await store.call(operation,{machine:machine.id},{signal:controller.signal})}))));
     if(controller.signal.aborted||user!==store.principal?.userId||generation!==store.authGeneration||!dialog.open)return;
     for(const result of results){
       if(result.status==='rejected'){readFailed=true;continue;}

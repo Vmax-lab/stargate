@@ -1,6 +1,7 @@
 // Our administrators borrow another team's server just by picking it: it is grouped
 // apart, work there is sent as borrowed at the lowest priority, and it is labelled.
-// The compute page leaves that server out entirely (owner, 12-17), and it stands on no page's horizon (owner, 12-23).
+// The compute page leaves that server out entirely (owner, 12-17), so does the data page, and it stands on no page's horizon
+// (owner, 12-23). Nothing leads to it there: its datasets are managed with gpuctl.
 import assert from 'node:assert/strict';
 import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,extname,join} from 'node:path';
@@ -35,10 +36,9 @@ try{
    if(op==='projects.status')return projects(args.machine)[0];
    if(op==='projects.catalog')return {groups:[]};
    if(op==='projects.retire.list')return {items:[]};
-   if(op==='datasets.list')return {datasets:[]};
+   if(op==='datasets.list')return {datasets:[{dataset:'found-'+args.machine,size:5000}]};
    if(op==='storage.snapshot')return {machines:[{machine:args.machine,refreshing:false,quota:{volumes:['workspace','datasets'].map(kind=>({kind,usedBytes:2*TiB,availableBytes:6*TiB,totalBytes:8*TiB,media:'hdd'}))},projects:{projects:[],complete:true},datasets:{datasets:[{dataset:'shared',size:5000,ownerName:'管理员'}],complete:true}}]};
    if(op==='files.list')return {entries:[{name:'sample.bin',type:'file',size:3}],hasMore:false};
-   if(op==='datasets.delete')return {state:'TRASHED'};
    if(op==='invites.list')return {invites:[],code:'fixture'};
    if(op==='cloud.info')return {aliyunConnected:false,backend:'aliyun',managedExternally:false,disabled:false,status:'disconnected'};
    if(op==='cloud.import.list')return {imports:[]};
@@ -109,23 +109,24 @@ try{
    assert.match(await page.locator(`.jr-row[data-job="${kept.id}"]`).innerText(),/卡已收回/);
   }
   await noScroll(page);await shot('jobs');await page.keyboard.press('Escape');
-  // 数据: the horizon and its names are ours. The team's server is one line below, and everything works there as on ours.
-  const there=(view,name)=>page.locator(view).evaluate((node,name)=>node.innerHTML.includes(name),name);
-  await page.locator('[data-nav=datasets]').click();await page.locator(`.dr-gauges [data-gauge="${own.id}"] .num`).first().waitFor();
-  assert.deepEqual(await page.locator('.dr-gauges [data-gauge]').evaluateAll(rows=>rows.map(row=>row.dataset.gauge)),[own.id]);
-  assert.equal(await there('.dr-sky',team.id),false,'nothing on the horizon belongs to the team');
-  assert.equal(await page.locator('[name=dataset-machine]').inputValue(),own.id,'our own server is the one that is open');
-  const lent=page.locator('.dr-lent'),loan=lent.locator(`[data-gauge="${team.id}"]`);await loan.locator('.num').first().waitFor();
-  assert.match(await lent.innerText(),/^其他团队（借用）/);assert.equal(await lent.locator('[data-gauge]').count(),1);assert.ok((await loan.boundingBox()).height>=43.99);
-  await noScroll(page);await shot('data');
-  await loan.click();assert.equal(await loan.getAttribute('aria-pressed'),'true');assert.equal(await page.locator(`.dr-gauges [data-gauge="${own.id}"]`).getAttribute('aria-pressed'),'false');
-  await page.locator('#dr-upload-open').click();await page.locator('#dataset-upload[open]').waitFor();
-  assert.deepEqual([await page.locator('[data-upload-to]').innerText(),await page.locator('[name=dataset-machine]').inputValue()],[team.id,team.id]);
-  await page.keyboard.press('Escape');await page.locator('#dataset-upload').waitFor({state:'hidden'});
-  const held=page.locator(`[data-storage-machine="${team.id}"]`);await held.locator('[data-dataset-open=shared]').click();await page.locator('[data-file-path="sample.bin"]').waitFor();
-  assert.equal(calls.findLast(row=>row.op==='files.list').args.machine,team.id);await noScroll(page);await shot('data-borrowed');
-  await held.locator('[data-dataset-delete=shared]').click();await page.locator('dialog[open]').getByRole('button',{name:'删除',exact:true}).click();
-  await until(()=>calls.some(row=>row.op==='datasets.delete'),'deleted');assert.deepEqual([calls.find(row=>row.op==='datasets.delete').args.machine,calls.find(row=>row.op==='datasets.delete').args.dataset],[team.id,'shared']);
+  // 数据: our own server and nothing else. The team's server is not named, not read and cannot be chosen.
+  await page.locator('[data-nav=datasets]').click();await page.locator(`.dr-gauges [data-gauge="${own.id}"] .num`).first().waitFor();await page.locator('[data-dataset-open=shared]').first().waitFor();
+  const alone=async()=>{
+   assert.deepEqual(await page.locator('#page-datasets [data-gauge]').evaluateAll(rows=>rows.map(row=>row.dataset.gauge)),[own.id]);
+   assert.deepEqual(await page.locator('[name=dataset-machine] option').evaluateAll(rows=>rows.map(row=>row.value)),[own.id]);assert.equal(await page.locator('[name=dataset-machine]').inputValue(),own.id,'our own server is the one that is open');
+   assert.deepEqual(await page.locator('#page-datasets').evaluate((node,words)=>words.filter(word=>node.innerHTML.includes(word)),[team.id,'其他团队','借用']),[],'the data page knows nothing of the team');
+   assert.equal(await page.locator(`[data-storage-machine="${own.id}"]`).isVisible(),true);
+  };
+  await alone();await noScroll(page);await shot('data');
+  // Search finds our datasets and none of the team's; its project there is still found, that is how one goes to borrow.
+  await page.keyboard.press('Control+k');await page.locator('#palette-status').filter({hasText:'Enter 打开'}).waitFor();await page.locator('#control-command').fill('found-');await page.locator('[data-command-id^="dataset:"]').first().waitFor();
+  assert.deepEqual(await page.locator('[data-command-id^="dataset:"]').evaluateAll(rows=>rows.map(row=>row.dataset.commandId)),[`dataset:${own.id}:found-${own.id}`]);
+  await page.locator('#control-command').fill(team.id);assert.deepEqual(await page.locator('[data-command-id^="project:"],[data-command-id^="dataset:"]').evaluateAll(rows=>rows.map(row=>row.dataset.commandId.split(':').slice(0,2).join(':'))),['project:'+team.id]);await page.keyboard.press('Escape');
+  // Sent there all the same, it says where to go instead, and the page stays as it was.
+  await page.evaluate(({machine,userId})=>document.dispatchEvent(new CustomEvent('gpuq-open-dataset',{detail:{userId,machine,dataset:'shared'}})),{machine:team.id,userId});
+  await page.locator('.toast').filter({hasText:'gpuctl data list --machine '+team.id}).waitFor();await alone();assert.equal(await page.locator('[data-dataset-files]').isVisible(),false);await noScroll(page);await shot('data-elsewhere',false);
+  await page.evaluate(({machine,userId})=>document.dispatchEvent(new CustomEvent('gpuq-open-dataset',{detail:{userId,machine,dataset:'shared'}})),{machine:own.id,userId});await page.locator('[data-file-path="sample.bin"]').waitFor();
+  assert.deepEqual([...new Set(calls.filter(row=>['storage.snapshot','datasets.list','files.list'].includes(row.op)).map(row=>row.args.machine))],[own.id],'nothing on the team\'s disks is read');
   // 传输: a copy to the team's server stays in the list; the form still offers that server, in its own group.
   await page.locator('#page-datasets .data-room-tabs a[href="#datasets/transfers"]').click();await page.locator('[data-transfer-id=copy-1]').waitFor();
   assert.match(await page.locator('[data-transfer-id=copy-1]').innerText(),new RegExp(own.id+' → '+team.id));
@@ -142,6 +143,11 @@ try{
    await page.evaluate(({machine,userId})=>document.dispatchEvent(new CustomEvent('gpuq-open-project',{detail:{userId,authGeneration:0,machine,project:'vision',ownerId:userId}})),{machine,userId});
    await page.locator('#pr-srv').filter({hasText:machine}).waitFor({state:'attached'});assert.equal(await page.locator('.pr-sky .sky-arc i').count(),marks,machine);
   }
+  // 只剩借用的服务器: the data page has no server to show and says so; it can still be borrowed from the other pages.
+  state.machines=[{...team,borrowed:true}];await page.evaluate(()=>{location.hash='#datasets';});await page.reload();await page.locator('.dr-none').filter({hasText:'还没有开通服务器'}).waitFor();
+  assert.deepEqual([await page.locator('#page-datasets [data-gauge],#page-datasets [data-storage-machine],[name=dataset-machine] option').count(),await page.locator('#dr-upload-open').isVisible()],[0,false]);
+  await palette(page,'上传数据集');await page.locator('.toast').filter({hasText:'还没有开通任何服务器'}).waitFor();assert.equal(await page.locator('#dataset-upload[open]').count(),0);await noScroll(page);await shot('data-none',false);
+  await page.locator('[data-nav=work]').click();assert.deepEqual(await page.locator('[name=workspace-machine] optgroup[label="其他团队（借用）"] option').evaluateAll(rows=>rows.map(row=>row.value)),[team.id]);
   assert.deepEqual(errors,[]);
   await context.close();console.log('borrowed '+width+' PASS');
  }
