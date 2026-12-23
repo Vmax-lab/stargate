@@ -12,6 +12,8 @@ export function operationalMaintenanceUI(store){
   const host=document.querySelector('#operational-maintenance');let workspaceMachine=null;
   const render=()=>{
     if(!host)return;
+    // The whole platform paused: it is night over every page's horizon until an administrator ends it.
+    document.body.classList.toggle('sky-paused',!!store.principal&&!!store.data?.operationalMaintenance?.global);
     if(!store.principal){host.replaceChildren();return;}
     const machine=document.querySelector('#context-machine')?.value||document.querySelector('[name=workspace-machine]')?.value||workspaceMachine;
     patch(host,operationalMaintenanceHTML(store.data?.operationalMaintenance,machine,{unknown:store.maintenanceStatusUnknown}));
