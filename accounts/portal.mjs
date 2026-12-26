@@ -76,7 +76,10 @@ export async function accountOperation(service,token,operation,args,{centralBrow
     default:throw Error('未知账号操作。');
   }
   if(operation==='users.delete'||operation==='users.enabled'&&!args.enabled||
-    operation==='users.reset'&&args.userId!==principal.userId)service.dingContacts?.remove(args.userId);
+    operation==='users.reset'&&args.userId!==principal.userId){
+    try{service.dingContacts?.remove(args.userId);}
+    catch{console.warn('钉钉联系方式暂时无法清理。');}
+  }
   service.refreshAccounts();service.save();service.audit(principal.username,operation,args.userId,'ok');
   return {result,state:service.state(principal),principal};
 }

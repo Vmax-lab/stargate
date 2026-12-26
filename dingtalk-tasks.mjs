@@ -1,42 +1,19 @@
-import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+import {contactStore,migrateContacts} from './dingtalk-contacts.mjs';
 import {JOB_TERMINAL} from './dist/job-progress.js';
 
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 export const taskChannel=service=>service.dingTalk?.setting('task')===true;
 
-// The normal account projection, job history and delivery queue never contain
-// contact details. Each portal already has a separate 0600 encryption key.
 export function installContacts(service){
-  const {db,inviteKey}=service;
-  try{
-    db.exec('CREATE TABLE IF NOT EXISTS dingtalk_contacts(user_id TEXT PRIMARY KEY, mobile BLOB NOT NULL)');
-    const remove=db.prepare('DELETE FROM dingtalk_contacts WHERE user_id=?');
-    const find=db.prepare('SELECT mobile FROM dingtalk_contacts WHERE user_id=?');
-    const save=db.prepare('INSERT OR REPLACE INTO dingtalk_contacts VALUES(?,?)');
-    const context=id=>Buffer.from('dingtalk-mobile-v1:'+id);
-    function read(id){
-      const bytes=find.get(id)?.mobile;
-      if(!bytes)return null;
-      const decipher=createDecipheriv('aes-256-gcm',inviteKey,bytes.subarray(0,12));
-      decipher.setAAD(context(id));decipher.setAuthTag(bytes.subarray(12,28));
-      return Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString();
-    }
-    function write(id,mobile){
-      const nonce=randomBytes(12),cipher=createCipheriv('aes-256-gcm',inviteKey,nonce);
-      cipher.setAAD(context(id));
-      const encrypted=Buffer.concat([cipher.update(mobile),cipher.final()]);
-      save.run(id,Buffer.concat([nonce,cipher.getAuthTag(),encrypted]));
-    }
-    function prune(){
-      try{
-        for(const {user_id} of db.prepare('SELECT user_id FROM dingtalk_contacts').all())
-          if(!service.accounts.get(user_id)?.enabled)remove.run(user_id);
-      }catch{console.warn('钉钉联系方式暂时无法清理。');}
-    }
-    service.dingContacts={read,write,remove:id=>remove.run(id)};
-    prune();
-    if(service.accounts.central)service.dingContactTimer=setInterval(prune,60000).unref();
-  }catch{console.warn('钉钉联系方式存储不可用。');}
+  service.dingContacts=contactStore(service.accounts);
+  function maintain(){
+    try{migrateContacts(service);}
+    catch{console.warn('钉钉联系方式暂时无法迁移。');}
+    try{service.dingContacts.prune();}
+    catch{console.warn('钉钉联系方式暂时无法清理。');}
+  }
+  maintain();
+  if(service.accounts.central)service.dingContactTimer=setInterval(maintain,60000).unref();
 }
 
 export function contactRequest(service,principal,operation,args){
@@ -61,7 +38,7 @@ export function contactRequest(service,principal,operation,args){
     return {available,masked:mobile?'•••• '+mobile.slice(-4):null};
   }catch(error){
     if(error.status)throw error;
-    fail('无法读写钉钉手机号，请稍后重试或删除后重新设置。',503);
+    fail('手机号暂时无法读写，请稍后再试。',503);
   }
 }
 
