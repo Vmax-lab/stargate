@@ -81,10 +81,11 @@ export function renderTask(service,id){
   const name=active?user.name?.trim():'';
   // Never substitute login names, task metadata or text supplied by a node.
   const safe=name&&/^[\p{L}\p{M}0-9 ·'-]+$/u.test(name)&&/\p{L}/u.test(name)&&
-    name.replace(/\D/g,'').length<6&&!name.toLowerCase().split(/[ ·]/).includes(user.username?.toLowerCase());
+    name.replace(/\D/g,'').length<6&&(name===user.username||
+      !name.toLowerCase().split(/[ ·]/).includes(user.username?.toLowerCase()));
   const result={SUCCEEDED:'已成功结束',FAILED:'运行失败',CANCELED:'已被停止'}[job.state];
-  const content=(safe?name:'一位成员')+' 提交的任务'+result+'。';
   let mobile;
   if(active)try{mobile=service.dingContacts?.read(job.userId);}catch{/* A missing key must not leak a number or suppress the notice. */}
+  const content=(mobile?'@'+mobile+' 你':(safe?name:'一位成员')+' ')+'提交的任务'+result+'。';
   return {message:{msgtype:'text',text:{content},at:{isAtAll:false,...(mobile?{atMobiles:[mobile]}:{})}}};
 }
