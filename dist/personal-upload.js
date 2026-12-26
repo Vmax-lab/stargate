@@ -1,4 +1,38 @@
 const CHUNK=1024*1024,MAX_CHUNK=16*CHUNK;
+// Set to zero to keep all project files and outputs on the campus connection.
+export const PORTAL_FILE_BYTES=1024**3,PORTAL_HOUR_BYTES=3*1024**3,PORTAL_SMALL_BYTES=20*CHUNK;
+export function portalFileError(size,limit=PORTAL_FILE_BYTES){
+  if(limit>0&&size<=limit)return '';
+  const reason=limit?'这个文件或目录超过 '+limit/1024**3+' GB，只能在校园网里直传。':'项目文件和任务输出只能在校园网里直传。';
+  return reason+'请连上校园网后重试，已传的部分会接着传。';
+}
+export function requirePortalFile(size,directoryBytes=0){
+  const message=portalFileError(Math.max(size,directoryBytes));
+  if(message)throw Object.assign(Error(message),{status:413});
+}
+export async function portalChunk(call,operation,args,route,notify,size){
+  const {directoryBytes}=route;
+  const request={...args};
+  if(directoryBytes!==undefined)request.directoryBytes=directoryBytes;
+  if(size>PORTAL_SMALL_BYTES)request.largeFile=true;
+  let timer,done=false,previous;
+  const poll=async()=>{
+    const {machine,project,runId,path,key,jobId,offset}=args;
+    try{
+      const reply=await call('files.queue.status',{machine,project,runId,path,key,jobId,offset});
+      const ahead=(reply.result??reply).ahead;
+      if(!done&&ahead>0&&ahead!==previous){notify('正在排队，前面还有 '+ahead+' 个传输。');previous=ahead;}
+    }catch{} // A failed progress query must never replay a write.
+    if(!done)timer=setTimeout(poll,2000);
+  };
+  if(notify&&(size===undefined||size>PORTAL_SMALL_BYTES))timer=setTimeout(poll,800);
+  try{return await call(operation,request);}
+  catch(error){
+    // A previous fallback must not pin the next automatic retry to the VPS.
+    if(error.status===413){route.via='direct';await route.save?.('direct');}
+    throw error;
+  }finally{done=true;clearTimeout(timer);}
+}
 export function datasetDirectorySkip(error,path){
   const link=error?.datasetLink;
   if(error?.code!=='DATASET_DIRECTORY_LINK'||typeof link?.path!=='string'||!path.startsWith(link.path+'/')||typeof link.target!=='string')return;
@@ -128,6 +162,7 @@ export async function uploadBrowserFile(file,options){
   const {call,signal,route={},onRoute=message=>console.warn(message),key=crypto.randomUUID()}=options;
   const scope={machine:options.machine,area:options.area||'code',...(options.project?{project:options.project}:{}),...(options.ownerId?{ownerId:options.ownerId}:{}),...(options.dataset?{dataset:options.dataset}:{}),path:options.path};
   const dataset=scope.area==='dataset';
+  if(!dataset&&portalFileError(Math.max(file.size,route.directoryBytes??0)))route.via='direct';
   const ticket={...scope,action:'put',uploadId:key,totalSize:file.size,
     ...(dataset?{maxChunkBytes:MAX_CHUNK,overwrite:!!options.overwrite}:{})};
   let grant;
@@ -142,7 +177,8 @@ export async function uploadBrowserFile(file,options){
     ...(dataset?{chunkBytes:bound(),rawChunks:true,uploadWindow:grant?.uploadWindow,timeoutMs:60000}:{}),
     read:async(offset,length)=>new Uint8Array(await file.slice(offset,offset+length).arrayBuffer()),
     call:async(operation,args)=>{
-      if(operation!=='data.upload.chunk'||(!dataset&&route.via==='relay'))return call(operation,args);
+      if(operation!=='data.upload.chunk')return call(operation,args);
+      if(!dataset&&route.via==='relay')return portalChunk(call,operation,args,route,onRoute,file.size);
       const bytes=dataset?args.data:Uint8Array.from(atob(args.data),c=>c.charCodeAt(0));
       const end=args.offset+bytes.length;
       let offset=args.offset,uncertain=false;
@@ -209,8 +245,10 @@ export async function uploadBrowserFile(file,options){
           if(campusRetryable(error))throw Error(BROWSER_DATASET_HELP,{cause:error});
           throw error;
         }
-        const row=await status();route.via='relay';route.save?.('relay');onRoute('校园直连失败，改经 VPS 继续');
-        return offset===end?row:call(operation,{...args,offset,data:encode(bytes.subarray(offset-args.offset))});
+        const row=await status();if(offset===end)return row;
+        requirePortalFile(file.size,route.directoryBytes);
+        route.via='relay';route.save?.('relay');onRoute('校园直连失败，改经 VPS 继续');
+        return portalChunk(call,operation,{...args,offset,data:encode(bytes.subarray(offset-args.offset))},route,onRoute,file.size);
       }
     },
   });

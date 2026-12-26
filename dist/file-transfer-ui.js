@@ -1,14 +1,15 @@
-import {BROWSER_DATASET_HELP,campusRetryable,retryCampusFileChunk,retryCampusRequest,selectBrowserTransferRoute} from './personal-upload.js';
+import {BROWSER_DATASET_HELP,campusRetryable,retryCampusFileChunk,retryCampusRequest,selectBrowserTransferRoute,portalFileError,requirePortalFile,portalChunk} from './personal-upload.js';
 const join=(parent,name)=>parent==='.'?name:parent+'/'+name;
 export function filePath(parent,name){if(typeof name!=='string'||!name||name.includes('/')||/[\\\x00-\x1f\x7f]/.test(name)||name==='.'||name==='..')throw Error('文件名超出了当前目录。');return join(parent,name);}
 export async function readBrowserFile(call,scope,path,{signal,onProgress=()=>{},route={},onRoute=message=>console.warn(message),retry}={}){
   let offset=0,size,grant;const chunks=[];
+  if(scope.area!=='dataset'&&portalFileError(route.directoryBytes??0))route.via='direct';
   grant=await selectBrowserTransferRoute(call,{...scope,path,action:'get'},{route,signal});
   const refresh=async()=>{grant=await call('files.direct-ticket',{...scope,path,action:'get'});};
   do{
     signal?.throwIfAborted();
     let bytes,metadata;
-    const portal=async()=>{metadata=await retryCampusRequest(()=>call('files.get',{...scope,path,offset}),{...retry,signal});bytes=Uint8Array.from(atob(metadata.data),c=>c.charCodeAt(0));};
+    const portal=async()=>{metadata=await retryCampusRequest(()=>portalChunk(call,'files.get',{...scope,path,offset},route,onRoute,size??grant?.file?.size),{...retry,signal});bytes=Uint8Array.from(atob(metadata.data),c=>c.charCodeAt(0));};
     if(route.via==='portal')await portal();
     else try{
       ({bytes,metadata}=await retryCampusFileChunk(async()=>{
@@ -24,6 +25,7 @@ export async function readBrowserFile(call,scope,path,{signal,onProgress=()=>{},
     }catch(error){
       signal?.throwIfAborted();
       if(scope.area==='dataset'||!campusRetryable(error)){if(campusRetryable(error))error.message+='\n'+BROWSER_DATASET_HELP;throw error;}
+      requirePortalFile(size??grant?.file?.size??0,route.directoryBytes);
       route.via='portal';route.save?.('portal');onRoute('校园直连失败，改经 VPS 继续');await portal();
     }
     size??=metadata.size;if(!Number.isSafeInteger(size)||size<0||metadata.size!==size||metadata.offset!==offset||offset+bytes.length>size||!bytes.length&&offset<size)throw Error('下载大小或偏移改变，请续传原下载。');
@@ -42,9 +44,9 @@ function tarEntry(parts,path,blob,type='0'){
   for(;;){const actual=encoder.encode(length+' '+record).length;if(actual===length)break;length=actual;}
   const pax=encoder.encode(length+' '+record);parts.push(tarHeader('Path',pax.length,'x'),pax,new Uint8Array((512-pax.length%512)%512),tarHeader('Entry',blob.size,type),blob,new Uint8Array((512-blob.size%512)%512));
 }
-export async function downloadBrowserPath(call,scope,path,{directory=false,onProgress=()=>{},signal,route={},onRoute}={}){
+export async function downloadBrowserPath(call,scope,path,{directory=false,onProgress=()=>{},signal,route={},onRoute,retry}={}){
   if(!directory){save(await readBrowserFile(call,scope,path,{onProgress,signal,route,onRoute}),path.split('/').at(-1));return;}
-  const parts=[],queue=[{path,relative:''}];
+  const parts=[],queue=[{path,relative:''}],files=[];
   for(let i=0;i<queue.length;i++){
     const current=queue[i];let cursor;
     do{
@@ -52,10 +54,14 @@ export async function downloadBrowserPath(call,scope,path,{directory=false,onPro
       for(const entry of page.entries||[]){
         const remote=filePath(current.path,entry.name),relative=filePath(current.relative||'.',entry.name);
         if(entry.type==='directory'){tarEntry(parts,relative+'/',new Blob([]),'5');queue.push({path:remote,relative});continue;}if(entry.type!=='file')continue;
-        const blob=await readBrowserFile(call,scope,remote,{onProgress,signal,route,onRoute});tarEntry(parts,relative,blob);
+        files.push({remote,relative,size:entry.size});
       }
       cursor=page.hasMore?page.nextCursor:null;
     }while(cursor);
+  }
+  if(scope.area!=='dataset')route.directoryBytes=files.reduce((sum,file)=>sum+file.size,0);
+  for(const {remote,relative} of files){
+    const blob=await readBrowserFile(call,scope,remote,{onProgress,signal,route,onRoute,retry});tarEntry(parts,relative,blob);
   }
   parts.push(new Uint8Array(1024));save(new Blob(parts,{type:'application/x-tar'}),(path==='.'?scope.dataset||scope.project||'files':path.split('/').at(-1))+'.tar');
 }

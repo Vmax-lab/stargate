@@ -256,7 +256,7 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
             const options={centralBrowser:!!(central&&!bearer&&fromCookie),cli:data.client?.name==='gpuctl',...(controller?{signal:controller.signal}:{}),
               streamStorage:['storage.snapshot','storage.refresh'].includes(data.operation),
               ...(bearer&&!req.headers.origin&&data.operation==='jobs.submit'?{omitResponseState:true}:{})};
-            const result=await service.invoke(bearer||fromCookie,data.operation,data.args,options);
+            const result=await service.invoke(bearer||fromCookie,data.operation,data.args,{...options,response:res});
             if(options.centralBrowser&&data.operation==='state'&&linkedBrowser(service.accounts,fromCookie))result.logoutTogether=true;
             if(!res.destroyed&&['storage.snapshot','storage.refresh'].includes(data.operation)){
               res.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8'});
@@ -312,7 +312,8 @@ export async function createPortalServer({database,bootstrap,origin,secure=true,
       }
       const chatImage=/^\/community\/chat-images\/([1-9][0-9]{0,14})$/.exec(path);
       if(chatImage){
-        const {bearer,fromCookie}=tokens(req),image=service.communityImage(bearer||fromCookie,chatImage[1]);
+        const {bearer,fromCookie}=tokens(req),token=bearer||fromCookie;
+        const image=service.communityImage(token,chatImage[1],req.method==='HEAD');
         // A sent picture never changes, so the browser keeps its copy across chat polls.
         res.writeHead(200,{...headers,'Cache-Control':'private, max-age=2592000, immutable','Content-Type':image.type,'Content-Length':image.data.byteLength,'Content-Security-Policy':"default-src 'none'; sandbox"});
         return res.end(req.method==='HEAD'?undefined:image.data);

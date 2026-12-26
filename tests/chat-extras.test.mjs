@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:net';
 import {createPortalServer} from '../portal-server.mjs';
+import {fileSlot} from '../portal-file-relay.mjs';
 import {COMMUNITY_LIMITS} from '../community.mjs';
 import {formatCommunityResult} from '../community-cli.mjs';
 import {chatSegments,mentionedUsers} from '../dist/chat-content.js';
@@ -32,6 +33,30 @@ async function fixture(t){
   return {service,alice,bob,lin,call,send,mentions,fetchImage};
 }
 
+test('chat images can be sent and viewed while both large file slots are busy',async t=>{
+  const f=await fixture(t),{message}=await f.send(f.alice,{image:image()});
+  const gate=Promise.withResolvers(),held=[1,2].map(()=>fileSlot({},()=>gate.promise));
+  const images=Promise.all([f.fetchImage(message.image.url,f.bob),f.send(f.alice,{image:image()})]);
+  let timer;
+  try{
+    const [response,sent]=await Promise.race([images,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('Chat pictures queued behind large files')),1500);
+    })]);
+    assert.equal(response.status,200);assert.ok(sent.message.image);
+  }finally{clearTimeout(timer);gate.resolve();await Promise.allSettled([...held,images]);}
+});
+test('chat images count in both directions while text still works at the hourly limit',async t=>{
+  const f=await fixture(t),{message}=await f.send(f.alice,{image:image()});
+  assert.equal((await f.fetchImage(message.image.url,f.bob)).status,200);
+  for(const user of [f.alice,f.bob]){
+    const used=f.service.db.prepare('SELECT SUM(bytes) AS n FROM portal_file_usage WHERE member=?').get(user.id);
+    assert.equal(used.n,picture.length);
+    f.service.db.prepare('INSERT INTO portal_file_usage(member,at,bytes) VALUES(?,?,?)').run(user.id,Date.now(),3*1024**3-used.n);
+  }
+  await assert.rejects(f.send(f.alice,{image:image()}),/3 GB/);
+  assert.equal((await f.fetchImage(message.image.url,f.bob)).status,413);
+  assert.equal((await f.send(f.alice,{body:'text'})).message.body,'text');
+});
 test('a picture-only message is listed with its size and served once, cacheable, to logged-in members',async t=>{
   const f=await fixture(t),{message}=await f.send(f.alice,{image:image()});
   assert.equal(message.body,'');assert.deepEqual(message.image,{url:'/community/chat-images/'+message.id,width:320,height:200});

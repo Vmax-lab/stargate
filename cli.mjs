@@ -3,6 +3,7 @@
 // imported from its source once, so recovery/subtraction fixes are not shadowed
 // by a second inlined implementation.
 import {dataPath} from './client-file-path.mjs';
+import {PORTAL_FILE_BYTES,PORTAL_HOUR_BYTES,PORTAL_SMALL_BYTES} from './dist/personal-upload.js';
 import {uploadTransfer,downloadTransfer,transferText,uploadLocalFile,uploadLocalTree} from './client-transfers.mjs';
 import {runCloudImport} from './client-cloud-import.mjs';
 import {runCloudFiles} from './client-cloud-files.mjs';
@@ -61,8 +62,9 @@ gpuctl push LOCAL_FILE_OR_DIR [REMOTE_PATH] [--key UUID]
 gpuctl push-status LOCAL_FILE_OR_DIR [REMOTE_PATH] --key UUID
 gpuctl files [PATH] / pull REMOTE_PATH LOCAL_PATH [--job JOB_ID]
 gpuctl pull-status LOCAL_DIRECTORY
-数据集只走校园直连，不支持 --via relay/portal；项目文件和任务输出默认直连，失败改经 VPS 继续。
-项目和输出可用 --via relay（上传）/portal（下载）直接走 VPS，或 --via direct 固定直连；续传沿用原 --key。
+数据集只走校园直连，不支持 --via relay/portal。项目文件和任务输出默认直连，可用 --via direct 固定直连。
+${PORTAL_FILE_BYTES?'单文件或整个目录不超过 '+PORTAL_FILE_BYTES/1024**3+' GB 时，直连失败可经 VPS 续传，也可指定上传 --via relay 或下载 --via portal。':'项目文件和任务输出只走校园直连，不支持 --via relay/portal。'}
+${PORTAL_SMALL_BYTES/1024**2} MB 以内的文件不用排队。更大的文件全站同时最多传两个。\n经 VPS 上传和下载每人每小时合计最多 ${PORTAL_HOUR_BYTES/1024**3} GB，含完整日志和聊天图片。上传续传沿用原 --key。
 
 gpuctl ssh [--reconnect SESSION_ID] [--takeover]
 每次 run 都要写明卡数。-g 0 仅 CPU，-g 1 一张卡。指定卡号、共享和半张卡也要写卡数。
@@ -89,7 +91,7 @@ gpuctl run SERVER -g 1 --slice [--min-vram 40] -- python train.py （半张卡�
 未选项目使用默认 OCI 容器。Ctrl+] 只断开终端；exit 结束，GPU 终端结束后释放卡。
 gpuctl logs JOB / watch JOB / diagnostics JOB / cancel JOB
 gpuctl run SERVER --output-storage archive -- COMMAND （大批量结果直接写归档盘）
-gpuctl logs JOB --output ./job.log （完整日志，断线后原命令续传）
+gpuctl logs JOB --output ./job.log （完整日志只计小时额度，断线后原命令续传）
 gpuctl priority JOB P0|P1|P2|P3|P4 （P4 最优先，P0 最低） / completion JOB / reconcile-resources JOB
 仅排队时可调级。排队不占正常名额，开跑时重算。运行中的超额任务有名额后按开跑顺序恢复原策略。
 gpuctl note TEXT --job JOB / notes / notify JOB on|off|status

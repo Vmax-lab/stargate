@@ -15,6 +15,7 @@ import {installCommunity,communityCall,maintainTaskNotes,announcementState,chatM
 import {installWorkshop,workshopCall} from './workshop.mjs';
 import {installMaintenanceState,installMaintenance,maintenanceCall} from './maintenance.mjs';
 import {installFileCampus,fileTicket} from './campus-files.mjs';
+import {installFileRelay,fileSlot,fileBudget,fileAhead,NEEDS_SLOT} from './portal-file-relay.mjs';
 import {installContacts,contactRequest,captureTask,taskChannel} from './dingtalk-tasks.mjs';
 import {installJobNotifications} from './job-notifications.mjs';
 import {installTransfers,transferCall} from './transfers.mjs';
@@ -127,7 +128,7 @@ export class PortalService extends DemoService{
     service.store.jobs=service.jobRows.loadLive();
     service.statusPath=statusPath;await service.refreshGPUQ();installExecution(service,bridge);installMaintenance(service);installJobNotifications(service,notificationConfig);
     maintainTaskNotes(service);
-    installTransfers(service);installFileCampus(service);
+    installTransfers(service);installFileCampus(service);installFileRelay(service);
     service.collectJobHistory();
     // A restarted Portal sits close to its 512MiB limit; restored snapshots refresh one server at a
     // time starting a minute after start, instead of every server on the first periodic tick.
@@ -346,7 +347,7 @@ export class PortalService extends DemoService{
     try{
       const result=await this.observeRead(token,operation,request,async context=>{
         for(let attempt=0;;attempt++){
-          check();try{return await executionCall(this,principal,operation,request,context);}
+          check();try{return await executionCall(this,principal,operation,request,context,options.largeFile);}
           catch(error){check();context.signal.throwIfAborted();
             if(attempt||![429,502,503,504].includes(error.status)||context.deadline-Date.now()<=250)throw error;
             await new Promise(resolve=>setTimeout(resolve,250));
@@ -451,6 +452,26 @@ export class PortalService extends DemoService{
   });}
   async invoke(token,operation,args={},options={}){
     if(!args||typeof args!=='object'||Array.isArray(args))return Promise.reject(Object.assign(Error('参数格式错误。'),{status:400}));
+    const log=operation==='jobs.logs'&&args.download===true&&args.offset!==undefined;
+    if(operation==='files.queue.status'){
+      const principal=this.principal(token);
+      return {principal,result:{ahead:fileAhead(this,principal.userId,args)}};
+    }
+    const file=operation==='files.get'||operation==='data.upload.chunk';
+    if(log||file){
+      const member=this.principal(token).userId;
+      // A hint can opt into queuing, never out. Unknown sizes use a bounded read
+      // or the node's original upload record before entering the large-file queue.
+      if(file&&args.largeFile!==true){
+        const reply=await this.#dispatch(token,operation,args,{...options,coalesce:false});
+        if(reply.result!==NEEDS_SLOT)return reply;
+      }
+      return fileSlot({log,response:options.response,service:this,member,args},
+        ()=>this.#dispatch(token,operation,args,{...options,coalesce:false,largeFile:true,group:'large-file'}));
+    }
+    return this.#dispatch(token,operation,args,options);
+  }
+  async #dispatch(token,operation,args,options){
     if(operation==='state')return this.readState(token,args,options.cli);
     // A loan grants no access to another site's projects, workspaces or terminals.
     if(this.team&&args.ownerId&&/^(projects\.|files\.|data\.upload\.|terminal\.|jobs\.submit$)/.test(operation)){
@@ -529,7 +550,7 @@ export class PortalService extends DemoService{
           if(job)this.assertMachineStatusVisible(principal,job.machine);
           return principal;
         };
-        const principal=check(),result=await executionCall(this,principal,operation,args);check();
+        const principal=check(),result=await executionCall(this,principal,operation,args,undefined,options.largeFile);check();
         if(operation==='projects.create'||operation==='data.upload.finish'&&args.dataset&&result.state==='COMPLETE'||
           ['datasets.delete','projects.retire'].includes(operation)&&result.state==='TRASHED'||operation==='projects.retire.restore'&&result.state==='RESTORED')this.scheduleStorageRefresh(args.machine);
         return {result,...(operation==='jobs.submit'&&options.omitResponseState!==true?{state:this.state(principal)}:{}),principal};};
@@ -632,6 +653,10 @@ export class PortalService extends DemoService{
       ...(!this.team&&principal.role==='admin'&&this.portals?.some(portal=>portal.site)?{teamSites:this.portals.filter(portal=>portal.site).map(({site})=>({id:site.id,name:site.name,url:site.enter}))}:{}),
       ...(this.team&&principal.userId===this.operatorId&&this.homeOrigin?{platformHome:this.homeOrigin+'/'}:{})});
   }
-  communityImage(token,id){return chatImageFile(this,this.principal(token),id);}
+  communityImage(token,id,head=false){
+    const principal=this.principal(token),image=chatImageFile(this,principal,id);
+    if(!head)fileBudget(this,principal.userId,image.data.byteLength);
+    return image;
+  }
   close(){this.closing=true;for(const admission of this.loginAdmissions?.values()||[])if(admission.issued)this.revokeSession(admission.issued);this.cloudProvider?.clear();clearInterval(this.noticeTimer);clearInterval(this.executionTimer);clearInterval(this.notificationTimer);clearInterval(this.dingTalkTimer);clearInterval(this.dingContactTimer);clearInterval(this.maintenanceTimer);clearInterval(this.transferTimer);this.accounts.close();this.db.close();}
 }

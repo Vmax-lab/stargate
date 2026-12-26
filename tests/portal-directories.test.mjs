@@ -31,7 +31,7 @@ async function fixture(t){
   if(op==='projects.status')return projects.get(args.ownerId+':'+args.project);
   if(op==='datasets.list')return {datasets:(await readdir(hdd,{withFileTypes:true})).filter(row=>row.isDirectory()&&row.name!=='.trash').map(row=>({dataset:row.name,name:row.name,size:null,ownerId:'demo-user-1',modifiedAt:new Date().toISOString()}))};
   if(op==='data.upload.begin'){
-   let row=uploads.get(args.key);if(!row){const path=join(fileRoot(args),args.path),part=path+'.part-'+args.key;await mkdir(dirname(path),{recursive:true});await writeFile(part,'');row={key:args.key,path,part,offset:0,totalSize:args.totalSize,state:'UPLOADING'};uploads.set(args.key,row);}return row;
+   let row=uploads.get(args.key);if(!row){const path=join(fileRoot(args),args.path),part=path+'.part-'+args.key;await mkdir(dirname(path),{recursive:true});await writeFile(part,'');row={key:args.key,dataset:args.dataset,path,part,offset:0,totalSize:args.totalSize,state:'UPLOADING'};uploads.set(args.key,row);}return row;
   }
   if(op==='data.upload.status')return uploads.get(args.key)??{key:args.key,state:'ABSENT'};
   if(op==='data.upload.cancel'){const row=uploads.get(args.key);if(row){await rm(row.part,{force:true});row.state='CANCELED';}return {key:args.key,state:'CANCELED'};}
@@ -61,12 +61,13 @@ async function fixture(t){
  for(const user of [aliceUser,bobUser])await service.invoke(admin.token,'policy.save',{userId:user.id,total:1,limits:{[machine]:1}});
  const alice=await service.login('alice',password),bob=await service.login('bob',password);
  const call=async(op,args={},actor=bob)=>(await service.invoke(actor.token,op,{machine,...args})).result;
+ const direct=(op,args)=>bridge(machine,op,{...args,userId:bobUser.id});
  const upload=async(dataset,path,bytes,key=randomUUID())=>{
   const base={area:'dataset',dataset,key};await call('data.upload.begin',{...base,path,totalSize:bytes.length,overwrite:true,sha256:'ignored',extension:'ignored'});
-  await call('data.upload.chunk',{...base,offset:0,data:bytes.toString('base64')});await call('data.upload.finish',base);return key;
+  await direct('data.upload.chunk',{...base,offset:0,data:bytes.toString('base64')});await call('data.upload.finish',base);return key;
  };
  t.after(async()=>{if(service.reconciling)await service.reconcile();service.close();await rm(root,{recursive:true,force:true});});
- return {service,admin,alice,bob,aliceUser,bobUser,call,upload,calls,hdd,ssd,setHandler:fn=>override=fn};
+ return {service,admin,alice,bob,aliceUser,bobUser,call,direct,upload,calls,hdd,ssd,setHandler:fn=>override=fn};
 }
 test('ordinary directory uploads replace same-size bytes and resume the exact original file key',async t=>{
  const f=await fixture(t);const key=await f.upload('shared','file.bin',Buffer.from('aaaa'));
@@ -74,7 +75,7 @@ test('ordinary directory uploads replace same-size bytes and resume the exact or
  await f.upload('shared','file.bin',Buffer.from('bbbb'));assert.deepEqual(await readFile(join(f.hdd,'shared','file.bin')),Buffer.from('bbbb'));
  const status=await f.call('data.upload.status',{area:'dataset',dataset:'shared',key});assert.equal(status.offset,4);assert.equal(status.key,key);
  const listing=await f.call('files.list',{area:'dataset',dataset:'shared',path:''});assert.equal(listing.entries.length,1);
- const file=await f.call('files.get',{area:'dataset',dataset:'shared',path:'file.bin'});assert.equal(Buffer.from(file.data,'base64').toString(),'bbbb');
+ const file=await f.direct('files.get',{area:'dataset',dataset:'shared',path:'file.bin'});assert.equal(Buffer.from(file.data,'base64').toString(),'bbbb');
  assert.equal((await f.call('datasets.list')).datasets[0].dataset,'shared');
 });
 test('deletion, shared trash listing and another member restore preserve real directory bytes',async t=>{
@@ -123,7 +124,7 @@ test('parent upload records share progress and cancel every original child key, 
  const f=await fixture(t),key=randomUUID(),child=randomUUID();
  const parent=await f.call('transfers.create',{key,kind:'upload',reference:{dataset:'shared'}});assert.equal(parent.state,'WAITING_CLIENT');
  await f.call('data.upload.begin',{transferId:key,key:child,dataset:'shared',path:'partial',totalSize:4});
- await f.call('data.upload.chunk',{key:child,offset:0,data:Buffer.from('ab').toString('base64')});
+ await f.direct('data.upload.chunk',{key:child,offset:0,data:Buffer.from('ab').toString('base64')});
  assert.equal((await f.call('data.upload.status',{key:child})).offset,2);
  await f.call('transfers.progress',{id:key,bytes:2});assert.equal((await f.call('transfers.status',{id:key},f.alice)).bytes,2);
  let lost=true;f.setHandler((_host,op)=>{if(op==='data.upload.cancel'&&lost){lost=false;throw Object.assign(Error('lost cancel reply'),{code:'NODE_RESPONSE_TIMEOUT'});}});

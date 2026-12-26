@@ -3,6 +3,7 @@ import {dirname,resolve} from 'node:path';
 import {project,call,submit,waitJob,terminalStates} from '../lib/exec.mjs';
 import {adminSession} from '../lib/accounts.mjs';
 import {stackExec} from '../lib/stack.mjs';
+import {datasetChunk} from '../lib/dataset.mjs';
 import {waitFor} from '../lib/context.mjs';
 import {sections} from '../lib/sections.mjs';
 import {trained} from './G08-outputs.mjs';
@@ -151,7 +152,8 @@ for path in (root/'train/hold',root/'val/shared'):path.write_bytes(b'legacy');os
 os.link(root/'val/shared',outside/'shared')`,base,outside);
     const upload={machine:ctx.machine,area:'dataset',dataset:online,path:'val/upload.txt',key,totalSize:bytes.length};
     await call(ctx,member,'data.upload.begin',upload);
-    await call(ctx,member,'data.upload.chunk',{machine:ctx.machine,key,offset:0,data:bytes.toString('base64')});
+    const staged=await datasetChunk(ctx,member,upload,0,bytes);
+    ctx.check('配额迁移前上传尚未提交',staged.offset===bytes.length&&staged.state==='UPLOADING');
     const externalFirst=await migrate('--only','external');ctx.check('external 可先运行',externalFirst.includes('[external]'));
     const claimed=await inspect({shared:outside+'/shared'});ctx.check('external 先运行时共享硬链接计入外部编号',typeof claimed.ids['x:'+outside]==='number'&&claimed.attrs.shared?.[0]===claimed.ids['x:'+outside],claimed.attrs);
     const script=`import json,os,signal,time

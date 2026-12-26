@@ -11,6 +11,26 @@ import {validateStack} from './gray/lib/stack.mjs';
 import {InfraError} from './gray/lib/http.mjs';
 import {uncoveredFeatures} from './gray/lib/coverage.mjs';
 import {counts,writeReport} from './gray/lib/report.mjs';
+import {upload,download} from './gray/lib/exec.mjs';
+
+test('灰度有直传入口时，数据集读写申请对应票据，失败不得改走其他通道',async()=>{
+  const calls=[],member={token:'fixture'},target={area:'dataset',dataset:'digits',path:'labels.csv'};
+  const ctx={machine:'gray-node-1',shared:{campusDirect:true},client:{async call(token,op,args){
+    assert.equal(token,member.token);calls.push([op,args]);
+    if(op==='data.upload.begin')return {result:{offset:0}};
+    if(op==='files.direct-ticket')throw Object.assign(Error('票据被拒绝'),{status:403});
+    assert.fail('不应调用 '+op);
+  }}};
+  const key='11111111-1111-4111-8111-111111111111';
+  await assert.rejects(upload(ctx,member,{...target,content:Buffer.from('abc'),key}),/票据被拒绝/);
+  await assert.rejects(download(ctx,member,target),/票据被拒绝/);
+  assert.deepEqual(calls.map(([op])=>op),['data.upload.begin','files.direct-ticket','files.direct-ticket']);
+  const [,put,get]=calls.map(([,args])=>args);
+  assert.equal(put.uploadId,key);assert.equal(put.totalSize,3);
+  for(const [args,action] of [[put,'put'],[get,'get']]){
+    assert.equal(args.action,action);assert.equal(args.dataset,target.dataset);assert.equal(args.path,target.path);
+  }
+});
 
 test('业务断言失败仍然失败，未测项和跳过只列入报告',async()=>{
   assert.equal(resultStatus([{status:'failed'}]),'failed');

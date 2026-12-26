@@ -92,7 +92,7 @@ export async function downloadDirectory(call,options,downloadFile){
   for(const [index,entry] of row.files.entries()){
    const local=join(root,remotePath(entry.path));await realDirectory(dirname(local));
    const value=await downloadFile(call,{...options,path:childPath(options.path,entry.path),destination:local,
-    receiptPath:join(records,index+'.json'),keepReceipt:true,expectedSize:entry.size});
+    receiptPath:join(records,index+'.json'),keepReceipt:true,expectedSize:entry.size,directoryBytes:row.totalBytes});
    if(value.bytes!==entry.size)fail('文件大小与目录列表不符：'+entry.path+'；已保留下载进度，请确认源文件未改动后重试。');
    row.bytes+=value.bytes;row.completedFiles++;await save();
    options.onProgress?.({downloadId:row.id,path:entry.path,bytes:row.bytes,totalBytes:row.totalBytes,completedFiles:row.completedFiles,files:row.files.length});

@@ -1,4 +1,6 @@
 import {normalProjection} from './dist/server-cap.js';
+import {checkRelayScope,checkRelaySize,fileBudget,relayDownload,NEEDS_SLOT} from './portal-file-relay.mjs';
+import {PORTAL_SMALL_BYTES} from './dist/personal-upload.js';
 import {withServerPreview} from './machine-selection.mjs';
 import {randomUUID} from 'node:crypto';
 import {UUID as uuid,selectFields} from './portal-request-validation.mjs';
@@ -296,7 +298,7 @@ export function publicJob(job,users=[]){
   yieldPolicy:['legacy','never','now','save'].includes(schedulerPolicy?.yield_policy)?schedulerPolicy.yield_policy:null,
   restartPolicy:['never','on-preempt'].includes(schedulerPolicy?.restart_policy)?schedulerPolicy.restart_policy:null,
   dispatchMode:['queue','preempt-now','preempt-save'].includes(schedulerPolicy?.dispatch_mode)?schedulerPolicy.dispatch_mode:null};}
-export async function executionCall(service,principal,operation,args,readContext){
+export async function executionCall(service,principal,operation,args,readContext,largeFile=false){
   if(!service.bridge)fail('节点暂未连接，请稍后按原编号查询。',503);
   const user=service.store.get(principal.userId);
   if(!user.enabled)fail('请重新登录。',403);
@@ -327,6 +329,7 @@ export async function executionCall(service,principal,operation,args,readContext
     if(result===undefined)fail('未知项目操作。');return result;
   }
   if(operation.startsWith('data.upload.')){
+    const directoryBytes=args.directoryBytes;
     const action=operation.slice('data.upload.'.length),keys={begin:['path','key','totalSize','overwrite','executable','transferId'],status:['key'],chunk:['key','offset','data'],finish:['key','executable'],cancel:['key']}[action];
     if(!keys)fail('未知上传操作。');
     args=selectFields(args,['machine','ownerId','area','dataset','project',...keys]);authorizedMachine(args.machine);
@@ -339,6 +342,17 @@ export async function executionCall(service,principal,operation,args,readContext
     if(args.data!==undefined&&(typeof args.data!=='string'||args.data.length>1398104))fail('文件分块不能超过 1 MiB。');
     const {machine,...request}=args;
     const send=()=>bridge(machine,operation,{...request,userId:user.id,ownerId:args.ownerId??user.id,actor});
+    if(action==='chunk'){
+      checkRelayScope(args.area==='dataset'||args.dataset,directoryBytes);
+      // The original upload key is enough for old clients. Never trust a size on a chunk.
+      const row=await bridge(machine,'data.upload.status',{key:args.key,userId:user.id,ownerId:args.ownerId??user.id,actor});
+      checkRelayScope(row.dataset,directoryBytes);
+      checkRelaySize(row.totalSize);
+      if(!largeFile&&row.totalSize>PORTAL_SMALL_BYTES)return NEEDS_SLOT;
+      const bytes=Buffer.byteLength(args.data??'','base64');
+      checkRelaySize((args.offset??0)+bytes);
+      fileBudget(service,user.id,bytes);
+    }
     return args.transferId&&action==='begin'?beginTransferUpload(service,args.transferId,args.key,send):send();
   }
   const jobById=(id,detail=true)=>{
@@ -454,7 +468,9 @@ export async function executionCall(service,principal,operation,args,readContext
   }
   if(operation==='jobs.logs'){
     const job=jobById(args.jobId);authorizedMachine(job.machine);
-    const result=confirmedUndispatched(job,job)?job:await observeJob(job,'logs',{job:nativeJobSpec(job),...selectFields(args,['download','attemptId','offset'])});
+    const read=limits=>observeJob(job,'logs',{job:nativeJobSpec(job),...selectFields(args,['download','attemptId','offset']),...limits});
+    const result=confirmedUndispatched(job,job)?job:args.download===true&&args.offset!==undefined?
+      await relayDownload(service,user.id,read,{log:true}):await read();
     if(!confirmedUndispatched(job,result))return result;
     if(args.download)fail('任务未派发，没有运行日志。',409);
     return {notSubmitted:true,state:result.state,text:'任务未派发，没有运行日志。'+(result.error||'')};
@@ -529,6 +545,7 @@ export async function executionCall(service,principal,operation,args,readContext
     }catch(error){if([401,403].includes(error.status))throw error;return {jobId:job.id,state:'UNAVAILABLE',...dependencies,portalTerminal:portalTerminalSnapshot(job),nativeObservation:unavailableObservation()};}
   }
   if(['files.list','files.get'].includes(operation)){
+    const directoryBytes=args.directoryBytes;
     args=selectFields(args,['machine','ownerId','dataset','project','area','runId','path','offset','cursor','limit']);
     if(args.area==='output'){
       const job=jobById(args.runId,false);args={...args,machine:job.machine,project:job.project??job.spec?.project,ownerId:job.ownerId??job.userId};
@@ -540,8 +557,13 @@ export async function executionCall(service,principal,operation,args,readContext
     if(args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>1000))fail('每页最多 1000 项。');
     const {machine,cursor,...request}=args;
     if(operation==='files.list'&&cursor!==undefined){const offset=Number(cursor);if(!Number.isSafeInteger(offset)||offset<0)fail('目录页码无效，请从第一页重新读取。');request.offset=offset;}
-    const result=await bridge(machine,operation,{...request,ownerId:args.ownerId??user.id,userId:user.id,actor});
-    return operation==='files.list'?{...result,hasMore:result.nextOffset!=null,nextCursor:result.nextOffset==null?null:String(result.nextOffset)}:result;
+    const read=limits=>bridge(machine,operation,{...request,ownerId:args.ownerId??user.id,userId:user.id,actor,...limits});
+    if(operation==='files.get'){
+      checkRelayScope(context.area==='dataset',directoryBytes);
+      return relayDownload(service,user.id,read,{large:largeFile});
+    }
+    const result=await read();
+    return {...result,hasMore:result.nextOffset!=null,nextCursor:result.nextOffset==null?null:String(result.nextOffset)};
   }
   fail('未知操作。');
 }

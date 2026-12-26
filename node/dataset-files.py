@@ -72,8 +72,11 @@ def process(config,operation,args,root=None,*,binary=False):
                     if operation=='files.stat':return {'path':path,'type':'directory','size':d.size(Path(root)/path)}
                     raise ValueError('这是目录，请使用目录下载。')
                 if not stat.S_ISREG(info.st_mode) or info.st_dev!=os.fstat(parent).st_dev:raise ValueError('请选择此数据盘内的普通文件。')
-                if operation=='files.stat':return {'path':path,'size':info.st_size,'totalSize':info.st_size}
+                # Check the open file before reading bytes for a Portal relay.
+                if operation=='files.stat' or info.st_size>args.get('portalMaxBytes',info.st_size):
+                    return {'path':path,'size':info.st_size,'totalSize':info.st_size}
                 offset=int(args.get('offset',0));length=min(16*1024**2,int(args.get('length',1024**2)))
+                length=min(length,args.get('portalRemainingBytes',length))
                 if not 0<=offset<=info.st_size or length<0:raise ValueError('下载偏移超出文件大小。')
                 raw=os.pread(fd,length,offset)
                 return {'data':raw if binary else base64.b64encode(raw).decode(),'offset':offset,'nextOffset':offset+len(raw),
