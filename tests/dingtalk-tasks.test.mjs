@@ -73,8 +73,8 @@ test('opt-in is per original submission, never per owner, name, machine or retry
   assert.equal(f.messages.length,1);
   const [message]=f.messages;
   assert.deepEqual(message.at,{isAtAll:false,atMobiles:[phone]});
-  assert.match(message.text.content,/王小明.*成功/);
-  assert.doesNotMatch(JSON.stringify(message.text),/login-private|secret|private|192\.0|202555|sample/);
+  assert.equal(message.text.content,'@'+phone+' 你提交的任务已成功结束。');
+  assert.doesNotMatch(JSON.stringify(message.text),/login-private|secret|private|192\.0|sample/);
   assert.equal(f.service.dingTalk.status('task',job.id).state,'sent');
 });
 
@@ -137,6 +137,8 @@ test('retry resolves the current phone again and an unknown result is never repl
   await f.flush();assert.deepEqual(f.messages[0].at.atMobiles,[phone]);
   await f.contact('delete');f.respond('unknown');await f.flush();await f.restart();await f.flush();
   assert.equal(f.messages.length,2);assert.deepEqual(f.messages[1].at,{isAtAll:false});
+  assert.equal(f.messages[0].text.content,'@'+phone+' 你提交的任务运行失败。');
+  assert.ok(!f.messages[1].text.content.includes(phone));
   assert.equal(f.service.dingTalk.status('task',id).state,'unknown');
 });
 
@@ -158,7 +160,10 @@ test('site opt-out prevents registration and unsafe display names fall back to a
   await assert.rejects(f.contact('set',{mobile:phone}),{status:409});
   const ignored=await f.submit({dingtalk:true});assert.equal(ignored.dingtalk,false);
   f.config.events.task=true;f.install();f.finish(ignored.id);await f.flush();assert.deepEqual(f.messages,[]);
-  for(const name of [f.member.username,'成员 '+f.member.username,'/home/demo','192.0.2.1','@everyone',phone,'成员 202 555 0123']){
+  await f.call('profile.update',{name:f.member.username});
+  const job=await f.submit({dingtalk:true});f.finish(job.id,'FAILED');await f.flush();
+  assert.equal(f.messages.at(-1).text.content,f.member.username+' 提交的任务运行失败。');
+  for(const name of ['成员 '+f.member.username,'/home/demo','192.0.2.1','@everyone',phone,'成员 202 555 0123']){
     await f.call('profile.update',{name});
     const {id}=await f.submit({dingtalk:true});f.finish(id);await f.flush();
     assert.match(f.messages.at(-1).text.content,/一位成员/);
