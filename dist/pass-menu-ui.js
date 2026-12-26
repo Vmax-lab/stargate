@@ -90,9 +90,9 @@ export function renderPass(store,{portal=null,team=false,site=null}={}){
   q('#current-account').innerHTML=logged?`<span class="current-account-name"><b>${esc(name)}</b></span><span class="current-account-role">${esc(role)}</span><span class="current-account-user">@${esc(store.principal.username)}</span>`:'尚未登录';
   q('#profile-name').textContent=q('#acct-name').textContent=name;q('#profile-name').title=name;q('#profile-role').textContent=role;
   q('#account-menu-toggle').setAttribute('aria-label',logged?'站点与账号：'+name:'站点与账号');
-  const account=q('#edit-profile'),devices=q('#pass-devices'),scope=q('#pass-scope'),leaving=signOutText({team,portal,operator:!!platform,together:store.logoutTogether});
-  account.hidden=devices.hidden=!home;
-  if(home){leave(account,'/account');leave(devices,'/account#network');}
+  const account=q('#edit-profile'),scope=q('#pass-scope'),leaving=signOutText({team,portal,operator:!!platform,together:store.logoutTogether});
+  account.hidden=!home;
+  if(home)leave(account,'/account');
   // Our administrator inside a team's site: the way back and who is being looked after take the team's own place.
   if(team){
     const back=q('#sites [data-site=team]'),view=platform?'orbit':'home';back.href=platform||'/';

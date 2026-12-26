@@ -92,7 +92,7 @@ try{
   assert.equal(await page.locator('#site-links').isHidden(),true,'a team member sees no other site');
   assert.ok(await page.locator('#edit-profile').isHidden(),'the team does not link to unified account settings');
   assert.equal(await page.locator('#current-account .current-account-role').textContent(),'成员');
-  assert.deepEqual(await page.locator('#sites a').evaluateAll(links=>links.map(link=>link.querySelector('b').textContent+' '+link.href)),['团队首页 '+team+'/'],'no way to our portal or other sites from a team site');assert.ok(await page.locator('#pass-devices').isHidden());
+  assert.deepEqual(await page.locator('#sites a').evaluateAll(links=>links.map(link=>link.querySelector('b').textContent+' '+link.href)),['团队首页 '+team+'/'],'no way to our portal or other sites from a team site');
   assert.equal(await page.locator('#pass-scope').textContent(),'只退出当前团队站。');
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
