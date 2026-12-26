@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {createCipheriv,randomUUID} from 'node:crypto';
+import {mkdtemp,writeFile,rm,stat,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
@@ -43,7 +44,7 @@ async function fixture(t){
     service.save(job);return job;
   };
   const flush=()=>{now+=60000;return service.dingTalk.flush();};
-  return {get service(){return service;},messages,admin,member,call,contact,submit,finish,flush,config,install,
+  return {base:db+'.accounts.sqlite.dingtalk-contacts',get service(){return service;},messages,admin,member,call,contact,submit,finish,flush,config,install,
     respond:value=>{reply=value;},restart:async()=>{service.close();await open();}};
 }
 
@@ -118,7 +119,9 @@ test('phone is encrypted, self-only, masked and absent from shared state, audit,
   for(const action of ['get','export','delete'])assert.ok(!JSON.stringify(await f.contact(action,{userId:member.id},admin)).includes('0123'));
   assert.deepEqual(await f.contact('export'),{mobile:phone});
   const {id}=await f.submit({dingtalk:true});f.finish(id);
-  const stored=service.db.prepare('SELECT mobile FROM dingtalk_contacts').get();
+  const contacts=new DatabaseSync(f.base+'.sqlite');
+  const stored=contacts.prepare('SELECT mobile FROM contacts WHERE identity_id=?').get(member.id);
+  contacts.close();
   assert.ok(!Buffer.from(stored.mobile).includes(phone));
   for(const table of ['audit','portal_jobs','dingtalk_events','portal_state_v2'])
     assert.ok(!JSON.stringify(service.db.prepare('SELECT * FROM '+table).all()).includes(phone));
@@ -151,7 +154,7 @@ test('an account reset, deactivation or shared operator cannot expose a contact'
   f.service.operatorId=userId;
   await assert.rejects(f.contact('export'),{status:403});delete f.service.operatorId;
   await f.call('users.enabled',{userId,enabled:false},f.admin);
-  assert.equal(f.service.db.prepare('SELECT count(*) n FROM dingtalk_contacts').get().n,0);
+  assert.equal(f.service.dingContacts.read(userId),null);
 });
 
 test('site opt-out prevents registration and unsafe display names fall back to a neutral label',async t=>{
@@ -228,8 +231,106 @@ test('rollback cannot leave a sendable event and restoring task history does not
 test('a replaced encrypted contact cannot be read under another identity, and a disabled site still allows erasure',async t=>{
   const f=await fixture(t);
   await f.contact('set',{mobile:phone});
-  f.service.db.prepare('UPDATE dingtalk_contacts SET user_id=?').run(f.admin.id);
+  const db=new DatabaseSync(f.base+'.sqlite');
+  db.prepare('UPDATE contacts SET identity_id=?').run(f.admin.id);db.close();
   await assert.rejects(f.contact('export',{},f.admin),e=>e.status===503&&!e.message.includes(phone));
   f.config.events.task=false;f.install();
   assert.deepEqual(await f.contact('delete',{},f.admin),{available:false,masked:null});
+});
+
+test('shared AES-GCM vector matches Mission, including the identity binding',async()=>{
+  const {seal,unseal}=await import('../dingtalk-contacts.mjs');
+  const key=Buffer.from([...Array(32).keys()]),nonce=key.subarray(0,12);
+  const bytes=Buffer.from('000102030405060708090a0b6c32e62bf5d5f22bbd71a7ba9c493f12f576588d9989c54fd33a09f7','hex');
+  assert.deepEqual(seal(key,'member','+00000000001',nonce),bytes);
+  assert.equal(unseal(key,'member',bytes),'+00000000001');
+  assert.throws(()=>unseal(key,'other',bytes));
+});
+
+function legacy(f,number){
+  const {db,inviteKey}=f.service,id=f.member.id;
+  db.exec('CREATE TABLE IF NOT EXISTS dingtalk_contacts(user_id TEXT PRIMARY KEY,mobile BLOB NOT NULL)');
+  const nonce=Buffer.alloc(12),cipher=createCipheriv('aes-256-gcm',inviteKey,nonce);
+  cipher.setAAD(Buffer.from('dingtalk-mobile-v1:'+id));
+  const data=Buffer.concat([cipher.update(number),cipher.final()]);
+  db.prepare('INSERT INTO dingtalk_contacts VALUES(?,?)').run(id,Buffer.concat([nonce,cipher.getAuthTag(),data]));
+}
+
+test('migration commits before erasure and cannot undo a newer edit or deletion',async t=>{
+  const f=await fixture(t);
+  for(const expected of [phone,other,null]){
+    legacy(f,phone);
+    await f.restart();
+    assert.equal((await f.contact('export')).mobile,expected);
+    assert.equal(f.service.db.prepare('SELECT count(*) n FROM dingtalk_contacts').get().n,0);
+    if(expected===phone)await f.contact('set',{mobile:other});
+    else await f.contact('delete');
+  }
+});
+
+test('lost key and damaged store keep notices working without mentions and preserve pending migration',async t=>{
+  const f=await fixture(t);
+  await f.contact('set',{mobile:phone});
+  for(const suffix of ['.sqlite','.key'])assert.equal((await stat(f.base+suffix)).mode&0o777,0o660);
+  const {id}=await f.submit({dingtalk:true});f.finish(id);
+  await unlink(f.base+'.key');
+  legacy(f,other);
+  await f.restart();
+  assert.equal(f.service.db.prepare('SELECT count(*) n FROM dingtalk_contacts').get().n,1);
+  await assert.rejects(f.contact('set',{mobile:other}),{status:503});
+  await assert.rejects(stat(f.base+'.key'),{code:'ENOENT'});
+  await writeFile(f.base+'.sqlite','broken');
+  await assert.rejects(f.contact('get'),e=>e.status===503&&e.message.includes('稍后'));
+  await f.flush();
+  assert.deepEqual(f.messages[0].at,{isAtAll:false});
+});
+
+test('only a fresh nonempty global directory may prune shared contacts',async t=>{
+  const {installContacts}=await import('../dingtalk-tasks.mjs');
+  const f=await fixture(t),s=f.service;
+  s.accounts.central=true;
+  s.accounts.sessions.assertIdentityFresh=()=>{};
+  const run=()=>{clearInterval(s.dingContactTimer);installContacts(s);};
+  run();
+  s.dingContacts.write('other-app',phone);
+  s.accounts.sessions.assertIdentityFresh=()=>{throw Error('stale');};
+  run();
+  assert.equal(s.dingContacts.read('other-app'),phone);
+  s.accounts.sessions.assertIdentityFresh=()=>{};
+  const list=s.accounts.list.bind(s.accounts);
+  s.accounts.list=()=>[];
+  run();
+  assert.equal(s.dingContacts.read('other-app'),phone);
+  s.accounts.list=list;
+  run();
+  assert.equal(s.dingContacts.read('other-app'),null);
+});
+
+test('two independent central clients share contacts, isolated accounts do not',async t=>{
+  const {contactStore}=await import('../dingtalk-contacts.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'contact-clients-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const client=central=>contactStore({central,db:{location:()=>join(dir,'identity.sqlite')}});
+  const a=client(true),b=client(true),isolated=client(false);
+  a.write('member',phone);
+  assert.equal(b.read('member'),phone);
+  assert.equal(isolated.read('member'),null);
+  b.write('member',other);
+  assert.equal(a.read('member'),other);
+  a.remove('member');
+  assert.equal(b.read('member'),null);
+  await unlink(join(dir,'dingtalk-contacts.key'));
+  assert.throws(()=>b.write('member',phone));
+});
+
+test('a pending write does not block the last committed number',async t=>{
+  const f=await fixture(t);
+  await f.contact('set',{mobile:phone});
+  const db=new DatabaseSync(f.base+'.sqlite');
+  try{
+    db.exec('BEGIN IMMEDIATE; UPDATE contacts SET mobile=NULL');
+    assert.equal((await f.contact('export')).mobile,phone);
+    db.exec('COMMIT');
+    assert.equal((await f.contact('export')).mobile,null);
+  }finally{db.close();}
 });

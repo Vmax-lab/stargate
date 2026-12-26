@@ -113,7 +113,7 @@ export function installDingTalkSettings(store){
   dialog.className='modal ding-contact';dialog.setAttribute('aria-labelledby','ding-contact-title');
   dialog.innerHTML=`<form autocomplete="off">
     <div class="modal-head"><h2 id="ding-contact-title">钉钉群通知</h2><button class="button quiet" type="button" data-close>关闭</button></div>
-    <p class="muted">仅在你勾选群通知的任务结束时，用手机号在群里 @ 你。</p>
+    <p class="muted">填一次，STARGATE 和 Mission 都会 @ 你</p>
     <label class="field">钉钉绑定的手机号<input type="tel" name="mobile" inputmode="tel" autocomplete="off" required></label>
     <p role="status"></p>
     <div class="modal-actions">
