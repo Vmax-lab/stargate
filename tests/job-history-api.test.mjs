@@ -13,7 +13,7 @@ async function fixture(t){
   await writeFile(bootstrap,JSON.stringify({username:'admin',password:'Synthetic-History-Test-Only!'}));
   const calls=[],service=await PortalService.open(join(root,'db'),bootstrap,undefined,async(machine,operation,args)=>{
     calls.push({machine,operation,args});
-    return operation==='files.get'?{data:Buffer.from('kept output').toString('base64'),eof:true}:operation==='logs'?{text:'kept log'}:
+    return operation==='files.get'?{size:11,data:Buffer.from('kept output').toString('base64'),eof:true}:operation==='logs'?{text:'kept log'}:
       {state:'PENDING',nodeJobId:'J'+args.job.id.replaceAll('-','').slice(-12),assignedIndices:[]};
   });
   clearInterval(service.executionTimer);service.reconciling=true;

@@ -25,6 +25,20 @@ class JobLogDownload(unittest.TestCase):
 
     def read(self,**args):return self.node.process('logs',{'job':self.job,'download':True,**args})
 
+    def test_log_can_continue_from_an_offset_with_the_remaining_hourly_allowance(self):
+        result=self.read(offset=7,portalRemainingBytes=3)
+        self.assertEqual(result['size'],len(self.content))
+        self.assertEqual(base64.b64decode(result['data']),self.content[7:10])
+
+    def test_workspace_reader_returns_only_size_for_an_oversized_portal_read(self):
+        reader=self.node.module('dataset-files')
+        args={'path':self.path.name,'offset':len(self.content)-1,'portalMaxBytes':len(self.content)-1}
+        result=reader.process(self.config,'files.get',args,root=self.base)
+        self.assertEqual(result['size'],len(self.content))
+        self.assertNotIn('data',result)
+        args.pop('portalMaxBytes')
+        self.assertIn('data',reader.process(self.config,'files.get',args,root=self.base))
+
     def test_complete_log_is_chunked_without_losing_the_beginning_or_raw_bytes(self):
         meta=self.read();self.assertEqual(meta,{'attemptId':self.attempts[0]['id']})
         received=bytearray()

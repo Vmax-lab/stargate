@@ -494,7 +494,9 @@ def job_log_download(data,args):
     path=Path(attempt['log_path'])
     # The scheduler supplies the path. Reuse the data-disk boundary and bounded
     # byte reader; never accept a host path or arbitrary length from the client.
-    return module('dataset-files').process(CONFIG,'files.get',{'path':path.name,'offset':args['offset']},root=path.parent)
+    request={'path':path.name,'offset':args['offset']}
+    if 'portalRemainingBytes' in args:request['portalRemainingBytes']=args['portalRemainingBytes']
+    return module('dataset-files').process(CONFIG,'files.get',request,root=path.parent)
 
 def job_log_result(job,data,text):
     try:

@@ -147,6 +147,7 @@ export async function createPersonalFileTransport(call,{machine,context,path,act
   const dual=action==='put'&&context?.area==='dataset'&&grant.chunkBytes===MAX_CHUNK&&grant.uploadWindow===2;
   return {
     uploadWindow:dual?2:1,
+    fileSize:fixedSize,
     get chunkBytes(){return grant.chunkBytes;},
     async request(args,lane=0){
       if(closed)fail('Campus file transport is closed');

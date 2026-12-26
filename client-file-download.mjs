@@ -16,7 +16,7 @@ async function save(path,value){
 
 // Resume the saved original request. Content is transported by
 // TLS, bounded by size, and published atomically after the final byte.
-export async function downloadFile(call,{machine,context={},path,destination,origin,userId,receiptPath:customReceipt,keepReceipt=false,expectedSize,getChunkBytes=()=>CHUNK,onWarning=size=>console.error(`下载文件超过 100 GiB（${size} B），仍允许分块下载；请确认本地磁盘空间。`)}){
+export async function downloadFile(call,{machine,context={},path,destination,origin,userId,receiptPath:customReceipt,keepReceipt=false,expectedSize,onSize,getChunkBytes=()=>CHUNK,onWarning=size=>console.error(`下载文件超过 100 GiB（${size} B），仍允许分块下载；请确认本地磁盘空间。`)}){
   const target=resolve(destination),receiptPath=customReceipt??target+'.gpuctl-download.json',partial=target+'.gpuctl-partial';
   let identity={origin,userId,machine,path,ownerId:context.ownerId??userId,project:context.project??null,area:context.area??null,dataset:context.dataset??null,runId:context.runId??null};
   let offset=0,size,resumed=false,file;
@@ -47,6 +47,7 @@ export async function downloadFile(call,{machine,context={},path,destination,ori
   if(prior){if(!safe(prior))fail('Unsafe local partial; preserved');offset=Number(prior.size);}
   try{
     for(;;){
+      if(size!==undefined)onSize?.(size);
       const value=(await call('files.get',{machine,path,offset,...context})).result;
       if(expectedSize!==undefined&&value.size!==expectedSize)fail('文件大小与目录列表不符：'+path+'；已保留下载进度，请确认源文件未改动后重试。');
       const bound=getChunkBytes();
