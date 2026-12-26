@@ -61,7 +61,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     const action=event.target.closest('[data-shell-action]')?.dataset.shellAction;
     if(action==='quota'){navigate('me');account.open=false;}
     if(action==='admin'){navigate('admin');account.open=false;}
-    if(event.target.closest('#edit-profile,#pass-devices,#pass-guide,#switch-account'))account.open=false;
+    if(event.target.closest('#edit-profile,#pass-guide,#switch-account'))account.open=false;
   });
   // Esc closes what was opened last: a panel, then a note or the section the keyboard is in. Dialogs and drawers see to themselves.
   document.addEventListener('keydown',event=>{

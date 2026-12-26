@@ -407,7 +407,7 @@ try{
   await page.goto(origin+'/#resources');assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),RESUME_STORAGE_KEY),'/#jobs');await page.locator('#account-menu-toggle').click();assert.equal(await page.locator('#switch-label').innerText(),'退出 STARGATE');
   // Top left there is only this site's own mark; the other sites, in the same order as there, are behind the avatar. The
   // menu has one way out and names what it leaves signed in; it lands on our own signed-out page.
-  assert.equal(await page.locator('#brand').getAttribute('href'),'#resources');assert.equal(await page.locator('#pass-devices').getAttribute('href'),identityOrigin+'/account?from=amax#network');
+  assert.equal(await page.locator('#brand').getAttribute('href'),'#resources');
   assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/?from=amax',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
   assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=43.99),'every site is a full touch target');
   await page.locator('#sites [aria-current]').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'the current site only closes the panel');
@@ -427,7 +427,7 @@ try{
     await page.goto(origin+'/#admin/members');await page.locator('[data-adm-user]').first().waitFor();
     assert.equal(await page.locator('.adm-lede a').count(),0);
     await page.locator('#account-menu-toggle').click();assert.ok(await page.locator('#edit-profile').isHidden());
-    assert.equal(await page.locator('#sites a').count(),0);assert.ok(await page.locator('#sites').isHidden());assert.ok(await page.locator('#pass-devices').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
+    assert.equal(await page.locator('#sites a').count(),0);assert.ok(await page.locator('#sites').isHidden());assert.equal(await page.locator('#pass-scope').textContent(),'只退出这个网站。');
     await page.locator('#switch-account').click();await page.waitForURL(origin+'/auth/login');
     assert.equal(calls.filter(row=>row.op==='logout').length,2,'static demo only signs out of its local fixture');
    }
