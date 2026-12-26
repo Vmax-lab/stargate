@@ -139,7 +139,8 @@ async function fixture(t){
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));child.stdin.end();if(child.exitCode===null)await new Promise(resolve=>child.once('close',resolve));lines.close();await rm(dir,{recursive:true,force:true});});
  const call=async(operation,args={},token=login.token)=>{const response=await fetch(origin+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({operation,args:{machine,...args},client:{name:'gpuctl',protocol:2}})});const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error),{status:response.status,code:value.code});return value.result;};
  const cli=args=>new Promise((resolve,reject)=>{const entry=process.env.FRICTION_CLI_ENTRY||process.env.FRICTION_CLI_BUNDLE||join(root,'cli.mjs'),child=spawn(process.execPath,[entry,'--url',origin,'--session-file',session,'--json',...args]);let out='',err='';child.stdout.on('data',part=>out+=part);child.stderr.on('data',part=>err+=part);child.once('error',reject);child.once('close',code=>resolve({code,out,err}));});
- return Object.assign(f,{origin,call,cli,service,login,node});
+ const direct=(op,args)=>node(op,{...args,userId:login.principal.userId});
+ return Object.assign(f,{origin,call,cli,service,login,node,direct});
 }
 test('current CLI and Portal resume real node workspace bytes under the original key and publish atomically',async t=>{
  const f=await fixture(t),source=join(f.dir,'source'),destination=join(f.dir,'pulled'),bytes=randomBytes(512*1024+37),key=randomUUID();await writeFile(source,bytes);
@@ -149,14 +150,38 @@ test('current CLI and Portal resume real node workspace bytes under the original
  assert.ok(f.calls.filter(row=>row.op==='data.upload.begin').every(row=>row.args.key===key&&!Object.hasOwn(row.args,'sha256')));
  const pulled=await f.cli(['pull','paired.bin',destination,'--machine',machine,'--project','test','--via','portal']);assert.equal(pulled.code,0,pulled.err);assert.deepEqual(await readFile(destination),bytes);
 });
+test('an in-flight large upload stops at the Portal and resumes on the node with every original byte',async t=>{
+ const f=await fixture(t),key=randomUUID(),scope={project:'test',area:'code',path:'large.bin'},block=1024**2;
+ const bytes=Buffer.alloc(20*block+1,65);bytes[0]=66;bytes[bytes.length-1]=67;
+ await f.call('data.upload.begin',{...scope,key,totalSize:bytes.length});
+ const direct=offset=>f.direct('data.upload.chunk',{key,offset,data:bytes.subarray(offset,offset+block).toString('base64')});
+ await direct(0);
+ const blocked=error=>error.status===413&&/1 GB.*校园网/.test(error.message),directoryBytes=1024**3+1;
+ const large=randomUUID();await f.call('data.upload.begin',{...scope,key:large,path:'larger.bin',totalSize:directoryBytes});
+ await f.direct('data.upload.chunk',{key:large,offset:0,data:'eA=='});
+ await assert.rejects(f.call('data.upload.chunk',{key:large,offset:1,data:'eA==',totalSize:1}),blocked);
+ assert.equal((await f.call('data.upload.status',{key:large})).offset,1);
+ await assert.rejects(f.call('data.upload.chunk',{key,offset:block,data:'eA==',directoryBytes}),blocked);
+ const status=await f.call('data.upload.status',{key});assert.equal(status.offset,block);
+ for(let offset=status.offset;offset<bytes.length;offset+=block)await direct(offset);
+ await f.call('data.upload.finish',{key});
+ await assert.rejects(f.call('files.get',{...scope,directoryBytes,offset:bytes.length-1}),blocked);
+ assert.equal((await f.call('files.get',{...scope,offset:bytes.length-1})).data,'Qw==');
+ const read=[];
+ for(let offset=0;offset<bytes.length;offset+=block)read.push(Buffer.from((await f.direct('files.get',{...scope,offset})).data,'base64'));
+ assert.deepEqual(Buffer.concat(read),bytes);
+ assert.equal(f.calls.some(row=>row.op==='data.upload.chunk'),false);
+});
 test('Portal and real node replace same-size dataset bytes, retain partial writes and share trash restore',async t=>{
  const f=await fixture(t),scope={area:'dataset',dataset:'shared'},key=randomUUID();
- const write=async(value,id)=>{await f.call('data.upload.begin',{...scope,key:id,path:'data.bin',totalSize:value.length});await f.call('data.upload.chunk',{...scope,key:id,offset:0,data:Buffer.from(value).toString('base64')});return f.call('data.upload.finish',{...scope,key:id});};
- await write('old',randomUUID());await f.call('data.upload.begin',{...scope,key,path:'data.bin',totalSize:3});await f.call('data.upload.chunk',{key,offset:0,data:Buffer.from('ne').toString('base64')});
- assert.equal(Buffer.from((await f.call('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'old');await assert.rejects(f.call('data.upload.finish',{key}),/尚未完成/);assert.equal((await f.call('data.upload.status',{key})).offset,2);
- await f.call('data.upload.chunk',{key,offset:2,data:Buffer.from('w').toString('base64')});await f.call('data.upload.finish',{key});assert.equal(Buffer.from((await f.call('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'new');
+ const write=async(value,id)=>{await f.call('data.upload.begin',{...scope,key:id,path:'data.bin',totalSize:value.length});await f.direct('data.upload.chunk',{...scope,key:id,offset:0,data:Buffer.from(value).toString('base64')});return f.call('data.upload.finish',{...scope,key:id});};
+ await write('old',randomUUID());await f.call('data.upload.begin',{...scope,key,path:'data.bin',totalSize:3});await f.direct('data.upload.chunk',{key,offset:0,data:Buffer.from('ne').toString('base64')});
+ assert.equal(Buffer.from((await f.direct('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'old');await assert.rejects(f.call('data.upload.chunk',{key,offset:2,data:'dw=='}),/数据集只走校园网直连/);
+ await assert.rejects(f.call('files.get',{...scope,path:'data.bin'}),/数据集只走校园网直连/);
+ await assert.rejects(f.call('data.upload.finish',{key}),/尚未完成/);assert.equal((await f.call('data.upload.status',{key})).offset,2);
+ await f.direct('data.upload.chunk',{key,offset:2,data:Buffer.from('w').toString('base64')});await f.call('data.upload.finish',{key});assert.equal(Buffer.from((await f.direct('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'new');
  const member=await f.call('users.create',{username:'paired-member',password}),login=await f.service.login(member.username,password),deletion=randomUUID();await f.call('policy.save',{userId:member.id,total:1,limits:{[machine]:1}});assert.equal((await f.call('datasets.delete',{dataset:'shared',key:deletion},login.token)).state,'TRASHED');assert.equal((await f.call('datasets.list')).datasets.length,0);
- const entry=(await f.call('projects.retire.list')).items.find(row=>row.key===deletion);assert.equal(entry.kind,'dataset');assert.equal(entry.actor.userId,member.id);await f.call('projects.retire.restore',{key:deletion,kind:'dataset'});assert.equal(Buffer.from((await f.call('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'new');
+ const entry=(await f.call('projects.retire.list')).items.find(row=>row.key===deletion);assert.equal(entry.kind,'dataset');assert.equal(entry.actor.userId,member.id);await f.call('projects.retire.restore',{key:deletion,kind:'dataset'});assert.equal(Buffer.from((await f.direct('files.get',{...scope,path:'data.bin'})).data,'base64').toString(),'new');
 });
 test('CLI delivery retains bounded Range, release ETag and atomic local publication',async t=>{
  const f=await fixture(t),first=await fetch(f.origin+'/gpuctl.mjs',{headers:{range:'bytes=0-1023'}});assert.equal(first.status,206);const etag=first.headers.get('etag'),total=Number(first.headers.get('content-range').split('/')[1]),partial=join(f.dir,'partial'),destination=join(f.dir,'gpuctl.mjs');assert.ok(etag);const file=await open(partial,'wx',0o600);
@@ -212,7 +237,7 @@ test('repository project, terminal git, dataset resume, training bytes, output d
  await f.call('policy.save',{userId:member.id,total:1,limits:{[machine]:1}});
  const datasetTrash=randomUUID(),deleted=await f.call('datasets.delete',{dataset:'shared',key:datasetTrash},login.token);assert.equal(deleted.state,'TRASHED');
  assert.equal((await f.call('datasets.list')).datasets.length,0);await f.call('projects.retire.restore',{key:datasetTrash,kind:'dataset'});
- const restored=[];for(let offset=0;offset<bytes.length;offset+=chunkBytes)restored.push(Buffer.from((await f.call('files.get',{area:'dataset',dataset:'shared',path:'dataset.bin',offset,length:chunkBytes})).data,'base64'));
+ const restored=[];for(let offset=0;offset<bytes.length;offset+=chunkBytes)restored.push(Buffer.from((await f.direct('files.get',{area:'dataset',dataset:'shared',path:'dataset.bin',offset,length:chunkBytes})).data,'base64'));
  assert.deepEqual(Buffer.concat(restored),bytes);
  const outputTrash=randomUUID();assert.equal((await f.call('outputs.delete',{jobId:submitted.id,path:'result.json',key:outputTrash},login.token)).state,'TRASHED');await f.call('projects.retire.restore',{key:outputTrash,kind:'output'});
  const projectTrash=randomUUID();assert.equal((await f.call('projects.retire',{project,ownerId:'builtin-admin',key:projectTrash},login.token)).state,'TRASHED');await f.call('projects.retire.restore',{key:projectTrash,kind:'project'});

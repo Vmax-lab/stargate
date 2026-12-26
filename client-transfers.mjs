@@ -2,7 +2,7 @@ import {lstat,open,readdir,mkdir,readFile,writeFile,rename} from 'node:fs/promis
 import {constants} from 'node:fs';
 import {dirname,join,resolve,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {uploadPersonalFile,campusRetryable,datasetDirectorySkip,datasetSkipMessage} from './dist/personal-upload.js';
+import {uploadPersonalFile,campusRetryable,datasetDirectorySkip,datasetSkipMessage,PORTAL_FILE_BYTES,portalFileError,requirePortalFile,portalChunk} from './dist/personal-upload.js';
 import {createPersonalFileTransport} from './client-personal-file-campus.mjs';
 import {dataPath,sameDatasetFile} from './client-file-path.mjs';
 import {recoverOriginalWrite,uncertainWrite} from './client-http.mjs';
@@ -20,6 +20,10 @@ export async function uploadLocalFile(call,{machine,context,path,local,key=rando
     const size=Number(info.size),automatic=via!=='direct'&&context.area!=='dataset';let selected;
     try{selected=route??await selectTransferRoute({area:context.area,via,action:'put',stateFile:stateDirectory&&join(stateDirectory,key+'.route.json'),probe,getGrant:async()=>(await call('files.direct-ticket',{...scope,action:'put',uploadId:key,totalSize:size,overwrite:true})).result});}
     catch(error){error.key=key;error.message+='\n上传编号：'+key+'；续传请沿用原编号。';throw error;}
+    if(context.area!=='dataset'&&selected.via==='relay'){
+      if(via==='relay')requirePortalFile(size,selected.directoryBytes);
+      else if(portalFileError(Math.max(size,selected.directoryBytes??0))){selected.via='direct';await selected.save?.('direct');}
+    }
     via=selected.via;initialGrant??=selected.grant;
     const request=async(operation,args)=>{
       const send=async()=>{
@@ -32,12 +36,13 @@ export async function uploadLocalFile(call,{machine,context,path,local,key=rando
             let row;try{row=(await call('data.upload.status',scope)).result;}catch{throw error;}
             const bytes=chunkData(args.data),end=args.offset+bytes.length;
             if(!Number.isSafeInteger(row?.offset)||row.offset<args.offset||row.offset>end)throw error;
-            via=selected.via='relay';await selected.save?.(via);notify('校园直连失败，改经 VPS 继续');
             if(row.offset===end)return {result:row};
-            return call(operation,{...args,offset:row.offset,data:bytes.subarray(row.offset-args.offset).toString('base64')});
+            requirePortalFile(size,selected.directoryBytes);
+            via=selected.via='relay';await selected.save?.(via);notify('校园直连失败，改经 VPS 继续');
+            return portalChunk(call,operation,{...args,offset:row.offset,data:bytes.subarray(row.offset-args.offset).toString('base64')},selected,notify,size);
           }
         }
-        return call(operation,args);
+        return operation==='data.upload.chunk'?portalChunk(call,operation,args,selected,notify,size):call(operation,args);
       };
       if(operation==='data.upload.status')return (await send()).result;
       return (await recoverOriginalWrite(send,{shouldRecover:uncertainWrite,canReplay:true,query:signal=>call('data.upload.status',scope,signal),classify:reply=>{
@@ -66,6 +71,17 @@ export async function uploadLocalTree(call,{machine,context,local,remote='.',key
   let count=0,bytes=0,selected;const files=skipped.map(link=>({path:link.path,state:'SKIPPED',datasetLink:link}));
   const isSkipped=path=>skipped.some(link=>path===link.path||path.startsWith(link.path+'/'));
   const single=(await lstat(local)).isFile();
+  // Decide before the first chunk. Stop scanning as soon as direct is mandatory.
+  let directoryBytes;
+  async function measure(source){
+    if(exclude(basename(source)))return;
+    const info=await lstat(source);
+    if(info.isFile())directoryBytes+=info.size;
+    else if(info.isDirectory())for(const name of await readdir(source)){
+      if(directoryBytes>PORTAL_FILE_BYTES)break;
+      await measure(join(source,name));
+    }
+  }
   async function visit(source,path,pending){
     if(isSkipped(path)||exclude(basename(source)))return;
     const info=await lstat(source);
@@ -84,6 +100,7 @@ export async function uploadLocalTree(call,{machine,context,local,remote='.',key
     }else{
       keys[path] ||= single?key:randomUUID();await save();
       try{selected??=await selectTransferRoute({area:context.area,via,action:'put',stateFile:stateDirectory&&join(stateDirectory,key+'.route.json'),probe,getGrant:async()=>(await call('files.direct-ticket',{machine,...context,path,action:'put',uploadId:keys[path],totalSize:info.size,overwrite:true})).result});
+      selected.directoryBytes=directoryBytes;
       result=await uploadFile(call,{machine,context,local:source,path,key:keys[path],transferId,via,route:selected,initialGrant:selected.grant,progress});
       }catch(error){
         const link=context.area==='code'&&datasetDirectorySkip(error,path);if(!link)throw error;
@@ -93,7 +110,13 @@ export async function uploadLocalTree(call,{machine,context,local,remote='.',key
     if(selected)delete selected.grant;
     files.push({path,...result});count++;bytes+=info.size;
   }
-  progress({key,state:'STARTING'});try{const pending=[];await visit(resolve(local),remote,pending);if(pending.length)throw pending[0].error;}catch(error){error.key=key;error.message+='\n上传编号：'+key+'；用原命令加 --key '+key+' 续传。';throw error;}
+  progress({key,state:'STARTING'});try{
+    if(!single&&!inspectOnly&&context.area!=='dataset'&&via!=='direct'){
+      directoryBytes=0;await measure(resolve(local));
+      if(via==='relay')requirePortalFile(0,directoryBytes);
+    }
+    const pending=[];await visit(resolve(local),remote,pending);if(pending.length)throw pending[0].error;
+  }catch(error){error.key=key;error.message+='\n上传编号：'+key+'；用原命令加 --key '+key+' 续传。';throw error;}
   return {machine,...context,key,uploaded:count,files,bytes,...(skipped.length?{skipped}:{}),state:inspectOnly?'STATUS':'COMPLETE'};
 }
 export async function uploadTransfer(call,{machine,name,dataset=name,directory,key=randomUUID(),via='auto',stateDirectory,progress=()=>{}}){

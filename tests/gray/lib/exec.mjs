@@ -1,5 +1,6 @@
 import {approvedMember} from './accounts.mjs';
 import {waitFor} from './context.mjs';
+import {datasetChunk} from './dataset.mjs';
 export const terminalStates=['SUCCEEDED','FAILED','CANCELED'];
 export const call=async(ctx,member,operation,args={})=>(await ctx.client.call(member.token,operation,args)).result;
 export async function project(ctx){
@@ -14,7 +15,9 @@ export async function project(ctx){
 }
 export async function download(ctx,member,args){
   let offset=0;const chunks=[];
-  for(;;){const result=await call(ctx,member,'files.get',{machine:ctx.machine,...args,offset});
+  for(;;){
+    const result=args.area==='dataset'?await datasetChunk(ctx,member,args,offset)
+      :await call(ctx,member,'files.get',{machine:ctx.machine,...args,offset});
     const bytes=Buffer.from(result.data,'base64');chunks.push(bytes);offset+=bytes.length;
     if(result.eof)return Buffer.concat(chunks);
     ctx.check('下载偏移前进',bytes.length>0);
@@ -22,12 +25,15 @@ export async function download(ctx,member,args){
 }
 export async function upload(ctx,member,{content,path,key=ctx.key(),stopAfter,chunkSize=128*1024,...target}){
   const base={machine:ctx.machine,...target,key};
-  const started=await call(ctx,member,'data.upload.begin',{...base,path,totalSize:content.length});
+  const request={...base,path,totalSize:content.length};
+  const started=await call(ctx,member,'data.upload.begin',request);
   let offset=started.offset;
   while(offset<content.length){
     const end=Math.min(content.length,offset+chunkSize);
     if(stopAfter!==undefined&&end>stopAfter)return {key,offset};
-    const result=await call(ctx,member,'data.upload.chunk',{...base,offset,data:content.subarray(offset,end).toString('base64')});
+    const bytes=content.subarray(offset,end);
+    const result=target.area==='dataset'?await datasetChunk(ctx,member,request,offset,bytes)
+      :await call(ctx,member,'data.upload.chunk',{...base,offset,data:bytes.toString('base64')});
     ctx.check('上传偏移按字节前进',result.offset===end);offset=end;
   }
   const result=await call(ctx,member,'data.upload.finish',base);

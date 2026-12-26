@@ -2,6 +2,7 @@ import {announcementKey,announcementStatus,captureAnnouncement} from './announce
 import {systemAuthor} from './storage-notices.mjs';
 import {forgetStorageAlert} from './dingtalk-alerts.mjs';
 import {selectFields} from './portal-request-validation.mjs';
+import {fileBudget} from './portal-file-relay.mjs';
 import {normalizeAppearance,defaultAppearance} from './dist/announcement-appearance.js';
 import {CHAT_IMAGE,mentionedUsers} from './dist/chat-content.js';
 
@@ -376,6 +377,7 @@ function dispatch(service,actor,operation,args,now,cli){
   if(operation==='community.chat.send'){
     args=selectFields(args,['key','body','image','room']);const image=chatImage(args.image),body=chatBody(args.body,image),roomId=room(service,actor,args.room);
     return create(service,actor,operation,args,'message',now,()=>{
+      if(image)fileBudget(service,actor.userId,image.data.length);
       const messageId=db.prepare('INSERT INTO community_chat_v2(author_id,body,created_at,updated_at) VALUES(?,?,?,?)').run(actor.userId,body,now,now).lastInsertRowid;
       if(roomId!==null)db.prepare('INSERT INTO community_room_messages_v2(message_id,room_id) VALUES(?,?)').run(messageId,roomId);
       if(image)db.prepare('INSERT INTO community_chat_images_v2(message_id,type,width,height,size,data) VALUES(?,?,?,?,?,?)').run(messageId,image.type,image.width,image.height,image.data.length,image.data);
