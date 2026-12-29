@@ -295,6 +295,78 @@ assert os.readlink('/proc/self/ns/mnt')==namespace and not list(folder.iterdir()
         spec=importlib.util.spec_from_file_location('test_node',code/'node-executor.py');node=importlib.util.module_from_spec(spec)
         sys.modules[spec.name]=node;spec.loader.exec_module(node);return node
 
+    def test_refusal_before_submit_survives_lost_reply_and_later_project_creation(self):
+        node=self.node();store=node.projects().store
+        store.create('member','demo')
+        spec=dict(id=self.key(),userId='member',ownerId='owner',project='demo',cards=1,argv=['true'])
+        with patch.object(node,'gpu') as gpu:
+            first=node.process('sync',{'job':spec})
+            self.assertEqual((first['state'],first['notSubmitted'],first['failureCode']),('FAILED',True,'PROJECT_NOT_FOUND'))
+            self.assertRegex(first['error'],'test-node.*demo.*新建.*提交')
+            store.create('owner','demo')
+            for op in ('watch','sync'):
+                self.assertEqual(node.process(op,{'job':spec}),first)
+            self.assertFalse((node.ROOT/'jobs'/(spec['id']+'.json')).exists())
+            gpu.assert_not_called()
+            # A new submission after creating the project still goes through.
+            gpu.side_effect=[{'job_id':'J000000000001'},{'state':'PENDING'}]
+            with patch.object(os,'sched_getaffinity',return_value={0},create=True):
+                self.assertEqual(node.process('sync',{'job':dict(spec,id=self.key())})['state'],'PENDING')
+            self.assertEqual([call.args[0] for call in gpu.call_args_list],['submit','show'])
+
+    def test_refusal_for_invalid_job_is_readable_even_with_the_original_invalid_arguments(self):
+        node=self.node()
+        with patch.object(node,'gpu') as gpu:
+            for changes in (dict(cards=3),dict(argv=[]),dict(placement={'gpuIndices':[],'shared':False})):
+                spec=dict(id=self.key(),userId='member',project='demo',cards=1,argv=['true'])
+                spec.update(changes)
+                self.assertEqual(node.process('watch',{'job':spec})['schedulerState'],'NOT_SUBMITTED')
+                first=node.process('sync',{'job':spec})
+                self.assertEqual((first['state'],first['notSubmitted'],first['failureCode']),('FAILED',True,'INVALID_JOB'))
+                self.assertIn('test-node',first['error'])
+                for op in ('watch','sync'):
+                    self.assertEqual(node.process(op,{'job':spec}),first)
+            gpu.assert_not_called()
+
+    def test_refusal_does_not_replace_a_recorded_or_running_job_after_project_removal(self):
+        import sqlite3
+        node=self.node();store=node.projects().store
+        store.create('member','demo')
+        spec=dict(id=self.key(),userId='member',project='demo',cards=1,argv=['true'])
+        with patch.object(os,'sched_getaffinity',return_value={0},create=True), patch.object(node,'gpu') as gpu:
+            gpu.side_effect=TimeoutError('lost reply')
+            with self.assertRaises(TimeoutError):node.process('sync',{'job':spec})
+            self.assertEqual(gpu.call_args.args[0],'submit')
+            store.admit('member','demo')[0].rename(self.base/'removed')
+            self.assertEqual(node.process('watch',{'job':spec})['state'],'UNKNOWN')
+            gpu.side_effect=ValueError('scheduler error')
+            with self.assertRaisesRegex(ValueError,'scheduler error'):node.process('sync',{'job':spec})
+            self.assertEqual(gpu.call_count,2)
+            # The scheduler may be the only surviving evidence of submission.
+            (node.ROOT/'jobs'/(spec['id']+'.json')).unlink()
+            with sqlite3.connect(node.CONFIG['database']) as db:
+                db.execute('insert into jobs values(?,?)',('J000000000001',spec['id']))
+            gpu.reset_mock();gpu.side_effect=None;gpu.return_value={'state':'RUNNING'}
+            self.assertEqual(node.process('sync',{'job':spec})['state'],'RUNNING')
+            gpu.assert_called_once_with('show','J000000000001')
+            self.assertFalse(list((node.ROOT/'jobs').glob('*.rejected.json')))
+
+    def test_refusal_requires_available_storage_and_scheduler(self):
+        import sqlite3
+        node=self.node();store=node.projects().store
+        spec=dict(id=self.key(),userId='member',project='demo',cards=1,argv=['true'])
+        with patch.object(node,'native',side_effect=sqlite3.OperationalError('busy')):
+            with self.assertRaises(sqlite3.OperationalError):node.process('sync',{'job':spec})
+        for error in (TimeoutError(),OSError('disk'),ValueError('busy')):
+            with patch.object(store,'admit',side_effect=error),self.assertRaises(type(error)):
+                node.process('sync',{'job':spec})
+        # An unfinished project record and a missing workspace volume are not refusals.
+        (store.owner_path('member',create=True)/'demo').mkdir(mode=0o700)
+        with self.assertRaises(FileNotFoundError):node.process('sync',{'job':spec})
+        store.path.rename(self.base/'unavailable')
+        with self.assertRaises(FileNotFoundError):node.process('sync',{'job':dict(spec,project=store.path.name)})
+        self.assertFalse(list((node.ROOT/'jobs').glob('*.rejected.json')))
+
     def test_job_watch_does_not_reuse_a_historical_assignment(self):
         import sqlite3
         node=self.node()
