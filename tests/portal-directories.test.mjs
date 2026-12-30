@@ -144,6 +144,21 @@ test('directory copy performs one source authorization and starts the target wit
  assert.equal((await f.call('transfers.resume',{id:key},f.alice)).state,'SUCCEEDED');assert.equal(launched,1);
 });
 
+test('a job output copies into a named dataset on the other server without its source path',async t=>{
+ const f=await fixture(t),target=MACHINES[1].id,key=randomUUID(),jobId=randomUUID();let started;
+ await f.call('policy.save',{userId:f.aliceUser.id,total:2,limits:{[machine]:1,[target]:1}},f.admin);
+ f.setHandler((host,op,args)=>{
+  if(op==='transfers.prepare'){assert.equal(host,machine);assert.equal(args.source.jobId,jobId);assert.equal(args.source.path,'ckpt');return {id:key,token:'source-token'};}
+  if(op==='transfers.start'){assert.equal(host,target);started=args;return {id:key,state:'PENDING'};}
+ });
+ const request={kind:'copy',from:machine,machine:target,reference:{jobId,path:'ckpt'}};
+ await assert.rejects(f.call('transfers.create',{...request,key:randomUUID()},f.alice),/存成哪个数据集/);
+ await assert.rejects(f.call('transfers.create',{...request,key:randomUUID(),name:'copied'},f.bob),error=>error.status===403);
+ for(const kind of ['upload','download'])await assert.rejects(f.call('transfers.create',{...request,kind,key:randomUUID(),name:'copied'},f.alice),/请选择来源/);
+ await f.call('transfers.create',{...request,key,name:'copied'},f.alice);
+ assert.deepEqual(started.target,{dataset:'copied',userId:f.aliceUser.id});
+});
+
 test('project copy keeps the environment and project owner instead of turning the target into a dataset',async t=>{
  const f=await fixture(t),target=MACHINES[1].id,key=randomUUID();let started;
  for(const user of [f.aliceUser,f.bobUser])await f.call('policy.save',{userId:user.id,total:2,limits:{[machine]:1,[target]:1}},f.admin);

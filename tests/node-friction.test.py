@@ -1,5 +1,5 @@
 """Directory model end-to-end: bytes, key recovery, team trash and disk wall."""
-import base64,importlib.util,json,os,stat,tempfile,time,unittest,uuid
+import base64,importlib.util,json,os,shutil,stat,tempfile,time,unittest,uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -363,6 +363,27 @@ class DirectoryContract(unittest.TestCase):
         for dataset in ['shared','copy']:
             self.assertEqual((Path(self.config['datasetsRoot'])/dataset/'train/data.bin').read_bytes(),raw)
             self.assertTrue((Path(self.config['datasetsRoot'])/dataset/'empty').is_dir())
+
+    def test_job_output_copies_a_folder_or_one_file_and_follows_the_archive_move(self):
+        store=module('project-store').ProjectStore(Path(self.config['root']),config=self.config)
+        transfers=module('transfer-jobs');self.config['transferPeers']={}
+        jobs=transfers.TransferJobs(SimpleNamespace(CONFIG=self.config,run=lambda *a,**k:'',projects=lambda:SimpleNamespace(store=store)))
+        job=self.key();output=store.workspace_output('','',jobid=job)
+        (output/'ckpt').mkdir();(output/'ckpt/last.pt').write_bytes(b'weights');(output/'train.log').write_bytes(b'log')
+        def copy(source,dataset,moved=None):
+            key=self.key();ticket=jobs.prepare({'key':key,'source':source})
+            jobs.start({'key':key,'sourceMachine':self.config['machine'],'ticket':ticket,'source':source,'target':{'dataset':dataset}})
+            if moved:
+                with patch.object(store,'workspace_output',return_value=moved):self.assertEqual(jobs.worker(key),0,jobs.status({'key':key}))
+            else:self.assertEqual(jobs.worker(key),0,jobs.status({'key':key}))
+            root=Path(self.config['datasetsRoot'])/dataset
+            return {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}
+        self.assertEqual(copy({'jobId':job,'path':'ckpt'},'folder'),{'last.pt':b'weights'})
+        self.assertEqual(copy({'jobId':job,'path':'ckpt/last.pt'},'single'),{'last.pt':b'weights'})
+        archived=self.base/'archived';shutil.copytree(output,archived);archived.chmod(0o700)
+        ticket=jobs.prepare({'key':self.key(),'source':{'jobId':job}});self.assertEqual(ticket['fileCount'],2)
+        self.assertEqual(copy({'jobId':job},'whole',archived),{'ckpt/last.pt':b'weights','train.log':b'log'})
+        with self.assertRaisesRegex(ValueError,'没有这个任务的输出'):jobs.prepare({'key':self.key(),'source':{'jobId':self.key()}})
 
     def test_a_copy_from_a_server_this_one_has_no_link_to_pauses_and_says_so(self):
         self.upload('train/data.bin',b'data')

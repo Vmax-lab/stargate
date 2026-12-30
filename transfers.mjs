@@ -63,7 +63,14 @@ export async function transferCall(service,principal,operation,input,check=()=>{
     if(!['upload','copy','download'].includes(args.kind))fail('请选择上传、下载或服务器间复制。');
     const ref=selectFields(args.reference,['dataset','project','ownerId','path','environment','jobId']);
     if(args.kind==='copy'&&Object.hasOwn(ref,'project')&&ref.environment!==true)fail('项目目录不能复制到工作区；批量数据请存为数据集，复制整个项目请使用项目复制。');
-    if(!ref.dataset&&!ref.project)fail('请选择来源数据集或项目目录。');
+    const output=args.kind==='copy'&&!ref.dataset&&!ref.project&&ref.jobId;
+    if(!ref.dataset&&!ref.project&&!output)fail('请选择来源数据集或项目目录。');
+    if(output){
+      if(!args.name)fail('复制任务输出时，请写明存成哪个数据集。');
+      const job=service.jobReference(ref.jobId);
+      if(service.team&&!job)fail('任务不存在。',404);
+      if(job)authorize(job.machine);
+    }
     row={id,key:id,kind:args.kind,machine:args.machine,from:args.from??args.machine,reference:ref,name:args.name??ref.dataset,
       state:args.kind==='copy'?'CREATED':'WAITING_CLIENT',actor:userId,createdAt:new Date().toISOString()};save(service,row);fresh=true;
   }
@@ -125,7 +132,7 @@ export async function transferCall(service,principal,operation,input,check=()=>{
     }
     // Only one source authorization, then one target start. Both nodes dedupe
     // this original UUID. Source bytes are never hashed or compared in Portal.
-    const target={...row.reference,...(row.name?{[row.reference.project?'project':'dataset']:row.name}:{}),userId:principal.userId};
+    const target={...(row.reference.dataset||row.reference.project?row.reference:{}),...(row.name?{[row.reference.project?'project':'dataset']:row.name}:{}),userId:principal.userId};
     if(row.reference.environment&&!row.mode){
       const value=await call(row.machine,'transfers.project.mode',{target});row.mode=value.mode;save(service,row);
     }

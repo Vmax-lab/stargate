@@ -411,6 +411,14 @@ gpuctl transfer cancel TRANSFER_ID
 gpuctl transfer resume TRANSFER_ID
 ```
 
+换服务器接着训练时，可以把任务输出直接存成目标服务器上的数据集，不用先下载到自己的电脑：
+
+```sh local
+gpuctl transfer copy --job JOB_ID checkpoints --from SERVER_A --to SERVER_B --name my-run-ckpt
+```
+
+`JOB_ID` 用 `gpuctl jobs` 里的完整编号。`checkpoints` 是输出里的一个目录或文件，省略则复制全部输出。复制完成后，新任务从 `/datasets/my-run-ckpt` 读取断点，结果写自己的 `/outputs`。请等断点写完再复制；原任务还在排队时，先用 `gpuctl cancel` 取消，免得两边同时训练。存成数据集后，能用目标服务器的成员都能看到。
+
 取消目录上传会先停止接收新文件，等待在途文件登记结束，再取消原文件编号。未确认时保持“取消中／未知”，沿原传输编号查询或继续取消；已经完成的文件保留。
 
 本机下载目标首次须不存在，续传保留原目标和本地断点记录。复制在后台运行，关闭客户端不停止；状态查询用原编号，恢复沿原路线和偏移。完成前到目标服务器查传输状态，再运行读取该目录的训练；不删除源文件。
@@ -506,6 +514,8 @@ gpuctl diagnostics JOB_ID --json
 gpuctl completion JOB_ID --json
 gpuctl reconcile-resources JOB_ID --json
 ```
+
+`gpuctl queue` 先逐张列出显卡：整卡空闲、共享还可分多少显存、占用中的任务能否让位，时间是这台服务器的采样时间。读数过期时显示状态未知，不当作空闲。加 `--json` 时在 `hosts[].cards` 里。
 
 `watch` 默认每 5 秒查询，`--interval 1` 可调整；Ctrl+C 不取消任务。日志和诊断用于排查 CPU、内存、OOM 和 worker；`completion` 查完成情况，`reconcile-resources` 收尾已结束任务的资源，不重跑训练。进度需要代码接入 `gpuq.progress.ProgressReporter`；未上报不填假进度，上报 100% 也不等于进程已结束。
 
