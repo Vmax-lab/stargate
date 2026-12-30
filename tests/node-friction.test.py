@@ -384,6 +384,8 @@ class DirectoryContract(unittest.TestCase):
         ticket=jobs.prepare({'key':self.key(),'source':{'jobId':job}});self.assertEqual(ticket['fileCount'],2)
         self.assertEqual(copy({'jobId':job},'whole',archived),{'ckpt/last.pt':b'weights','train.log':b'log'})
         with self.assertRaisesRegex(ValueError,'没有这个任务的输出'):jobs.prepare({'key':self.key(),'source':{'jobId':self.key()}})
+        for path in ('missing','missing/last.pt'):
+            with self.assertRaisesRegex(ValueError,'^来源里没有「'+path+'」'):jobs.prepare({'key':self.key(),'source':{'jobId':job,'path':path}})
 
     def test_a_copy_from_a_server_this_one_has_no_link_to_pauses_and_says_so(self):
         self.upload('train/data.bin',b'data')
