@@ -43,6 +43,23 @@ class CDIHookConcurrency(unittest.TestCase):
         self.assertFalse(directory.exists())
         with rootfs.cdi_hooks({},prefix,folder) as unchanged:self.assertEqual(unchanged,prefix)
 
+    def test_a_spec_that_calls_nvidia_ctk_directly_waits_in_the_same_line(self):
+        # Some toolkit installs write `nvidia-ctk hook …` instead of nvidia-cdi-hook.
+        hook={'hookName':'createContainer','path':'/usr/bin/nvidia-ctk','env':['NVIDIA_CTK_DEBUG=false'],
+              'args':['nvidia-ctk','hook','update-ldcache','--folder','/usr/lib/driver']}
+        source=self.base/'trusted.json';source.write_text(json.dumps({'kind':'nvidia.com/gpu',
+            'devices':[{'name':'GPU-fixture','containerEdits':{'hooks':[copy.deepcopy(hook)]}}],
+            'containerEdits':{'hooks':[hook]}}))
+        folder=self.base/'tmp';folder.mkdir();use=self.base/'use-project.lock'
+        with rootfs.cdi_hooks({'cdiSpec':str(source),'workspaceLock':str(use)},['/usr/bin/podman'],folder) as command:
+            directory=Path(next(a.split('=',1)[1] for a in command if a.startswith('--cdi-spec-dir=')))
+            prepared=json.loads((directory/'nvidia.json').read_text())
+        for edits in [prepared['containerEdits'],prepared['devices'][0]['containerEdits']]:
+            ready=edits['hooks'][0]
+            self.assertEqual(ready['path'],sys.executable);self.assertEqual(ready['env'],hook['env'])
+            self.assertEqual(ready['args'][4:],['--cdi-hook',str(use.with_suffix('.cdi.lock')),
+                             '/usr/bin/nvidia-ctk','hook','update-ldcache','--folder','/usr/lib/driver'])
+
     def test_hook_preserves_oci_stdin_output_and_original_exit_code(self):
         payload='{"pid":123,"bundle":"synthetic"}'
         command=[sys.executable,'-I','-B',str(HELPER),'--cdi-hook',str(self.base/'hook.lock'),
