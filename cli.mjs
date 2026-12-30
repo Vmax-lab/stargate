@@ -14,7 +14,7 @@ import {progressText,jobTimingText,backfillText,preparationText,submissionText} 
 import {diskLabel} from './dist/disk-media.js';
 import {quotaReport,quotaUsageLines} from './dist/storage-usage.js';
 import {SERVER_CARD_LIMIT,capMessage} from './dist/server-cap.js';
-import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote,borrowedText,borrowedReadings,loanHint} from './dist/gpu-allocation.js';
+import {elasticAllocation,allocationLabel,gpuPlacement,migCardNote,sliceCardNote,borrowedText,borrowedReadings,loanHint,cardAvailability,cardAvailabilityText} from './dist/gpu-allocation.js';
 import {schedulingPolicy} from './dist/scheduling-policy.js';
 import {displayName,taskDescription} from './dist/task-metadata.js';
 import {commandPost} from './client-http.mjs';
@@ -104,6 +104,7 @@ gpuctl data download DATASET LOCAL_DIR [--key UUID]
 gpuctl data get DATASET REMOTE_FILE LOCAL_FILE
 gpuctl data delete DATASET [--key UUID]
 gpuctl transfer copy DATASET --from SOURCE --to TARGET [--name DATASET]
+gpuctl transfer copy --job JOB_ID [PATH] --from SOURCE --to TARGET --name DATASET （把任务输出存成另一台服务器的数据集）
 gpuctl transfer list / status|watch|cancel|resume ID
 gpuctl data import HTTPS_LINK REMOTE_FILE --dataset NAME
 链接导入只支持 --dataset NAME；--project 会报错。阿里分享可加 --file-id。
@@ -448,7 +449,7 @@ async function main() {
       return user.id;
     };
         if (command === "transfer") {
-      const action = positionals[1], common2 = ["machines", "url", "session-file", "json", "key"], specific = { upload: ["name", "via"], download: ["via"], copy: ["from", "to", "name", "timeout", "detach"], list: ["cursor", "limit"], status: [], watch: ["interval"], cancel: [], resume: [] }[action];
+      const action = positionals[1], common2 = ["machines", "url", "session-file", "json", "key"], specific = { upload: ["name", "via"], download: ["via"], copy: ["from", "to", "name", "job", "timeout", "detach"], list: ["cursor", "limit"], status: [], watch: ["interval"], cancel: [], resume: [] }[action];
       if (!specific || training.length || Object.keys(options).some((k) => !common2.includes(k) && !specific.includes(k))) fail9("Usage: transfer upload|download|copy|list|status|watch|cancel|resume");
       const progress = (phase, v) => process.stderr.write(`${phase} · ${v.transferId || v.uploadId || v.key || v.path || ""}${v.bytes !== void 0 ? " · " + v.bytes + " / " + (v.totalBytes ?? "?") + " bytes" : ""}
 `);
@@ -456,14 +457,16 @@ async function main() {
         if (positionals.length !== 3) fail9("Usage: transfer upload LOCAL_DIR --name DATASET");
         result = await uploadTransfer(call, { machine: defaultMachine(), name: options.name, userId: session.principal.userId, directory: positionals[2], key: options.key, progress, stateDirectory:sessionFile+".uploads",via: options.via || "auto" });
       } else if (action === "download" || action === "copy") {
-        if (positionals.length !== (action === "download" ? 4 : 3)) fail9("Usage: transfer download DATASET NEW_DIR | transfer copy DATASET --from SOURCE --to TARGET --name NAME");
-        const dataset=positionals[2];dataPath(dataset);
+        const output=action==="copy"&&options.job;
+        if (output ? positionals.length > 3 : positionals.length !== (action === "download" ? 4 : 3)) fail9("Usage: transfer download DATASET NEW_DIR | transfer copy DATASET --from SOURCE --to TARGET --name NAME | transfer copy --job JOB_ID [PATH] --from SOURCE --to TARGET --name DATASET");
+        if (output && !options.name) fail9("复制任务输出时，请用 --name 写明存成哪个数据集");
+        const dataset=output?undefined:positionals[2];if(!output)dataPath(dataset);
         if (action === "download") result = await downloadTransfer(call, { machine: defaultMachine(), dataset, origin:base.origin,userId:session.principal.userId,via:options.via,destination: positionals[3], key: options.key, progress });
         else {
           if (options.machines.length || !options.from || !options.to) fail9("copy requires --from and --to; no auto placement");
           const key = options.key || randomUUID7();
           process.stderr.write("重试键：" + key + "（未确认时重复原命令并加 --key，不要换键）\n");
-          result = (await call("transfers.create", { key, kind: "copy", from: machineName(options.from), machine: machineName(options.to), name:options.name,reference:{dataset}, ...options.timeout ? { timeoutSec: Number(options.timeout) } : {} })).result;
+          result = (await call("transfers.create", { key, kind: "copy", from: machineName(options.from), machine: machineName(options.to), name:options.name,reference:output?{jobId:options.job,...positionals[2]?{path:positionals[2].replace(/\/+$/,"")}:{}}:{dataset}, ...options.timeout ? { timeoutSec: Number(options.timeout) } : {} })).result;
           if (!options.detach) {
             while (!["SUCCEEDED", "FAILED", "PAUSED", "CANCELED", "UNKNOWN"].includes(result.state)) {
               process.stderr.write(transferText(result) + "\n");
@@ -500,7 +503,7 @@ async function main() {
           .map(task=>task.source==='borrowed'?{...task,readings:borrowedReadings(h,task),...(h.samplingStale?{samplingStale:true}:{})}:task);
         const migGpus=(h.gpus||[]).filter(g=>g.mig?.enabled===true)
           .map(g=>({index:g.index,instances:g.mig.instances??null,note:sliceCardNote(g,h)||migCardNote(g)}));
-        return {machine:h.id,reachable:h.reachable,checkedAt:state.gpuq.checkedAt,tasks,migGpus};
+        return {machine:h.id,reachable:h.reachable,checkedAt:h.checkedAt||state.gpuq.checkedAt,cards:cardAvailability(h,state.gpuq.stale!==false),tasks,migGpus};
       });
       result={stale:state.gpuq?.stale!==false,hosts};
     } else if (command === "task-label") {
@@ -850,7 +853,8 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
     if (result.stale) console.log("监控已过期；以下是平台记录与上次核对状态，不代表空闲。");
     for (const h of result.hosts) {
       console.log(`${h.machine} · ${h.reachable ? "可采集" : "监控不可用"} · ${h.checkedAt || "暂无采集时间"}`);
-      for (const card of h.migGpus || []) console.log(`  GPU ${card.index}：${card.note}`);
+      const split = new Map(h.migGpus.map(card => [card.index, card.note]));
+      for (const card of h.cards.length ? h.cards : h.migGpus) console.log(`  GPU ${card.index}：${split.get(card.index) || cardAvailabilityText(card)}`);
       if(h.tasks.some(t=>t.source==='borrowed'))console.log('  '+loanHint(!result.stale&&!h.tasks.some(t=>t.samplingStale)));
       for (const t of h.tasks) console.log(t.source==='borrowed'?'  '+borrowedText(t,t.readings):`  ${t.id} · ${t.state} · ${t.name}
   提交者：${t.submitter?.name || "未知"}${t.submitter?.username && t.submitter.username !== t.submitter.name ? "（" + t.submitter.username + "）" : ""}

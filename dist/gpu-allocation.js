@@ -87,6 +87,28 @@ export function migCardNote(gpu){
   return Number.isSafeInteger(count)&&count>0?`这张卡已切分成 ${count} 个实例（MIG），暂不参与整卡调度`:'这张卡已切分（MIG），暂不参与整卡调度';
 }
 
+// One row per card, from the scheduler's own readings. Unknown is never free.
+export function cardAvailability(host,stale=false){
+  if(host?.displayMasked||host?.metricsOnly||!Array.isArray(host?.gpus))return [];
+  const q=host.gpuq,known=!stale&&host.reachable===true&&host.samplingStale!==true&&q?.connected===true&&q.health==='ok'&&q.observeOnly!==true;
+  return host.gpus.map(({index,mig})=>{
+    if(mig?.enabled===true)return {index,state:'sliced'};
+    if(!known)return {index,state:'unknown'};
+    if(q.schedulableIndices?.includes(index))return {index,state:'free'};
+    const shared=q.sharing?.find(row=>row.index===index);
+    if(shared)return {index,state:'shared',jobs:shared.jobs,headroomMiB:shared.headroomMiB};
+    const holders=(q.jobs||[]).filter(job=>job.assigned_gpu_indices?.includes(index)&&!job.gpu_release);
+    const yields=holders.length===1&&holders[0].state==='RUNNING'&&!holders[0].share_gpu&&['now','save'].includes(holders[0].yield_policy);
+    return {index,state:'busy',...(yields?{yieldPolicy:holders[0].yield_policy,priority:holders[0].priority??null}:{})};
+  });
+}
+export function cardAvailabilityText(card){
+  if(card.state==='free')return '整卡空闲';
+  if(card.state==='unknown')return '读数过期或调度器未连上，当前状态未知';
+  if(card.state==='shared')return `共享中，${card.jobs} 个任务，还可分 ${(card.headroomMiB/1024).toFixed(1)} GiB`;
+  return '占用中'+(card.yieldPolicy?`，${card.priority==null?'':'P'+card.priority+' '}任务可${card.yieldPolicy==='now'?'立即':'保存后'}让位`:'');
+}
+
 export const loanHint=fresh=>fresh?'你们要用卡时，借用任务会立即让出。':'上次采样，当前占用未知。';
 export const borrowedTasks=host=>Array.isArray(host?.tasks)?host.tasks.filter(task=>task.source==='borrowed'):[];
 // Report the physical card (or the exact MIG slice), not per-process estimates.

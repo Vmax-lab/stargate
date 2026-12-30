@@ -103,7 +103,20 @@ class TransferJobs:
             if ref.get('environment') is not True:raise ValueError('项目目录不能复制到工作区；批量数据请存为数据集，复制整个项目请使用项目复制。')
             return self.e.projects().store.dev_paths(ref.get('ownerId') or ref.get('userId','team'),ref['project'])['code']
         if ref.get('dataset'):return self.d.dataset_root(self.config,ref['dataset'])
+        if ref.get('jobId'):
+            try:return self.e.projects().store.workspace_output('','',jobid=ref['jobId'],create=False)
+            except FileNotFoundError:raise ValueError('这台服务器上没有这个任务的输出，请核对任务编号和来源服务器。') from None
         raise ValueError('请选择配置数据盘上的数据集目录。')
+
+    def source(self,ref):
+        root=self.root(ref);relative=self.d.relative(ref.get('path',''),empty=True);source=root/relative
+        self.d.require_data_path(self.config,source)
+        if relative:
+            with self.d.parent(root,relative) as (fd,name):
+                info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):raise ValueError('路径不能跟随链接离开数据目录。')
+                if stat.S_ISREG(info.st_mode):return source.parent,name
+        return source,None
 
     def entries(self,row):
         source=Path(row['root'])
@@ -124,15 +137,7 @@ class TransferJobs:
 
     def prepare(self,args):
         if args['source'].get('environment') is True:return module('project-copy').ProjectCopy(self).prepare(args)
-        key=args.get('key',args.get('id'));ref=args['source'];root=self.root(ref)
-        relative=self.d.relative(ref.get('path',''),empty=True);source=root/relative
-        self.d.require_data_path(self.config,source)
-        selected=None
-        if relative:
-            with self.d.parent(root,relative) as (fd,name):
-                info=os.stat(name,dir_fd=fd,follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):raise ValueError('路径不能跟随链接离开数据目录。')
-                if stat.S_ISREG(info.st_mode):selected=name;source=source.parent
+        key=args.get('key',args.get('id'));ref=args['source'];source,selected=self.source(ref)
         request={'source':ref}
         with self.lock(key,source=True):
             file=self.path(key,'.source.json')
@@ -163,6 +168,9 @@ class TransferJobs:
             if action=='full':return module('project-copy').ProjectCopy(self).full(row)
             if row.get('mode')=='incremental' and action=='list':
                 return module('project-sync').page(Path(row['root'])/'index.jsonl',int(args.get('offset',0)))
+        elif row['request']['source'].get('jobId'):
+            # Finished outputs can move to the archive disk between two reads.
+            row['root']=str(self.source(row['request']['source'])[0])
         if action=='list':
             import itertools
             offset=int(args.get('offset',0))

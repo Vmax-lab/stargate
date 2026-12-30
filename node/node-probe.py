@@ -297,6 +297,14 @@ def mig_cards(rows):
     return result
 
 
+def sharing(rows):
+    """What the scheduler would still place on each card that shared jobs already use."""
+    return [{'index': row['index'], 'jobs': row['shared_jobs'], 'headroomMiB': row['sharing_headroom_mb']}
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and all(type(row.get(key)) is int and row[key] >= 0
+                                             for key in ('index', 'shared_jobs', 'sharing_headroom_mb')) and row['shared_jobs']]
+
+
 def probe_gpuq():
     output = {'connected': False, 'jobs': []}
     if os.path.isfile(CONFIG['gpu']):
@@ -328,6 +336,7 @@ def probe_gpuq():
                 "migCards": mig_cards(daemon.get("mig_cards")),
                 "migOnDemandMiB": daemon["mig_slice_memory_mb"] if type(daemon.get("mig_slice_memory_mb")) is int and 0 < daemon["mig_slice_memory_mb"] < 2**31 else None,
                 "schedulableIndices": daemon.get("schedulable_gpu_indices", []),
+                "sharing": sharing(status.get("gpu_usage")),
                 "jobs": [{**{key: job.get(key) for key in allowed},
                           **({'display_metadata':display} if (display:=public_task_display(job.get('display_metadata'))) is not None else {})}
                          for job in sampled],

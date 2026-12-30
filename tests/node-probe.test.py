@@ -87,6 +87,12 @@ console.log(JSON.stringify(value.hosts.find(h=>h.id===host.id)));
             self.assertEqual(gpu['processes'][0]['task']['id'], 'portal-' + job['id'])
             self.assertEqual(gpu['processes'][0]['task']['submitter']['username'], 'team-member')
 
+    def test_only_cards_with_shared_jobs_report_what_can_still_be_shared(self):
+        rows = [{'index': 0, 'shared_jobs': 0, 'sharing_headroom_mb': 24000}, {'index': 1, 'shared_jobs': 2, 'sharing_headroom_mb': 9000},
+                {'index': 2, 'shared_jobs': 1, 'sharing_headroom_mb': None}, 'bad']
+        self.assertEqual(probe.sharing(rows), [{'index': 1, 'jobs': 2, 'headroomMiB': 9000}])
+        self.assertEqual(probe.sharing(None), [])
+
     def test_starting_and_preempting_jobs_do_not_use_pending_slots(self):
         (self.root / 'gpu').touch()
         pending = [self.submit(priority=4) for _ in range(101)]

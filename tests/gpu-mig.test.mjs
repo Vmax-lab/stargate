@@ -77,10 +77,13 @@ test('automatic server choice never counts split cards as cards to run on',async
   await assert.rejects(pick({cards:1,placement:{gpuIndices:[0]}}),/没有已授权/);
 });
 
-test('gpuctl queue says which cards are split',async t=>{
+test('gpuctl queue says what each card can take now, and which cards are split',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'gpu-mig-cli-')),session=join(dir,'session.json');
   const state={demo:false,taskMetadata:{version:1},jobs:[],users:[],machines:[machine],
-    gpuq:{stale:false,checkedAt:'2026-12-05T08:00:00Z',hosts:[host([card(0,{enabled:true,instances:0}),card(1,{enabled:true,instances:null}),card(2),card(3)])]}};
+    gpuq:{stale:false,checkedAt:'2026-12-05T08:00:00Z',hosts:[{...host([card(0,{enabled:true,instances:0}),card(1,{enabled:true,instances:null}),card(2),card(3),card(4),card(5)],
+      {connected:true,health:'ok',observeOnly:false,schedulableIndices:[2],sharing:[{index:3,jobs:2,headroomMiB:10240}],
+        jobs:[{id:'Jyield',state:'RUNNING',assigned_gpu_indices:[4],share_gpu:false,yield_policy:'now',priority:0},
+          {id:'Jkeep',state:'RUNNING',assigned_gpu_indices:[5],share_gpu:false,yield_policy:'never',priority:2}]}),checkedAt:'2026-12-05T07:59:40Z'}]}};
   const server=createServer(async(req,res)=>{
     let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);res.setHeader('Content-Type','application/json');
     if(body.operation==='community.announcements.pending')return res.end(JSON.stringify({result:{posts:[]}}));
@@ -97,9 +100,14 @@ test('gpuctl queue says which cards are split',async t=>{
   });
   const shown=await gpuctl('queue');
   assert.equal(shown.code,0,shown.stderr);
-  assert.match(shown.stdout,new RegExp(`GPU 0：${EMPTY}\\n  GPU 1：${SPLIT}\\n`));assert.doesNotMatch(shown.stdout,/GPU [23]：/);
+  assert.match(shown.stdout,new RegExp(`GPU 0：${EMPTY}\\n  GPU 1：${SPLIT}\\n`));
   const json=await gpuctl('--json','queue');
   assert.equal(json.code,0,json.stderr);
   assert.deepEqual(JSON.parse(json.stdout).data.hosts[0].migGpus.map(row=>[row.index,row.instances]),[[0,0],[1,null]]);
+  assert.match(shown.stdout,/2026-12-05T07:59:40Z/);
+  assert.match(shown.stdout,/GPU 2：整卡空闲\n  GPU 3：共享中，2 个任务，还可分 10\.0 GiB\n  GPU 4：占用中，P0 任务可立即让位\n  GPU 5：占用中\n/);
+  assert.deepEqual(JSON.parse(json.stdout).data.hosts[0].cards.map(row=>row.state),['sliced','sliced','free','shared','busy','busy']);
+  state.gpuq.stale=true;const old=await gpuctl('queue');
+  assert.match(old.stdout,/GPU 2：读数过期或调度器未连上，当前状态未知/);assert.doesNotMatch(old.stdout,/整卡空闲/);
   assert.ok(JSON.parse(await readFile(session,'utf8')).token);
 });
