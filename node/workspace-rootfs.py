@@ -27,6 +27,10 @@ def thread_environment(image_env, defaults):
     return environment
 
 
+# The same NVIDIA hooks: toolkit installs name one program or the other.
+NVIDIA_HOOKS=('/usr/bin/nvidia-cdi-hook','/usr/bin/nvidia-ctk')
+
+
 def run_cdi_hook(lock, command):
     fd=os.open(lock,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
     try:
@@ -46,7 +50,7 @@ def cdi_hooks(request, engine, folder):
     lock=Path(request['workspaceLock']).with_suffix('.cdi.lock')
     for edits in [spec.get('containerEdits',{}),*[device.get('containerEdits',{}) for device in spec.get('devices',[])]]:
         for hook in edits.get('hooks',[]):
-            if hook.get('path')=='/usr/bin/nvidia-cdi-hook':
+            if hook.get('path') in NVIDIA_HOOKS:
                 command=[hook['path'],*hook.get('args',[])[1:]]
                 hook['path']=sys.executable
                 hook['args']=[sys.executable,'-I','-B',str(Path(__file__).resolve()),'--cdi-hook',str(lock),*command]
