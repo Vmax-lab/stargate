@@ -33,7 +33,11 @@ try:
 finally:case.doCleanups()
 `;
 
-for(const loseReply of [false,true])test(`HTTP GPU cap refusal, lost reply=${loseReply}: visible FAILED, quota released, no later dispatch`,async t=>{
+for(const [code,request,reason] of [
+ ['TERMINAL_LIMIT',{project:'demo',cards:1,interactive:true,argv:['/bin/bash','--noprofile','--norc','-i']},/已有 20 个.*gpuctl terminal close/s],
+ ['PROJECT_NOT_FOUND',{project:'missing',cards:1,argv:['true']},/test-node.*missing.*新建.*提交/],
+ ['INVALID_JOB',{project:'demo',cards:3,argv:['true']},/test-node.*GPU.*提交/],
+])for(const loseReply of [false,true])test(`HTTP ${code}, lost reply=${loseReply}: visible FAILED, quota released, no later dispatch`,async t=>{
  const directory=await mkdtemp(join(tmpdir(),'terminal-cap-e2e-')),bootstrap=join(directory,'bootstrap'),status=join(directory,'status');
  const password='Terminal-Cap-E2E-Only-2026!',machine=MACHINES[0].id;
  await writeFile(bootstrap,JSON.stringify({username:'admin',password}),{mode:0o600});
@@ -67,7 +71,7 @@ for(const loseReply of [false,true])test(`HTTP GPU cap refusal, lost reply=${los
   const response=await fetch(origin+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+login.token},body:JSON.stringify({operation,args:{machine,...args},client:{name:'gpuctl',protocol:2}})});
   const body=await response.json();assert.equal(response.status,200,JSON.stringify(body));return body.result;
  };
- const key=randomUUID(),submitted=await call('jobs.submit',{key,project:'demo',cards:1,interactive:true,argv:['/bin/bash','--noprofile','--norc','-i']});
+ const submitted=await call('jobs.submit',{key:randomUUID(),...request});
  for(let attempt=0;attempt<100&&service.job(submitted.id)?.state!=='FAILED';attempt++){
   const job=service.job(submitted.id);
   if(job.submissionReconciliation){job.submissionReconciliation.nextCheckAt=new Date(0).toISOString();service.save(job);}
@@ -75,8 +79,10 @@ for(const loseReply of [false,true])test(`HTTP GPU cap refusal, lost reply=${los
   if(service.job(submitted.id)?.state!=='FAILED')await new Promise(resolve=>setTimeout(resolve,10));
  }
  const failed=await call('jobs.watch',{jobId:submitted.id});
- assert.equal(failed.state,'FAILED');assert.equal(failed.notSubmitted,true);assert.equal(failed.failureCode,'TERMINAL_LIMIT');
- assert.match(failed.error,/已有 20 个/);assert.match(failed.error,/gpuctl terminal close/);
+ assert.equal(failed.state,'FAILED');assert.equal(failed.notSubmitted,true);assert.equal(failed.failureCode,code);
+ assert.match(failed.error,reason);
+ const row=service.state(service.principal(login.token)).jobs.find(item=>item.id===submitted.id);
+ assert.equal(row.state,'FAILED');assert.equal(row.reason,failed.error);
  assert.equal(gpuCardUsage([service.job(submitted.id)],login.principal.userId),0);
  await node('fixture.free-slots');
  for(let index=0;index<3;index++)await service.reconcile();

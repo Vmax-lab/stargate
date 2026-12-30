@@ -105,8 +105,7 @@ def scheduler_finished(data):
     return data.get('job',data).get('state') in ('SUCCEEDED','FAILED','CANCELED','LOST')
 
 def validate_job(job):
-    if not isinstance(job,dict) or not isinstance(job.get('id'),str) or not UUID.fullmatch(job['id']):raise ValueError('任务编号无效。')
-    module('local-data').name(job['userId']);module('local-data').name(job['project'])
+    module('local-data').name(job.get('userId'));module('local-data').name(job.get('project'))
     if type(job.get('cards')) is not int or not 0<=job['cards']<=CONFIG['cards']:raise ValueError('GPU数量超出节点额度。')
     if not isinstance(job.get('argv'),list) or not job['argv'] or any(not isinstance(a,str) or '\0' in a for a in job['argv']):raise ValueError('命令参数无效。')
     if sum(len(a.encode())+1 for a in job['argv'])>1024**2:raise ValueError('命令参数不能超过1MiB。')
@@ -171,13 +170,17 @@ def job_operation(operation,args):
     supplied={k:v for k,v in args['job'].items() if k in fields}
     for k,keys in {'scheduling':{'rank','yieldPolicy','restartPolicy','checkpointable','mode'},'placement':{'gpuIndices','shared','vramMiB','smPercent','hami'},'elastic':{'minCards','globalBatch','microBatch','autoExpand'}}.items():
         if isinstance(supplied.get(k),dict):supplied[k]={n:v for n,v in supplied[k].items() if n in keys}
-    validate_job(supplied);jid=supplied['id']
+    jid=supplied.get('id')
+    if not isinstance(jid,str) or not UUID.fullmatch(jid):raise ValueError('任务编号无效。')
     folder=module('project-store').private_dir(ROOT/'jobs',create=True)
     lock=os.open(folder/(jid+'.lock'),os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
     try:
         module('project-store').wait_project_lock(lock,fcntl.LOCK_EX,'任务忙，请按原编号查询。')
         file=folder/(jid+'.json')
-        if file.exists():
+        rejected=folder/(jid+'.rejected.json')
+        node_id=native(supplied)
+        recorded=file.exists() or file.is_symlink()
+        if recorded:
             try:job=module('project-store').read_json(file)
             except (ValueError,OSError):
                 if operation!='watch':raise
@@ -185,21 +188,36 @@ def job_operation(operation,args):
             if operation=='watch' and (not isinstance(job,dict) or job.get('id')!=jid):
                 # A damaged executor record must not hide the scheduler's
                 # no-replay policy. Query only, using the original submit key.
-                node_id=native(supplied)
                 if node_id is None:return {'state':'UNKNOWN','error':'未知，请按原编号查询。'}
                 return job_status(supplied,node_id,gpu('show',node_id))
             if operation=='sync' and job!=supplied:raise ValueError('原任务编号已用于不同请求，请恢复原请求。')
-        else:
-            job=supplied
-            if operation=='sync':
-                # New work on another team's server must say it is borrowing.
-                if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
-                if job.get('projectCopy'):module('project-store').read_json(module('project-copy').runtime_folder(CONFIG,job['projectCopy'])/'project.json')
-                else:projects().store.admit(job.get('ownerId') or job['userId'],job['project'])
-            if operation in ('sync','cancel'):atomic_json(file,job)
-        rejected=folder/(jid+'.rejected.json')
-        node_id=native(job)
+        else:job=supplied
         if node_id is None and rejected.exists():return module('project-store').read_json(rejected)
+        # Watch can report an absent key even if an earlier sync failed validation.
+        fresh=not recorded and node_id is None
+        if operation!='watch' or not fresh:
+            try:validate_job(supplied)
+            except ValueError as error:
+                if operation!='sync' or not fresh:raise
+                reason=str(error) if not str(error).isascii() else '显卡分配或调度参数不符合要求。'
+                return reject_submission(folder,job,'INVALID_JOB',f"{CONFIG['machine']} 无法接收任务。{reason}请修改后重新提交。")
+        if fresh and operation=='sync':
+            # New work on another team's server must say it is borrowing.
+            if CONFIG.get('guest') and args.get('borrow') is not True:raise ValueError(NOT_BORROWING)
+            if job.get('projectCopy'):module('project-store').read_json(module('project-copy').runtime_folder(CONFIG,job['projectCopy'])/'project.json')
+            else:
+                store=projects().store
+                owner=job.get('ownerId') or job['userId']
+                try:store.admit(owner,job['project'])
+                except FileNotFoundError as error:
+                    # Only a missing owner/project directory counts. The mount itself
+                    # can disappear with the same basename; metadata may be incomplete.
+                    if error.filename not in (owner,job['project']):raise
+                    workspace(owner)
+                    return reject_submission(folder,job,'PROJECT_NOT_FOUND',
+                        f"{CONFIG['machine']} 上没有项目「{job['project']}」，请先新建项目再提交。")
+            atomic_json(file,job)
+        elif not recorded and operation=='cancel':atomic_json(file,job)
         canceled=folder/(jid+'.canceled.json')
         cancel_state=module('project-store').read_json(canceled)['state'] if canceled.exists() else None
         if node_id is None and operation=='cancel' and cancel_state!='CANCELED':
