@@ -110,13 +110,14 @@ class TransferJobs:
 
     def source(self,ref):
         root=self.root(ref);relative=self.d.relative(ref.get('path',''),empty=True);source=root/relative
-        self.d.require_data_path(self.config,source)
-        if relative:
-            try:
-                with self.d.parent(root,relative) as (fd,name):info=os.stat(name,dir_fd=fd,follow_symlinks=False)
-            except FileNotFoundError:raise ValueError('来源里没有「'+str(relative)+'」，请核对路径，任务输出从 /outputs 下面开始写。' if ref.get('jobId') else '来源里没有「'+str(relative)+'」，请核对路径。') from None
-            if stat.S_ISLNK(info.st_mode):raise ValueError('路径不能跟随链接离开数据目录。')
-            if stat.S_ISREG(info.st_mode):return source.parent,name
+        try:
+            self.d.require_data_path(self.config,source)
+            if relative:
+                with self.d.parent(root,relative) as (fd,name):
+                    info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+                    if stat.S_ISLNK(info.st_mode):raise ValueError('路径不能跟随链接离开数据目录。')
+                    if stat.S_ISREG(info.st_mode):return source.parent,name
+        except FileNotFoundError:raise ValueError(f'来源里没有「{relative or "."}」，请核对路径。') from None
         return source,None
 
     def entries(self,row):
