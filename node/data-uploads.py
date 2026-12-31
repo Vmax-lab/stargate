@@ -34,26 +34,29 @@ class Uploads:
         if self.root is not None:return self.root
         return self.d.dataset_root(self.config,args['dataset'],create=True)
 
-    def process(self,action,args):
-        try:return self._process(action,args)
+    def process(self,action,args,*,body=None):
+        try:return self._process(action,args,body=body)
         except OSError as error:
             if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
             raise ValueError(self.s.storage_error(self.config,error,self.root)) from None
 
-    def write_chunk(self,row,root,fd,raw,offset,limit):
+    def write_part(self,row,root,fd,part,raw,offset,limit):
         if type(offset) is not int or offset<0 or offset+len(raw)>row['totalSize'] or len(raw)>limit:raise ValueError('上传分块大小或偏移超出范围。')
+        current=os.fstat(part).st_size
+        # A process can die after pwrite but before the durable offset record.
+        # Discard only that unacknowledged tail before accepting a retry.
+        if current>row['offset']:os.ftruncate(part,row['offset']);current=row['offset']
+        if offset>current or current<row['offset']:raise ValueError('上传偏移不连续，请查询原编号后续传。')
+        if offset+len(raw)<=current:return False
+        self.s.require_workspace_space(root,needed=offset+len(raw)-current,target_fd=fd)
+        at=max(0,current-offset)
+        while at<len(raw):at+=os.pwrite(part,raw[at:],offset+at)
+        return True
+
+    def write_chunk(self,row,root,fd,raw,offset,limit):
         part=os.open(row['temp'],os.O_RDWR|os.O_NOFOLLOW,dir_fd=fd)
         try:
-            current=os.fstat(part).st_size
-            # A process can die after pwrite but before the durable offset record.
-            # Discard only that unacknowledged tail before accepting a retry.
-            if current>row['offset']:os.ftruncate(part,row['offset']);current=row['offset']
-            if offset>current or current<row['offset']:raise ValueError('上传偏移不连续，请查询原编号后续传。')
-            if offset+len(raw)>current:
-                self.s.require_workspace_space(root,needed=offset+len(raw)-current,target_fd=fd)
-                at=max(0,current-offset)
-                while at<len(raw):at+=os.pwrite(part,raw[at:],offset+at)
-                os.fsync(part)
+            if self.write_part(row,root,fd,part,raw,offset,limit):os.fsync(part)
             row['offset']=os.fstat(part).st_size
         finally:os.close(part)
 
@@ -74,7 +77,7 @@ class Uploads:
             if error.errno not in (errno.EDQUOT,errno.ENOSPC):raise
             raise ValueError(self.s.storage_error(self.config,error,self.root)) from None
 
-    def _process(self,action,args):
+    def _process(self,action,args,*,body=None):
         key=args['key']
         with self.locked(key) as record, contextlib.ExitStack() as transfer:
             if action=='begin':
@@ -118,9 +121,13 @@ class Uploads:
                         if not stat.S_ISREG(final.st_mode) or final.st_size!=row['totalSize']:raise ValueError('上传结果未知，请按原编号查询。')
                     else:
                         try:
+                            # Local small files share finish's data+mode sync.
+                            # No intermediate chunk offset is acknowledged.
+                            if body is not None and row['state']=='UPLOADING':
+                                self.write_part(row,root,fd,part,body,0,64*1024)
                             if os.fstat(part).st_size!=row['totalSize']:raise ValueError('上传尚未完成，请沿原偏移续传。')
                             os.fchmod(part,0o700 if row['executable'] else 0o600);os.fsync(part)
-                            row['state']='COMMITTING';self.s.atomic_json(record,row)
+                            row.update(state='COMMITTING',offset=row['totalSize']);self.s.atomic_json(record,row)
                         finally:os.close(part)
                         os.replace(row['temp'],name,src_dir_fd=fd,dst_dir_fd=fd);os.fsync(fd)
                     row.update(state='COMPLETE',offset=row['totalSize'])

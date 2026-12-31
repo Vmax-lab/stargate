@@ -69,7 +69,11 @@ export async function transferCall(service,principal,operation,input,check=()=>{
       if(!args.name)fail('复制任务输出时，请写明存成哪个数据集。');
       const job=service.jobReference(ref.jobId);
       if(service.team&&!job)fail('任务不存在。',404);
-      if(job)authorize(job.machine);
+      // Output reads follow the job even if the client's source selection is stale.
+      if(job){
+        authorize(job.machine);
+        if(args.from!==job.machine){args.from=job.machine;service.assertMaintenanceAllowed?.(operation,{...input,from:args.from},principal);}
+      }
     }
     row={id,key:id,kind:args.kind,machine:args.machine,from:args.from??args.machine,reference:ref,name:args.name??ref.dataset,
       state:args.kind==='copy'?'CREATED':'WAITING_CLIENT',actor:userId,createdAt:new Date().toISOString()};save(service,row);fresh=true;

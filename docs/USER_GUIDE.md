@@ -417,7 +417,9 @@ gpuctl transfer resume TRANSFER_ID
 gpuctl transfer copy --job JOB_ID checkpoints --from SERVER_A --to SERVER_B --name my-run-ckpt
 ```
 
-`JOB_ID` 用 `gpuctl jobs` 里的完整编号。`checkpoints` 是输出里的一个目录或文件，省略则复制全部输出。复制完成后，新任务从 `/datasets/my-run-ckpt` 读取断点，结果写自己的 `/outputs`。请等断点写完再复制；原任务还在排队时，先用 `gpuctl cancel` 取消，免得两边同时训练。存成数据集后，能用目标服务器的成员都能看到。
+`JOB_ID` 用 `gpuctl jobs` 里的完整编号，`--from` 填作业所在的服务器。新建传输时，平台和浏览输出时一样，按作业记录确定来源。`checkpoints` 是输出里的一个目录或文件，省略则复制全部输出。复制完成后，新任务从 `/datasets/my-run-ckpt` 读取断点，结果写自己的 `/outputs`。请等断点写完再复制。原任务还在排队时，先用 `gpuctl cancel` 取消，免得两边同时训练。存成数据集后，能用目标服务器的成员都能看到。
+
+服务器间复制大文件时，目标端最多同时读取 4 块，每块最多 1 MiB。每攒够 16 MiB 或读到文件末尾，目标端按顺序写入，同步落盘后更新进度。数据集和作业输出里不超过 64 KiB 的小文件逐个保存，每组最多 200 个或 1 MiB，组末更新进度。源端繁忙时会降到单路重试，持续繁忙时暂停。用原传输编号恢复即可，已完成的文件会跳过。
 
 取消目录上传会先停止接收新文件，等待在途文件登记结束，再取消原文件编号。未确认时保持“取消中／未知”，沿原传输编号查询或继续取消；已经完成的文件保留。
 

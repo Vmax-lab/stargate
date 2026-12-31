@@ -1,5 +1,8 @@
 """Directory transfers: original operation, durable file offsets and fixed TLS lane."""
 import base64,contextlib,fcntl,hashlib,hmac,http.client,importlib.util,json,os,re,ssl,stat,subprocess,time,uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from pathlib import Path
 HASH=re.compile(r'[a-f0-9]{64}\Z')
 
@@ -7,14 +10,25 @@ def module(name):
     s=importlib.util.spec_from_file_location(name,Path(__file__).with_name(name+'.py'))
     m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 
+MIB=1024**2
+
+
+class PeerBusy(Exception):
+    pass
+
+
 class PeerClient:
     """Persistent LAN TLS connection: authenticate pin BEFORE sending ticket."""
-    def __init__(self, config, ticket):
+    parallelism=4
+
+    def __init__(self, config, ticket, *, primary=None):
         if (not isinstance(config, dict)
                 or type(config['port']) is not int or not 1 <= config['port'] <= 65535
                 or not HASH.fullmatch(config['certificateSha256'])):
             raise ValueError('LAN peer is not explicitly configured')
         self.config, self.ticket, self.connection = config, ticket, None
+        self.primary=primary
+        if primary is None:self.serial=Lock()
 
     def close(self):
         if self.connection:
@@ -37,7 +51,31 @@ class PeerClient:
                 connection.close()
                 raise
             self.connection = connection
+
     def call(self, action, **fields):
+        return self.result(*self.request(action,**fields))
+
+    @staticmethod
+    def result(status,raw):
+        value=json.loads(raw)
+        if status!=200 or value.get('ok') is not True:
+            raise ValueError('源目录暂未响应，请按原编号查询或续传： '+str(value.get('error',status))[:200])
+        return value['result']
+
+    def request(self,action,**fields):
+        primary=self.primary or self
+        for attempt in range(5):
+            try:
+                # Already submitted reads may all see the same busy response.
+                # Serialize their retries too, before submitting any new ranges.
+                with primary.serial if primary.parallelism==1 else contextlib.nullcontext():
+                    return self._call(action,fields)
+            except PeerBusy:
+                primary.parallelism=1
+                if attempt==4:raise ConnectionError('源服务器忙，请按原编号继续。') from None
+                time.sleep(0.25*2**attempt)
+
+    def _call(self,action,fields):
         for attempt in (1, 2):
             reused = self.connection is not None and self.connection.sock is not None
             try:
@@ -51,11 +89,8 @@ class PeerClient:
                 raw = response.read(1500001)
                 if len(raw) > 1500000:
                     raise ValueError('Peer response is too large')
-                value = json.loads(raw)
-                if response.status in (429,503):raise TimeoutError('源服务器忙，请按原编号重试。')
-                if response.status != 200 or value.get('ok') is not True:
-                    raise ValueError('源目录暂未响应，请按原编号查询或续传： '+str(value.get('error', response.status))[:200])
-                return value['result']
+                if response.status in (429,503):raise PeerBusy
+                return response.status,raw
             except (ConnectionResetError, BrokenPipeError, ssl.SSLEOFError, ssl.SSLZeroReturnError) as error:
                 self.close()
                 # The source closes keep-alive connections idle for 30 s and on
@@ -81,6 +116,83 @@ class LocalPeerClient:
         return self.jobs.read({'id': self.ticket['id'], 'action': action, **fields}, self.ticket['token'])
 
     def close(self):pass
+
+
+class FileReader:
+    """One in-flight 1 MiB response per socket. Only the consumer writes."""
+    def __init__(self,peer,stack):
+        self.peer,self.stack=peer,stack
+        self.pool=None
+
+    @staticmethod
+    def block(peer,path,offset,length):
+        return FileReader.decode(peer.call('file',path=path,offset=offset,length=length),length)
+
+    @staticmethod
+    def decode(reply,length):
+        raw=base64.b64decode(reply['data'],validate=True)
+        if len(raw)!=length:raise ConnectionError('源文件字节尚未收齐，请沿原编号续传。')
+        return raw
+
+    def blocks(self,entry,offset):
+        path=entry.get('remotePath',entry['path'])
+        base=entry.get('remoteOffset',0)
+        size=entry['size']
+        width=getattr(self.peer,'parallelism',1)
+        if width==1 or size-offset<=MIB:
+            for start in range(offset,size,MIB):
+                yield self.block(self.peer,path,base+start,min(MIB,size-start))
+            return
+
+        if self.pool is None:
+            self.clients=[self.peer]
+            for _ in range(width-1):
+                client=PeerClient(self.peer.config,self.peer.ticket,primary=self.peer)
+                self.stack.callback(client.close)
+                self.clients.append(client)
+            # Join readers before closing their connections on cancel or failure.
+            self.pool=self.stack.enter_context(ThreadPoolExecutor(max_workers=width))
+        pending=deque()
+
+        def submit(client):
+            nonlocal offset
+            length=min(MIB,size-offset)
+            future=self.pool.submit(client.request,'file',path=path,offset=base+offset,length=length)
+            pending.append((client,length,future))
+            offset+=length
+
+        for client in self.clients[:width]:
+            if offset<size:submit(client)
+        while pending:
+            # Decode on one thread so four workers do not each retain
+            # separate JSON and Base64 scratch buffers.
+            client,length,future=pending.popleft()
+            raw=self.decode(client.result(*future.result()),length)
+            del future
+            if len(pending)>=self.peer.parallelism:
+                client.close()
+            elif offset<size:
+                submit(client)
+            yield raw
+
+    def writes(self,entry,offset,canceled):
+        # Reuse one 16 MiB buffer, including across a short final write. The
+        # next four reads can proceed while the current view is being synced.
+        buffer=memoryview(bytearray(min(16*MIB,entry['size']-offset)))
+        used=0
+        try:
+            for raw in self.blocks(entry,offset):
+                if canceled():return
+                buffer[used:used+len(raw)]=raw
+                used+=len(raw)
+                if used==len(buffer):
+                    yield buffer[:used]
+                    used=0
+        except (OSError,ValueError,http.client.HTTPException):
+            # A transport interruption still saves the contiguous prefix.
+            if used:yield buffer[:used]
+            raise
+        if used:yield buffer[:used]
 
 
 class TransferJobs:
@@ -478,6 +590,10 @@ class TransferJobs:
 
     def receive(self,key,root,peer,entries,done,uploads):
         with contextlib.ExitStack() as stack:
+            reader=FileReader(peer,stack)
+            small_count=small_bytes=0
+            def canceled():
+                return self.s.read_json(self.path(key))['state']=='CANCELED'
             batches=None;entries=iter(entries);pending=None
             def eligible(entry):
                 return entry['type']=='file' and entry['size']<=64*1024 and 'remoteOffset' in entry and 'remotePath' in entry and not uploads.record(self.file_key(key,entry['path'])).exists()
@@ -493,6 +609,10 @@ class TransferJobs:
                     upload_key=self.file_key(key,entry['path'])
                     if row['state']!='RUNNING' or row.get('phase')!='传输文件':
                         row.update(state='RUNNING',phase='传输文件');self.s.atomic_json(self.path(key),row)
+                    small=target.get('dataset') and entry['size']<=64*1024
+                    if small_count and (not small or small_count==200 or small_bytes+entry['size']>MIB):
+                        row.update(bytes=done,lastProgressAt=time.time());self.s.atomic_json(self.path(key),row)
+                        small_count=small_bytes=0
                     if target.get('environment') is True and target.get('mode')=='incremental' and eligible(entry):
                         if batches is None:
                             self.s.require_workspace_space(root,needed=3*1024**2)
@@ -509,8 +629,7 @@ class TransferJobs:
                             group.append(following);pending=None;end=following['remoteOffset']+following['size']
                 if group is not None:
                     size=sum(item['size'] for item in group);length=end-start if size else 0
-                    raw=base64.b64decode(peer.call('file',path=entry['remotePath'],offset=start,length=length)['data'],validate=True) if length else b''
-                    if len(raw)!=length:raise ConnectionError('源文件字节尚未收齐，请沿原编号续传。')
+                    raw=reader.block(peer,entry['remotePath'],start,length) if length else b''
                     with self.lock(key):
                         row=self.s.read_json(self.path(key))
                         if row['state']=='CANCELED':return None
@@ -521,21 +640,31 @@ class TransferJobs:
                 begin={'key':upload_key,'path':entry['path'],'totalSize':entry['size'],'executable':entry.get('executable',False),'dataset':target.get('dataset'),'actor':row.get('actor')}
                 status=uploads.process('begin',begin);offset=status['offset'] or 0
                 if status['state']=='COMPLETE':done+=entry['size'];continue
-                while offset<entry['size']:
-                    chunk=peer.call('file',path=entry.get('remotePath',entry['path']),offset=entry.get('remoteOffset',0)+offset,length=min(1024**2,entry['size']-offset))
+                if status['state']=='CANCELED':raise ConnectionError('文件接收已取消，请查看原传输。')
+                if small and offset==0 and entry['size']:
+                    raw=reader.block(peer,entry.get('remotePath',entry['path']),entry.get('remoteOffset',0),entry['size'])
+                    with self.lock(key):
+                        if canceled():return None
+                        status=uploads.process('finish',{'key':upload_key},body=raw)
+                        if status['state']!='COMPLETE':raise ConnectionError('文件接收已取消，请查看原传输。')
+                        done+=entry['size'];small_count+=1;small_bytes+=entry['size']
+                    continue
+                for body in reader.writes(entry,offset,canceled):
                     with self.lock(key):
                         row=self.s.read_json(self.path(key))
                         if row['state']=='CANCELED':return None
-                        status=uploads.process('chunk',{'key':upload_key,'data':chunk['data'],'offset':offset})
+                        # The upload offset is durable before transfer progress.
+                        status=uploads.write_request(upload_key,offset,body)
+                        del body
                         if status['offset']==offset:raise ValueError('源文件未返回字节，请按原编号续传。')
                         offset=status['offset'];row.update(bytes=done+offset,lastProgressAt=time.time());self.s.atomic_json(self.path(key),row)
                 with self.lock(key):
-                    if self.s.read_json(self.path(key))['state']=='CANCELED':return None
+                    if canceled():return None
                     uploads.process('finish',{'key':upload_key});done+=entry['size']
             with self.lock(key):
                 row=self.s.read_json(self.path(key))
                 if row['state']=='CANCELED':return None
-                if done>row.get('bytes',0):row.update(bytes=done);self.s.atomic_json(self.path(key),row)
+                if done>row.get('bytes',0):row.update(bytes=done,lastProgressAt=time.time());self.s.atomic_json(self.path(key),row)
         return done
 
     def process(self,operation,args):
