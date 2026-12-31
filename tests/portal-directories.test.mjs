@@ -164,6 +164,9 @@ test('output reads and copies follow the job machine when the supplied source is
  const args={key,kind:'copy',from:stale,machine:target,reference:{jobId},name:'example'};
  for(let n=0;n<2;n++)assert.equal((await f.call('transfers.create',args,f.alice)).from,machine);
  assert.equal(prepares,1);assert.equal(starts,1);
+ const checked=[];f.service.assertMaintenanceAllowed=(operation,input)=>{checked.push(input.from);if(input.from===machine)throw Error('maintenance');};
+ await assert.rejects(f.call('transfers.create',{...args,key:randomUUID()},f.alice),/maintenance/);
+ assert.deepEqual(checked,[stale,machine]);assert.equal(prepares,1);
 });
 
 test('a job output copies into a named dataset on the other server without its source path',async t=>{

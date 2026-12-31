@@ -642,7 +642,7 @@ class TransferJobs:
                 if status['state']=='COMPLETE':done+=entry['size'];continue
                 if status['state']=='CANCELED':raise ConnectionError('文件接收已取消，请查看原传输。')
                 if small and offset==0 and entry['size']:
-                    raw=reader.block(peer,entry['path'],0,entry['size'])
+                    raw=reader.block(peer,entry.get('remotePath',entry['path']),entry.get('remoteOffset',0),entry['size'])
                     with self.lock(key):
                         if canceled():return None
                         status=uploads.process('finish',{'key':upload_key},body=raw)

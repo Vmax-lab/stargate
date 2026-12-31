@@ -70,7 +70,10 @@ export async function transferCall(service,principal,operation,input,check=()=>{
       const job=service.jobReference(ref.jobId);
       if(service.team&&!job)fail('任务不存在。',404);
       // Output reads follow the job even if the client's source selection is stale.
-      if(job){authorize(job.machine);args.from=job.machine;}
+      if(job){
+        authorize(job.machine);
+        if(args.from!==job.machine){args.from=job.machine;service.assertMaintenanceAllowed?.(operation,{...input,from:args.from},principal);}
+      }
     }
     row={id,key:id,kind:args.kind,machine:args.machine,from:args.from??args.machine,reference:ref,name:args.name??ref.dataset,
       state:args.kind==='copy'?'CREATED':'WAITING_CLIENT',actor:userId,createdAt:new Date().toISOString()};save(service,row);fresh=true;
