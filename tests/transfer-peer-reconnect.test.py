@@ -56,7 +56,7 @@ class PeerReconnect(unittest.TestCase):
         self.start();self.client.call('list',offset=0)
         self.assertTrue(self.open)
         for connection in self.open:
-            self.assertEqual(connection.getsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY),1)
+            self.assertTrue(connection.getsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY))
 
 
 if __name__=='__main__':unittest.main()

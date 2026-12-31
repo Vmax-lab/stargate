@@ -144,6 +144,28 @@ test('directory copy performs one source authorization and starts the target wit
  assert.equal((await f.call('transfers.resume',{id:key},f.alice)).state,'SUCCEEDED');assert.equal(launched,1);
 });
 
+test('output reads and copies follow the job machine when the supplied source is stale',async t=>{
+ const f=await fixture(t),stale=MACHINES[1].id,target=MACHINES[2].id,key=randomUUID(),jobId=randomUUID();
+ await f.call('policy.save',{userId:f.aliceUser.id,total:3,limits:{[machine]:1,[stale]:1,[target]:1}},f.admin);
+ const root=join(f.ssd,'outputs',jobId);
+ await mkdir(root,{recursive:true});await writeFile(join(root,'result'),'sample');
+ f.service.store.jobs.push({id:jobId,key:randomUUID(),userId:f.aliceUser.id,machine,project:'sample',spec:{project:'sample'},state:'SUCCEEDED',cards:1});
+ const listing=await f.call('files.list',{machine:stale,area:'output',runId:jobId,path:''},f.alice);
+ assert.equal(listing.entries[0].name,'result');
+ let prepares=0,starts=0;
+ f.setHandler((host,op,args)=>{
+  if(op==='transfers.prepare'){
+   if(host!==machine)throw Object.assign(Error('这台服务器上没有这个任务的输出，请核对任务编号和来源服务器。'),{status:400});
+   assert.equal(args.source.jobId,jobId);prepares++;return {id:key,token:'fixture'};
+  }
+  if(op==='transfers.start'){assert.equal(host,target);assert.equal(args.sourceMachine,machine);starts++;return {id:key,state:'RUNNING'};}
+  if(op==='transfers.status')return {id:key,state:'RUNNING'};
+ });
+ const args={key,kind:'copy',from:stale,machine:target,reference:{jobId},name:'example'};
+ for(let n=0;n<2;n++)assert.equal((await f.call('transfers.create',args,f.alice)).from,machine);
+ assert.equal(prepares,1);assert.equal(starts,1);
+});
+
 test('a job output copies into a named dataset on the other server without its source path',async t=>{
  const f=await fixture(t),target=MACHINES[1].id,key=randomUUID(),jobId=randomUUID();let started;
  await f.call('policy.save',{userId:f.aliceUser.id,total:2,limits:{[machine]:1,[target]:1}},f.admin);
