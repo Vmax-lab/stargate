@@ -21,12 +21,14 @@
 .sb .hero-v{display:flex;align-items:baseline;gap:10px;margin:0}
 .sb .hero-v small{font-size:15px;color:var(--ink-2)}
 .sb .hero-n{font:400 44px/1 var(--display);font-variant-numeric:tabular-nums}
-.sb .hero-n.na{color:var(--ink-3)}
+.sb .hero-n.na{font-size:28px;color:var(--ink-3)}
 /* A total that could not be read says so in words, at reading size. */
 .sb .hero-n.hatch{align-self:center;padding:0 .4em;border:1px solid var(--line-3);font-size:24px;line-height:1.7;letter-spacing:0;color:var(--ink-2)}
 .sb .hero-n:is(.hatch,.na)+small{display:none}
 .sb .hero-t{margin:0;font-size:13px;line-height:20px;color:var(--ink-3);white-space:nowrap}
-.sb [data-count=free] .hero-n:not(.hatch){margin-left:-.05em;font-size:clamp(112px,11vw,168px);line-height:.84;letter-spacing:-.01em;font-variant-numeric:proportional-nums}
+.sb [data-count=free] .hero-n:not(.hatch,.na){margin-left:-.05em;font-size:clamp(112px,11vw,168px);line-height:.84;letter-spacing:-.01em;font-variant-numeric:proportional-nums}
+/* Nothing to count: a small dash in the room the number would take, so the picture below stays where it is. */
+.sb [data-count=free] .hero-n.na{line-height:clamp(94px,9.24vw,141px)}
 .sb [data-count=free] .hero-v small{font:400 24px/1 var(--display)}
 .sb [data-count=free] .hero-t{margin-top:6px;line-height:24px;font-size:15px;color:var(--ink)}
 .sb .hero-plots{container-type:inline-size;margin-top:clamp(82px,7vw,110px)}
@@ -298,7 +300,7 @@
   .sb .hero-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
   .sb .hero-counts>div:first-child{grid-column:1/-1;margin-bottom:84px}
   .sb .hero-n{font-size:32px}
-  .sb [data-count=free] .hero-n:not(.hatch){font-size:112px}
+  .sb [data-count=free] .hero-n:not(.hatch,.na){font-size:112px}
   .sb .hero-counts dt{font-size:14px}
   .sb .hero-t{overflow:hidden;text-overflow:ellipsis}
   .sb .hero-plots{margin-top:24px}
