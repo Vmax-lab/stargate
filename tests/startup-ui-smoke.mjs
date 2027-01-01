@@ -23,26 +23,27 @@ try{
       if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:page_});
       if(url.pathname.startsWith('/vendor/fonts/noto-sans-sc/')){shards.push(url.pathname);if(scenario==='hung-fonts')return;}
       if(url.pathname.endsWith('.woff2'))return route.fulfill({contentType:'font/woff2',body:await readFile(resolve(root,'.'+url.pathname))});
-      return route.fulfill({contentType:extname(url.pathname)==='.js'?'text/javascript':'text/css',body:await readFile(resolve(root,'.'+url.pathname))});
+      return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.webp':'image/webp','.avif':'image/avif'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});
     });
     const cover=page.locator('#startup-wordmark'),since=()=>page.evaluate(()=>performance.now());
     await page.goto(origin);await page.waitForFunction(()=>typeof window.start==='function');
     assert.equal(await cover.isVisible(),true,'the opening is up from the first paint, before the app runs');
     if(scenario==='reduce'){
       assert.equal(await page.locator('.lift-word').evaluate(node=>getComputedStyle(node).opacity),'1','reduced motion holds the finished wordmark');
-      assert.deepEqual(await cover.evaluate(node=>node.getAnimations({subtree:true}).map(animation=>animation.animationName).filter(name=>!/^startup-(fallback|wait)$/.test(name))),[],'no sunrise under reduced motion');
+      assert.deepEqual(await cover.evaluate(node=>node.getAnimations({subtree:true}).map(animation=>animation.animationName).filter(name=>!/^startup-(fallback|wait)$/.test(name))),[],'nothing moves under reduced motion');
       await page.evaluate(()=>window.start());await cover.waitFor({state:'hidden',timeout:2000});
     }else{
-      assert.deepEqual([await page.locator('.lift-limb').count(),await page.locator('.lift-beam').count()],[1,1],'light runs along the horizon and a beam goes up from it');
+      assert.equal(await page.locator('.lift-photo img').evaluate(node=>node.getAttribute('src')),'/sky/limb.webp','the photograph the compute page stands under');
       const lambda=await page.locator('.auth-lambda').evaluate(node=>{const timing=node.getAnimations()[0].effect.getTiming();return {duration:timing.duration,delay:timing.delay,easing:getComputedStyle(node).animationTimingFunction};});
-      assert.deepEqual(lambda,{duration:600,delay:800,easing:'cubic-bezier(0.2, 0.8, 0.2, 1)'});
+      assert.deepEqual(lambda,{duration:380,delay:340,easing:'cubic-bezier(0.2, 0.8, 0.2, 1)'});
       assert.equal(await cover.evaluate(node=>node.getAnimations().find(animation=>animation.animationName==='startup-fallback').effect.getTiming().delay),15000,'steps aside after 15 s even if the app never runs');
-      assert.deepEqual(await cover.evaluate(node=>[...new Set(node.getAnimations({subtree:true}).filter(animation=>/^(lift-|auth-lambda)/.test(animation.animationName)).flatMap(animation=>animation.effect.getKeyframes().flatMap(Object.keys)))].filter(key=>!['offset','computedOffset','easing','composite','transform','opacity'].includes(key))),[],'the sunrise moves only transform and opacity, so loading underneath never stalls it');
+      assert.deepEqual(await cover.evaluate(node=>[...new Set(node.getAnimations({subtree:true}).filter(animation=>/^(lift-|auth-lambda)/.test(animation.animationName)).flatMap(animation=>animation.effect.getKeyframes().flatMap(Object.keys)))].filter(key=>!['offset','computedOffset','easing','composite','transform','opacity'].includes(key))),[],'the opening moves only transform and opacity, so loading underneath never stalls it');
+      const cycle=await cover.evaluate(node=>Math.max(...node.getAnimations({subtree:true}).filter(animation=>/^(lift-|auth-lambda)/.test(animation.animationName)).map(animation=>animation.effect.getComputedTiming().endTime)));assert.ok(cycle+460<=1200,'1.2 s in all when nothing holds it up, not '+(cycle+460));
       if(scenario==='normal'){
-        await page.evaluate(()=>window.start());await page.waitForTimeout(Math.max(0,1000-await since()));
+        await page.evaluate(()=>window.start());await page.waitForTimeout(Math.max(0,500-await since()));
         await page.screenshot({path:join(shots,'startup-1440.png')});
         assert.equal(await cover.isVisible(),true,'a ready app still waits for one full cycle');
-        await cover.waitFor({state:'hidden',timeout:4000});assert.ok(await since()>=1400,'opened after the cycle');
+        await cover.waitFor({state:'hidden',timeout:4000});assert.ok(await since()>=cycle,'opened after the cycle');
       }else if(scenario==='slow'){
         await page.waitForTimeout(Math.max(0,3200-await since()));
         assert.equal(await cover.isVisible(),true);assert.equal(await page.locator('.startup-status').evaluate(node=>getComputedStyle(node).opacity),'1','still loading shows the scan line and status');
@@ -63,7 +64,7 @@ try{
   // The first reading fails: the cover stays past its 15 s, says what happened, and a press or the network coming back tries again.
   {
     const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
-    await page.route('**/*',async route=>{const url=new URL(route.request().url());return url.pathname==='/'?route.fulfill({contentType:'text/html',body:page_}):route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
+    await page.route('**/*',async route=>{const url=new URL(route.request().url());return url.pathname==='/'?route.fulfill({contentType:'text/html',body:page_}):route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.webp':'image/webp','.avif':'image/avif'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
     await page.goto(origin);await page.waitForFunction(()=>typeof window.fail==='function');const cover=page.locator('#startup-wordmark'),label=await cover.getAttribute('aria-label');
     for(const [error,words,way] of [[{status:500,message:'boom'},'平台暂时打不开。','click'],[{code:'OFFLINE',message:'x'},'连不上服务器，请检查网络。','online'],[{status:403,message:'这个账号已停用。'},'这个账号已停用。','Enter']]){
       await page.evaluate(error=>window.fail(error),error);assert.equal(await cover.locator('[role=alert]').innerText(),words);
@@ -73,27 +74,27 @@ try{
     }
     await context.close();console.log('startup failed PASS');
   }
-  // Come from the main site (#from-home): the horizon already stands, exactly where the main site's camera stopped, and the
-  // cover hands its name and its arc over to the page's own only once they lie on each other.
+  // Come from the main site (#from-home): the photograph already stands, as the main site's last frame left it, and the cover
+  // hands its name and its photograph over to the page's own only once they lie on each other.
   for(const [width,height] of [[1440,900],[390,844]]){
     const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage();
-    const own='<header id="app-topbar" class="topbar"><a class="brand"><span class="wordmark brand-wordmark"></span></a></header><div class="resource-summary"><div class="resource-horizon"><i class="resource-limb"></i></div></div>';
+    const own='<header id="app-topbar" class="topbar"><a class="brand"><span class="wordmark brand-wordmark"></span></a></header><main id="main-content"><div class="hero"><picture class="hero-limb"><img src="/sky/limb.webp" alt=""></picture></div></main>';
     await page.route('**/*',async route=>{const url=new URL(route.request().url());
       if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:page_.replace('<p>',own+'<p>')});
       if(url.pathname.endsWith('.css')&&url.pathname!=='/splash.css')await new Promise(done=>setTimeout(done,300));
-      return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
+      return route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.webp':'image/webp','.avif':'image/avif'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
     // From the very first frame, while the page's own stylesheets are still on their way.
-    await page.addInitScript(()=>{const frames=window.openingFrames=[],look=()=>{const arc=document.querySelector('.lift-limb');if(arc&&typeof window.start!=='function')frames.push(arc.getAnimations().length);if(typeof window.start!=='function')requestAnimationFrame(look);};requestAnimationFrame(look);});
+    await page.addInitScript(()=>{const frames=window.openingFrames=[],look=()=>{const arc=document.querySelector('.lift-photo');if(arc&&typeof window.start!=='function')frames.push(arc.getAnimations().length);if(typeof window.start!=='function')requestAnimationFrame(look);};requestAnimationFrame(look);});
     await page.goto(origin+'/#from-home');await page.waitForFunction(()=>typeof window.start==='function');
     const seen=await page.evaluate(()=>new Promise(done=>{
-      const cover=document.querySelector('#startup-wordmark'),arc=cover.querySelector('.lift-limb'),limb=document.querySelector('.resource-limb'),name=document.querySelector('.brand-wordmark'),out=[];
-      const first={arc:arc.getAnimations().length,night:getComputedStyle(cover.querySelector('.lift-dusk')).display,top:arc.getBoundingClientRect().top+120-innerHeight/2};
+      const cover=document.querySelector('#startup-wordmark'),arc=cover.querySelector('.lift-photo'),limb=document.querySelector('.hero-limb'),name=document.querySelector('.brand-wordmark'),out=[];
+      const first={arc:arc.getAnimations().length,fills:['left','top','right','bottom'].map(side=>Math.round(arc.getBoundingClientRect()[side])).join()};
       const shown=node=>Number(getComputedStyle(node).opacity),look=()=>{if(cover.hidden)return done({first,out,limb:shown(limb),name:shown(name)});
-        if(cover.classList.contains('leaving')){const box=arc.getBoundingClientRect(),scale=box.width/arc.offsetWidth;out.push({gap:Math.abs(box.top+120*scale-(limb.getBoundingClientRect().top+200)),arc:shown(arc),limb:shown(limb),name:shown(name)});}requestAnimationFrame(look);};
+        if(cover.classList.contains('leaving')){const box=arc.getBoundingClientRect(),own=limb.getBoundingClientRect();out.push({gap:Math.abs(box.top-own.top),size:Math.abs(box.width-own.width)+Math.abs(box.height-own.height),arc:shown(arc),limb:shown(limb),name:shown(name)});}requestAnimationFrame(look);};
       window.start();look();}));
-    const early=await page.evaluate(()=>window.openingFrames);assert.ok(early.length>5&&early.every(moving=>moving===0),'the horizon already stands while the page is still loading');
-    assert.equal(seen.first.arc,0,'the horizon stands still from the first frame');assert.equal(seen.first.night,'none');assert.ok(Math.abs(seen.first.top-144)<1,'144px under the middle, as the main site leaves it');
-    assert.ok(seen.out.length>5);assert.deepEqual(seen.out.filter(at=>at.gap>1&&at.arc>.02&&at.limb>.02),[],width+' never two horizons at once');
+    const early=await page.evaluate(()=>window.openingFrames);assert.ok(early.length>5&&early.every(moving=>moving===0),'the photograph already stands while the page is still loading');
+    assert.equal(seen.first.arc,0,'the photograph stands still from the first frame');assert.equal(seen.first.fills,[0,0,width,height].join(),'it fills the window, as the main site leaves it');
+    assert.ok(seen.out.length>5);assert.ok(seen.out.every(at=>at.size<1),width+' both photographs are one size');assert.ok(seen.out.at(-1).gap<8,width+' it has landed on the page\'s own, '+seen.out.at(-1).gap+' px off');
     assert.ok(seen.out.every(at=>at.name===0),'the name in the bar waits for the one that flies in');assert.deepEqual([seen.limb,seen.name],[1,1]);
     await context.close();console.log('startup from home '+width+' PASS');
   }

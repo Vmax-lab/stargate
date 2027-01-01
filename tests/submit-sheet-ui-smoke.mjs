@@ -118,10 +118,10 @@ try{
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
   else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','scale','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
   for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
-    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
-  // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.
+    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'2px',target);
+  // No corner over 3px (the radius tokens' cap; only the status dot is round) and no blur on the sheet or behind it.
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
-    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>8);}).map(node=>node.className)),[],'radii at most 8px');
+    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>3);}).map(node=>node.className)),[],'radii at most 3px');
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');
   await noSideways();
   // Picking cards sets the count; a busy card is said to queue, an unknown one may queue.

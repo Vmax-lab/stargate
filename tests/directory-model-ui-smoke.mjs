@@ -126,7 +126,7 @@ try{
     assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
   };
   await openTraining();await noChoice();
-  const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
+  const radius=process.env.AISPACE_THEME==='1'?'3px':'2px'; // The opt-in test layout supplies its own radius.
   assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
   if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=43.99));
   await train.locator('[name=name]').press('Enter');

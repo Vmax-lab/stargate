@@ -1,7 +1,7 @@
 // The opening is the loading screen. Its markup and splash.css are the first
-// things in the page, so the sunrise is already playing while the rest of the
+// things in the page, so the photograph is already up while the rest of the
 // platform downloads; past one cycle splash.css shows a scan line. The cover
-// opens once the sunrise has played through and the first room has rendered,
+// opens once the wordmark is out and the first room has rendered,
 // and never later than 15 s after the page started (splash.css also steps aside
 // then if this script never runs).
 // The Chinese font rules arrive as a print-only sheet so they never hold up the first render;
@@ -19,11 +19,11 @@ const LIMIT=15000,INTRO=/^(lift-|auth-lambda-ignite$)/;
 export function installWordmark(){
   const root=document.querySelector('#startup-wordmark');if(!root||root.hidden)return;
   let done=false,cap=0;
-  // Where the horizon and the wordmark go as the cover opens: onto the page's own, when it shows them.
+  // Where the photograph and the wordmark go as the cover opens: onto the page's own, when it shows them.
   function aim(){
-    const box=node=>node?.getClientRects().length?node.getBoundingClientRect():null,sky=document.querySelector('.resource-horizon'),limb=box(sky?.querySelector('.resource-limb')),from=root.querySelector('.lift-limb'),word=root.querySelector('.lift-word'),name=box(document.querySelector('#app-topbar .brand-wordmark'));
-    if(limb&&from){root.classList.add('meeting');const own=parseFloat(getComputedStyle(root).getPropertyValue('--r'))/100*innerWidth,scale=sky.clientWidth*parseFloat(getComputedStyle(sky).getPropertyValue('--k'))/own;
-      root.style.setProperty('--limb-to',`translate(${limb.left+limb.width/2-innerWidth/2}px,${limb.top+200-from.offsetTop-120}px) scale(${scale})`);}
+    const box=node=>node?.getClientRects().length?node.getBoundingClientRect():null,own=root.querySelector('.lift-photo'),page=box(document.querySelector('.hero-limb')),word=root.querySelector('.lift-word'),name=box(document.querySelector('#app-topbar .brand-wordmark'));
+    // The page's photograph is this one, at the same size: it only has to go up.
+    if(page&&own){root.classList.add('meeting');root.style.setProperty('--rise',`translateY(${page.top}px)`);}
     if(name&&word){root.classList.add('landing');let left=0,top=0;for(let at=word;at&&at!==root;at=at.offsetParent){left+=at.offsetLeft;top+=at.offsetTop;}
       root.style.setProperty('--word-to',`translate(${name.left-left}px,${name.top+name.height/2-top-word.offsetHeight*name.width/word.offsetWidth/2}px) scale(${name.width/word.offsetWidth})`);}
   }
@@ -33,7 +33,7 @@ export function installWordmark(){
   // task, so the next task sees it rendered; two frames let it paint underneath.
   // Only the Latin faces are waited for: Chinese shards swap in whenever they
   // arrive, so a slow shard never holds the cover.
-  const latin=document.fonts?Promise.all(['1em Geist','300 1em Barlow','1em Barlow','1em "Geist Mono"'].map(face=>document.fonts.load(face).catch(()=>{}))):null;
+  const latin=document.fonts?Promise.all(['1em Gantry','1em "Geist Mono"'].map(face=>document.fonts.load(face).catch(()=>{}))):null;
   const ready=Promise.all([latin,new Promise(resolve=>setTimeout(resolve))]).then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   Promise.all([cycle,ready]).then(finish);
   cap=setTimeout(finish,Math.max(0,LIMIT-performance.now()));

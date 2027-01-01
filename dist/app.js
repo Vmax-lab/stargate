@@ -132,7 +132,7 @@ function renderResources(){
   renderResourceView();
 }
 // The same failure is said once; the mark in the top bar stays until a refresh gets through.
-async function refresh({asked=false}={}){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());if(lost){lost='';if(!asked)toast('已重新连上');}return true;}catch(e){shell.syncStatus('failed');const said=lost===e.message&&!asked;lost=e.message;if(!said||e.status===401)report(e);}finally{refreshing=false;}}
+async function refresh({asked=false}={}){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;lost='';toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());if(lost){lost='';if(!asked)toast('已重新连上');}return true;}catch(e){shell.syncStatus('failed');const said=lost===e.message&&!asked;lost=e.message;if(!said||e.status===401)report(e);}finally{refreshing=false;}}
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button,a[data-nav]');if(!b||b.disabled)return;
   if(b.dataset.nav){event.preventDefault();choosePage(b.dataset.nav);return;}

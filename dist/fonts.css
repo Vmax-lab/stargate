@@ -1,7 +1,5 @@
 /* All font requests stay on the portal origin. Chinese (Noto Sans SC shards) is in fonts-sc.css,
-   loaded without blocking the first render. Only Geist is preloaded. */
-@font-face{font-family:Barlow;src:url('./vendor/fonts/Barlow-Light.woff2') format('woff2');font-style:normal;font-weight:100 300;font-display:swap}
-@font-face{font-family:Barlow;src:url('./vendor/fonts/Barlow-Regular.woff2') format('woff2');font-style:normal;font-weight:400;font-display:swap}
-@font-face{font-family:Barlow;src:url('./vendor/fonts/Barlow-Medium.woff2') format('woff2');font-style:normal;font-weight:500 900;font-display:swap}
-@font-face{font-family:Geist;src:url('./vendor/fonts/Geist-Variable.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+   loaded without blocking the first render. Only Gantry is preloaded. */
+@font-face{font-family:Gantry;src:url('./vendor/fonts/gantry-regular.woff2') format('woff2');font-style:normal;font-weight:100 500;font-display:swap}
+@font-face{font-family:Gantry;src:url('./vendor/fonts/gantry-bold.woff2') format('woff2');font-style:normal;font-weight:600 900;font-display:swap}
 @font-face{font-family:'Geist Mono';src:url('./vendor/fonts/GeistMono-Variable.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}

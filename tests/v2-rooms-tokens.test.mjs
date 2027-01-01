@@ -1,5 +1,5 @@
 // Visual v2, the remaining pages (V2-F) and the shared sheets (V2-F2): their stylesheets take colours and corners from the
-// tokens (a corner is a radius token, 0, or 50% for a round dot; ordinary corners are at most 8px), never blur what is behind
+// tokens (a corner is a radius token, 0, or 50% for a round dot; ordinary corners are at most 3px), never blur what is behind
 // them, and only ever move transform and opacity (AGENTS §7). The few literals that must stay are listed below with the reason.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import {resolve} from 'node:path';
 const dist=resolve(import.meta.dirname,'../dist');
 const FILES=['projects-room','datasets','data-room','collab-room','community','admin-room','members','terminal',
   'job-diagnostics','workbench','guide','announcements','maintenance','copy-help','starbase-surfaces','starbase-overlays',
-  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources','sky',
+  'starbase-status','starbase-navigation-glass','shell','jobs-room','resources','engine','sky',
   // V2-F2: the sheets that took the retired light layer's rules or lost its literal corners, and the base sheets.
   'admin','starbase-shell','starbase-motion','starbase-controls','starbase-responsive','maintenance-experience','login','signed-out'];
 // Literal colours that stay, by file and selector.
@@ -82,8 +82,8 @@ test('page stylesheets take colours and corners from the tokens, no blur, motion
   assert.deepEqual(all,[]);
 });
 
-test('the B radius scale caps ordinary corners at 8px and keeps switch parts separate',async()=>{
-  const expected={xs:4,ctl:6,s:6,card:8,overlay:8,meter:2,switch:999,knob:999,pill:999};
+test('ordinary corners are 2px and keeps switch parts separate',async()=>{
+  const expected={xs:2,ctl:2,s:2,card:2,overlay:2,meter:2,switch:999,knob:999,pill:999};
   for(const [key,px] of Object.entries(expected))assert.equal(RADII.app['--r-'+key],px+'px',key);
   const tokens=await readFile(resolve(dist,'starbase-tokens.css'),'utf8');
   assert.match(tokens,/--r-s:\s*var\(--r-ctl\)/);
@@ -93,9 +93,8 @@ test('the B radius scale caps ordinary corners at 8px and keeps switch parts sep
   assert.ok(Object.keys(RADII.app).length>=4&&Object.keys(RADII.guide).length);
   for(const [scope,map] of Object.entries(RADII))for(const [name,value] of Object.entries(map)){
     const px=value==='0'?0:Number(/^(\d+(?:\.\d+)?)px$/.exec(value)?.[1]);
-    // The panel behind the avatar frames pictures and is rounder than a control.
-    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'||name==='--r-panel'))continue;
-    assert.ok(px<=(scope==='app'?8:4),`${scope} ${name}: ${value}`);
+    if(scope==='app'&&(name in SWITCH_PARTS||name==='--r-pill'))continue;
+    assert.ok(px<=(scope==='app'?3:4),`${scope} ${name}: ${value}`);
   }
 });
 

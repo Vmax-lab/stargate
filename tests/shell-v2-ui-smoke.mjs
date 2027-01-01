@@ -1,5 +1,5 @@
 // Shell v2: the top bar, phone tab bar, account menu, command palette, toast, sign-in-expired bar,
-// sign-in page and signed-out page use the token scale — corners from the radius tokens (none over 8px, the v3 overlay corner), no blur, and only transform
+// sign-in page and signed-out page use the token scale — corners from the radius tokens (none over 3px; circles that stand for cards are round), no blur, and only transform
 // and opacity ever move. Checked at 1440/390/320 with reduced motion on and off: nothing scrolls
 // sideways, controls are at least 44px on phones (40px tall on desktop), the focus ring shows, and (V2-F2) nothing falls
 // back to browser defaults. Real portal, no node contacted.
@@ -24,7 +24,7 @@ const issues=({roots,still})=>{
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
-    if(radius>8.01&&!el.matches('.acct,.av,.account-popover,#mission-control'))out.push(name+' radius '+radius);
+    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.acct,.av,.account-popover,#mission-control'))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -86,15 +86,15 @@ try{
     const field=locator=>locator.evaluate(node=>{
       const s=getComputedStyle(node);return [s.borderRadius,s.backgroundColor,s.borderColor,s.outlineStyle,s.boxShadow];
     });
-    const rest=['6px','rgb(17, 17, 20)','rgb(108, 110, 118)','none','none'];
-    const focused=['6px',rest[1],'rgb(237, 238, 240)','solid','rgba(237, 238, 240, 0.18) 0px 0px 0px 3px'];
+    const rest=['2px','rgb(17, 17, 20)','rgb(108, 110, 118)','none','none'];
+    const focused=['2px',rest[1],'rgb(237, 238, 240)','solid','rgba(237, 238, 240, 0.18) 0px 0px 0px 3px'];
     assert.deepEqual(await field(passwordField),rest,label);
     assert.deepEqual(await field(user),focused,label);
     assert.ok(await ring(),'username focus '+label);
     await check(['main'],'sign-in');await page.keyboard.press('Tab');assert.ok(await ring(),'sign-in focus ring '+label);
     assert.deepEqual(await field(user),rest,label);
     assert.deepEqual(await field(passwordField),focused,label);
-    assert.equal(await page.locator('#login button').first().evaluate(b=>getComputedStyle(b).borderRadius),'6px');
+    assert.equal(await page.locator('#login button').first().evaluate(b=>getComputedStyle(b).borderRadius),'2px');
     if(motion==='reduce')await page.screenshot({path:join(shots,`login-${width}.png`)});
     await page.locator('[name=username]').fill('alice');await page.locator('[name=password]').fill(password);await page.locator('#login button:not([type=button])').click();
     await page.locator('[data-nav=resources][aria-current=page]').waitFor();await page.evaluate(()=>document.fonts.ready);
@@ -109,7 +109,7 @@ try{
     assert.ok(await ring(),'command trigger ring '+label);
     // The header note on 算力: at phone widths the ⓘ ends the 「未计入」 line and the sample time goes under it.
     if(width<760){
-      const [excluded,info,sample]=await Promise.all(['[data-summary-excluded]','.resource-summary-note .resource-info','[data-summary-sample]'].map(selector=>page.locator(selector).evaluate(node=>node.getBoundingClientRect().toJSON())));
+      const [excluded,info,sample]=await Promise.all(['[data-summary-excluded]','.hero-note .resource-info','[data-summary-sample]'].map(selector=>page.locator(selector).evaluate(node=>node.getBoundingClientRect().toJSON())));
       assert.ok(info.top<excluded.bottom&&info.bottom>excluded.top&&info.left>=excluded.right-1&&sample.top>=excluded.bottom-1,`ⓘ on the 未计入 line ${label} ${JSON.stringify({excluded,info,sample})}`);
     }
     // Account menu and command palette.
