@@ -33,7 +33,9 @@ const STATE_JOBS_BYTES=300000;
 // Nodes answer usage from their quota sample (refreshed each minute) without
 // scanning, so disks, datasets and projects refresh together every five minutes.
 const STORAGE_REFRESH_MS=300000,STORAGE_REUSE_MS=60000;
-function stateCommand(argv){
+function stateCommand(argv,full=false){
+  const commandLength=argv.reduce((length,argument)=>length+argument.length,Math.max(0,argv.length-1));
+  if(full)return {command:argv.slice(),commandLength,commandTruncated:false};
   let remaining=200;
   const command=[];
   for(const argument of argv){
@@ -43,7 +45,6 @@ function stateCommand(argv){
     if(/[\uD800-\uDBFF]$/.test(preview))preview=preview.slice(0,-1);
     command.push(preview);remaining-=preview.length;
   }
-  const commandLength=argv.reduce((length,argument)=>length+argument.length,Math.max(0,argv.length-1));
   return {command,commandLength,commandTruncated:commandLength>200};
 }
 function compactTerminalStateJob(job,users){
@@ -324,7 +325,7 @@ export class PortalService extends DemoService{
     }else if(args.jobKey!==undefined){
       state.jobs=[];
       for(const job of this.jobRows.matchingKey(args.jobKey))if(!job.machine||canUseMachine(this.store.get(current.userId),job.machine))state.jobs.push({
-        ...withServerPreview(this,this.store.get(current.userId),job,publicJob(this.taskDisplayJob(job),this.store.users)),...(job.historyExpired?{}:stateCommand(job.spec.argv))
+        ...withServerPreview(this,this.store.get(current.userId),job,publicJob(this.taskDisplayJob(job),this.store.users)),...(job.historyExpired?{}:stateCommand(job.spec.argv,job.userId===current.userId))
       });
     }
     return {state,principal:{username:current.username,role:current.role,userId:current.userId}};
@@ -491,6 +492,13 @@ export class PortalService extends DemoService{
       }catch(error){this.db.exec('ROLLBACK');throw error;}
       return {result:{enabled},principal};
     });
+    if(operation==='jobs.list'){
+      const principal=this.principal(token),user=this.store.get(principal.userId);
+      if(args.machine!==undefined)assertMachineAccess(user,args.machine,this.machines);
+      const machines=this.machines.filter(m=>canUseMachine(user,m.id)).map(m=>m.id);
+      const result=this.jobRows.list(principal.userId,machines,args,job=>this.taskDisplayJob(job).nativeTaskDisplay?.name??job.name);
+      return {result,principal};
+    }
     if(operation==='jobs.history.list'){
       const principal=this.principal(token);return {result:this.jobHistory(principal,args),principal};
     }
