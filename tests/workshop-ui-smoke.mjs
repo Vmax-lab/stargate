@@ -43,7 +43,7 @@ try{
   await page.locator('.aispace-cells').filter({hasText:'alice training'}).waitFor();
   for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
-    assert.deepEqual((await inspectGeometry(page,{roots:['#page-jobs','#room-nav'],largeTargets:'.jr-row'})).failures,[]);
+    assert.deepEqual((await inspectGeometry(page,{roots:['#page-jobs','#room-nav'],largeTargets:'.jr-row',bottomReserve:width<760?[{controls:'#room-nav',content:'#main-content'}]:[]})).failures,[]);
     await page.screenshot({path:`${screenshots}/aispace-${width}.png`,animations:'disabled'});
   }
   await page.locator('[data-nav=workshop]').click();

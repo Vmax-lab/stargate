@@ -46,8 +46,8 @@ try{
     const login=await page.request.post(origin+'/api/login',{headers:{Origin:origin},data:{username:'alice',password,client:'browser'}});assert.equal(login.ok(),true);
     await page.goto(origin+'/#jobs');await page.locator('[data-nav=jobs][aria-current=page]').waitFor();await page.locator('.jr-row').nth(4).waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
-    // Beside the title: every task the horizon counts. Over the list: whose tasks it shows, and as many as it has rows.
-    const total=await page.locator('.jr-tele b').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+Number(node.textContent),0)),shown=async()=>[await page.locator('#page-eyebrow').textContent(),await page.locator('.jr-scope').textContent()].join(' / ');
+    // Beside the title: every task the six numbers count. Over the list: whose tasks it shows, and as many as it has rows.
+    const total=await page.locator('.jr-counts b').evaluateAll(nodes=>nodes.reduce((sum,node)=>sum+Number(node.textContent),0)),shown=async()=>[await page.locator('#page-eyebrow').textContent(),await page.locator('.jr-scope').textContent()].join(' / ');
     assert.equal(await shown(),`全部 ${total} 个任务 / 我提交的 ${await page.locator('.jr-row').count()} 个`);
     await page.locator('[data-scope=all]').click();assert.equal(await shown(),`全部 ${total} 个任务 / 全部 ${total} 个`);
     await page.locator('[data-scope=mine]').click();
@@ -55,7 +55,7 @@ try{
     const rights=await page.locator('.jr-row .jr-state').evaluateAll(nodes=>nodes.map(node=>Math.round(node.getBoundingClientRect().right)));
     assert.equal(new Set(rights).size,1,'state column at '+width+': '+rights);
     if(width===1440){
-      // The status dot (column one) is drawn 2px larger for unknown; the text columns must match exactly.
+      // Past the mark in column one the text columns must match exactly.
       const head=await page.locator('.jr-head > span').evaluateAll(nodes=>nodes.slice(1).map(node=>Math.round(node.getBoundingClientRect().left)));
       for(const lefts of await page.locator('.jr-row').evaluateAll(rows=>rows.map(row=>[...row.children].slice(1).map(cell=>Math.round(cell.getBoundingClientRect().left)))))assert.deepEqual(lefts,head,'columns line up');
     }else assert.equal(await page.locator('.jr-head').isVisible(),false);
@@ -79,7 +79,7 @@ try{
     await page.keyboard.press('Escape');
     await page.locator('.jr-drawer.on').waitFor({state:'detached'});
     // Count band: one number per state mark, over every task in the list.
-    const band=()=>page.locator('.jr-tele li').evaluateAll(items=>items.map(item=>item.innerText.replace(/\s+/g,' ').trim()));
+    const band=()=>page.locator('.jr-counts li').evaluateAll(items=>items.map(item=>item.innerText.replace(/\s+/g,' ').trim()));
     assert.deepEqual(await band(),['1 运行中','1 排队中','2 待核对','2 失败','1 已完成','0 取消 · 让位']);
     const checking=page.locator('.jr-row',{hasText:'checking'});
     assert.match(await checking.locator('.jr-word').innerText(),/待核对/);

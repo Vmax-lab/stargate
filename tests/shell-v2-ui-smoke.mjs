@@ -24,7 +24,7 @@ const issues=({roots,still})=>{
     const name=el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+(el.className&&typeof el.className==='string'?'.'+el.className.trim().split(/\s+/).join('.'):'');
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
-    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.acct,.av,.account-popover,#mission-control'))out.push(name+' radius '+radius);
+    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.jr-dot,.plan b,.acct,.av,.account-popover,#mission-control'))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;

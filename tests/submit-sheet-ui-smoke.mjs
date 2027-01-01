@@ -140,7 +140,10 @@ try{
   assert.equal(calls.some(call=>call.op==='jobs.submit'),false);
   assert.equal(await sheet.locator('#jr-output-storage').inputValue(),'workspace');
   await sheet.locator('#jr-output-storage').selectOption('archive');
-  await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+  await sheet.locator('[data-step="-1"]').click();await submit.click();
+  // The countdown stands for an accepted task: it comes after the submission, and not at all with reduced motion.
+  if(motion!=='reduce'){await sheet.locator('.jr-count').waitFor();assert.equal(calls.filter(call=>call.op==='jobs.submit').length,1);}
+  await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));if(motion==='reduce')assert.equal(await page.locator('.jr-count').count(),0);
   const sent=calls.find(call=>call.op==='jobs.submit').args;
   assert.equal(sent.outputStorage,'archive');
   assert.equal(sent.dingtalk,true);assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
@@ -220,7 +223,7 @@ try{
   await page.reload();await page.locator('#jobs-new').click();await cpu.waitFor();await empty();
   await cpu.scrollIntoViewIfNeeded();await noSideways();
   if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(shots,'unselected-'+width+'-'+motion+'.png'),animations:'disabled'});
-  await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();
+  await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();assert.equal(await sheet.locator('.jr-count').count(),0);
   await submit.click();await sheet.waitFor({state:'hidden'});
   const attempts=calls.filter(c=>c.op==='jobs.submit').slice(-2);
   assert.deepEqual(attempts[0].args,attempts[1].args);assert.equal(attempts[0].args.dingtalk,undefined);

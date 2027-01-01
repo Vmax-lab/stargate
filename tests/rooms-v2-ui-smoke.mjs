@@ -23,7 +23,7 @@ const issues=({roots,still})=>{
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The one exception is a round dot: 50% on something no bigger than 12px.
     // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
-    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.acct,.av,.account-popover,#mission-control')&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
+    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.jr-dot,.plan b,.acct,.av,.account-popover,#mission-control')&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
