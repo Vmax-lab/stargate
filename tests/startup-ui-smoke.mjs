@@ -10,7 +10,7 @@ const index=await readFile(resolve(root,'index.html'),'utf8'),cover=index.match(
 // With every platform stylesheet behind it, as shipped, so app rules that would hide or restyle the opening show up here.
 const sheets=[...index.matchAll(/<link rel="stylesheet" href="\.\/([^"]+\.css)" \/>/g)].map(match=>match[1]).filter(name=>name!=='splash.css');
 const chinese=index.match(/<link rel="stylesheet" href="\.\/fonts-sc\.css"[^>]*>/)[0].replace('./','/');
-const page_=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/opening.js"></script><link rel="stylesheet" href="/splash.css"><body class="sb root">${cover}${sheets.map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}${chinese}<p>算力与任务</p><script type="module">import {installWordmark} from '/startup-ui.js';window.start=installWordmark;</script>`;
+const page_=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/opening.js"></script><link rel="stylesheet" href="/splash.css"><body class="sb root">${cover}${sheets.map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}${chinese}<p>算力与任务</p><script type="module">import {installWordmark,startupFailed} from '/startup-ui.js';window.fail=error=>{window.again=false;void startupFailed(error).then(()=>{window.again=true;});};window.start=installWordmark;</script>`;
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try{
   // hung-fonts: every Chinese font shard request hangs; the cover still opens on time and the page answers clicks.
@@ -59,6 +59,19 @@ try{
     }
     await page.reload();await page.waitForFunction(()=>typeof window.start==='function');assert.equal(await cover.isVisible(),true,'every page load opens with it');
     assert.deepEqual(errors,[]);await context.close();console.log('startup '+scenario+' PASS');
+  }
+  // The first reading fails: the cover stays past its 15 s, says what happened, and a press or the network coming back tries again.
+  {
+    const context=await browser.newContext({viewport:{width:390,height:844}}),page=await context.newPage();
+    await page.route('**/*',async route=>{const url=new URL(route.request().url());return url.pathname==='/'?route.fulfill({contentType:'text/html',body:page_}):route.fulfill({contentType:{'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'}[extname(url.pathname)],body:await readFile(resolve(root,'.'+url.pathname))});});
+    await page.goto(origin);await page.waitForFunction(()=>typeof window.fail==='function');const cover=page.locator('#startup-wordmark'),label=await cover.getAttribute('aria-label');
+    for(const [error,words,way] of [[{status:500,message:'boom'},'平台暂时打不开。','click'],[{code:'OFFLINE',message:'x'},'连不上服务器，请检查网络。','online'],[{status:403,message:'这个账号已停用。'},'这个账号已停用。','Enter']]){
+      await page.evaluate(error=>window.fail(error),error);assert.equal(await cover.locator('[role=alert]').innerText(),words);
+      assert.equal(await cover.evaluate(node=>node.getAnimations().length),0,'it does not step aside by itself');assert.ok((await cover.locator('.startup-status b').boundingBox()).height>=44);
+      if(way==='click')await cover.click();else if(way==='online')await page.evaluate(()=>dispatchEvent(new Event('online')));else await page.keyboard.press(way);
+      await page.waitForFunction(()=>window.again);assert.equal(await page.locator('.startup-status').innerText(),'正在载入算力与任务');assert.equal(await cover.getAttribute('aria-label'),label);
+    }
+    await context.close();console.log('startup failed PASS');
   }
   // Come from the main site (#from-home): the horizon already stands, exactly where the main site's camera stopped, and the
   // cover hands its name and its arc over to the page's own only once they lie on each other.

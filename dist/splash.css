@@ -30,6 +30,13 @@ html,body{background:#000}
 #startup-wordmark .startup-hold{position:absolute;left:50%;top:calc(50% - 16px);width:min(240px,50vw);height:1px;margin-left:calc(min(240px,50vw)/-2);background:#2D2F35;overflow:hidden;opacity:0;animation:startup-wait .4s 1.6s forwards}
 #startup-wordmark .startup-hold i{position:absolute;top:0;left:0;width:36px;height:1px;background:linear-gradient(90deg,transparent,#F2F2EF,transparent);animation:startup-scan 1.3s 1.6s ease-in-out infinite}
 #startup-wordmark .startup-status{position:absolute;left:0;right:0;top:50%;text-align:center;font:12px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#9C9EA5;opacity:0;animation:startup-wait .4s 1.6s forwards}
+/* The first reading failed: what happened and one way on, for as long as it takes. */
+#startup-wordmark.failed{animation:none}
+#startup-wordmark.failed .startup-hold{display:none}
+#startup-wordmark.failed .startup-status{display:grid;justify-items:center;gap:18px;animation:none;opacity:1;font-size:15px;color:#EDEEF0}
+#startup-wordmark.failed .startup-status b{display:grid;place-items:center;min-width:112px;min-height:44px;border:1px solid #6C6E76;font-weight:500}
+@media (hover:hover){#startup-wordmark.failed:hover .startup-status b{border-color:#EDEEF0}}
+#startup-wordmark.failed:focus-visible .startup-status b{outline:2px solid #EDEEF0;outline-offset:3px}
 /* Leaving: the horizon goes to where the page's own horizon stands and the wordmark to its place in the top bar
    (startup-ui.js measures both). Only the night thins out: the page's own name and horizon wait until these have landed on
    them and then take over in place, so there are never two at once. */

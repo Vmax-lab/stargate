@@ -12,7 +12,7 @@ toggle.addEventListener('click',()=>{
   submit.textContent=registering?'注册并登录':'登录';toggle.textContent=registering?'已有账号，去登录':'用邀请码注册';
 });
 async function post(path,data){
-  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).catch(()=>{throw Error('连不上服务器，请检查网络后重试。');});
   const reply=await response.json().catch(()=>({}));
   if(!response.ok)throw Error(reply.error||'服务暂时不可用，请稍后重试。');
 }

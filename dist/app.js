@@ -22,8 +22,11 @@ import {createAdminUI,adminHashForRoute,hasAdminSections,onAdminSectionsChange} 
 import {adminRoomUI} from './admin-room.js';
 import {identityPortalLink,ownAccounts} from './team-accounts-ui.js';
 import {toastPosition} from './toast-ui.js';
+import {startupFailed} from './startup-ui.js';
 import {renderPass,installSites,installDingTalkSettings} from './pass-menu-ui.js';
-const store=await DemoClient.create(),$=s=>document.querySelector(s);
+// Nothing can be shown without the first reading: the opening says what went wrong and tries again when asked.
+async function openStore(){for(;;)try{return await DemoClient.create();}catch(error){await startupFailed(error);}}
+const store=await openStore(),$=s=>document.querySelector(s);
 const renderDingSettings=installDingTalkSettings(store);
 // The workshop's place in the top bar and phone bar goes before the shell measures the bar.
 if(!WORKSHOP_ENABLED)$('#room-nav [data-nav=workshop]')?.remove();
@@ -37,7 +40,7 @@ async function loadInventory(){
   MACHINES.splice(0,MACHINES.length,...visible);
 }
 await loadInventory();
-let page=pageForRoute(location.hash)==='admin'?'admin':'resources',pendingRoute=pageForRoute(location.hash)==='admin'?location.hash:pageForRoute(location.hash),toastTimer,refreshing=false;
+let page=pageForRoute(location.hash)==='admin'?'admin':'resources',pendingRoute=pageForRoute(location.hash)==='admin'?location.hash:pageForRoute(location.hash),toastTimer,refreshing=false,lost='';
 const shell=shellUI(store,{navigate:choosePage,getPage:()=>page,toast});
 const adminConsole=createAdminUI(store,{navigate:choosePage,getPage:()=>page,toast});
 const renderExecution=executionUI(store,()=>render(true),toast);
@@ -128,7 +131,8 @@ function renderResources(){
   $('#monitor-status').title=store.data?.gpuq?.checkedAt||'';
   renderResourceView();
 }
-async function refresh(){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());return true;}catch(e){shell.syncStatus('failed');report(e);}finally{refreshing=false;}}
+// The same failure is said once; the mark in the top bar stays until a refresh gets through.
+async function refresh({asked=false}={}){if(refreshing||!store.principal)return;refreshing=true;const who=store.principal.userId;shell.syncStatus('syncing');try{await store.refresh();if(!expiredBar.hidden){if(store.principal?.userId!==who){location.reload();return;}expiredBar.hidden=true;toast('已重新登录，可以继续了');}render(true);shell.syncStatus('ready',Date.now());if(lost){lost='';if(!asked)toast('已重新连上');}return true;}catch(e){shell.syncStatus('failed');const said=lost===e.message&&!asked;lost=e.message;if(!said||e.status===401)report(e);}finally{refreshing=false;}}
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button,a[data-nav]');if(!b||b.disabled)return;
   if(b.dataset.nav){event.preventDefault();choosePage(b.dataset.nav);return;}
@@ -140,7 +144,7 @@ document.addEventListener('click',async event=>{
   }
   const action=b.dataset.action||b.id;
   try{switch(action){
-    case 'refresh-state':if(await refresh())toast('已更新');break;
+    case 'refresh-state':if(await refresh({asked:true}))toast('已更新');break;
     case 'switch-account':{
       const was=!!store.principal,home=typeof store.data?.platformHome==='string'?store.data.platformHome:null;
       b.disabled=true;
@@ -163,6 +167,7 @@ if(store.principal)defaultPage();render();openPendingDetail();if(store.principal
 onAdminSectionsChange(()=>render(true));
 const poll=setInterval(()=>{if(!document.hidden)refresh();},15000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+addEventListener('online',()=>{if(lost)refresh();});
 document.addEventListener('gpuq-open-project',async event=>{const detail=event.detail||{};if(detail.userId!==store.principal?.userId||detail.authGeneration!==store.authGeneration)return;try{const native=workshop?.openNativeProject(detail);if(native){await native;return;}await choosePage('work');await renderExecution.openProject(detail);}catch(error){toast(error.message);}});
 addEventListener('hashchange',()=>choosePage(location.hash));
 // Back from signing in on another tab: check right away instead of waiting for the next poll.

@@ -7,6 +7,14 @@
 // The Chinese font rules arrive as a print-only sheet so they never hold up the first render;
 // switching it on here lets the page's Chinese text swap to Noto Sans SC as shards arrive.
 for(const sheet of document.querySelectorAll('link[data-chinese-fonts]'))sheet.media='all';
+// The first reading did not arrive: the cover stays, says so, and a press anywhere on it (or the network coming back) tries again.
+export function startupFailed(error){
+  const root=document.querySelector('#startup-wordmark'),status=root.querySelector('.startup-status'),label=root.getAttribute('aria-label'),loading=status.textContent;
+  const text=error?.code==='OFFLINE'?'连不上服务器，请检查网络。':error?.status>=500||!error?.status?'平台暂时打不开。':error.message;
+  status.innerHTML='<span role="alert"></span><b>重试</b>';status.firstChild.textContent=text;root.setAttribute('aria-label',text+'重试');root.classList.add('failed');root.focus();
+  return new Promise(resolve=>{const again=()=>{root.removeEventListener('click',again);removeEventListener('online',again);root.classList.remove('failed');root.setAttribute('aria-label',label);status.textContent=loading;resolve();};
+    root.addEventListener('click',again);addEventListener('online',again);});
+}
 const LIMIT=15000,INTRO=/^(lift-|auth-lambda-ignite$)/;
 export function installWordmark(){
   const root=document.querySelector('#startup-wordmark');if(!root||root.hidden)return;
