@@ -3,6 +3,19 @@ import {drainingResources} from './dist/gpu-allocation.js';
 
 export const JOB_HISTORY_DAYS=30,JOB_TRASH_DAYS=7;
 const DAY=86400000;
+const PAGE_SIZE=50,PAGE_BYTES=2*1024**2;
+// Normalize ISO offsets and keep legacy records without a timestamp last.
+const submitted="coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',created_at),'')";
+const badQuery=message=>{throw Object.assign(Error(message),{status:400});};
+
+function timeBound(value,end=false){
+  if(value===undefined)return;
+  const match=typeof value==='string'&&/^(\d{4}-\d\d-\d\d)(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.exec(value);
+  const ms=match?Date.parse(value):NaN;
+  if(!Number.isFinite(ms)||new Date(match[1]).toISOString().slice(0,10)!==match[1])
+    badQuery('时间请用 ISO 8601 格式，例如 2026-01-01 或 2026-01-01T08:00:00+08:00。');
+  return new Date(ms+(end&&value.length===10?DAY-1:0)).toISOString();
+}
 export const liveJob=job=>!JOB_TERMINAL.has(job.state)||drainingResources(job);
 const columns=`id,request_key,user_id,owner_id,machine,project,name,cards,node_job_id,state,
  created_at,finished_at,finished_ms,live,retain_until,trashed_at,data`;
@@ -22,6 +35,7 @@ export class PortalJobs{
       state TEXT NOT NULL,created_at TEXT,finished_at TEXT,finished_ms INTEGER,live INTEGER NOT NULL,
       retain_until INTEGER,trashed_at INTEGER,data TEXT);
       CREATE INDEX IF NOT EXISTS portal_jobs_history ON portal_jobs(live,trashed_at,finished_ms DESC,ordinal DESC);
+      CREATE INDEX IF NOT EXISTS portal_jobs_submitted ON portal_jobs(user_id,${submitted} DESC,ordinal DESC,machine,project);
       CREATE INDEX IF NOT EXISTS portal_jobs_native ON portal_jobs(machine,node_job_id);
       CREATE INDEX IF NOT EXISTS portal_jobs_key ON portal_jobs(request_key);
       CREATE INDEX IF NOT EXISTS portal_jobs_retention ON portal_jobs(live,retain_until);`);
@@ -94,6 +108,50 @@ export class PortalJobs{
   *history(machines){
     const s=this.scope(machines);
     for(const row of this.db.prepare(`SELECT data FROM portal_jobs WHERE live=0 AND trashed_at IS NULL AND data IS NOT NULL AND ${s.sql} ORDER BY finished_ms DESC,ordinal DESC`).iterate(...s.args))yield JSON.parse(row.data);
+  }
+  list(userId,machines,{since,until,cursor,machine,project},displayName){
+    const start=timeBound(since),end=timeBound(until,true);
+    if(start&&end&&start>end)badQuery('开始时间不能晚于结束时间。');
+    const scope=this.scope(machines),where=['user_id=?',scope.sql],params=[userId,...scope.args];
+    if(machine!==undefined){where.push('machine=?');params.push(machine);}
+    if(project!==undefined){where.push('project=?');params.push(project);}
+    if(start){where.push(`${submitted}>=?`);params.push(start);}
+    if(end){where.push(`${submitted}<=?`);params.push(end);}
+
+    // Freeze membership, including when a later insert has an older timestamp.
+    // The ordinal is stable through a status update, restore or detail purge.
+    let ceiling=this.db.prepare('SELECT max(ordinal) AS n FROM portal_jobs').get().n;
+    if(cursor!==undefined){
+      const parts=typeof cursor==='string'&&/^([1-9]\d{0,15})\.([1-9]\d{0,15})$/.exec(cursor);
+      const snapshot=Number(parts?.[1]),before=Number(parts?.[2]);
+      const invalid=()=>badQuery('分页游标无效，请用上一页返回的 nextCursor。');
+      if(!Number.isSafeInteger(snapshot)||!Number.isSafeInteger(before)||before>snapshot||snapshot>ceiling)invalid();
+      const anchor=this.db.prepare(`SELECT ${submitted} AS stamp FROM portal_jobs WHERE ordinal=? AND user_id=?`).get(before,userId);
+      if(!anchor)invalid();
+      ceiling=snapshot;
+      // SQLite seeks the expression index with the scalar bound; the pair
+      // resolves ties without dropping submissions from the same millisecond.
+      where.push(`${submitted}<=? AND (${submitted},ordinal)<(?,?)`);
+      params.push(anchor.stamp,anchor.stamp,before);
+    }
+    where.push('ordinal<=?');params.push(ceiling);
+    const query=this.db.prepare(`SELECT ${references},json_extract(data,'$.spec.argv') AS argv
+      FROM portal_jobs WHERE ${where.join(' AND ')}
+      ORDER BY ${submitted} DESC,ordinal DESC LIMIT ?`);
+    // Leave room for the JSON envelope and cursor. Even the maximum accepted
+    // submission (1,500,000 wire bytes) fits by itself, with argv intact.
+    const jobs=[];let bytes=64,last;
+    for(const row of query.iterate(...params,PAGE_SIZE+1)){
+      const ref=this.reference(row);
+      const {id,key,machine,project,cards,state,createdAt,finishedAt,historyExpired}=ref;
+      const job={id,key,userId,machine,project,name:displayName(ref),cards,state,createdAt,finishedAt,historyExpired,
+        ...(historyExpired?{}:{command:JSON.parse(row.argv)}),
+        ...(!historyExpired&&ref.historyTrashedAt?{historyTrashedAt:ref.historyTrashedAt,historyPurgeAt:ref.historyPurgeAt}:{})};
+      bytes+=Buffer.byteLength(JSON.stringify(job))+1;
+      if(jobs.length===PAGE_SIZE||jobs.length&&bytes>PAGE_BYTES)return {jobs,nextCursor:`${ceiling}.${last}`};
+      jobs.push(job);last=row.ordinal;
+    }
+    return {jobs,nextCursor:null};
   }
   trash(machines,{before=null,limit=50}={}){
     const s=this.scope(machines);

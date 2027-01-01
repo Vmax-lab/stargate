@@ -340,6 +340,18 @@ gpuctl run SERVER -g 1 --after PREP_JOB_ID -- python train.py --data /job-output
 
 可以提前提交第二条任务。准备成功后才会分配显卡，准备失败或取消时训练不会启动。等待中的训练一旦派发到节点就占卡数额度。
 
+### 按提交时间查自己的任务
+
+```sh local
+gpuctl jobs --all --since 2026-01-01 --until 2026-01-31 --machine SERVER --project demo --json
+gpuctl jobs --all --since 2026-01-01 --until 2026-01-31 --machine SERVER --project demo --cursor CURSOR --json
+gpuctl jobs --key UUID --json
+```
+
+`jobs --all` 只查当前账号在已开通服务器上提交的任务，按提交时间从新到旧排列，包含回收站记录。筛选条件都可省略。起止时间都包含在内，可填 UTC 日期（包含整天），或带时区的 ISO 8601 时间，如 `2026-01-01T08:00:00+08:00`。
+
+每页最多 50 条，长命令会让一页容纳的条数变少。保留原筛选条件，把 `data.nextCursor` 原样传给 `--cursor`，直到返回 `null`。翻页期间新提交的任务从首页重新查。自己的任务在 `jobs --all` 和 `jobs --key` 中都能读到完整的 `command` 参数数组，详情已清除的只保留摘要。按 key 查到的其他成员任务仍只显示前 200 个字符。
+
 ### 停止训练
 
 ```sh local

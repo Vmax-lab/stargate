@@ -34,6 +34,8 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import packageInfo from "./package.json" with { type: "json" };
 
+const commandText = (parts) => parts.map((value) => /^[A-Za-z0-9_.:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'").join(" ");
+
 export function gpuMetricsText(metrics){
   const value=(number,unit)=>Number.isFinite(number)?number+unit:'未知';
   return metrics?.gpus?.length?metrics.gpus.map(gpu=>`GPU ${gpu.index}：利用率 ${value(gpu.utilization,'%')} · 显存 ${value(gpu.memoryUsedMiB,' MiB')} · 本次峰值 ${value(gpu.memoryPeakMiB,' MiB')}`).join('\n  '):'GPU 采样：未知';
@@ -44,7 +46,8 @@ var daily = `STARGATE — 团队项目、数据集与训练
 gpuctl --version / -V （查看本机客户端版本与构建）
 gpuctl login [USERNAME] / register USERNAME / logout
 gpuctl state / use MACHINE_ID / jobs / queue
-gpuctl jobs --key UUID --json （按原提交 key 查询，包括已结束任务）
+gpuctl jobs --all [--since ISO时间] [--until ISO时间] [--machine MACHINE] [--project NAME] [--cursor CURSOR] （按提交时间查自己的任务，每页最多 50 条）
+gpuctl jobs --key UUID --json （按原提交 key 查询，自己的任务可看完整命令）
 gpuctl jobs trash [--machine MACHINE] [--cursor CURSOR] （任务记录回收站）
 gpuctl jobs restore JOB_ID （只恢复记录，不重跑训练）
 
@@ -155,7 +158,7 @@ function fail9(message) {
 }
 var CLI_OPTIONS = new Map([
   ...['overwrite','json','password-stdin','credentials-stdin','help','full','all','detach','takeover','general','checkpointable','auto-expand','dry-run','share','shared','slice','off','hami','recursive','interactive','pin','sync','cpu-only'].map(key=>[key,'flag']),
-  ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','dingtalk','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output','output-storage'].map(key=>[key,'value']),
+  ...['url','session-file','total','cards','role','name','description','display-name','min-vram','key','project','job','priority','timeout','reconnect','rank','yield','restart-policy','mode','min-cards','global-batch','micro-batch','interval','from','to','gpu','vram-mib','sm-percent','reason','revision','cursor','since','until','limit','members','primary','owner','via','memory-limit-gib','repo','dataset','kind','status','title','body','body-file','announcement-type','dingtalk','layout','background','text-color','accent','file-id','password-code','source-url','sync-dir','candidates','output','output-storage'].map(key=>[key,'value']),
   ['machine','machines'], ['after','after']
 ]);
 function parseCLIOptions(argv) {
@@ -286,6 +289,10 @@ async function main() {
   }
   if(positionals[0]!=='run'&&options.machines.includes('auto'))fail9('自动选机仅用于 run。');
   if(options.sync&&positionals[0]!=='run'||options['sync-dir']!==undefined&&!options.sync)fail9('--sync 仅用于 run；--sync-dir 配合 run --sync。');
+  const allJobs=positionals[0]==='jobs'&&options.all;
+  if((options.since!==undefined||options.until!==undefined)&&!allJobs)fail9('--since 和 --until 只用于 jobs --all。');
+  if(allJobs&&(positionals.length!==1||options.key||ownerUsername!==undefined||options.machines.length>1||training.length))
+    fail9('jobs --all 只查自己的任务，最多选一台服务器，请勿同时使用 --key、--owner 或子命令。');
   const transferCopy=positionals[0]==='transfer'&&positionals[1]==='copy';
   const outputDelete=positionals[0]==='files'&&positionals[1]==='rm'||positionals[0]==='outputs'&&positionals[1]==='delete';
   if(options['dry-run']&&!outputDelete)fail9('--dry-run 仅用于 files rm 和 outputs delete；此命令不支持预览。');
@@ -389,7 +396,7 @@ async function main() {
         command==='transfer'&&['upload','download'].includes(positionals[1])||
         ['run','ssh','shell'].includes(command)&&positionals.length===1&&!(command==='run'&&options.after?.length))||
       command==='run'&&options.sync&&(positionals[1]==='auto'||options.machines[0]==='auto'||options.after?.length));
-    const state = command==='jobs'&&positionals.length>1?(await call('state',{view:'summary'})).state
+    const state = command==='jobs'&&(allJobs||positionals.length>1)?(await call('state',{view:'summary'})).state
       :command==='jobs'&&options.key?(await call('state',{jobKey:options.key})).state
       :pulling&&options.job?(await call('state',{view:'summary',jobId:options.job})).state
       :ownerUsername!==undefined||options.job&&!outputDelete?(await call('state',pulling?{view:'summary'}:{})).state:outputDelete?{machines:[],users:[]}:await readCLIState(call,command,{selectMachine});
@@ -594,7 +601,6 @@ async function main() {
       const scope = context.project ? ["--project", context.project] : [];
       const scopeOwner=ownerUsername||state.users?.find(user=>user.id===context.ownerId)?.username;
       if(scopeOwner)scope.push('--owner',scopeOwner);
-      const commandText = (parts) => parts.map((value) => /^[A-Za-z0-9_.:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'").join(" ");
       const statusCommand = commandText(["gpuctl", "terminal", "status", id2, "--machine", machine, ...scope,"--url",base.origin,"--session-file",sessionFile]);
       const closeCommand = commandText(["gpuctl", "terminal", "close", id2, "--machine", machine, ...scope,"--url",base.origin,"--session-file",sessionFile]);
       const reconnectCommand = commandText([
@@ -746,6 +752,9 @@ ${closed ? "此终端已结束。" : `已断开。只读查询：${statusCommand
       const submission = await submitJobWithReceipt(call, { machine: positionals[1], ...automatic ? { machineSelection: { mode: "auto", ...candidates ? { candidates } : {} } } : {}, cards, minVramGiB: Number(options["min-vram"] || 0), name: options.name || "train", ...options['output-storage']==='archive'?{outputStorage:'archive'}:{}, ...options.description !== void 0 ? { description: taskDescription(options.description) } : {}, argv: training, key, ...options.priority ? { priority: options.priority } : {}, ...scheduling ? { scheduling } : {}, ...elastic ? { elastic } : {}, ...placement ? { placement } : {}, ...context },session.principal);
       if(options.dingtalk===true&&submission.result.dingtalk===false)process.stderr.write('本次任务未开启钉钉群通知。请检查本站是否已启用，或是否复用了原提交键。\n');
       result=submission.result;if(submission.receiptRecovered)process.stderr.write("按原 key 找回已登记任务："+result.id+"\n");
+    } else if(allJobs){
+      const {since,until,project,cursor}=options;
+      result=(await call('jobs.list',{since,until,project,cursor,machine:options.machines.length?defaultMachine():undefined})).result;
     } else if (command === "jobs" && positionals.length === 1) result = targetOwnerId?state.jobs.filter(job=>(job.ownerId||job.userId)===targetOwnerId):state.jobs;
     else if(command==='jobs'&&positionals[1]==='trash'&&positionals.length===2){
       result=(await call('jobs.history.list',{...(options.machines.length?{machine:machineName(options.machines[0])}:{}),...(options.cursor?{cursor:options.cursor}:{})})).result;
@@ -950,6 +959,20 @@ ${n.body}
     return;
   }
   if (command === "jobs") {
+    if(allJobs){
+      console.log(result.jobs.map(job=>[
+        [job.id,job.state,job.historyExpired?'详情已清除':job.historyTrashedAt?'回收站':''].filter(Boolean).join('  '),
+        [job.machine,job.project||'默认项目',job.name||'未命名任务',job.cards===0?'仅 CPU':job.cards+' 张卡'].join(' · '),
+        'key '+job.key+'  提交 '+(job.createdAt||'未知')+'  结束 '+(job.finishedAt||'—'),
+        job.command&&commandText(job.command)
+      ].filter(Boolean).join('\n  ')).join('\n')||'没有符合条件的任务。');
+      if(result.nextCursor){
+        const filters={since:options.since,until:options.until,machine:options.machines[0],project:options.project};
+        const flags=Object.entries(filters).filter(([,v])=>v!==undefined).flatMap(([k,v])=>['--'+k,v]);
+        console.log('下一页用 '+commandText(['gpuctl','jobs','--all',...flags,'--cursor',result.nextCursor]));
+      }
+      return;
+    }
     if(positionals[1]==='restore'){console.log(result.message);return;}
     if(positionals[1]==='trash'){
       console.log(result.jobs.map(job=>`${job.id}  ${job.state}  ${job.machine}  ${job.name||'未命名任务'}\n  可恢复至 ${job.historyPurgeAt}`).join('\n')||'任务记录回收站为空。');
@@ -961,7 +984,7 @@ ${n.body}
       const failure=!submission&&j.state==='FAILED'&&(prep||j.error);
       return `${j.id}  ${j.state}${j.historyExpired?"（明细已清理，输出保留）":j.preempted ? "（让位中断，不会自动重跑）" : j.latestAttempt?.gpusReturned ? "（显卡已被对方团队收回，终端保留，空出来后自动接回）" : ""}
   ${j.machine} · ${allocationLabel(j)} · ${j.name || "train"} · 优先级 ${Number.isInteger(j.schedulerPriority) ? 'P'+j.schedulerPriority : ["idle", "normal", "high"].includes(j.priority) ? j.priority : "未提供"}${j.serverCap?.limited&&!j.gpuRelease?' · 本机超额（期望 P'+j.serverCap.requestedPriority+'）':''}${j.schedulerState ? " · 调度 "  + j.schedulerState : ""}${!submission&&j.queueReason ? "\n  排队原因：" + j.queueReason : ""}${backfillText(j)?"\n  "+backfillText(j):""}
-  ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(!submission&&!failure&&(j.error||j.reason)?' · '+(j.error||j.reason):'')+'\n  ':''}${submission||(j.preparation?.state==='PREPARING'&&prep)||progressText(j.progress)}${failure?'\n  失败原因：'+failure:''}${timing ? "\n  " + timing : ""}${submission?'':'\n  '+gpuMetricsText(j.gpuMetrics)}`;
+  ${j.after?.length?'依赖：'+j.after.map(item=>`${item.name} (${item.id})`).join('、')+(!submission&&!failure&&(j.error||j.reason)?' · '+(j.error||j.reason):'')+'\n  ':''}${submission||(j.preparation?.state==='PREPARING'&&prep)||progressText(j.progress)}${failure?'\n  失败原因：'+failure:''}${timing ? "\n  " + timing : ""}${submission?'':'\n  '+gpuMetricsText(j.gpuMetrics)}${options.key&&j.command?'\n  '+commandText(j.command)+(j.commandTruncated?'…':''):''}`;
     }).join("\n") : options.key?"当前平台记录中未找到此 key；提交结果仍未知，请保留原 key 继续查询。":"暂无任务。");
     if (result.length > 50) console.log("显示最近 50 条；完整记录：gpuctl jobs --json");
     return;
