@@ -276,11 +276,15 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
 // a card is free. Each plot is one button that goes to its server.
 const markState=(view,index,mine,open)=>{const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine),lent=state!=='unknown'&&gpu?.lent===true;return !open?'closed':state==='free'&&view.maintenance?'pause':state+(lent?' lent':'');};
 const marks=(view,mine,open,aim=null)=>Array.from({length:view.count},(_,index)=>({state:markState(view,index,mine,open),card:view.machine.id+':'+index,aim:index===aim}));
+// What one server says in the middle of its drawing: how many cards are free, or why none can be taken.
+export const serverWord=(view,mine,open=true)=>{const totals=resourceTotals([view],{mine});return !open?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
+const centre=word=>/^空闲 /.test(word)?`<b${word==='空闲 0'?' class="none"':''}>${word.slice(3)}</b><small>空闲</small>`:`<small>${esc(word)}</small>`;
+export const serverEngine=(view,mine,{open=true,...options}={})=>engineHTML(marks(view,mine,open),{centre:options.numbers?centre(serverWord(view,mine,open)):'',...options});
 // Up to six stand side by side; more make even rows. One or two have room to name their free cards.
 function plots(views,{mine,open,jump,size,selected}){
   const count=views.length,kind=count<=2?' few':count>6?' many':'';
   return `<nav class="plots${kind}" aria-label="跳到服务器" data-count="${count}">${views.map(view=>{const word=jump(view),free=/^空闲 /.test(word),named=kind===' few'&&free?marks(view,mine,true).flatMap(({state},index)=>/^free/.test(state)?[index]:[]):[];
-    return `<button type="button" class="plot" data-key="${esc(view.machine.id)}" data-resource-jump="${esc(view.machine.id)}"${view===selected?' aria-current="true"':''}>${engineHTML(marks(view,mine,open(view)),{size:'large',numbers:true,centre:free?`<b${word==='空闲 0'?' class="none"':''}>${word.slice(3)}</b><small>空闲</small>`:`<small>${esc(word)}</small>`})}<span class="plot-name">${serverIdHTML(view.machine.id)}</span><span class="plot-size">${view.count} × ${esc((view.machine.model||'型号未知').replace(/^RTX /,''))}${size(view)}</span>${named.length?`<span class="plot-free">空闲 GPU ${named.join('、')}</span>`:''}</button>`;}).join('')}</nav>`;
+    return `<button type="button" class="plot" data-key="${esc(view.machine.id)}" data-resource-jump="${esc(view.machine.id)}"${view===selected?' aria-current="true"':''}>${serverEngine(view,mine,{open:open(view),size:'large',numbers:true})}<span class="plot-name">${serverIdHTML(view.machine.id)}</span><span class="plot-size">${view.count} × ${esc((view.machine.model||'型号未知').replace(/^RTX /,''))}${size(view)}</span>${named.length?`<span class="plot-free">空闲 GPU ${named.join('、')}</span>`:''}</button>`;}).join('')}</nav>`;
 }
 export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',usable=[]}={}){
   const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance}));
@@ -289,8 +293,8 @@ export function resourceCards({machines=[],limits={},snapshot,admin=false,manage
   const selected=selectedMachine===null?null:views.find(view=>view.machine.id===selectedMachine)||views[0];
   const jobsById=new Map(jobs.map(job=>[job.id,job])),mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id));
   const index=selected&&Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0,open=view=>usable.includes(view.machine.id);
-  // One button per server: under its marks on the horizon, or a strip to swipe on phones; it says why a server offers nothing.
-  const jump=view=>{const totals=resourceTotals([view],{mine});return !open(view)?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
+  // One button per server: under its drawing, or a strip to swipe on phones; it says why a server offers nothing.
+  const jump=view=>serverWord(view,mine,open(view));
   const size=view=>open(view)&&cardSize(view)?' · '+cardSize(view):'';
   return `${plots(views,{mine,open,jump,size,selected})}<nav class="resource-strip" aria-label="服务器一览">${stripHTML(views,{mine,open,jump})}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
     detail:view===selected?selectedDetail(view,{admin:management,mine,production,index,idPrefix,usable},jobsById):''})).join('')}`;
@@ -313,7 +317,7 @@ function unknownWhere(views,mine){
 }
 const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
 const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['lent','借用'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
-// The horizon laid flat: once it has scrolled away, one line under the top bar keeps the free count and every card in
+// The drawings in short: once they have scrolled away, one line under the top bar keeps the free count and every card in
 // view. Each group goes to its server; the count goes back up. It repeats the page, so it is a shortcut, not a new list.
 function stripHTML(views,{mine,open,jump}){
   return `<button type="button" class="resource-strip-top" data-strip-top aria-label="回到页首">${views.some(open)?'<b class="resource-num" data-strip-free></b><span>空闲</span>':'<span>回页首</span>'}</button>`+views.map(view=>`<button type="button" data-strip-jump="${esc(view.machine.id)}">${engineHTML(marks(view,mine,open(view)),{size:'small'})}${serverIdHTML(view.machine.id)}<b${/^空闲 /.test(jump(view))?'':' class="word"'}>${jump(view).replace(/^空闲 /,'')}</b></button>`).join('');
@@ -381,7 +385,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   }
   const glow=node=>node?.animate([{opacity:1},{opacity:0}],{...GLOW,pseudoElement:'::after'});
   const bayOf=key=>{const cut=key.lastIndexOf(':');return grid.querySelector(`[data-resource-server="${CSS.escape(key.slice(0,cut))}"][data-resource-card="${key.slice(cut+1)}"]`);};
-  // One card, three places: its mark on the horizon, its tick on the line, its bay. Pointing at one lights the others.
+  // One card, three places: its circle in the drawing, its tick on the line, its bay. Pointing at one lights the others.
   function light(key){
     if(key===lit)return;lit=key;
     for(const part of [summary,grid])for(const node of part.querySelectorAll('.lit'))node.classList.remove('lit');
@@ -401,7 +405,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     light(bay&&(type==='focusin'||event.pointerType==='mouse')?bay.dataset.resourceServer+':'+bay.dataset.resourceCard:tick?tick.dataset.card:null);
   });
   grid.addEventListener('pointerleave',()=>light(null));grid.addEventListener('focusout',()=>light(null));
-  // The line comes in when the horizon has left under the top bar, and its current group follows the row being read.
+  // The line comes in when the drawings have left under the top bar, and its current group follows the row being read.
   const bar=()=>parseFloat(getComputedStyle(document.documentElement.querySelector('.sb.root')||document.body).getPropertyValue('--topbar-height'))||64;
   if(globalThis.IntersectionObserver){
     // It hangs from the window only while nothing around it is on its way; until then it would drift along.
@@ -466,7 +470,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function show(id){selected=id;render();bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
     const button=event.target.closest('button');
-    // Aimed at one mark on the horizon: its server opens on that card.
+    // Aimed at one circle in a drawing: its server opens on that card.
     if(lit&&summary.querySelector('[data-point]')&&event.target.closest('.hero-plots')){const key=lit,cut=key.lastIndexOf(':'),id=key.slice(0,cut);selectedGPUs.set(id,Number(key.slice(cut+1)));show(id);bayOf(key)?.focus({preventScroll:true});return;}
     if(!button||button.disabled||![grid,chrome,summary].some(part=>part.contains(button)))return;
     if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}

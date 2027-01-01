@@ -8,9 +8,9 @@ import {infoHTML} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {identityPortalLink,ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
 import {bring} from './flow-ui.js';
-import {resourceServerView} from './resources-ui.js';
+import {resourceServerView,serverEngine,serverWord} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
-import {SKY_PLACES,showPlaces} from './sky-ui.js';
+import {placeEngines} from './engine-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
 const roleLabel=u=>!u.enabled?'已停用':u.role==='admin'?'管理员':pending(u)?'待审批':'成员';
@@ -20,7 +20,7 @@ const when=value=>{const date=new Date(value);return Number.isFinite(date.getTim
 export function adminRoomUI(store,{machines,refresh}){
   // Another team's server is borrowed by administrators only; members are never granted it.
   const own=()=>machines.filter(m=>!m.borrowed);
-  let memberSheet=null,sky=null;
+  let memberSheet=null,fleet=null;
   const changed=async ctx=>{await store.call('state',{}, {signal:ctx.signal});if(!ctx.signal.aborted)await refresh();};
   const capacity=()=>own().reduce((sum,m)=>sum+(m.cards||0),0);
   const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
@@ -112,15 +112,18 @@ export function adminRoomUI(store,{machines,refresh}){
     },{signal:ctx.signal});
     const loadInvite=async()=>{invite=(await store.call('invites.list')).code;if(!ctx.signal.aborted)render();};
     if(ownAccounts())loadInvite().catch(error=>ctx.toast(error.message));
-    // What waits for an administrator, on the horizon: people without a quota at the left, then every server of ours, lit while it
-    // takes new tasks, two bars while it is under maintenance, dotted while it does not answer.
-    sky=document.createElement('div');sky.className='sky-view stands adm-sky';sky.innerHTML=SKY_PLACES;document.querySelector('#admin-frame').prepend(sky);
-    const showSky=()=>{
-      const waiting=store.users.filter(pending).length,view=machine=>resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production});
-      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting,apart:true}]:[]),...own().map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知',flag:paused?'维护':known?'':'未知'};})],patch,'台');
+    // What waits for an administrator: people without a quota, then every server of ours, card by card, with a word for one
+    // that is under maintenance or does not answer.
+    fleet=document.createElement('ul');fleet.className='adm-fleet rise';document.querySelector('#admin-frame').prepend(fleet);
+    const showFleet=()=>{
+      const waiting=store.users.filter(pending).length,none=new Set();
+      patch(fleet,(waiting?`<li class="adm-waiting" data-key="pending"><b>${waiting}</b><span>待审批</span></li>`:'')+own().map(machine=>{
+        const view=resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production,maintenance:store.data?.operationalMaintenance}),word=serverWord(view,none);
+        return `<li data-key="${esc(machine.id)}">${serverEngine(view,none,{size:'tile'})}<span class="adm-fleet-n" title="${esc(machine.id)}">${esc(machine.id.replace(/^amax-/,''))}</span><small${/^空闲/.test(word)?'':' class="off"'}>${esc(word.replace(/^‖ 维护$/,'维护中'))}</small></li>`;}).join(''));
+      placeEngines(fleet);
     };
-    ctx.subscribe(()=>{render();showSky();});
-  },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;sky?.remove();sky=null;}});
+    ctx.subscribe(()=>{render();showFleet();});
+  },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;fleet?.remove();fleet=null;}});
 
   // 维护模式
   registerAdminSection({id:'maintenance',title:'维护模式',order:20,mount(el,ctx){

@@ -1,4 +1,3 @@
-import {skyBand,skyGroup} from './sky-ui.js';
 import {progressPercent,progressText,jobTiming,preparationText,submissionText} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
@@ -151,17 +150,17 @@ export function usableMachines(store,machines=store.data?.machines||[]){
 }
 // Another team's server: only our administrators see it, and work there is borrowed.
 export const borrowedMachine=(store,id)=>(store.data?.machines||[]).some(machine=>machine.id===id&&machine.borrowed===true);
-// The horizons, the lists beside them and the totals are ours alone.
+// The drawings, the lists beside them and the totals are ours alone.
 export const ownServers=machines=>machines.filter(machine=>machine.borrowed!==true);
 export const BORROWED_NOTE='其他团队的服务器：固定按“空闲”运行，对方要用卡时立即让出，自动重新排队并通知你；只和我们自己的借用任务共用卡。';
-// The personal quota on the limb: a beam is a card I may still use, a trail one that is taken (half a card leaves a short
-// beam). Without both numbers nothing is drawn as free.
-function quotaSkyHTML(readout,usage,limit){
+// The personal quota, one circle per card as in the server drawings: dark is taken, solid white may still be used, half and
+// half is half a card. Without both numbers nothing is drawn as free.
+function quotaCardsHTML(readout,usage,limit){
   const known=[usage,limit].every(value=>Number.isFinite(value)&&value>=0),over=!readout.exempt&&known&&usage>limit,cards=readout.exempt?Math.ceil(usage)||0:known?Math.max(limit,Math.ceil(usage)):1;
   const mark=card=>!known&&!readout.exempt?'unknown':usage-card<=0?'free':(card>=limit&&!readout.exempt?'mine over':usage-card<1&&!readout.exempt?'split':'mine')+(usage-card<1&&(readout.exempt||card>=limit)?' half':'');
-  const marks=skyGroup(Array.from({length:Math.min(cards,60)},(_,card)=>[mark(card),card]),.14,.68,.05);
+  const marks=Array.from({length:Math.min(cards,60)},(_,card)=>`<i class="${mark(card)}"></i>`).join('');
   const words=readout.exempt?`<span>已占用</span><b>${readout.value}</b><span>张</span>`:known?`<span>${over?'已超出':'还剩'}</span><b>${Math.abs(limit-usage)}</b><span>张</span>`:'<b class="qt-unk">未知</b>';
-  return `<div class="sky-view qt-sky">${skyBand(marks)}<div class="qt-dial${over?' over':''}"><p>${words}</p></div></div>`;
+  return `<div class="qt-cards"><p class="qt-dial${over?' over':''}">${words}</p><div class="bells" aria-hidden="true">${marks}</div></div>`;
 }
 export function quotaLedgerHTML(store,machine=''){
   const user=store.users.find(row=>row.id===store.principal?.userId);if(!user)return '';
@@ -170,7 +169,7 @@ export function quotaLedgerHTML(store,machine=''){
   const number=value=>Number.isSafeInteger(value*2)&&value>=0?value:'—';
   const usage=store.usage(user.id,machine||undefined),limit=machine?user.limits?.[machine]:user.total,total=store.usage(user.id);
   const readout=personalQuotaReadout(user,usage,limit),totalReadout=personalQuotaReadout(user,total);
-  return `${quotaSkyHTML(readout,usage,limit)}<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><b>${group.rows.length} 个任务</b></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
+  return `${quotaCardsHTML(readout,usage,limit)}<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><b>${group.rows.length} 个任务</b></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
 }
 export function boundarySweep(element){
   const line=element?.querySelector('.r5-boundary-line');if(!line)return;

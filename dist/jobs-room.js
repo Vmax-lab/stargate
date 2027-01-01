@@ -47,7 +47,7 @@ function tape(fraction,{label,role='img',dim=false,text=''}){
   return `<span class="jr-tape${dim?' dim':''}" ${aria}><span class="jr-tape-tr"><i data-p="${value/100}"></i></span></span>`;
 }
 const unknownTape=label=>`<span class="jr-tape unknown" role="img" aria-label="${esc(label)}：未知"><span class="jr-tape-tr"></span></span>`;
-// The empty state: a free bay standing on the horizon. Its light is a separate element, so it breathes on the compositor.
+// The empty state: a free bay. Its light is a separate element, so it breathes on the compositor.
 const emptyPad='<span class="jr-pad" aria-hidden="true"><i></i><svg viewBox="0 0 320 120" fill="none" stroke="currentColor"><path class="jr-pad-limb" d="M0 112Q160 52 320 112"/><path d="M142 42v-10h10M168 32h10v10M178 68v10h-10M152 78h-10v-10"/></svg></span>';
 // Arc gauge: a 270° track and the reading over it. pathLength lets the dash read as a percentage.
 const DIAL='M18.9 81.1A44 44 0 1 1 81.1 81.1';
@@ -93,7 +93,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     return [...store.jobs].filter(job=>(scope==='all'||(scope==='mine'?job.userId===me:!!current&&job.machine===current.machine&&job.project===current.project))&&(!text||[job.id,job.name,job.username,jobSubmitter(job,store.users),job.project,job.machine,stateWord(job)].some(v=>String(v||'').toLocaleLowerCase().includes(text))))
       .sort((a,b)=>group(a)-group(b)||(group(a)===1?(seconds(a.createdAt)||0)-(seconds(b.createdAt)||0):(seconds(b.createdAt)||0)-(seconds(a.createdAt)||0)));
   }
-  // Beside the title: how many the horizon counts. Over the list: whose it shows, and how many of them.
+  // Beside the title: how many the six numbers count. Over the list: whose it shows, and how many of them.
   const SCOPE={mine:'我提交的',project:'本项目',all:'全部'};
   function showScope(){
     const total=`全部 ${store.jobs.length} 个任务`,eyebrow=document.querySelector('#page-eyebrow');host.dataset.eyebrow=total;if(eyebrow&&getPage?.()==='jobs'){eyebrow.textContent=total;eyebrow.hidden=false;}

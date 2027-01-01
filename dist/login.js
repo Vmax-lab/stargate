@@ -23,6 +23,7 @@ form.addEventListener('submit',async event=>{
     if(registering){await post('register',{username,password,name,invite});toggle.click();}
     await post('login',{username,password,client:'browser'});
     // Back to the page that sent us here; only an in-app hash or a known guide chapter is kept.
+    try{sessionStorage.setItem('gpuq-signed-in','1');}catch{}
     const next=new URLSearchParams(location.search).get('next');
     const anchor=typeof next==='string'&&next.startsWith('/guide')&&!next.includes('#')&&/^#[a-z][a-z0-9-]{0,63}$/.test(location.hash)?location.hash:'';
     location.replace(returnLocation((next||'')+anchor));

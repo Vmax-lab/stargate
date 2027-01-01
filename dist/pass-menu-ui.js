@@ -1,9 +1,8 @@
-// The panel behind the avatar: the sites on top, each a window onto the same morning, and the account below.
+// The panel behind the avatar: the sites on top, each a line with what it is for, and the account below.
 // The main site and Mission open the same panel in the same corner, in their own materials. A team's site has its own
 // accounts, so its panel only leads to the team's front page.
 import {escapeUI as esc,usableMachines} from './workbench-ui.js';
 import {identityPortalLink,preparePortalReturn} from './team-accounts-ui.js';
-import {reducedMotion} from './motion-ui.js';
 
 // The portal draws the same 7×7 mark from the username (FNV-1a), so a person
 // looks alike on every site and two people with the same surname do not.
@@ -33,35 +32,12 @@ export function signOutText({team=false,portal=null,operator=false,together=fals
   return {label:'退出 STARGATE',scope:portal?'只退出 STARGATE，其他网站已有的登录不受影响。':'只退出这个网站。'};
 }
 
-// The sites, each a window onto the same morning: the main site has the whole of it, STARGATE the edge of the planet
-// with a launch on its way up, Mission the lit house. STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
-const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/','home'],['amax','STARGATE','算力与任务',null,'orbit'],['mission','Mission','团队协作 · 经主站','/account#mission','house']];
+// STARGATE does not know what a member may open elsewhere, so Mission leads to its line on the main site.
+const PLACES=[['portal','J4RV1S 主站','账号和其他服务','/'],['amax','STARGATE','算力与任务',null],['mission','Mission','团队协作 · 经主站','/account#mission']];
 // Links to the main site say where they come from. All but the one to its front page also keep this tab's place when
 // followed, so the page there can offer 「返回 STARGATE」.
 function leave(node,path){node.href=identityPortalLink(path,{from:true});node.onclick=path==='/'?null:()=>{preparePortalReturn(path);};}
-const place=([id,name,use,path,view])=>`<a class="place" data-site="${id}" data-view="${view}" href="#resources"${path?'':' aria-current="page"'}><img src="./places/${view}.webp" alt="" decoding="async" fetchpriority="low" draggable="false"><span class="place-words"><b>${name}</b><small>${use}</small></span>${path?'<svg class="place-go" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>':'<em>当前</em>'}</a>`;
-// Leaving walks into the picture: its window grows until it is all there is, and the next page takes over from it. The frame
-// and the picture in it each keep their own shape on the way, so it starts out as exactly the window that was pressed.
-function growth(from,picture){
-  const wide=innerWidth,high=innerHeight,ratio=picture.naturalWidth/picture.naturalHeight,hang=(parseFloat(getComputedStyle(picture).objectPosition.split(' ')[1])||50)/100;
-  const width=Math.max(wide,high*ratio),first=Math.max(from.width,from.height*ratio)*(picture.getBoundingClientRect().width/from.width)/width,frame=[],view=[];
-  for(let step=0;step<=24;step++){
-    const early=(step/24)**.7,done=early*early*(3-2*early),w=from.width+(wide-from.width)*done,h=from.height+(high-from.height)*done,size=first+(1-first)*done;
-    frame.push({transform:`translate(${from.left*(1-done)}px,${from.top*(1-done)}px) scale(${w/wide},${h/high})`});view.push({transform:`scale(${size*wide/w},${size*high/h})`});
-  }
-  return {frame,view,style:{width:width+'px',height:width/ratio+'px',left:(wide-width)/2+'px',top:(high-width/ratio)*hang+'px',transformOrigin:`50% ${hang*100}%`}};
-}
-function walkInto(event){
-  const link=event.currentTarget,picture=link.querySelector('img');
-  if(event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||reducedMotion()||!picture.naturalWidth)return;
-  event.preventDefault();
-  const {frame,view,style}=growth(link.getBoundingClientRect(),picture),copy=picture.cloneNode(),walk=document.createElement('div'),time={duration:560,fill:'forwards'};walk.className='walk';walk.innerHTML=`<p role="status">正在打开 ${esc(link.querySelector('b').textContent)}…<small>点一下就留在这里</small></p>`;Object.assign(copy.style,style);walk.prepend(copy);document.body.append(walk);
-  walk.animate(frame,time);copy.animate(view,time);walk.animate({opacity:[0,1]},{duration:70});
-  // A slow answer says so after a moment, and a press (or Esc) stays here after all, with the panel as it was.
-  const go=setTimeout(()=>{location.href=link.href;},380),stay=event=>{if(event.type==='keydown'&&event.key!=='Escape')return;event.preventDefault();event.stopPropagation();clearTimeout(go);window.stop();walk.remove();removeEventListener('keydown',stay,true);link.focus();};
-  walk.addEventListener('click',stay);addEventListener('keydown',stay,true);
-}
-globalThis.addEventListener?.('pageshow',()=>{for(const walk of document.querySelectorAll('.walk'))walk.remove();});
+const place=([id,name,use,path])=>`<a class="place" data-site="${id}" href="#resources"${path?'':' aria-current="page"'}><span class="place-words"><b>${name}</b><small>${use}</small></span>${path?'<svg class="place-go" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 4.5 16.5 10 11 15.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>':'<em>当前</em>'}</a>`;
 // Whose accounts these are, or whose site our administrator is looking after. On a phone the two parts take a line each.
 function teamLabel(node,site,operator){
   const text=operator?['正在代管','',site||'团队站']:[(site||'')+'团队站',' · ','独立账号'];
@@ -72,12 +48,11 @@ export function installSites({portal=null,team=false,site=null}={}){
   const brand=document.querySelector('#brand'),label=document.querySelector('#brand-site'),places=document.querySelector('#sites'),menu=document.querySelector('#account-menu');
   if(site||team){if(team)teamLabel(label,site,false);else label.textContent=site;label.hidden=false;if(site)brand.setAttribute('aria-label',`STARGATE · ${site} 算力`);}
   if(!portal&&!team)return;
-  places.innerHTML=(team?[['team','团队首页','团队自己的入口','/','home']]:PLACES).map(place).join('');places.hidden=false;menu.classList.add('has-places');
+  places.innerHTML=(team?[['team','团队首页','团队自己的入口','/']]:PLACES).map(place).join('');places.hidden=false;menu.classList.add('has-places');
   for(const [id,,,path] of team?[['team',,,'/']]:PLACES){
     const link=places.querySelector(`[data-site=${id}]`);
     if(!path){link.addEventListener('click',event=>{event.preventDefault();menu.open=false;menu.querySelector('summary').focus();});continue;}
     if(team)link.href='/';else leave(link,path);
-    link.addEventListener('click',walkInto);
   }
 }
 
@@ -95,9 +70,8 @@ export function renderPass(store,{portal=null,team=false,site=null}={}){
   if(home)leave(account,'/account');
   // Our administrator inside a team's site: the way back and who is being looked after take the team's own place.
   if(team){
-    const back=q('#sites [data-site=team]'),view=platform?'orbit':'home';back.href=platform||'/';
+    const back=q('#sites [data-site=team]');back.href=platform||'/';
     back.querySelector('b').textContent=platform?'返回 STARGATE':'团队首页';back.querySelector('small').textContent=platform?`正在代管 ${site||'团队站'}`:'团队自己的入口';
-    if(back.dataset.view!==view){back.dataset.view=view;back.querySelector('img').src=`./places/${view}.webp`;}
     teamLabel(q('#brand-site'),site,!!platform);
   }
   q('#switch-label').textContent=logged?leaving.label:'登录';

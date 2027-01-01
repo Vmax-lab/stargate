@@ -4,13 +4,18 @@
 .sb .engine{--size:200px;--bell:calc(var(--size) * min(.215,1.62 / max(4,var(--of,8))));position:relative;flex:none;display:block;width:var(--size);height:var(--size);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line-2)}
 .sb .engine>i{--r:calc(var(--size) * .465 - var(--bell) / 2);position:absolute;left:50%;top:50%;width:var(--bell);height:var(--bell);margin:calc(var(--bell) / -2);display:grid;place-items:center;border-radius:50%;
   transform:rotate(calc(var(--turn,0) * 1turn)) translateY(calc(-1 * var(--r))) rotate(calc(var(--turn,0) * -1turn));font:400 13px/1 var(--display);font-variant-numeric:tabular-nums;color:var(--engine-word);background:var(--engine-used)}
-.sb .engine>i.mine{color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
-.sb .engine>i.free{background:var(--primary-hover);color:var(--on-primary)}
-.sb .engine>i.unknown{background:none;border:1.5px dashed var(--ink-3);color:var(--ink-3)}
-.sb .engine>i.split{color:var(--ink);background:linear-gradient(90deg,var(--engine-used) 50%,var(--primary-hover) 0);text-shadow:0 0 3px var(--void),0 0 3px var(--void)}
+.sb :is(.engine,.bells)>i.mine{color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.sb :is(.engine,.bells)>i.free{background:var(--primary-hover);color:var(--on-primary)}
+.sb :is(.engine,.bells)>i.unknown{background:none;border:1.5px dashed var(--ink-3);color:var(--ink-3)}
+.sb :is(.engine,.bells)>i.split{color:var(--ink);background:linear-gradient(90deg,var(--engine-used) 50%,var(--primary-hover) 0);text-shadow:0 0 3px var(--void),0 0 3px var(--void)}
 .sb .engine>i.pause{color:transparent;background:linear-gradient(var(--ink-3),var(--ink-3)) 38% 50%/12% 42% no-repeat,linear-gradient(var(--ink-3),var(--ink-3)) 62% 50%/12% 42% no-repeat;box-shadow:inset 0 0 0 1px var(--ink-4)}
 .sb .engine>i.closed{color:transparent;background:radial-gradient(circle,var(--ink-4) 18%,transparent 20%)}
 .sb .engine>i.lent{box-shadow:inset 0 0 0 2px var(--prep)}
+/* Cards counted in a row, without a server (my quota). */
+.sb .bells{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 220px;min-width:0;padding-bottom:10px}
+.sb .bells>i{flex:none;width:28px;height:28px;border-radius:50%;background:var(--engine-used)}
+.sb .bells>i.over{box-shadow:inset 0 0 0 2px var(--queue)}
+.sb .bells>i.half{background:linear-gradient(90deg,var(--engine-used) 50%,transparent 0)}
 /* One task's own cards on its server: the cards it holds are lit, the rest are only places. */
 .sb .engine>i.held{background:var(--ink);color:var(--on-primary)}
 .sb .engine>i.idle{background:none;box-shadow:inset 0 0 0 1px var(--line-3);color:var(--ink-3)}
@@ -26,6 +31,7 @@
 .sb .engine.small>i.mine{background:var(--ink-4)}
 .sb .engine.small>i::after{inset:-3px}
 .sb .engine.medium{--size:184px}
+.sb .engine.tile{--size:56px;box-shadow:none}
 @media (prefers-reduced-motion:no-preference){
   /* Lit the way engines are, in pairs across the circle; the free ones come last and stay brightest. */
   .sb .rise .engine>i{animation:ignite .42s var(--ease-precise) calc(var(--pair) * 50ms + 120ms) backwards}
