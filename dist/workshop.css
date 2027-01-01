@@ -8,7 +8,8 @@
 .sb .workshop-toolbar{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin:0 0 24px}
 .sb :is(#page-workshop,#workshop-dialogs) label{display:grid;gap:8px;min-width:0;font-size:14px}
 .sb .workshop-search{flex:1 1 240px}
-.sb :is(#page-workshop,#workshop-dialogs) :is(input,select,textarea){width:100%;min-width:0;max-width:100%;min-height:48px;padding:10px 12px;color:var(--ink);background:var(--bg-1);border:1px solid var(--line-2);border-radius:6px;box-sizing:border-box}
+.sb :is(#page-workshop,#workshop-dialogs) :is(input,select,textarea){width:100%;min-width:0;max-width:100%;min-height:48px;padding:10px 12px;color:var(--ink);background-color:var(--bg-1);border:1px solid var(--line-2);border-radius:6px;box-sizing:border-box}
+.sb :is(#page-workshop,#workshop-dialogs) select{padding-right:32px}
 .sb :is(#page-workshop,#workshop-dialogs,.workshop-confirm) :is(button,.button,summary){min-height:48px;min-width:48px}
 .sb :is(#page-workshop,#workshop-dialogs,.workshop-confirm) .button{height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.5;padding:10px 16px}
 .sb .workshop-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

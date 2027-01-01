@@ -71,7 +71,7 @@ try{
   if(width<760){
    const emoji=page.locator('.chat-tool[aria-label="插入表情"]');await emoji.click();await page.locator('.chat-emoji-panel').waitFor({state:'visible'});
    const picker=await page.locator('#community-chat').evaluate(card=>{const p=card.querySelector('.chat-emoji-panel').getBoundingClientRect(),c=card.getBoundingClientRect(),first=card.querySelector('.chat-emoji'),f=first.getBoundingClientRect();return {top:p.top,card:c.top,bottom:p.bottom,cardBottom:c.bottom,reachable:first.contains(document.elementFromPoint(f.left+f.width/2,f.top+f.height/2))};});
-   assert.ok(picker.top>=picker.card&&picker.bottom<=picker.cardBottom&&picker.reachable,'emoji picker stays inside the chat card '+JSON.stringify(picker));await page.locator('#chat-room-title').click();await page.locator('.chat-emoji-panel').waitFor({state:'hidden'});
+   assert.ok(picker.top>=picker.card&&picker.bottom<=picker.cardBottom&&picker.reachable,'emoji picker stays inside the chat card '+JSON.stringify(picker));await page.locator('.chat-room[aria-selected=true]').click();await page.locator('.chat-emoji-panel').waitFor({state:'hidden'});
   }
   // The disabled palette carries the state without dimming the entire button a second time.
   const sendStyle=()=>send.evaluate(n=>{
@@ -107,7 +107,7 @@ try{
   assert.equal(await page.locator('#community-messages .is-new').count(),0);await page.getByRole('button',{name:'成员与设置',exact:true}).waitFor();assert.equal(await page.locator('#chat-room-count').textContent(),'2');await shot('private');
   await page.locator('.chat-room[data-room-id="2"]').click();await page.locator('.chat-empty strong',{hasText:'这是「新的讨论」的开始'}).waitFor();await shot('empty');
   await page.locator('.chat-room[data-room-id=""]').click();await page.locator('[data-message-id="10"]').waitFor();
-  for(let i=11;i<=30;i++)messages.push(row(i,peer,'新的实验记录 '+i,when(i*6)));await page.getByRole('button',{name:'刷新',exact:true}).filter({has:page.locator('svg')}).click();await page.locator('[data-message-id="30"]').waitFor();await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);
+  for(let i=11;i<=30;i++)messages.push(row(i,peer,'新的实验记录 '+i,when(i*6)));await page.locator('#chat-refresh').click();await page.locator('[data-message-id="30"]').waitFor();await page.locator('#community-messages').evaluate(n=>n.scrollTop=0);
   messages.push(row(31,peer,'滚动上方时的新消息'));await page.locator('#chat-new').waitFor({state:'visible'});assert.match(await page.locator('#chat-new').textContent(),/1 条新消息/);await shot('unread');
   await page.locator('#chat-new').click();await page.waitForFunction(()=>{const n=document.querySelector('#community-messages');return n.scrollHeight-n.scrollTop-n.clientHeight<2;});
   // Notes stay functional on the posts tab after moving out of chat.

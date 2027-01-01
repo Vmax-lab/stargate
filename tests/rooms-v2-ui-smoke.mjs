@@ -202,7 +202,7 @@ try{
     await page.locator('[data-nav=community]').click();await page.locator('#page-community:not([hidden])').waitFor();await said('周末示例服务器维护');
     if(width>=900)await said('我 9 点后跑两张卡');
     assert.deepEqual(await page.locator('#community-create').evaluate(n=>
-      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['2px',touch?44:36],'post action '+label);
+      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['2px',44],'post action '+label);
     await check(['#page-community'],'posts');await checkPressed('#community-create');await ring('#page-community','posts');
     if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();await said('我 9 点后跑两张卡');await check(['#page-community'],'chat');}
     await page.locator('#community-chat-body').focus();

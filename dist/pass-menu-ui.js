@@ -2,6 +2,7 @@
 // The main site and Mission open the same panel in the same corner, in their own materials. A team's site has its own
 // accounts, so its panel only leads to the team's front page.
 import {escapeUI as esc,usableMachines} from './workbench-ui.js';
+import {openSheet} from './sheet-ui.js';
 import {identityPortalLink,preparePortalReturn} from './team-accounts-ui.js';
 
 // The portal draws the same 7×7 mark from the username (FNV-1a), so a person
@@ -86,7 +87,7 @@ export function installDingTalkSettings(store){
   const dialog=document.createElement('dialog');
   dialog.className='modal ding-contact';dialog.setAttribute('aria-labelledby','ding-contact-title');
   dialog.innerHTML=`<form autocomplete="off">
-    <div class="modal-head"><h2 id="ding-contact-title">钉钉群通知</h2><button class="button quiet" type="button" data-close>关闭</button></div>
+    <div class="modal-head"><h2 id="ding-contact-title">钉钉群通知</h2><button type="button" class="jr-x" data-close aria-label="关闭">✕</button></div>
     <p class="muted">填一次，STARGATE 和 Mission 都会 @ 你</p>
     <label class="field">钉钉绑定的手机号<input type="tel" name="mobile" inputmode="tel" autocomplete="off" required></label>
     <p role="status"></p>
@@ -138,7 +139,7 @@ export function installDingTalkSettings(store){
   }
   open.addEventListener('click',()=>{
     document.querySelector('#account-menu').open=false;
-    dialog.showModal();void request('get');
+    openSheet(dialog);void request('get').then(()=>{if(dialog.open)(!phone.disabled&&matchMedia('(pointer:fine)').matches?phone:dialog).focus();});
   });
   q('[data-close]').onclick=()=>dialog.close();
   q('[data-delete]').onclick=()=>request('delete');

@@ -93,8 +93,8 @@
 .sb .dr-toolbar h2{font-size:var(--fs-h3);font-weight:var(--w-med);line-height:1.4;margin:0;color:var(--ink)}
 .sb .dr-where{min-width:0;font-size:var(--fs-meta);color:var(--ink-3);overflow-wrap:anywhere}
 .sb .dr-flex{flex:1}
-.sb .dr-stat,.sb .dr-tools{display:flex;align-items:center;gap:var(--s-1)}
-.sb .dr-tools{gap:var(--s-3);padding-left:var(--s-3)}
+.sb .dr-stat,.sb .dr-tools{display:flex;align-items:center;gap:var(--s-3)}
+.sb :is(.dr-stat,.dr-tools) .jr-link{padding-inline:0}
 .sb .dr-caption{font-size:var(--fs-small);color:var(--ink-3)}
 .sb .dr-toolbar .jr-link,.sb .dr-acts .jr-link{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 .sb .dr-toolbar .jr-hint{margin:0}
@@ -182,7 +182,7 @@
 /* Trash: what it was, who removed it and until when, and the way back. */
 .sb .pr-sheet .project-trash{position:relative;border:0;padding:0}
 .sb .pr-sheet .project-trash>summary{display:none}
-.sb .pr-sheet .project-trash>[data-trash-refresh]{position:absolute;right:28px;bottom:100%;margin-bottom:var(--s-5)}
+.sb .pr-sheet-head>[data-trash-refresh]{margin-top:-10px}
 .sb .pr-sheet .project-trash>[data-trash-status]{margin:0;padding:var(--s-3) 0;color:var(--ink-2);font-size:var(--fs-meta)}
 .sb .pr-sheet .project-trash>[data-trash-status]:empty{display:none}
 .sb .pr-sheet .project-trash-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s-4);align-items:center;min-height:64px;padding:var(--s-2) 0;border-bottom:1px solid var(--line)}
@@ -205,7 +205,6 @@
 .sb .dr-local-task progress{width:100%;margin:var(--s-2) 0;accent-color:var(--ink)}
 .sb .dr-local-form [data-local-target],.sb .dr-local-task .form-error{overflow-wrap:anywhere}
 .sb .dr-local-browser-head strong{min-width:0;overflow-wrap:anywhere}
-.sb #dr-local-import-sheet .dr-local-top .copy-help-button{min-height:44px;min-width:44px}
 .sb .dr-local-source-main,.sb .dr-local-task-main{min-width:0;flex:1}
 .sb .dr-local-source-title,.sb .dr-local-task-head{display:flex;align-items:center;gap:var(--s-2);flex-wrap:wrap;color:var(--ink);font-size:var(--fs-body);font-family:var(--sans);overflow-wrap:anywhere}
 .sb :is(.dr-local-source-title,.dr-local-task-head) .mono{font-family:var(--sans)}

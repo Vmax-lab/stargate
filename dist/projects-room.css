@@ -105,8 +105,7 @@
 .sb .pr-sheet{width:min(560px,calc(100% - 32px));max-height:calc(100% - 64px);overflow:auto;overscroll-behavior:contain;padding:0;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-0);color:var(--ink);box-shadow:var(--shadow)}
 .sb .pr-sheet::backdrop{background:var(--scrim);}
 .sb .pr-sheet-in{padding:var(--s-8);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-5)}
-.sb .pr-sheet .jr-x{margin:-12px -12px 0 0;border:0;color:var(--ink-2)}
-.sb .pr-sheet .jr-x:hover{color:var(--ink);background:var(--bg-2);transform:none}
+.sb .pr-sheet .jr-x{margin:-12px -12px 0 0}
 .sb .pr-sheet .jr-actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-2)}
 .sb .pr-sheet-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .sb .pr-sheet-head>div{flex:1;min-width:0}

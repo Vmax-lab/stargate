@@ -77,7 +77,7 @@
   --r-s:var(--r-ctl);
   /* control heights (DESIGN-V3 §3.5): sm 32 for row and toolbar actions, ctl 36 the default for buttons and fields,
      lg 44 for sheet footers and sign-in; phones and coarse pointers use 44 for all actions. */
-  --h-sm:32px;--h-ctl:36px;--h-lg:44px;--h-touch:44px;
+  --h-sm:32px;--h-ctl:44px;--h-lg:var(--h-ctl);--h-touch:44px;
   --z-base:0;--z-sticky:10;--z-topbar:30;--z-popover:40;--z-drawer:60;--z-sheet:70;--z-toast:90;--z-cover:100;
   /* motion: transform and opacity only */
   --t-fast:120ms;      /* press feedback */

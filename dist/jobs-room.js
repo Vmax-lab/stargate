@@ -27,7 +27,7 @@ const inQueue=job=>QUEUED.includes(job.state)&&!jobUnknown(job);
 const rank=job=>Number.isInteger(job.schedulerPriority)?job.schedulerPriority:null;
 const seconds=value=>typeof value==='number'?value:Date.parse(value)/1000;
 const clock=value=>{const t=seconds(value);if(!Number.isFinite(t))return '—';const d=new Date(t*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
-const bytes=n=>!Number.isFinite(n)?'':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(2)+' GB';
+const bytes=n=>!Number.isFinite(n)?'':n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(1)+' MiB':(n/1073741824).toFixed(2)+' GiB';
 const shortServer=id=>String(id||'').replace(/^amax-/,'');
 // Finished today: the time of day; earlier: month-day, so an old run never reads as today.
 const finishedWhen=job=>{const t=jobTimes(job).finishedAt;if(t===null)return '';const d=new Date(t*1000),now=new Date();return d.toDateString()===now.toDateString()?clock(t):String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
@@ -116,7 +116,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
   function rowHTML(job){
     const readout=trainingReadout(job),live=LIVE.includes(job.state)&&!job.cancelRequested;
     const metric=([key,value])=>key+' '+(Number.isInteger(value)?value:value.toFixed(3));
-    const running=live&&readout.fresh?[readout.eta.replace(' · 训练上报',''),...readout.metrics.slice(0,1).map(metric)].filter(Boolean).join(' · '):live&&readout.description!=='进度未上报'?readout.description:'';
+    const running=live&&readout.fresh?[readout.eta.replace(' · 训练上报',''),...readout.metrics.slice(0,1).map(metric)].filter(Boolean).join(' · '):live&&readout.description!=='进度未上报'&&jobProgress(job).kind!=='stale'?readout.description:'';
     const status=job.state==='FAILED'?jobFailure(job)||'失败':job.submissionState?job.error:inQueue(job)&&job.queueReason?job.queueReason:running||(endedJob(job)&&jobDuration(job)?'用时 '+jobDuration(job):'');
     return `<button type="button" class="jr-row ${['live','wait','past'][group(job)]}" role="listitem" data-job="${esc(job.id)}"><span class="jr-dot ${dotClass(job)}" aria-hidden="true"></span><span class="jr-main"><span class="jr-t">${esc(job.name||'训练')}</span>${capLabel(job)?`<span class="jr-s">${esc(capLabel(job))}</span>`:''}${job.gpuRelease?`<span class="jr-s">${esc(gpuReleaseText(job))}</span>`:''}${status?`<span class="jr-s${job.state==='FAILED'?' fail':''}">${esc(status)}</span>`:''}${backfillText(job)?`<span class="jr-s">${esc(backfillText(job))}</span>`:''}</span><span class="jr-s jr-hide-m">${esc(jobSubmitter(job,store.users))} · ${esc(job.project||'默认项目')}</span><span class="jr-s jr-hide-m jr-place">${taskEngine(job,machines,{size:'small'})}<span>${esc(shortServer(job.machine))} · ${cardLabel(job)}${rank(job)!==null?' · P'+rank(job):''}${job.borrow?' · 借用':''}${job.latestAttempt?.gpusReturned?' · 卡已收回':''}</span></span>${progressCell(job)}${stateCell(job)}</button>`;
   }
@@ -131,6 +131,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(drawing!==lastMarks){if(!lastMarks)plan.classList.add('rise');lastMarks=drawing;patch(plan,drawing);placePlan(plan);}
   }
   if(globalThis.ResizeObserver)new ResizeObserver(()=>{if(host.offsetWidth)renderCounts();}).observe(host);
+  document.addEventListener('gpuq-route-leaving',()=>{if(drawer.classList.contains('on')||sheet.classList.contains('on'))close();});
   document.addEventListener('gpuq-route-entered',event=>{if(event.detail?.next==='jobs'){const plan=$('.plan');plan.classList.remove('rise');plan.getBoundingClientRect();plan.classList.add('rise');}});
   let seen=new Map(),sampleSeen=null;
   const beat=root=>{if(!reducedMotion())for(const dot of root.querySelectorAll('.jr-dot.run,.jr-craft:not(.gone,.dim),.jr-sky:not(.flown) .now .jr-mk'))dot.animate([{transform:'none',opacity:1},{transform:'scale(3)',opacity:0}],{...GLOW,pseudoElement:'::after'});};
@@ -175,7 +176,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
     if(job.notSubmitted)return `<div class="jr-next ${job.state==='FAILED'?'fail':''}" role="status"><b>${job.state==='FAILED'?'提交失败 · 未派发':'任务未派发'}</b><p>${esc(job.error||job.reason||'未运行训练。')}</p></div>`;
     const actions=(...tabs)=>`<div class="jr-next-acts">${tabs.map(([key,label])=>`<button type="button" class="jr-btn ghost" data-goto-tab="${key}">${label}</button>`).join('')}`;
     if(job.state==='FAILED'){const reason=jobFailure(job);return `<div class="jr-next fail" role="status"><b>任务失败</b><p>${reason?esc(reason)+'。日志末尾有完整报错。':'没有收到失败原因。先看「诊断」里是否内存不足（OOM），再看日志末尾。'}</p>${actions(['diag','看诊断'],['log','看日志'])}</div></div>`;}
-    if(jobUnknown(job)&&!job.cancelRequested)return `<div class="jr-next unknown" role="status"><b>状态待核对</b><p>节点暂时没有回报这项任务。不要重新提交；在「诊断」里刷新观察，按原编号查询。</p>${actions(['diag','打开诊断'])}<span class="jr-next-ref mono" title="${esc(job.id)}">原编号 ${esc(String(job.id).slice(0,8))}</span></div></div>`;
+    if(jobUnknown(job)&&!job.cancelRequested)return `<div class="jr-next unknown" role="status"><b>状态待核对</b><p>服务器暂时没有回报这项任务。不要重新提交；在「诊断」里刷新观察，按原编号查询。</p>${actions(['diag','打开诊断'])}<span class="jr-next-ref mono" title="${esc(job.id)}">原编号 ${esc(String(job.id).slice(0,8))}</span></div></div>`;
     return '';
   }
   // One readout: name, value with its unit, then when it was read. Unknown is hatched, not applicable "—".
@@ -213,7 +214,7 @@ export function jobsRoom(store,{toast,machines,getPage}){
         +(progress.kind==='fresh'?ro('进度',{value:progress.percent,unit:'%',gauge:dial(progress.percent/100,{role:'progressbar',label:'训练进度'}),sub:esc([progress.count,...metrics].filter(Boolean).join(' · '))})
           :progress.kind==='stale'?ro('进度',{value:progress.percent,unit:'%',state:'stale',gauge:dial(progress.percent/100,{role:'img',dim:true,label:`训练进度 ${progress.percent}%，`+(progress.checked?`上次核验 ${dayClock(progress.at)}，之后是否前进未知`:`从 ${dayClock(progress.at)} 起没有前进`)}),sub:`<span class="jr-stale">${clockIcon}${progress.checked?'上次核验':'进度停在'} ${dayClock(progress.at)} · ${ago(progress.age)}</span>`})
           :ro('进度',{state:'na',gauge:blankDial('na'),sub:esc(progress.kind==='none'?readout.description||progress.text:'')}));
-      if(progress.kind==='stale')note=progress.checked?`节点 ${dayClock(progress.at)} 之后没有更新进度快照；进度是否仍在前进未知。`:`进度从 ${dayClock(progress.at)} 起没有前进${known?'；显卡读数仍在刷新':''}。卡住与否看日志末尾。`;
+      if(progress.kind==='stale')note=progress.checked?`服务器 ${dayClock(progress.at)} 之后没有更新进度快照；进度是否仍在前进未知。`:`进度从 ${dayClock(progress.at)} 起没有前进${known?'；显卡读数仍在刷新':''}。卡住与否看日志末尾。`;
     }
     const held=taskEngine(job,machines,{numbers:true,name:`占用 ${job.machine} 的 GPU ${(job.assignedIndices||[]).join('、')}`});
     const meta=live&&Number.isFinite(sampled)?`<span class="jr-rule-meta">采样 ${clockS(sampled)} · ${ago(now-sampled)}</span>`:'';

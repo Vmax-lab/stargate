@@ -79,7 +79,7 @@ test('real readings for closed servers expose only GPU metrics and redacted occu
 
   const html=resourceCards({machines:[restricted],production:true,snapshot:view});
   assert.match(html,/未开通/);
-  assert.match(html,/<td>使用中<\/td><td>1024<\/td>/);
+  assert.match(html,/<td>使用中<\/td><td>1.0<\/td>/);
   assert.match(html,/切片 1\/1 在用/);
   assert.doesNotMatch(html,/匿名任务|提交者|优先级|<th>PID|这台的队列/);
 

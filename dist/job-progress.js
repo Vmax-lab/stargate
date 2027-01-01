@@ -111,7 +111,7 @@ export function jobTiming(job){
 export function jobTimingText(job){
   if(!JOB_TERMINAL.has(job.state))return '';
   const timing=jobTiming(job),portal='门户确认终态：'+(timing.terminalObservedAt||'未记录');
-  return job.notSubmitted?portal:'节点运行结束：'+(timing.workerFinishedAt||'未确认')+' · '+portal;
+  return job.notSubmitted?portal:'服务器运行结束：'+(timing.workerFinishedAt||'未确认')+' · '+portal;
 }
 
 function progressCounts(s){
@@ -156,7 +156,7 @@ export function progressText(progress){
   if(s.stepsTotal)parts.push(`步数 ${s.stepsCompleted}/${s.stepsTotal}`);
   const percent=progressPercent(progress);if(percent!==null)parts.push(percent+'%');
   if(s.etaSeconds!==null)parts.push('预计剩余 '+Math.ceil(s.etaSeconds/60)+' 分钟');
-  if(progress.stale)parts.push(progress.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）');
+  if(progress.stale)parts.push(progress.observationStale?'进度快照已过期（服务器核验未更新）':'进度停滞（训练上报超时）');
   if(s.severity!=='info')parts.push(s.severity==='error'?'训练报告异常':'训练报告警告');
   if(s.message)parts.push(s.message);
   return parts.join(' · ');

@@ -109,7 +109,7 @@ try{
           assert.equal(await page.locator('#resource-detail progress').count(),0);assert.doesNotMatch(text,/预计剩余/);
           if(scenario==='unreported'||scenario==='invalid')assert.match(text,/进度未上报/);
           if(scenario==='stalled')assert.match(text,/进度停滞（训练上报超时）/);
-          if(scenario==='expired')assert.match(text,/进度快照已过期（节点核验未更新）/);
+          if(scenario==='expired')assert.match(text,/进度快照已过期（服务器核验未更新）/);
         }
         assert.equal(await overflow(),false);
       }

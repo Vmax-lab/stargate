@@ -113,7 +113,7 @@ try{
   service.db.prepare('INSERT INTO project_storage_limits_v2(owner_id,machine,project,bytes,updated_by,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,machine,project) DO UPDATE SET bytes=excluded.bytes').run('builtin-admin','gpu-1','render',500_000_000,'admin',new Date().toISOString());
   saveProjects(fixture);
   await first.locator('[data-storage-refresh]').click();await page.waitForFunction(()=>document.querySelector('[data-storage-machine=gpu-1]')?.dataset.loading==='false');
-  const clamped=await first.locator('[data-project-row=render]').innerText();assert.match(clamped,/已按节点范围调整/);assert.doesNotMatch(clamped,/待生效/);
+  const clamped=await first.locator('[data-project-row=render]').innerText();assert.match(clamped,/已按服务器范围调整/);assert.doesNotMatch(clamped,/待生效/);
   await page.screenshot({path:join(shots,`limits-${role}-${width}-clamped.png`),fullPage:true,animations:'disabled'});
   for(const value of fixture)for(const key of ['limitBytes','requestedLimitBytes','desiredLimitBytes','effectiveLimitBytes','enforced','graceUntil','limitBlockBytes'])delete value[key];
   service.db.prepare('DELETE FROM project_storage_limits_v2').run();saveProjects(fixture);

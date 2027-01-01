@@ -203,7 +203,7 @@ export function datasetsUI(store,toast){
       <dialog class="pr-sheet" id="dr-trash-sheet" aria-label="回收站"><div class="pr-sheet-in">${sheetHead('回收站','7 天内可恢复')}</div></dialog>`;
     storageLimitUI(section,store,id=>loadCard(id,true),toast);
     trash=createTrashUI({call:(...args)=>store.call(...args),getContext:()=>({owner:store.principal?.userId,machine:machine(),enabled:!!store.principal&&!!machine(),isAdmin:store.principal?.role==='admin'}),changed:(row,result)=>{if(row.kind==='dataset'&&!row.inboxSource&&result.state==='RESTORED')showDataset(row.dataset||row.originalPath.split('/').pop());status(result.state==='RESTORED'?'已恢复，统计将在后台更新。':result.state==='PURGED'?'已彻底删除。':'结果未知，请按原编号查询：'+row.key);},toast});
-    q('#dr-trash-sheet .pr-sheet-in').append(trash.element);trash.element.querySelector('summary').hidden=true;cloud ||= cloudImportUI(store,section,toast);
+    q('#dr-trash-sheet .pr-sheet-in').append(trash.element);trash.element.querySelector('summary').hidden=true;q('#dr-trash-sheet .jr-x').before(trash.element.querySelector('[data-trash-refresh]'));cloud ||= cloudImportUI(store,section,toast);
     localImport ||= localImportUI(store,section,{getMachine:machine,getDatasets:id=>[...(card(id)?.querySelectorAll('[data-dataset-row]')||[])].map(node=>node.dataset.datasetRow),onImported:(id,dataset,row)=>{
       const owner=store.data?.users?.find(u=>u.id===row.userId);
       showDataset(dataset,row.mode==='merge'?{}:{uploadedBy:row.userId,ownerName:owner?.name,modifiedAt:row.finishedAt||Date.now()/1000},id);

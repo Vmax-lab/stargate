@@ -6,9 +6,11 @@ const statusNames={STARTING:'正在启动采集',CAPTURING:'采集中',COMPLETE:
 const shown=value=>value===null||value===undefined?'未知':String(value);
 const timestamp=value=>formatTimestamp(value);
 const bytes=value=>Number.isFinite(value)?(value/1024**3).toFixed(2)+' GiB':'未知';
+const schedulerWords={PENDING:'排队中',QUEUED:'排队中',SUBMITTING:'提交中',STARTING:'启动中',RUNNING:'运行中',SUCCEEDED:'已完成',FAILED:'失败',CANCELED:'已取消',PREEMPTING:'正在让位',PREEMPTED:'已让位'};
+const schedulerWord=state=>schedulerWords[state]||'未知';
 const leaseTime=value=>formatTimestamp(typeof value==='number'?value:null,{format:{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3,hour12:false}});
 export function allocationHistoryHTML(bundle){
-  if(bundle.historyAvailable!==true||!Array.isArray(bundle.allocationHistory))return '<p class="muted diagnostic-lease-unavailable">旧任务未记录精确租约时间，或节点尚未提供这项记录。</p>';
+  if(bundle.historyAvailable!==true||!Array.isArray(bundle.allocationHistory))return '<p class="muted diagnostic-lease-unavailable">旧任务未记录精确租约时间，或服务器尚未提供这项记录。</p>';
   const rows=bundle.allocationHistory.slice(0,256);
   return '<p class="muted">调度器记录的租约分配与释放时间，按浏览器时区显示；与 CUDA 实际执行时间可能不同。</p>'+(rows.length?`<div class="diagnostic-history diagnostic-lease-history"><table><caption class="sr-only">GPU 租约分配与释放记录</caption><thead><tr><th>记录 / 运行</th><th>GPU index / UUID</th><th>分配时间</th><th>释放时间 / 原因</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${esc(row.id)} / ${esc(row.attempt_id)}${row.source==='migrated_active'?'<br>升级时补记的活动租约':''}</td><td>#${esc(row.gpu_index)}<br>${esc(row.gpu_uuid)}</td><td>${esc(leaseTime(row.acquired_at))}</td><td>${esc(row.released_at===null||row.released_at===undefined?'尚无释放记录':leaseTime(row.released_at))}<br>${esc(row.release_reason||'未记录原因')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">尚无 GPU 租约历史记录；不代表 GPU 占用时长为零。</p>')+(bundle.historyTruncated?`<p class="muted diagnostic-lease-truncated">当前仅显示最近 ${rows.length} 条记录，更早历史未包含${Number.isSafeInteger(bundle.historyNextBeforeId)?`（继续查询游标：${esc(bundle.historyNextBeforeId)}）`:''}。可联系管理员查询完整历史。</p>`:'');
 }
@@ -16,13 +18,13 @@ export function diagnosticsHTML(bundle){
   if(bundle.notSubmitted===true)return `<p class="diagnostic-summary"><strong>任务未派发，未运行训练。</strong>${bundle.error?'<br>'+esc(bundle.error):''}</p>`;
   const capture=bundle.captures?.[0],resources=capture?.resources||{},events=resources.counters?.['memory.events']||{},pids=resources.counters?.['pids.events']||{},peaks=resources.peaks||{};
   const logs=Array.isArray(capture?.logs)?capture.logs.slice(0,32):[],attempts=Array.isArray(bundle.attempts)?bundle.attempts.slice(0,16):[];
-  return `<p class="diagnostic-summary"><strong>诊断：${esc(statusNames[bundle.state]||bundle.state||'未知')}</strong> · 调度状态：${esc(bundle.schedulerState||'UNKNOWN')}<br>${bundle.workerErrorEvidence?'检测到可能的 worker 错误线索（也可能来自正常退出日志），请结合退出码与调度状态查看。':'未发现已知错误特征，不代表所有 worker 健康。'} 日志线索不会自动判定任务失败。</p>
+  return `<p class="diagnostic-summary"><strong>诊断：${esc(statusNames[bundle.state]||bundle.state||'未知')}</strong> · 调度状态：${esc(schedulerWord(bundle.schedulerState))}<br>${bundle.workerErrorEvidence?'检测到可能的 worker 错误线索（也可能来自正常退出日志），请结合退出码与调度状态查看。':'未发现已知错误特征，不代表所有 worker 健康。'} 日志线索不会自动判定任务失败。</p>
     ${bundle.after?.length?`<p class="muted">依赖：${esc(bundle.after.map(item=>typeof item==='string'?item:`${item.name} (${item.id})`).join('、'))}${bundle.queueReason?' · '+esc(bundle.queueReason):''}</p>`:''}
     <dl class="diagnostic-metrics"><div><dt>退出码 / 原因</dt><dd>${esc(shown(capture?.runnerExit?.exitCode))} / ${esc(capture?.unitExit?.Result||attempts[0]?.failure_reason||'未记录')}</dd></div><div><dt>内存${peaks['memory.peak']!==undefined?'内核峰值':'观测高水位'}</dt><dd>${esc(bytes(peaks['memory.peak']??peaks['memory.current']))}</dd></div><div><dt>进程 / 线程${peaks['pids.peak']!==undefined?'内核峰值':'观测高水位'}</dt><dd>${esc(shown(peaks['pids.peak']??peaks['pids.current']))}</dd></div><div><dt>OOM / OOM kill / PID 拒绝</dt><dd>${esc(shown(events.oom))} / ${esc(shown(events.oom_kill))} / ${esc(shown(pids.max))}</dd></div></dl>
     <p class="muted">${esc(capture?.error||bundle.note||'缺失数据为未知，不是零。')} 采集时间：${esc(timestamp(capture?.updatedAt))}。仅受管理 Ray 目录；自定义 /tmp 路径不在采集范围。分享前请检查尽力脱敏后的内容。</p>
     ${bundle.gpuRelease?.reason==='idle'?`<p>已释放显卡 · ${esc(timestamp(bundle.gpuRelease.released_at))}</p>`:''}
     <h3>历史 GPU 分配</h3>${allocationHistoryHTML(bundle)}<h3>运行过程历史</h3><p class="muted">以下为调度器各次运行记录；开始 / 结束时间不冒充精确设备分配 / 释放时刻。</p>
-    <div class="diagnostic-history"><table><thead><tr><th>运行 / 状态</th><th>GPU index / UUID</th><th>开始 / 结束</th></tr></thead><tbody>${attempts.map(attempt=>`<tr><td>${esc(attempt.id)}<br>${esc(attempt.state||'未知')}</td><td>${esc((attempt.gpu_indices||[]).join(', ')||'未记录')}<br>${esc((attempt.gpu_uuids||[]).join('\n')||'未记录')}</td><td>${esc(timestamp(attempt.started_at))}<br>${esc(timestamp(attempt.finished_at))}</td></tr>`).join('')||'<tr><td colspan="3">尚无运行历史。</td></tr>'}</tbody></table></div>
+    <div class="diagnostic-history"><table><thead><tr><th>运行 / 状态</th><th>GPU index / UUID</th><th>开始 / 结束</th></tr></thead><tbody>${attempts.map(attempt=>`<tr><td>${esc(attempt.id)}<br>${esc(schedulerWord(attempt.state))}</td><td>${esc((attempt.gpu_indices||[]).join(', ')||'未记录')}<br>${esc((attempt.gpu_uuids||[]).join('\n')||'未记录')}</td><td>${esc(timestamp(attempt.started_at))}<br>${esc(timestamp(attempt.finished_at))}</td></tr>`).join('')||'<tr><td colspan="3">尚无运行历史。</td></tr>'}</tbody></table></div>
     <h3>Worker / Ray 日志尾部</h3><p class="muted">最多 32 个白名单文件，每个最多 64 KiB；只呈现有限尾部，不保证覆盖所有错误。</p>${logs.map(item=>`<details class="diagnostic-log"><summary>${esc(item.source)}${item.truncated?' · 已截断':''}</summary><pre>${esc(item.text)}</pre></details>`).join('')||'<p class="muted">暂无受管理 worker 日志；旧任务或自定义临时目录可能没有留存。</p>'}`;
 }
 
@@ -30,8 +32,8 @@ const observedStates={PENDING:'排队中',STARTING:'启动中',RUNNING:'运行�
 export function nativeObservationHTML(observation){
   if(observation?.notSubmitted===true)return '<p data-native-observation>任务未派发，未运行训练。</p>';
   if(observation?.state==='WAITING')
-    return '<p data-native-observation>等待节点确认</p>';
-  if(!Object.hasOwn(observedStates,observation?.state))return '<p data-native-observation>节点状态未知，请按原任务编号稍后查询。</p>';
+    return '<p data-native-observation>等待服务器确认</p>';
+  if(!Object.hasOwn(observedStates,observation?.state))return '<p data-native-observation>服务器状态未知，请按原任务编号稍后查询。</p>';
   const attempt=observation.latestAttempt;
   return `<p data-native-observation><strong>${observation.retryDetected?'已观察到服务器重试':'服务器当前观察'} · ${esc(observedStates[observation.state]||'待确认')}</strong></p><dl class="job-overview-grid"><div><dt>观察时间</dt><dd>${esc(timestamp(observation.observedAt))}</dd></div><div><dt>最近一次运行</dt><dd>${attempt?.ordinal?'第 '+esc(attempt.ordinal)+' 次':'尚未开始'}${attempt?.id?` · <code>${esc(attempt.id)}</code>`:''}</dd></div></dl>`;
 }
@@ -39,7 +41,7 @@ export function completionHTML(value){
   if(!value)return '';
   if(value.notSubmitted===true)return `<p data-job-completion><strong>${value.state==='CANCELED'?'已取消':'提交失败'} · 未派发</strong>${value.error?' · '+esc(value.error):''}</p>`;
   const completed=value.completed===true&&value.state==='SUCCEEDED';
-  return `<p data-job-completion><strong>${completed?'已完成':value.state==='FAILED'?'失败':value.state==='CANCELED'?'已取消':observedStates[value.state]||'节点状态未知，请按原编号稍后查询。'}</strong>${completed?` · 第 ${esc(value.completedAttempt?.ordinal??'未知')} 次运行 · ${esc(timestamp(value.observedAt))}`:''}</p>`;
+  return `<p data-job-completion><strong>${completed?'已完成':value.state==='FAILED'?'失败':value.state==='CANCELED'?'已取消':observedStates[value.state]||'服务器状态未知，请按原编号稍后查询。'}</strong>${completed?` · 第 ${esc(value.completedAttempt?.ordinal??'未知')} 次运行 · ${esc(timestamp(value.observedAt))}`:''}</p>`;
 }
 
 export function createJobDiagnostics(store,getDialog,toast,options={}){

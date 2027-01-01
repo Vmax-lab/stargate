@@ -65,8 +65,8 @@ test('processed clamps remain visible without pending; a newer request supersede
  for(const [requested,target] of [[500_000_000,1_000_000_000],[20_000_000_000_000,10_000_000_000_000]]){
   const node={requestedLimitBytes:requested,desiredLimitBytes:target,effectiveLimitBytes:round(target),limitBytes:round(target),limitBlockBytes:block,enforced:true,size:1};
   const row={...node,...projectLimitPresentation(node,requested)};
-  assert.equal(row.desiredLimitBytes,target);assert.match(filesLimitText(row),/已按节点范围调整/);assert.doesNotMatch(filesLimitText(row),/待生效/);
+  assert.equal(row.desiredLimitBytes,target);assert.match(filesLimitText(row),/已按服务器范围调整/);assert.doesNotMatch(filesLimitText(row),/待生效/);
   const newer={...node,...projectLimitPresentation(node,2_000_000_000)};
-  assert.equal(newer.desiredLimitBytes,2_000_000_000);assert.equal(newer.graceUntil,null);assert.match(filesLimitText(newer),/待生效/);assert.doesNotMatch(filesLimitText(newer),/已按节点范围调整/);
+  assert.equal(newer.desiredLimitBytes,2_000_000_000);assert.equal(newer.graceUntil,null);assert.match(filesLimitText(newer),/待生效/);assert.doesNotMatch(filesLimitText(newer),/已按服务器范围调整/);
  }
 });

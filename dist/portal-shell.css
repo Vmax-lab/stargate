@@ -57,7 +57,6 @@
 .sb #mission-control-content{display:flex;flex-direction:column;max-height:72dvh;min-height:0}
 .sb .palette-head{display:flex;align-items:center;border-bottom:1px solid var(--line-2);padding:8px 16px;gap:8px}
 .sb #control-command{width:100%;min-width:0;height:48px;min-height:44px;background:none;border:0;outline:0;padding:0 4px;color:var(--ink);font:16px var(--sans);border-radius:0}
-.sb .palette-head button{min-width:44px;min-height:44px;border:0;border-radius:var(--r-s);font:var(--fs-micro) var(--mono);color:var(--ink-3)}
 .sb #control-suggestions{padding:8px;overflow-y:auto;min-height:0;overscroll-behavior:contain}
 .sb .palette-result{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto 20px;align-items:center;gap:12px;min-height:52px;padding:10px 14px;text-align:left;border-radius:var(--r-xs);color:var(--ink-2)}
 .sb .palette-result.selected,.sb .palette-result:hover{background:var(--bg-3);color:var(--ink)}
@@ -117,7 +116,7 @@
 .sb .brand-ring{width:22px;height:22px;flex:none;color:var(--ink)}
 .sb .command-trigger{gap:10px}
 .sb .command-glass{width:14px;height:14px;flex:none}
-.sb .guide-top{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 4px;font-size:var(--fs-meta);color:var(--ink-3);text-decoration:none}
+.sb .guide-top{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0 4px;font-size:var(--fs-meta);color:var(--ink-3);text-decoration:none}
 .sb .guide-top:hover{color:var(--ink)}
 @media (max-width:759px){.sb .guide-top{display:none}.sb .command-glass{width:16px;height:16px}.sb .command-trigger kbd{display:none}.sb .command-trigger{justify-content:center}}
 

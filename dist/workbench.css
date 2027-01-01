@@ -121,7 +121,7 @@
 .job-project-preparation>.server-id{min-width:0;max-width:100%}
 /* The labelled disclosure has a decorative SVG, independent of font glyphs. */
 .ui-info>summary{display:inline-flex!important;align-items:center;justify-content:center;list-style:none}
-.ui-info>summary svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;color:var(--ink-2)}
+.ui-info>summary svg{width:16px;height:16px;color:var(--ink-2)}
 .ui-info>summary::after{display:none!important}
 .workspace-context-heading>div{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 .workspace-context-heading>div>.eyebrow{flex-basis:100%}
@@ -151,11 +151,10 @@
 @media(max-width:759px){.sb .r5-mission-head .wordmark{display:none}.sb .r5-mission-label{margin:0 auto 0 0}}
 .sb #projects-refresh{white-space:nowrap;flex:none}
 .sb .server-select{display:inline-grid;position:relative;min-width:0;max-width:100%;vertical-align:middle}
-.sb .server-select>select{grid-area:1/1;width:100%;min-width:0;appearance:none;padding-right:28px}
+.sb .server-select>select{grid-area:1/1;width:100%;min-width:0;padding-right:32px}
 .sb :is(#page-datasets) .server-select>select{color:transparent}
 .sb .server-select>select option{color:var(--ink);background:var(--bg-1)}
-.sb .server-select-label{position:absolute;left:12px;right:28px;top:0;bottom:0;display:flex;align-items:center;pointer-events:none;min-width:0;color:var(--ink)}
-.sb .server-select::after{content:'';position:absolute;right:12px;top:calc(50% - 5px);width:6px;height:6px;border-right:1.5px solid var(--ink-2);border-bottom:1.5px solid var(--ink-2);transform:rotate(45deg);pointer-events:none}
+.sb .server-select-label{position:absolute;left:12px;right:32px;top:0;bottom:0;display:flex;align-items:center;pointer-events:none;min-width:0;color:var(--ink)}
 
 .sb .r5-mission-head>.r5-mission-actions{flex-wrap:wrap;align-items:center;gap:8px}.sb .r5-mission-actions .button{white-space:nowrap}
 .sb .r5-mission-identity>p{display:flex;gap:8px;min-width:0}.sb .r5-mission-project{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -191,7 +190,7 @@
 /* Operational controls and field captions share a measurable size and axis. */
 .sb .wb-job-name{min-height:var(--h-sm);line-height:1.4;min-width:var(--touch-min,0);overflow-wrap:anywhere}
 .sb .job .job-acts .button{min-height:var(--h-sm)}
-.sb .ui-info>summary{width:var(--h-sm);height:var(--h-sm);flex:none;margin:0}
+.sb .ui-info>summary{width:var(--h-touch);height:var(--h-touch);flex:none;margin:0}
 .sb #train-form label{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .sb #train-form label>:is(input,select,textarea,code,.project-name-error,.field-caption){grid-column:1/-1}
 .sb #train-form label>.ui-info{margin:0}
@@ -225,7 +224,6 @@
 @media(max-width:759px){
  .sb #train-form .train-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .sb .wb-job-name,.sb .pr-room #project-create>summary,.sb .pr-room #workspace-files>summary{min-height:44px}
- .sb .ui-info>summary{width:44px;height:44px}
  .sb .job .job-acts .button{min-height:44px}
  .sb .wb-progress-number{font-size:clamp(48px,32cqi,104px)}
  .sb .wb-focus-state .wb-job-name{min-height:44px}
@@ -233,7 +231,7 @@
 }
 
 /* Field rows share spacing; a disclosure's full target does not set line height. */
-.sb :is(#train-form>.sheet-scroll,#work-submit-panel>.sheet-scroll,#project-create-form,.job-notes form,#workspace-files){--field-block-gap:24px;--field-label-gap:12px;--field-help-size:var(--h-sm);display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--field-block-gap)}
+.sb :is(#train-form>.sheet-scroll,#work-submit-panel>.sheet-scroll,#project-create-form,.job-notes form,#workspace-files){--field-block-gap:24px;--field-label-gap:12px;--field-help-size:var(--h-touch);display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:var(--field-block-gap)}
 .sb :is(#train-form,#work-submit-panel,#project-create-form,.job-notes,#workspace-files) label{margin:0;font-size:13px;line-height:1.6;min-width:0}
 .sb :is(#train-form,#work-submit-panel,#project-create-form,.job-notes,#workspace-files) label:not(:has(>[type=checkbox])){display:grid;grid-template-columns:minmax(0,1fr);gap:var(--field-label-gap)}
 .sb :is(#train-form,#work-submit-panel) :is(.train-grid,.priority-choice){margin:0}
@@ -300,7 +298,7 @@
 .sb .training-selection .ui-info-content{white-space:pre-line}
 @media(max-width:759px){.sb .training-selection>.ui-info{margin:calc((1lh - 44px)/2) 0}}
 @media(max-width:759px){
- .sb :is(#train-form>.sheet-scroll,#work-submit-panel>.sheet-scroll,#project-create-form,.job-notes form,#workspace-files){--field-help-size:44px}
+ .sb :is(#train-form>.sheet-scroll,#work-submit-panel>.sheet-scroll,#project-create-form,.job-notes form,#workspace-files){}
 .sb :is(#train-form,#work-submit-panel,#project-create-form,.job-notes,#workspace-files) label,.sb #project-create-form>.project-environment-choice>legend{font-size:16px}
  .sb :is(#train-form,#work-submit-panel) .train-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .sb :is(#train-form,#work-submit-panel) .train-grid>label:last-child{grid-column:1/-1;margin-top:calc(var(--field-block-gap) - var(--field-label-gap))}

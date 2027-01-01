@@ -1,3 +1,4 @@
+import {infoMark} from './copy-help-ui.js';
 import {progressPercent,progressText,jobTiming,preparationText,submissionText} from './job-progress.js';
 import {formatTimestamp} from './time-format.js';
 import {maintenanceActive} from './maintenance-state.js';
@@ -24,7 +25,6 @@ export function containerContextPrompt({environmentMode,trainingTarget,source=''
   if(!focus&&trainingTarget==='current'&&source)return {label:'训练',empty:'开发位置',title:source,ariaLabel};
   return {label:'服务器',empty:'可选服务器',title:focus,ariaLabel};
 }
-const infoMark='<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.25"/><path d="M8 7v4M8 4.5v.1"/></svg>';
 export function infoHTML(text,label='说明'){
   return `<details class="ui-info"><summary aria-label="${escapeUI(label)}">${infoMark}</summary><div class="ui-info-content" role="note"><span>${escapeUI(text)}</span></div></details>`;
 }
@@ -104,7 +104,7 @@ export function trainingReadout(job){
   const rank=key=>({loss:0,val_acc:1,lr:2})[key]??3;
   const metrics=fresh?Object.entries(s.metrics||{}).filter(([key,value])=>Number.isFinite(value)&&!/^epochs?$/i.test(key)).sort(([a],[b])=>rank(a)-rank(b)).slice(0,3):[];
   const prep=preparationText(job);
-  const description=!fresh&&prep&&job.preparation?.state==='PREPARING'?prep:p?.stale?(p.observationStale?'进度快照已过期（节点核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
+  const description=!fresh&&prep&&job.preparation?.state==='PREPARING'?prep:p?.stale?(p.observationStale?'进度快照已过期（服务器核验未更新）':'进度停滞（训练上报超时）')+(s?.epochsTotal?` · 上次轮次 ${s.epochsCompleted}/${s.epochsTotal}`:'')+(s?.message?' · '+s.message:''):progressText(p);
   return {fresh,percent:fresh?percent:null,eta,epoch:fresh&&s.epochsTotal?`第 ${s.epochsCompleted} / ${s.epochsTotal} 轮`:'',metrics,description,phase:fresh?s.phase||'':'',updatedAt:fresh?s.updatedAt:null,completionPending:fresh&&percent>=100&&!endedJob(job)};
 }
 function shortTime(value){
@@ -169,7 +169,7 @@ export function quotaLedgerHTML(store,machine=''){
   const number=value=>Number.isSafeInteger(value*2)&&value>=0?value:'—';
   const usage=store.usage(user.id,machine||undefined),limit=machine?user.limits?.[machine]:user.total,total=store.usage(user.id);
   const readout=personalQuotaReadout(user,usage,limit),totalReadout=personalQuotaReadout(user,total);
-  return `${quotaCardsHTML(readout,usage,limit)}<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到节点的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><b>${group.rows.length} 个任务</b></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
+  return `${quotaCardsHTML(readout,usage,limit)}<section class="wb-ledger" id="quota-ledger" aria-labelledby="quota-ledger-title"><div class="wb-ledger-body"><div class="wb-ledger-head"><h2 id="quota-ledger-title">${readout.label}</h2>${infoHTML('已派发到服务器的任务开始占额度，同一张卡的共享任务只算一张；半张卡算 0.5 张，同一张卡最多算 1 张；等待额度的任务留在平台，不占额度。弹性按最大卡数计入，启动结果未知时保留占用。', '额度来源')}${machine?serverIdHTML(machine,'mono'):'<span>全部服务器</span>'}${readout.exempt?'':`<strong>${readout.value} <small>张</small></strong>`}</div>${readout.exempt?'<div class="wb-ledger-total">资源不足时正常排队</div>':''}${machine?`<div class="wb-ledger-total">合计 ${totalReadout.value} 张</div>`:''}<div class="wb-ledger-groups">${groups.map(group=>`<details open><summary><span>${group.label}</span><b>${group.rows.length} 个任务</b></summary><ul>${group.rows.map(job=>`<li><button class="wb-ledger-job" type="button" data-job-detail="${escapeUI(job.id)}">${escapeUI(job.name||'训练')}</button><span class="wb-ledger-n">${occupiesGpu(job)?number(isSlice(job)?SLICE_WEIGHT:job.elastic?job.cards:job.assignedIndices?.length||job.cards):'申请 '+number(isSlice(job)?SLICE_WEIGHT:job.cards)} 张${['PENDING','QUEUED'].includes(job.state)&&occupiesGpu(job)?'<br><small>已派发，等待显卡</small>':''}</span></li>`).join('')}</ul></details>`).join('')||'<p class="wb-ledger-none">没有占用额度</p>'}</div></div></section>`;
 }
 export function boundarySweep(element){
   const line=element?.querySelector('.r5-boundary-line');if(!line)return;
@@ -209,7 +209,7 @@ export function jobOverviewHTML(job,{owned=true,schedulingHTML=''}={}){
 export function jobTimingHTML(job){
   if(!endedJob(job))return '';
   const timing=jobTiming(job),display=value=>value?`<time datetime="${escapeUI(value)}">${escapeUI(formatTimestamp(value))}</time>`:'未确认';
-  const worker=job.notSubmitted?'':`<div><dt>节点运行结束</dt><dd>${display(timing.workerFinishedAt)}</dd></div>`;
+  const worker=job.notSubmitted?'':`<div><dt>服务器运行结束</dt><dd>${display(timing.workerFinishedAt)}</dd></div>`;
   return `<dl class="job-overview-grid">${worker}<div><dt>门户确认终态</dt><dd>${display(timing.terminalObservedAt)}</dd></div></dl>`;
 }
 

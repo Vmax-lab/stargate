@@ -264,10 +264,10 @@
 
 /* ⓘ notes: a 44px target that opens a small card. */
 .sb .resource-info{position:relative;display:inline-block;flex:none;margin:0;padding:0;border:0;vertical-align:middle}
-.sb .resource-info>summary{display:flex;align-items:center;justify-content:center;min-width:var(--h-touch);min-height:var(--h-touch);list-style:none;color:var(--ink-3);cursor:pointer}
+.sb .resource-info>summary{display:flex;align-items:center;justify-content:center;width:var(--h-touch);height:var(--h-touch);list-style:none;color:var(--ink-3);cursor:pointer}
 .sb .resource-info>summary::-webkit-details-marker{display:none}
 .sb .resource-info>summary:hover{color:var(--ink)}
-.sb .resource-info>summary svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.sb .resource-info>summary svg{width:16px;height:16px}
 .sb .resource-info-content{position:absolute;z-index:var(--z-popover);left:0;top:calc(100% + 4px);width:min(330px,calc(100vw - 48px));padding:14px 16px;border:1px solid var(--line-3);border-radius:var(--r-xs);background:var(--bg-2);font:var(--fs-meta)/1.7 var(--sans);color:var(--ink-2);white-space:normal}
 
 /* Below 1100 a row is two lines: who and how many, then the bays over the full width. */
