@@ -126,6 +126,7 @@ try{
     assert.ok(await drawer.locator('.jr-why').evaluate(node=>parseFloat(getComputedStyle(node).fontSize))>=14,label+' in a size to read');
     await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.jr-drawer.on'));
     // A short message stays where it is being read while things open and close around it, and only moves off a control.
+    await waitForMotion(page);
     const message=await page.evaluate(async()=>{
       const {toastPosition}=await import('/toast-ui.js'),node=document.createElement('div'),at=()=>{const box=node.getBoundingClientRect();return [Math.round(box.left),Math.round(box.top)].join();},settle=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       node.id='toast';node.className='toast visible';node.innerHTML='<span>已提交，正在排队</span>';const low=document.createElement('button'),wide={position:'fixed',left:'0',top:innerHeight-60+'px',width:innerWidth+'px',height:'44px'};Object.assign(low.style,wide);document.body.append(low,node);toastPosition(node)();await settle();
