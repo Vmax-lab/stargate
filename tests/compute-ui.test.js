@@ -41,7 +41,7 @@ test('GPU process stale and expired snapshots show the original explanation with
   for(const observationStale of [false,true]){
     const job=progressJob();job.progress.stale=true;job.progress.observationStale=observationStale;
     const before=structuredClone(job),html=progressTable(job);
-    assert.match(html,observationStale?/进度快照已过期（节点核验未更新）/:/进度停滞（训练上报超时）/);
+    assert.match(html,observationStale?/进度快照已过期（服务器核验未更新）/:/进度停滞（训练上报超时）/);
     assert.doesNotMatch(html,/预计剩余|<progress/);assert.deepEqual(job,before);
   }
 });

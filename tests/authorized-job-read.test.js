@@ -87,3 +87,7 @@ test('browser preserves safe BUSY code and retries only a read once',async()=>{
  const prior=globalThis.fetch;globalThis.fetch=async()=>({ok:false,status:503,json:async()=>({code:'UPLOAD_BUSY',error:'busy'})});
  try{await assert.rejects(DemoClient.prototype.transport.call(new DemoClient(),'call',{}),e=>e.code==='UPLOAD_BUSY'&&e.status===503);}finally{globalThis.fetch=prior;}
 });
+test('a lost connection is told in plain words and still counts as a failed fetch',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>{throw new TypeError('Failed to fetch');});
+  await assert.rejects(new DemoClient().transport('call',{operation:'state',args:{}}),error=>error instanceof TypeError&&error.code==='OFFLINE'&&error.message==='连不上服务器，请检查网络后重试。'&&error.cause.message==='Failed to fetch');
+});

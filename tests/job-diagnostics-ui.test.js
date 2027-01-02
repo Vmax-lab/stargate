@@ -43,7 +43,7 @@ test('lease identifiers/reasons are escaped and missing release is not reported 
 
 test('diagnostic view shows worker errors, resource events and durable UUID/index/start/end separately from RUNNING',()=>{
   const data=fixture(),html=diagnosticsHTML(data);
-  for(const text of ['部分可用','调度状态：RUNNING','worker 错误线索','OOM / OOM kill / PID 拒绝','1 / 1 / 2','1.00 GiB','GPU-test','开始 / 结束','RuntimeError: test','已截断'])assert.ok(html.includes(text),text);
+  for(const text of ['部分可用','调度状态：运行中','worker 错误线索','OOM / OOM kill / PID 拒绝','1 / 1 / 2','1.00 GiB','GPU-test','开始 / 结束','RuntimeError: test','已截断'])assert.ok(html.includes(text),text);
   assert.equal(data.schedulerState,'RUNNING');assert.match(html,/不冒充精确设备分配/);
   const empty=diagnosticsHTML({state:'UNAVAILABLE',schedulerState:'CANCELED'});assert.match(empty,/没有可用采集/);assert.match(empty,/未知/);assert.match(empty,/尚无运行历史/);
 });
@@ -52,7 +52,7 @@ test('successful jobs with shutdown error keywords remain success and are only f
   const data=fixture();data.state='COMPLETE';data.schedulerState='SUCCEEDED';data.captures[0].runnerExit.exitCode=0;
   data.captures[0].logs=[{source:'worker.err',text:'RpcError: End of file during shutdown'}];
   const html=diagnosticsHTML(data);
-  assert.match(html,/调度状态：SUCCEEDED/);assert.match(html,/也可能来自正常退出日志/);
+  assert.match(html,/调度状态：已完成/);assert.match(html,/也可能来自正常退出日志/);
   assert.match(html,/日志线索不会自动判定任务失败/);assert.equal(data.schedulerState,'SUCCEEDED');
 });
 

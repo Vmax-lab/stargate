@@ -1,3 +1,4 @@
+import {infoMark} from './copy-help-ui.js';
 import {priorityLabel,taskIdentityHTML,nativeOwnerLabel} from './execution-ui.js';
 import {reducedMotion,rollNumber,flyLight,RISE,GLOW} from './motion-ui.js';
 import {patch} from './patch-ui.js';
@@ -8,12 +9,12 @@ import {maintenanceFor,maintenanceTime} from './maintenance-state.js';
 import {serverIdHTML,personalQuotaReadout,usableMachines,ownServers,escapeUI as esc} from './workbench-ui.js';
 import {migCardNote,sliceCardNote,hostSlices,borrowedTasks,borrowedReadings,borrowedText,loanHint} from './gpu-allocation.js';
 import {bring,onPurpose} from './flow-ui.js';
-import {turner} from './turn-ui.js';
+import {engineHTML,placeEngines} from './engine-ui.js';
 const known=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const metric=(value,suffix='',digits=0)=>known(value)?`${value.toFixed(digits)}${suffix}`:'未知';
 const gib=value=>metric(known(value)?value/1024:null,'',1);
-function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.2"/></svg></summary><div class="resource-info-content" role="note"><div>${text}</div></div></details>`;}
-const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未采到进程时仍可能有任务占卡。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'卡位显示调度器已分配的任务，进程归属另按节点确认。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
+function info(id,label,text){return `<details class="resource-info" data-resource-info="${esc(id)}"><summary aria-label="${esc(label)}">${infoMark}</summary><div class="resource-info-content" role="note"><div>${text}</div></div></details>`;}
+const help={memory:'柱高可切换显存占比或 GPU 利用率。白色是自己的任务，灰色是其他进程；混用时仅将能归属到自己的显存画白。利用率无法拆分到进程，混用时统一画灰。斜纹表示读数或进程列表采集不可用；未采到进程时仍可能有任务占卡。',sample:'细线保留上次采集的位置，变化时闪一次。第一次采集、过期或恢复连接都直接显示。',quota:'额度是你同时能占用的显卡张数，同一张卡上的多个共享任务只算一张。提交不受额度限制；超出额度的任务先在平台排队，有额度时再派发。',process:'卡位显示调度器已分配的任务，进程归属另按服务器确认。任务的命令、日志和操作在任务详情中查看。进度和剩余时间来自训练 SDK 上报；没报剩余时间时按已用时间估算，仅供参考。',totals:'空闲和使用中只算已开通服务器上读数已确认的卡；读不到的卡算进「读数未知」，不算空闲。维护中服务器上的空闲卡暂停接新任务，不算空闲。未开通的服务器只在下方显示，不计入合计。排队只加读到队列的已开通服务器；有任务状态待核对时显示未知。'};
 function clock(value,seconds=false){return Number.isFinite(Date.parse(value))?new Date(value).toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',...(seconds?{second:'2-digit'}:{})}):'—';}
 // Each server says in one line why its cards are not offered as free.
 function rowBand(view,open,production){
@@ -21,7 +22,7 @@ function rowBand(view,open,production){
   const loans=loanLines(view);
   if(view.maintenance)return `<div class="resource-band"><div><i class="resource-swatch pause" aria-hidden="true"></i>维护中 · 自 ${esc(maintenanceTime(view.maintenance.since))} · ${esc(view.maintenance.reason)}。暂停新操作，监控和运行中的任务继续，维护结束后由管理员恢复。${loans?'<br>'+loans:''}</div></div>`;
   if(loans)return '<div class="resource-band"><div>'+loans+'</div></div>';
-  return production&&!view.observed?'<p class="resource-band"><span class="resource-unknown"><span>未知</span></span>节点暂时没有回报；不代表空闲或停机。</p>':'';
+  return production&&!view.observed?'<p class="resource-band"><span class="resource-unknown"><span>未知</span></span>服务器暂时没有回报；不代表空闲或停机。</p>':'';
 }
 const loansOn=(view,index)=>view.loans.filter(task=>task.assignedGpuIndices.includes(index));
 export function loanLines({loans,host,fresh},query=''){
@@ -49,8 +50,8 @@ function processList(gpu,admin,key,jobs,metricsOnly){
   };
   const list=Array.isArray(gpu.processes)?gpu.processes:[],available=gpu.processesAvailable===true&&Array.isArray(gpu.processes);
   const rows=!list.length?`<p class="muted">${available?'暂未采到计算或图形进程。':'采集失败，请稍后刷新。'}</p>`
-    :metricsOnly?`<table class="process-table resource-redacted-processes"><thead><tr><th>状态</th><th>显存 MiB</th></tr></thead><tbody>${list.map(p=>`<tr><td>使用中</td><td>${metric(p.memoryUsedMiB)}</td></tr>`).join('')}</tbody></table>`
-    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 MiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid??'—')}${p.type==='graphics'?' · 图形':''}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${metric(p.memoryUsedMiB)}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
+    :metricsOnly?`<table class="process-table resource-redacted-processes"><thead><tr><th>状态</th><th>显存 GiB</th></tr></thead><tbody>${list.map(p=>`<tr><td>使用中</td><td>${known(p.memoryUsedMiB)?gib(p.memoryUsedMiB):'未知'}</td></tr>`).join('')}</tbody></table>`
+    :`<table class="process-table"><thead><tr><th>PID</th><th>任务 / 提交者 / 描述</th>${admin?'<th>程序</th><th>系统用户</th>':''}<th>显存 GiB</th><th>优先级</th></tr></thead><tbody>${list.map(p=>`<tr><td>${esc(p.pid??'—')}${p.type==='graphics'?' · 图形':''}</td><td>${p.task?taskIdentityHTML(p.task):'<span class="muted">外部进程／未确认归属</span>'}${progressHTML(p.task)}</td>${admin?`<td>${esc(p.name||'—')}</td><td>${esc(p.owner||'—')}</td>`:''}<td>${known(p.memoryUsedMiB)?gib(p.memoryUsedMiB):'未知'}</td><td>${processPriority(p,admin)}</td></tr>`).join('')}</tbody></table>${info(key+':process-info','了解进程归属',help.process)}`;
   return `<details open class="gpu-processes" data-resource-detail="${esc(key)}"><summary>${available?`${list.length} 个进程`:list.length?`${list.length} 个 · 列表不完整`:'采集不可用'}</summary><div class="process-content">${gpu.processesError?'<p class="monitor-warning">进程采集不完整。</p>':''}${rows}</div></details>`;
 }
 const waitingStates=new Set(['PENDING','QUEUED']);
@@ -129,7 +130,7 @@ function processEvidence(gpu,view){
   const list=Array.isArray(gpu?.processes)?gpu.processes:[],note=sliceCardNote(gpu,view.host)||migCardNote(gpu);
   if(!list.length&&gpu&&leasedJobs(view,gpu.index).length)return gpu.processesAvailable?'已分配 · 暂未采到进程':'已分配 · 进程占用未确认';
   if(gpu?.available&&cardState(gpu,view,new Set())==='free')return '空闲';
-  const evidence=list.length?`${list.length} 个已采集进程`:view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'暂未采到进程':'进程占用未确认';
+  const evidence=list.length?'有进程在用，归属未确认':view.fresh&&view.validInventory&&gpu?.processesAvailable===true&&Array.isArray(gpu.processes)?'暂未采到进程':'进程占用未确认';
   return note?(list.length?note+' · '+evidence:note):evidence;
 }
 function holdsCard(job,index){
@@ -211,7 +212,7 @@ function gpuFacts(view,index,mine){
   const gpu=view.gpus.find(row=>row.index===index),tasks=cardTasks(gpu,view,index);
   return {gpu,tasks,owner:tasks.length?gpuTaskSummary(tasks,mine,view,index):processEvidence(gpu,view)};
 }
-const diskBytes=value=>known(value)?transferBytes(value):'未知';
+const diskBytes=value=>!known(value)?'未知':value>=1024**4?(value/1024**4).toFixed(1)+' TiB':value>=1024**3?Math.round(value/1024**3)+' GiB':transferBytes(value);
 function disksHTML(view){
   const disks=[];
   // The monitor reports configured data mounts. Do not manufacture a second
@@ -256,7 +257,7 @@ function selectedDetail(view,{admin,mine,production,index,idPrefix='',usable=[]}
   const action=startHere?`<button type="button" class="button primary resource-use-card" data-new-job-server="${esc(m.id)}" data-new-job-gpu="${index}">用这张卡新建任务</button>`:job?`<a class="button quiet resource-open-job" href="#jobs/${encodeURIComponent(job.id)}">打开任务 →</a>`:'';
   const warning=!production?'演示模式，无真实采集。':!view.observed?'状态未知，请稍后刷新。':!view.fresh?'上次采样 · '+clock(view.checkedAt):!view.validInventory?'卡号异常，请刷新。':!view.complete?`已采集 ${view.gpus.length} / ${view.count} 张`:'',issue=view.fresh&&h?.gpuq?.health==='degraded'?h.gpuq.healthIssue:null;
   const diagnosis=issue?.kind==='managed-gpu-missing'?'部分 GPU 不可用；调度状态异常。':view.fresh&&h?.gpuq?.health==='degraded'?'调度状态异常；不能据此判断任务可启动。':'';
-  return `<div class="fold" data-key="detail" data-fold="${esc(m.id)}"><section class="resource-detail" id="${esc(idPrefix)}resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head"><p>选中卡位</p><h3 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h3><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><button type="button" class="button quiet resource-collapse" data-resource-collapse>收起</button></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}">${redacted?'':cardReadouts(gpu,view)}<div class="resource-gpu-who"><div class="resource-gpu-owner">${owner}</div>${action}</div></article>${redacted?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}${h?.metricsOnly?'':`<div class="resource-below">${disksHTML(view)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(view)}</section></div>`}</section></div>`;
+  return `<div class="fold" data-key="detail" data-fold="${esc(m.id)}"><section class="resource-detail" id="${esc(idPrefix)}resource-detail" data-resource-selected="${esc(m.id)}" aria-labelledby="${esc(idPrefix)}resource-selected-title"><header class="resource-detail-head">${engineHTML(marks(view,mine,true,index),{size:'medium',numbers:true})}<h3 id="${esc(idPrefix)}resource-selected-title">${serverIdHTML(m.id)}<span class="resource-gpu-number">· GPU ${index}</span></h3><p class="resource-gpu-model">${esc(gpu?.model||m.model)}</p><button type="button" class="button quiet resource-collapse" data-resource-collapse>收起</button></header>${warning||diagnosis?`<p class="monitor-warning">${esc([warning,diagnosis].filter(Boolean).join(' · '))}</p>`:''}<article class="resource-gpu ${state}" data-resource-gpu="${index}">${redacted?'':cardReadouts(gpu,view)}<div class="resource-gpu-who"><div class="resource-gpu-owner">${owner}</div>${action}</div></article>${redacted?'':gpu?processList(gpu,admin,`${m.id}:${index}`,jobs,h?.metricsOnly):'<p class="monitor-empty">这张显卡的读数未知，请稍后刷新。</p>'}${h?.metricsOnly?'':`<div class="resource-below">${disksHTML(view)}<section class="resource-queue" aria-label="这台的队列"><h3>这台的队列</h3>${queue(view)}</section></div>`}</section></div>`;
 }
 // One row per server: name, spec and sampling; why its cards are not free; its
 // card strip; free and queued counts. The chosen card's readings open under it.
@@ -270,41 +271,21 @@ function serverRow(view,{open,mine,metricMode,chosen,index,detail,production,idP
   const free=!open?readout('使用中',totals.busy===null?null:String(totals.busy),`/ ${view.count} 张`,'<small>未开通 · 不计入合计</small>'):view.maintenance?readout('空闲','—','','<small>维护中不接新任务</small>')
     :readout('空闲',totals.free===null?null:String(totals.free),`/ ${view.count} 张`,`<small>${totals.free===null?'':returnable(totals)||(totals.unknown?`另 ${totals.unknown} 张未知`:'')}</small>`);
   const queued=!open||view.host?.displayMasked||view.host?.metricsOnly||reading&&!reading.waiting.length&&!reading.unconfirmed?'':readout('排队',reading===null?null:String(reading.waiting.length),'个',reading?.unconfirmed?`<small>另 ${reading.unconfirmed} 项待核对</small>`:'');
-  return `<article class="resource-row${chosen?' selected':''}${open?'':' closed'}${view.maintenance?' maintenance':''}${open&&totals.free===null?' unread':''}" data-resource-machine="${esc(m.id)}"><div class="resource-row-id"><h2 class="resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-expanded="${chosen}"${chosen?` aria-controls="${esc(idPrefix)}resource-detail"`:''} aria-label="${esc(m.id)} · ${chosen?'收起':'展开'}卡位读数">${serverIdHTML(m.id)}<span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${view.fresh?`<i class="resource-live" data-resource-live="${esc(view.checkedAt||'')}" aria-hidden="true"></i>`:''}<span>${m.cards} × ${esc(m.model)} · ${esc(cardSize(view)||'显存未知')}</span></p><p class="${calm?'sr-only':'resource-state'}"><span class="resource-status">${tag}${esc(status)}</span>${view.observed&&view.checkedAt?`<span class="mono">采样 ${clock(view.checkedAt,true)}</span>`:''}</p></div>${rowBand(view,open,production)}${towers(view,mine,{selectedGPU:chosen?index:null,metricMode})}<dl class="resource-row-stats">${free}${queued}</dl>${chosen?detail:''}</article>`;
+  return `<article class="resource-row${chosen?' selected':''}${open?'':' closed'}${view.maintenance?' maintenance':''}${open&&totals.free===null?' unread':''}" data-resource-machine="${esc(m.id)}"><div class="resource-row-id"><h2 class="resource-identity"><button type="button" class="resource-select" data-resource-select="${esc(m.id)}" aria-expanded="${chosen}"${chosen?` aria-controls="${esc(idPrefix)}resource-detail"`:''} aria-label="${esc(m.id)} · ${chosen?'收起':'展开'}卡位读数">${engineHTML(marks(view,mine,open),{size:'small'})}${serverIdHTML(m.id)}<span class="resource-swap-arrow" aria-hidden="true">→</span></button></h2><p class="resource-spec">${view.fresh?`<i class="resource-live" data-resource-live="${esc(view.checkedAt||'')}" aria-hidden="true"></i>`:''}<span>${m.cards} × ${esc(m.model)} · ${esc(cardSize(view)||'显存未知')}</span></p><p class="${calm?'sr-only':'resource-state'}"><span class="resource-status">${tag}${esc(status)}</span>${view.observed&&view.checkedAt?`<span class="mono">采样 ${clock(view.checkedAt,true)}</span>`:''}</p></div>${rowBand(view,open,production)}${towers(view,mine,{selectedGPU:chosen?index:null,metricMode})}<dl class="resource-row-stats">${free}${queued}</dl>${chosen?detail:''}</article>`;
 }
-// The horizon: every card of every server as one mark on a planet's limb, grouped by server in the order of the
-// rows below, so the first screen already shows where a card is free. The marks repeat the bays' states and are
-// decorative; the button under each group names the server, says what it offers and jumps to its row.
-// Places are fractions of the arc's width (-.5 to .5), handed to CSS through CSSOM. Each button also carries what CSS
-// needs to give a small server the room its neighbours do not use for their names: distances to both, and their letters.
-// A card never gets less than ARC_SLOT pixels and a server never less than ARC_ROOM: what does not fit then is turned to (turn-ui.js).
-const ARC_GAP=1.6,ARC_MIN=4,ARC_FILL=24,ARC_SLOT=13,ARC_ROOM=104;
-function arcSize(view,width){
-  const total=Number(view.querySelector('[data-arc-cards]')?.dataset.arcCards)||1,slot=width<720?11:ARC_SLOT;
-  const fit=[...view.querySelectorAll('.sky-place')].reduce((sum,{dataset})=>sum+Math.max((dataset.to-dataset.from)*total*slot,ARC_ROOM),0);
-  return {fit,full:total*(width<720?slot:slot+1)};
-}
-function horizon(views,{mine,open,jump,size,selected,production}){
-  const spans=views.map(view=>Math.max(view.count,ARC_MIN)),used=spans.reduce((sum,span)=>sum+span,0)+ARC_GAP*(views.length-1),total=Math.max(used,ARC_FILL);
-  // A small fleet gathers at the top of the arc instead of spreading thin across it.
-  let from=(total-used)/2;const marks=[],buttons=[];
-  // Letters a button needs, in monospace widths: the name, or the line under it where a Chinese character takes two.
-  const letters=views.map(view=>Math.max([...view.machine.id].length,[...jump(view)+size(view)].reduce((sum,char)=>sum+(char>'\u2e80'?2:1),0)));
-  const cell=span=>(span+ARC_GAP)/2/total,vars=values=>esc(Object.entries(values).map(([key,value])=>key+':'+(+value.toFixed(5))).join(';'));
-  for(const [order,view] of views.entries()){
-    const span=spans[order],at=unit=>((from+unit)/total-.5).toFixed(5),lead=(span-view.count)/2,{free,unknown}=resourceTotals([view],{mine}),cards=[];
-    const note=!open(view)?'':view.maintenance?'维护':free===null||unknown?'未知':/异常|不可用/.test(scheduler(view,production))?'异常':'';
-    for(let index=0;index<view.count;index++){
-      const state=cardState(view.gpus.find(gpu=>gpu.index===index),view,mine),lent=state!=='unknown'&&view.gpus.find(gpu=>gpu.index===index)?.lent===true;
-      cards.push(`<i class="${!open(view)?'closed '+state:state==='free'&&view.maintenance?'pause':state+(lent?' lent':'')}" data-card="${esc(view.machine.id)}:${index}" data-x="${at(lead+index+.5)}"></i>`);
-    }
-    marks.push(`<div class="sky-place" data-key="${esc(view.machine.id)}" data-from="${at(-ARC_GAP/2)}" data-to="${at(span+ARC_GAP/2)}" data-need="${Math.min(150,Math.round(Math.max([...view.machine.id].length*7.2,size(view)?98:52)))}" data-note="${note}">${cards.join('')}</div>`);
-    buttons.push(`<button type="button" data-resource-jump="${esc(view.machine.id)}" data-arc="${vars({x:+at(span/2),w:span/total,n:letters[order],c:cell(span),
-      // At either end the page margin is free too.
-      l:order?cell(span)+cell(spans[order-1]):(from+span/2)/total,ln:order?letters[order-1]:-8,r:order<views.length-1?cell(span)+cell(spans[order+1]):1-(from+span/2)/total,rn:order<views.length-1?letters[order+1]:-8})}"${view===selected?' aria-current="true"':''}>${serverIdHTML(view.machine.id)}<span>${jump(view)}<span class="resource-jump-size">${size(view)}</span></span></button>`);
-    from+=span+ARC_GAP;
-  }
-  return `<div class="sky-window"><div class="resource-arc" data-arc-cards="${total.toFixed(2)}" aria-hidden="true">${marks.join('')}</div></div><nav class="resource-switch" aria-label="跳到服务器">${buttons.join('')}</nav>`;
+// Every server from below, card by card (engine-ui.js), in the order of the rows under it: the first screen already shows where
+// a card is free. Each plot is one button that goes to its server.
+const markState=(view,index,mine,open)=>{const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine),lent=state!=='unknown'&&gpu?.lent===true;return !open?'closed':state==='free'&&view.maintenance?'pause':state+(lent?' lent':'');};
+const marks=(view,mine,open,aim=null)=>Array.from({length:view.count},(_,index)=>({state:markState(view,index,mine,open),card:view.machine.id+':'+index,aim:index===aim}));
+// What one server says in the middle of its drawing: how many cards are free, or why none can be taken.
+export const serverWord=(view,mine,open=true)=>{const totals=resourceTotals([view],{mine});return !open?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
+const centre=word=>/^空闲 /.test(word)?`<b${word==='空闲 0'?' class="none"':''}>${word.slice(3)}</b><small>空闲</small>`:`<small>${esc(word)}</small>`;
+export const serverEngine=(view,mine,{open=true,...options}={})=>engineHTML(marks(view,mine,open),{centre:options.numbers?centre(serverWord(view,mine,open)):'',...options});
+// Up to six stand side by side; more make even rows. One or two have room to name their free cards.
+function plots(views,{mine,open,jump,size,selected}){
+  const count=views.length,kind=count<=2?' few':count>6?' many':'';
+  return `<nav class="plots${kind}" aria-label="跳到服务器" data-count="${count}">${views.map(view=>{const word=jump(view),free=/^空闲 /.test(word),named=kind===' few'&&free?marks(view,mine,true).flatMap(({state},index)=>/^free/.test(state)?[index]:[]):[];
+    return `<button type="button" class="plot" data-key="${esc(view.machine.id)}" data-resource-jump="${esc(view.machine.id)}"${view===selected?' aria-current="true"':''}>${serverEngine(view,mine,{open:open(view),size:'large',numbers:true})}<span class="plot-name">${serverIdHTML(view.machine.id)}</span><span class="plot-size">${view.count} × ${esc((view.machine.model||'型号未知').replace(/^RTX /,''))}${size(view)}</span>${named.length?`<span class="plot-free">空闲 GPU ${named.join('、')}</span>`:''}</button>`;}).join('')}</nav>`;
 }
 export function resourceCards({machines=[],limits={},snapshot,admin=false,management=admin,production=false,maintenance,selectedMachine,selectedGPU=0,idPrefix='',userId,jobs=[],metricMode='memory',usable=[]}={}){
   const views=machines.map(machine=>resourceServerView(machine,{limits,snapshot,admin,production,maintenance}));
@@ -313,10 +294,10 @@ export function resourceCards({machines=[],limits={},snapshot,admin=false,manage
   const selected=selectedMachine===null?null:views.find(view=>view.machine.id===selectedMachine)||views[0];
   const jobsById=new Map(jobs.map(job=>[job.id,job])),mine=new Set(jobs.filter(job=>userId&&job.userId===userId).map(job=>job.id));
   const index=selected&&Number.isSafeInteger(selectedGPU)&&selectedGPU>=0&&selectedGPU<selected.count?selectedGPU:0,open=view=>usable.includes(view.machine.id);
-  // One button per server: under its marks on the horizon, or a strip to swipe on phones; it says why a server offers nothing.
-  const jump=view=>{const totals=resourceTotals([view],{mine});return !open(view)?'未开通':view.maintenance?'‖ 维护':totals.free===null?'未知':'空闲 '+totals.free;};
+  // One button per server: under its drawing, or a strip to swipe on phones; it says why a server offers nothing.
+  const jump=view=>serverWord(view,mine,open(view));
   const size=view=>open(view)&&cardSize(view)?' · '+cardSize(view):'';
-  return `${horizon(views,{mine,open,jump,size,selected,production})}<nav class="resource-strip" aria-label="服务器一览">${stripHTML(views,{mine,open,jump})}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
+  return `${plots(views,{mine,open,jump,size,selected})}<nav class="resource-strip" aria-label="服务器一览">${stripHTML(views,{mine,open,jump})}</nav>${views.map(view=>serverRow(view,{open:open(view),mine,metricMode,chosen:view===selected,index,production,idPrefix,
     detail:view===selected?selectedDetail(view,{admin:management,mine,production,index,idPrefix,usable},jobsById):''})).join('')}`;
 }
 export function monitorSummary(snapshot,production){
@@ -337,31 +318,29 @@ function unknownWhere(views,mine){
 }
 const SUMMARY=[['free','空闲 GPU','张'],['busy','使用中','张'],['unknown','读数未知','张'],['queued','排队','个']];
 const LEGEND=[['mine','我的'],['used','在用'],['free','空闲'],['split','半卡 MIG'],['lent','借用'],['unknown','未知'],['pause','维护'],['closed','未开通 · 匿名']];
-// The horizon laid flat: once it has scrolled away, one line under the top bar keeps the free count and every card in
+// The drawings in short: once they have scrolled away, one line under the top bar keeps the free count and every card in
 // view. Each group goes to its server; the count goes back up. It repeats the page, so it is a shortcut, not a new list.
 function stripHTML(views,{mine,open,jump}){
-  return `<button type="button" class="resource-strip-top" data-strip-top aria-label="回到页首">${views.some(open)?'<b class="resource-num" data-strip-free></b><span>空闲</span>':'<span>回页首</span>'}</button>`+views.map(view=>`<button type="button" data-strip-jump="${esc(view.machine.id)}"><span class="resource-ticks" aria-hidden="true">${Array.from({length:view.count},(_,index)=>{
-    const gpu=view.gpus.find(row=>row.index===index),state=cardState(gpu,view,mine);
-    return `<i class="${!open(view)?'closed':state==='free'&&view.maintenance?'pause':state}${state!=='unknown'&&gpu?.lent?' lent':''}" data-card="${esc(view.machine.id)}:${index}"></i>`;}).join('')}</span>${serverIdHTML(view.machine.id)}<b${/^空闲 /.test(jump(view))?'':' class="word"'}>${jump(view).replace(/^空闲 /,'')}</b></button>`).join('');
+  return `<button type="button" class="resource-strip-top" data-strip-top aria-label="回到页首">${views.some(open)?'<b class="resource-num" data-strip-free></b><span>空闲</span>':'<span>回页首</span>'}</button>`+views.map(view=>`<button type="button" data-strip-jump="${esc(view.machine.id)}">${engineHTML(marks(view,mine,open(view)),{size:'small'})}${serverIdHTML(view.machine.id)}<b${/^空闲 /.test(jump(view))?'':' class="word"'}>${jump(view).replace(/^空闲 /,'')}</b></button>`).join('');
 }
 export function resourcesUI(store,{machines,getPage,navigate}){
   const grid=document.querySelector('#machine-grid');
   document.querySelector('#resource-summary').hidden=true;document.querySelector('#monitor-status').hidden=true;
-  const summary=document.createElement('div');summary.className='resource-summary';summary.hidden=true;
-  summary.innerHTML=`<dl aria-label="平台显卡与排队任务">${SUMMARY.map(([key,label,unit])=>`<div><dt>${label}</dt><dd class="resource-ro-v"><span class="resource-num" data-summary="${key}">未知</span> <small>${unit}</small></dd><dd class="resource-ro-t" data-summary-note="${key}"></dd></div>`).join('')}</dl><div class="resource-horizon"><i class="resource-limb" aria-hidden="true"></i></div><div class="resource-summary-note"><span data-summary-excluded></span><span class="mono" data-summary-sample></span>${info('totals','了解合计口径',help.totals)}</div>`;
-  document.querySelector('.heading-actions').append(summary);
+  const summary=document.createElement('div');summary.className='hero';summary.hidden=true;
+  summary.innerHTML=`<picture class="hero-limb" aria-hidden="true"><source media="(max-aspect-ratio: 62/100)" type="image/avif" srcset="/sky/limb-tall.avif"><source type="image/avif" srcset="/sky/limb.avif"><img src="/sky/limb.webp" alt="" width="2560" height="1703" decoding="async" draggable="false"></picture><dl class="hero-counts" aria-label="平台显卡与排队任务">${SUMMARY.map(([key,label,unit])=>`<div data-count="${key}"><dt>${label}</dt><dd class="hero-v"><span class="hero-n" data-summary="${key}">未知</span>${key==='free'?'<small>/ <span data-summary-total></span> 张</small>':`<small>${unit}</small>`}</dd><dd class="hero-t" data-summary-note="${key}"></dd></div>`).join('')}</dl><div class="hero-plots"></div>`;
+  document.querySelector('.page-heading').after(summary);
   const chrome=document.createElement('div');chrome.className='resource-chrome';chrome.hidden=true;
   chrome.innerHTML=`<div class="resource-rule"><h2>服务器与卡位</h2><span class="mono" data-resource-rule-meta></span></div><div class="resource-tools"><div class="resource-metric-switch" role="group" aria-label="卡位读数"><button type="button" data-resource-metric="memory" aria-pressed="true">显存</button><button type="button" data-resource-metric="utilization" aria-pressed="false">利用率</button></div>${info('memory','了解卡位读数',help.memory+help.sample)}<ul class="resource-legend" aria-label="图例">${LEGEND.map(([key,label])=>`<li data-legend="${key}"><i class="resource-swatch ${key}" aria-hidden="true"></i>${label}</li>`).join('')}</ul></div>`;
-  grid.before(chrome);
-  let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map(),arriving=true,seen=new Map(),pulse=new Map(),freeWas='',lit=null,spy=null,spots=null;const expanded=new Map(),selectedGPUs=new Map();
+  const note=document.createElement('div');note.className='hero-note';note.hidden=true;
+  note.innerHTML=`<span data-summary-excluded></span><span data-summary-sample></span>${info('totals','了解合计口径',help.totals)}`;
+  grid.before(note,chrome);
+  let actor=null,selected=null,metricMode='memory',resourceHTML='',levels=new Map(),arriving=true,seen=new Map(),pulse=new Map(),freeWas='',lit=null,spy=null;const expanded=new Map(),selectedGPUs=new Map();
   const identity=()=>store.principal?store.principal.userId+'|'+store.principal.role:null;
-  const turn=turner(summary.querySelector('.resource-horizon'),{size:width=>arcSize(summary,width),turned:()=>{spots=null;}});
   const row=id=>grid.querySelector(`[data-resource-machine="${CSS.escape(id)}"]`);
   function applyMeasurements(){
     const nextLevels=new Map(),moved=[],visible=getPage()==='resources'&&!document.hidden,still=reducedMotion();
     for(const towers of grid.querySelectorAll('[data-resource-card-count]'))towers.style.setProperty('--gpu-count',String(Math.max(8,Number(towers.dataset.resourceCardCount)||1)));
-    for(const mark of summary.querySelectorAll('[data-arc]'))for(const pair of mark.dataset.arc.split(';')){const [key,value]=pair.split(':');mark.style.setProperty('--'+key,value);}
-    for(const arc of summary.querySelectorAll('[data-arc-cards]'))arc.style.setProperty('--cards',arc.dataset.arcCards);
+    placeEngines(summary);const plots=summary.querySelector('.plots'),count=Number(plots?.dataset.count);plots?.style.setProperty('--wide',String(count<=6?count:count<=8?4:count<=10?5:6));plots?.style.setProperty('--mid',String(count<=4?count:count<=6||count===9?3:4));placeEngines(grid);
     for(const disk of grid.querySelectorAll('[data-resource-disk-level]'))disk.style.setProperty('--p',String(Number(disk.dataset.resourceDiskLevel)/100));
     for(const tape of grid.querySelectorAll('[data-resource-tape]'))tape.style.setProperty('--p',tape.dataset.resourceTape);
     for(const fill of grid.querySelectorAll('[data-resource-level]')){
@@ -385,7 +364,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   function playChanges(){
     if(getPage()!=='resources'||document.hidden)return;
     const still=reducedMotion(),now=new Map(),beats=new Map(),moved=[];
-    for(const mark of summary.querySelectorAll('.resource-arc i')){
+    for(const mark of summary.querySelectorAll('.engine>i')){
       const key=mark.dataset.card,state=mark.className,was=seen.get(key);now.set(key,state);
       if(!still&&was!==undefined&&was!==state)moved.push({mark,key,state,was,place:getComputedStyle(mark).transform});
     }
@@ -393,8 +372,8 @@ export function resourcesUI(store,{machines,getPage,navigate}){
       if(state==='unknown'){mark.animate([{opacity:1},{opacity:.2},{opacity:.8},{opacity:.15},{opacity:1}],{duration:700,easing:'steps(1,end)'});continue;}
       if(was==='unknown'){mark.animate([{opacity:.2},{opacity:1}],GLOW);continue;}
       const up=/^(free|mine)/.test(state)&&!/^(free|mine)/.test(was),bay=bayOf(key);
-      mark.animate([{transform:`${place} scaleY(${up?.4:/^(free|mine)/.test(state)?1:2.4})`},{transform:place}],RISE);
-      if(state.startsWith('free')){mark.animate([{transform:'scaleY(0)',opacity:0},{transform:'none',opacity:.55}],{duration:700,easing:RISE.easing,delay:160,fill:'backwards',pseudoElement:'::before'});bay?.animate([{transform:'scale(.9)',opacity:0},{transform:'none',opacity:1}],{...RISE,pseudoElement:'::before'});}
+      mark.animate([{transform:`${place} scale(${up?1.5:.5})`},{transform:place}],RISE);
+      if(state.startsWith('free')){glow(mark);bay?.animate([{transform:'scale(.9)',opacity:0},{transform:'none',opacity:1}],{...RISE,pseudoElement:'::before'});}
       else glow(mark);
     }
     seen=now;
@@ -402,12 +381,12 @@ export function resourcesUI(store,{machines,getPage,navigate}){
       const id=dot.closest('[data-resource-machine]').dataset.resourceMachine,sample=dot.dataset.resourceLive;beats.set(id,sample);
       if(!still&&pulse.has(id)&&pulse.get(id)!==sample)dot.animate([{transform:'none',opacity:.7},{transform:'scale(3.4)',opacity:0}],{...GLOW,pseudoElement:'::after'});
     }
-    if(!still&&[...beats].some(([id,sample])=>pulse.has(id)&&pulse.get(id)!==sample))summary.querySelector('[data-summary-sample]').animate([{opacity:.35},{opacity:1}],GLOW);
+    if(!still&&[...beats].some(([id,sample])=>pulse.has(id)&&pulse.get(id)!==sample))note.querySelector('[data-summary-sample]').animate([{opacity:.35},{opacity:1}],GLOW);
     pulse=beats;
   }
   const glow=node=>node?.animate([{opacity:1},{opacity:0}],{...GLOW,pseudoElement:'::after'});
   const bayOf=key=>{const cut=key.lastIndexOf(':');return grid.querySelector(`[data-resource-server="${CSS.escape(key.slice(0,cut))}"][data-resource-card="${key.slice(cut+1)}"]`);};
-  // One card, three places: its mark on the horizon, its tick on the line, its bay. Pointing at one lights the others.
+  // One card, three places: its circle in the drawing, its tick on the line, its bay. Pointing at one lights the others.
   function light(key){
     if(key===lit)return;lit=key;
     for(const part of [summary,grid])for(const node of part.querySelectorAll('.lit'))node.classList.remove('lit');
@@ -416,29 +395,23 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     for(const part of [summary,grid])for(const node of part.querySelectorAll(`[data-card="${CSS.escape(key)}"]`))node.classList.add('lit');
     bayOf(key)?.classList.add('lit');
   }
-  // The marks are thinner than a pointer, so the nearest one to it is meant; the line under the server's name says which.
-  function pointAt(event){
-    if(event.pointerType!=='mouse')return;
-    let best=null,near=14;
-    spots??=[...summary.querySelectorAll('.resource-arc i')].filter(mark=>!mark.parentElement.style.opacity).map(mark=>[mark.dataset.card,mark.getBoundingClientRect()]);
-    if(!summary.querySelector('.held'))for(const [key,box] of spots){const away=Math.abs(event.clientX-(box.left+box.right)/2);if(away<near&&event.clientY<box.bottom+4&&event.clientY>box.top-48){near=away;best=key;}}
-    if(best===lit)return;light(best);summary.querySelector('.resource-horizon').classList.toggle('aimed',!!best);if(!best)return;
-    const bay=bayOf(best),button=summary.querySelector(`[data-resource-jump="${CSS.escape(best.slice(0,best.lastIndexOf(':')))}"]`);
-    if(bay&&button)button.dataset.point=`GPU ${best.slice(best.lastIndexOf(':')+1)} · ${bay.querySelector('.resource-bay-word').textContent}`;
-  }
-  for(const type of ['scroll','resize'])addEventListener(type,()=>{spots=null;},{passive:true});
-  summary.addEventListener('pointermove',pointAt);summary.addEventListener('pointerleave',()=>{light(null);summary.querySelector('.resource-horizon').classList.remove('aimed');});
+  // Pointing at a card in a plot names it under its server, and pressing it there opens that card.
+  summary.addEventListener('pointerover',event=>{
+    const mark=event.pointerType==='mouse'&&event.target.closest('.engine>i[data-card]');light(mark?mark.dataset.card:null);if(!mark)return;
+    const bay=bayOf(mark.dataset.card);if(bay)mark.closest('.plot').dataset.point=`GPU ${mark.dataset.card.split(':').at(-1)} · ${bay.querySelector('.resource-bay-word').textContent}${bay.matches('.free')?'':' '+bay.querySelector('.resource-bay-value').textContent}`;
+  });
+  summary.addEventListener('pointerleave',()=>light(null));
   for(const type of ['pointerover','focusin'])grid.addEventListener(type,event=>{
     const bay=event.target.closest('.resource-tower'),tick=event.pointerType!=='touch'&&event.target.closest('[data-card]');
     light(bay&&(type==='focusin'||event.pointerType==='mouse')?bay.dataset.resourceServer+':'+bay.dataset.resourceCard:tick?tick.dataset.card:null);
   });
   grid.addEventListener('pointerleave',()=>light(null));grid.addEventListener('focusout',()=>light(null));
-  // The line comes in when the horizon has left under the top bar, and its current group follows the row being read.
+  // The line comes in when the drawings have left under the top bar, and its current group follows the row being read.
   const bar=()=>parseFloat(getComputedStyle(document.documentElement.querySelector('.sb.root')||document.body).getPropertyValue('--topbar-height'))||64;
   if(globalThis.IntersectionObserver){
     // It hangs from the window only while nothing around it is on its way; until then it would drift along.
     let flat=false;const around=()=>{const moves=[];for(let at=grid;at;at=at.parentElement)moves.push(...at.getAnimations());return moves.map(motion=>motion.finished.catch(()=>{}));};
-    new IntersectionObserver(async([entry])=>{if(!entry.boundingClientRect.height)return;const now=flat=!entry.isIntersecting&&entry.boundingClientRect.bottom<innerHeight/2;if(now)await Promise.all(around());if(now===flat)grid.classList.toggle('flat',flat);},{rootMargin:`-${bar()}px 0px 0px`}).observe(summary.querySelector('.resource-horizon'));
+    new IntersectionObserver(async([entry])=>{if(!entry.boundingClientRect.height)return;const now=flat=!entry.isIntersecting&&entry.boundingClientRect.bottom<innerHeight/2;if(now)await Promise.all(around());if(now===flat)grid.classList.toggle('flat',flat);},{rootMargin:`-${bar()}px 0px 0px`}).observe(summary.querySelector('.hero-plots'));
     spy=new IntersectionObserver(entries=>{
       for(const entry of entries)entry.target.classList.toggle('reading',entry.isIntersecting);
       const first=grid.querySelector('.resource-row.reading')?.dataset.resourceMachine;
@@ -451,7 +424,7 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(getPage()!=='resources')return;
     const {machine,gpus=[],from}=event.detail,root=grid.classList.contains('flat')?grid.querySelector('.resource-strip'):summary;
     const named=gpus.map(index=>root.querySelector(`[data-card="${CSS.escape(machine+':'+index)}"]`)).filter(Boolean),server=root.querySelector(`[data-resource-jump="${CSS.escape(machine||'')}"] .server-id,[data-strip-jump="${CSS.escape(machine||'')}"] .server-id`),targets=named.length?named:[server].filter(Boolean);
-    if(targets.length)event.detail.flight=turn.reveal(machine).then(()=>Promise.all(targets.map((node,index)=>new Promise(done=>setTimeout(()=>{const box=node.getBoundingClientRect();flyLight(from,{x:(box.left+box.right)/2,y:named.length?box.top:(box.top+box.bottom)/2}).then(flown=>{if(flown)glow(node);done();});},index*70)))));
+    if(targets.length)event.detail.flight=Promise.resolve().then(()=>Promise.all(targets.map((node,index)=>new Promise(done=>setTimeout(()=>{const box=node.getBoundingClientRect();flyLight(from,{x:(box.left+box.right)/2,y:named.length?box.top:(box.top+box.bottom)/2}).then(flown=>{if(flown)glow(node);done();});},index*70)))));
   });
   function render(){
     if(actor!==identity()){actor=identity();selected=null;metricMode='memory';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();}
@@ -461,24 +434,27 @@ export function resourcesUI(store,{machines,getPage,navigate}){
     if(!views.some(view=>view.machine.id===selected))selected=null;
     const view=views.find(view=>view.machine.id===selected),remembered=selectedGPUs.get(selected),index=Number.isSafeInteger(remembered)&&remembered>=0&&remembered<view?.count?remembered:0;
     const html=resourceCards({machines:shown,...options,management:admin,selectedMachine:selected,selectedGPU:index,metricMode,userId:store.principal?.userId,jobs:store.jobs});
-    if(html!==resourceHTML){resourceHTML=html;const sky=summary.querySelector('.resource-horizon'),next=document.createElement('template');next.innerHTML=html;
-      const arc=[...next.content.children].filter(node=>node.matches('.sky-window,.resource-switch')),marks=document.createDocumentFragment();marks.append(sky.querySelector('.resource-limb').cloneNode(),...arc);
-      patch(grid,next.content);patch(sky,marks);sky.classList.toggle('empty',!arc.length);if(arriving&&arc.length){arriving=false;sky.querySelector('.resource-arc').classList.add('rise');}
+    if(html!==resourceHTML){resourceHTML=html;const sky=summary.querySelector('.hero-plots'),next=document.createElement('template');next.innerHTML=html;
+      const plot=next.content.querySelector('.plots'),marks=document.createDocumentFragment();if(plot)marks.append(plot);
+      patch(grid,next.content);patch(sky,marks);if(arriving&&plot){arriving=false;sky.classList.add('rise');}
       spy?.disconnect();for(const node of grid.querySelectorAll('[data-resource-machine]'))spy?.observe(node);if(lit){const key=lit;lit=null;light(key);}
-      const used=new Set([...sky.querySelectorAll('.resource-arc i')].flatMap(mark=>mark.matches('.closed')?['closed']:[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}
-    chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
+      const used=new Set([...sky.querySelectorAll('.engine>i')].flatMap(mark=>[...mark.classList]));for(const item of chrome.querySelectorAll('[data-legend]'))item.hidden=!used.has(item.dataset.legend);}
+    note.hidden=chrome.hidden=summary.hidden=!store.principal||getPage()!=='resources';
     chrome.querySelector('[data-resource-rule-meta]').textContent='卡位读数：'+(metricMode==='utilization'?'利用率 %':'显存 GiB');
     for(const button of chrome.querySelectorAll('[data-resource-metric]'))button.setAttribute('aria-pressed',String(button.dataset.resourceMetric===metricMode));
     // D3: the header counts only servers open to this member; the rest are named beside it.
     const counted=views.filter(view=>options.usable.includes(view.machine.id)),totals=resourceTotals(views,{usable:options.usable,mine}),left=views.filter(view=>!counted.includes(view));
     for(const node of summary.querySelectorAll('[data-summary]')){const key=node.dataset.summary,value=!counted.length?'—':key==='unknown'?totals.unknown||0:totals[key];const text=value===null?'未知':String(value);if(key==='free'){for(const copy of grid.querySelectorAll('[data-strip-free]'))copy.textContent=text;if(getPage()==='resources'&&!document.hidden){rollNumber(node,text,freeWas||text);freeWas=text;}else node.textContent=text;}else node.textContent=text;node.classList.toggle('hatch',value===null);node.classList.toggle('na',value==='—');if(key==='free')summary.style.setProperty('--digits',String(text.length));}
-    const notes={free:totals.slices?`另有半卡 ${totals.slices} 个`:'',busy:[totals.mine?`含我的 ${totals.mine} 张`:'',returnable(totals)].filter(Boolean).join(' · '),unknown:unknownWhere(counted,mine),queued:''};
+    summary.querySelector('[data-summary-total]').textContent=String(counted.reduce((sum,view)=>sum+view.count,0));
+    // Where to look first: the server with the most free cards, named only while there is a choice.
+    const most=counted.map(view=>({id:view.machine.id,free:view.maintenance?0:resourceTotals([view],{mine}).free||0})).filter(row=>row.free).sort((a,b)=>b.free-a.free);
+    const notes={free:[most.length>1?`最多在 ${most[0].id}，${most[0].free} 张`:most.length?`都在 ${most[0].id}`:'',totals.slices?`另有半卡 ${totals.slices} 个`:''].filter(Boolean).join(' · '),busy:[totals.mine?`含我的 ${totals.mine} 张`:'',returnable(totals)].filter(Boolean).join(' · '),unknown:unknownWhere(counted,mine),queued:''};
     for(const node of summary.querySelectorAll('[data-summary-note]'))node.textContent=notes[node.dataset.summaryNote];
     const excluded=[left.length?left.map(view=>view.machine.id).join('、')+' 未开通':'',totals.paused?`维护中的空闲卡 ${totals.paused} 张`:''].filter(Boolean).join(' · ');
-    summary.querySelector('[data-summary-excluded]').textContent=excluded&&'未计入：'+excluded;
-    summary.querySelector('[data-summary-sample]').textContent='采样 '+clock(store.data?.gpuq?.checkedAt,true);
+    note.querySelector('[data-summary-excluded]').textContent=excluded&&'未计入：'+excluded;
+    note.querySelector('[data-summary-sample]').textContent='采样 '+clock(store.data?.gpuq?.checkedAt,true);
     for(const detail of grid.querySelectorAll('details[data-resource-detail],details[data-resource-info]')){const key=detail.dataset.resourceDetail||'info:'+detail.dataset.resourceInfo;if(expanded.has(key))detail.open=expanded.get(key);}
-    spots=null;applyMeasurements();turn.update();playChanges();
+    applyMeasurements();playChanges();
   }
   // Folding returns focus to what opened the readings: the chosen card, or else the server name.
   function fold(){
@@ -487,16 +463,16 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   }
   // The row someone pressed stays under their hand while another one folds above it, and what it opens comes into view.
   function choose(id,card){
-    const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();void turn.reveal(id);
+    const at=row(id)?.getBoundingClientRect().top;selected=id;if(card!==undefined)selectedGPUs.set(id,card);render();
     const box=row(id)?.getBoundingClientRect();if(!box||at===undefined)return;
     const low=box.top-at,below=box.bottom-low-innerHeight+16,room=at-bar()-64;
     onPurpose(row(id),()=>scrollBy({top:low+Math.max(0,Math.min(below,room)),behavior:'instant'}));
   }
-  function show(id){selected=id;render();void turn.reveal(id);bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
+  function show(id){selected=id;render();bring(row(id),{block:'start'});grid.querySelector(`[data-resource-select="${CSS.escape(id)}"]`)?.focus({preventScroll:true});}
   document.addEventListener('click',event=>{
     const button=event.target.closest('button');
-    // Aimed at one mark on the horizon: its server opens on that card.
-    if(lit&&summary.querySelector('[data-point]')&&event.target.closest('.resource-horizon')){const key=lit,cut=key.lastIndexOf(':'),id=key.slice(0,cut);selectedGPUs.set(id,Number(key.slice(cut+1)));show(id);bayOf(key)?.focus({preventScroll:true});return;}
+    // Aimed at one circle in a drawing: its server opens on that card.
+    if(lit&&summary.querySelector('[data-point]')&&event.target.closest('.hero-plots')){const key=lit,cut=key.lastIndexOf(':'),id=key.slice(0,cut);selectedGPUs.set(id,Number(key.slice(cut+1)));show(id);bayOf(key)?.focus({preventScroll:true});return;}
     if(!button||button.disabled||![grid,chrome,summary].some(part=>part.contains(button)))return;
     if(button.dataset.newJobServer){document.dispatchEvent(new CustomEvent('sg-new-job',{detail:{machine:button.dataset.newJobServer,gpu:Number(button.dataset.newJobGpu)}}));return;}
     if(button.dataset.resourceSelect){if(selected===button.dataset.resourceSelect)fold();else choose(button.dataset.resourceSelect);return;}
@@ -519,8 +495,8 @@ export function resourcesUI(store,{machines,getPage,navigate}){
   // Esc folds the open readings when focus is inside that server's row.
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&selected!==null&&getPage()==='resources'&&row(selected)?.contains(document.activeElement)&&!document.activeElement.closest('details[open]'))fold();});
   // The beams rise again on each visit, never on a refresh.
-  document.addEventListener('gpuq-route-entered',event=>{const arc=event.detail?.next==='resources'&&summary.querySelector('.resource-arc');if(arc){arc.classList.remove('rise');arc.getBoundingClientRect();arc.classList.add('rise');}});
+  document.addEventListener('gpuq-route-entered',event=>{const sky=event.detail?.next==='resources'&&summary.querySelector('.hero-plots');if(sky){sky.classList.remove('rise');sky.getBoundingClientRect();sky.classList.add('rise');}});
   document.addEventListener('gpuq-open-resource',event=>{if(event.detail?.userId!==store.principal?.userId||getPage()!=='resources')return;if(Number.isSafeInteger(event.detail.gpu))selectedGPUs.set(event.detail.machine,event.detail.gpu);show(event.detail.machine);});
-  store.onAuthChange(()=>{grid.replaceChildren();summary.hidden=chrome.hidden=true;actor=null;selected=null;metricMode='memory';resourceHTML='';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();});
+  store.onAuthChange(()=>{grid.replaceChildren();summary.hidden=note.hidden=chrome.hidden=true;actor=null;selected=null;metricMode='memory';resourceHTML='';levels.clear();seen.clear();pulse.clear();freeWas='';expanded.clear();selectedGPUs.clear();});
   return render;
 }

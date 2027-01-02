@@ -66,7 +66,7 @@ try{
    await page.locator(`[data-resource-machine="${machines[0].id}"] [data-resource-card="0"]`).click();
    const detail=page.locator('#resource-detail');
    await detail.locator('.resource-redacted-processes').waitFor();
-   assert.deepEqual(await detail.locator('tbody td').allInnerTexts(),['使用中','16384']);
+   assert.deepEqual(await detail.locator('tbody td').allInnerTexts(),['使用中','16.0']);
    assert.match(await detail.locator('.resource-card-metrics').innerText(),/温度\s+61\s+°C/);
    assert.equal(await detail.getByText('PID',{exact:true}).count(),0);
    await noScroll(page);await shot('compute-redacted',false);

@@ -1,0 +1,42 @@
+/* A server drawn from below like an engine section (engine-ui.js): one circle per card, card 0 on top and on clockwise.
+   Free is the only solid white, so the eye lands where work can start; a card in use steps back, mine keeps a thin edge.
+   Dashes are unknown, two bars are paused, a dot is not opened. Places come from JS as --turn and --of. */
+.sb .engine{--size:200px;--bell:calc(var(--size) * min(.215,1.62 / max(4,var(--of,8))));position:relative;flex:none;display:block;width:var(--size);height:var(--size);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line-2)}
+.sb .engine>i{--r:calc(var(--size) * .465 - var(--bell) / 2);position:absolute;left:50%;top:50%;width:var(--bell);height:var(--bell);margin:calc(var(--bell) / -2);display:grid;place-items:center;border-radius:50%;
+  transform:rotate(calc(var(--turn,0) * 1turn)) translateY(calc(-1 * var(--r))) rotate(calc(var(--turn,0) * -1turn));font:400 13px/1 var(--display);font-variant-numeric:tabular-nums;color:var(--engine-word);background:var(--engine-used)}
+.sb :is(.engine,.bells)>i.mine{color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.sb :is(.engine,.bells)>i.free{background:var(--primary-hover);color:var(--on-primary)}
+.sb :is(.engine,.bells)>i.unknown{background:none;border:1.5px dashed var(--ink-3);color:var(--ink-3)}
+.sb :is(.engine,.bells)>i.split{color:var(--ink);background:linear-gradient(90deg,var(--engine-used) 50%,var(--primary-hover) 0);text-shadow:0 0 3px var(--void),0 0 3px var(--void)}
+.sb .engine>i.pause{color:transparent;background:linear-gradient(var(--ink-3),var(--ink-3)) 38% 50%/12% 42% no-repeat,linear-gradient(var(--ink-3),var(--ink-3)) 62% 50%/12% 42% no-repeat;box-shadow:inset 0 0 0 1px var(--ink-4)}
+.sb .engine>i.closed{color:transparent;background:radial-gradient(circle,var(--ink-4) 18%,transparent 20%)}
+.sb .engine>i.lent{box-shadow:inset 0 0 0 2px var(--prep)}
+/* Cards counted in a row, without a server (my quota). */
+.sb .bells{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 220px;min-width:0;padding-bottom:10px}
+.sb .bells>i{flex:none;width:28px;height:28px;border-radius:50%;background:var(--engine-used)}
+.sb .bells>i.over{box-shadow:inset 0 0 0 2px var(--queue)}
+.sb .bells>i.half{background:linear-gradient(90deg,var(--engine-used) 50%,transparent 0)}
+/* One task's own cards on its server: the cards it holds are lit, the rest are only places. */
+.sb .engine>i.held{background:var(--ink);color:var(--on-primary)}
+.sb .engine>i.idle{background:none;box-shadow:inset 0 0 0 1px var(--line-3);color:var(--ink-3)}
+.sb .engine>i::after{content:"";position:absolute;inset:-5px;border-radius:50%;box-shadow:0 0 0 1.5px var(--ink);opacity:0;transition:opacity var(--t-quick) ease-out}
+.sb .engine>i:is(.lit,.aim)::after{opacity:1}
+.sb .engine-centre{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;pointer-events:none}
+.sb .engine-centre b{font:400 calc(var(--size) * .25)/1 var(--display);font-variant-numeric:tabular-nums}
+.sb .engine-centre small{font-size:13px;line-height:1.5;color:var(--ink-2)}
+.sb .engine-centre .none,.sb .engine-centre .none+small,.sb .engine-centre small:only-child{color:var(--ink-3)}
+.sb .engine.small{--size:40px;--bell:7px;box-shadow:none}
+.sb .engine.small>i:is(.unknown,.mine,.lent){border-width:1px;box-shadow:none}
+.sb .engine.small>i.lent{background:var(--prep)}
+.sb .engine.small>i.mine{background:var(--ink-4)}
+.sb .engine.small>i::after{inset:-3px}
+.sb .engine.medium{--size:184px}
+.sb .engine.tile{--size:56px;box-shadow:none}
+@media (prefers-reduced-motion:no-preference){
+  /* Lit the way engines are, in pairs across the circle; the free ones come last and stay brightest. */
+  .sb .rise .engine>i{animation:ignite .42s var(--ease-precise) calc(var(--pair) * 50ms + 120ms) backwards}
+  .sb .rise .engine>i.free{animation-delay:calc(var(--pair) * 60ms + 340ms)}
+  @keyframes ignite{from{opacity:0;transform:rotate(calc(var(--turn) * 1turn)) translateY(calc(-1 * var(--r))) rotate(calc(var(--turn) * -1turn)) scale(.3)}}
+  body:has(#startup-wordmark:not([hidden],.leaving)) .rise .engine>i{animation-play-state:paused}
+}
+@media (prefers-reduced-motion:reduce){.sb .engine>i::after{transition:none}}

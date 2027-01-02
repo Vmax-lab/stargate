@@ -2,7 +2,7 @@ import {quotaLedgerHTML} from './workbench-ui.js';
 import {controlUI} from './control-ui.js';
 import {roomForPage,roomOrder} from './navigation.js';
 import {reducedMotion} from './motion-ui.js';
-import {skyReading,placeSky} from './sky-ui.js';
+import {skyReading} from './sky-ui.js';
 import {installWordmark} from './startup-ui.js';
 import {installFlow,quiet,picture,arm,carried,shutting} from './flow-ui.js';
 import {patch} from './patch-ui.js';
@@ -21,7 +21,7 @@ export function shellUI(store,{navigate,getPage,toast}){
     const page=getPage(),room=roomForPage(page);document.body.dataset.room=room;
     for(const item of nav.querySelectorAll('[data-nav]')){const active=item.dataset.nav===room;item.classList.toggle('active',active);if(active)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');}
     q('[data-shell-action=quota]').hidden=!store.principal;q('.help-links').hidden=true;
-    if(page==='me')patch(q('#me-content'),store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>'),placeSky(q('#me-content'));
+    if(page==='me')patch(q('#me-content'),store.principal?quotaLedgerHTML(store):'<p>登录后查看我的额度。</p>');
     control.update();updateIndicator();
   }
   // Rooms stand side by side in the order of the bar, with the account's own pages at the far right. The old room goes out
@@ -73,15 +73,7 @@ export function shellUI(store,{navigate,getPage,toast}){
   // Tabbing out of a panel closes it.
   document.addEventListener('focusin',event=>{for(const menu of menus())if(!menu.contains(event.target))menu.open=false;});
   function sky(){const reading=skyReading();q('#sky-utc').textContent=reading.utc;q('#sky-utc').dateTime=new Date().toISOString();q('#sky-moon-label').textContent=reading.moon;q('#sky-moon-path').setAttribute('d',reading.path);q('#sky-mars').textContent=reading.mars;}
-  // Where the light stands on the horizon (resources.css): it crosses the page from left to right between 6:00 and
-  // 18:00 of the visitor's clock, and at night a dimmer glow passes back behind the planet.
-  let sunMinute=-1;
-  function sun(now=new Date()){
-    const minute=now.getHours()*60+now.getMinutes();if(minute===sunMinute)return;sunMinute=minute;
-    const turn=((minute/60-6+24)%24)/12,day=turn<=1;
-    document.body.style.setProperty('--sun',(.08+.84*(day?turn:2-turn)).toFixed(4));document.body.style.setProperty('--day',(day?Math.sin(Math.PI*turn):0).toFixed(3));
-  }
-  sun();sky();setInterval(()=>{if(!document.hidden){sky();sun();}},1000);
+  sky();setInterval(()=>{if(!document.hidden)sky();},1000);
   addEventListener('scroll',()=>q('#app-topbar')?.classList.toggle('scrolled',scrollY>4),{passive:true});
   installWordmark();installFlow();
   // An answer from the server may change the page, so places are noted before anyone hears of it.

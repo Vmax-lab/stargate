@@ -8,7 +8,6 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=stargate-2">
   <link rel="stylesheet" href="/fonts.css" />
   <link rel="stylesheet" href="/starbase-tokens.css" />
-  <link rel="stylesheet" href="/sky.css" />
   <link rel="stylesheet" href="/login.css" />
   <script src="/runtime.js"></script>
   <script type="module" src="/login.js"></script>
@@ -26,6 +25,6 @@
     </form>
     <button type="button" id="switch">用邀请码注册</button>
   </main>
-  <div class="horizon sky-view" aria-hidden="true"><div class="sky-limb"></div></div>
+  <picture class="ground" aria-hidden="true"><source media="(max-aspect-ratio: 62/100)" type="image/avif" srcset="/sky/limb-tall.avif"><source type="image/avif" srcset="/sky/limb.avif"><img src="/sky/limb.webp" alt="" width="2560" height="1703" decoding="async" fetchpriority="high"></picture>
 </body>
 </html>

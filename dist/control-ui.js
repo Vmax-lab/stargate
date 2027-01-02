@@ -83,7 +83,7 @@ export function controlUI(store,{navigate,toast,openSubmit,openJob}){
     if(!store.principal)return;
     if(dialog.open){q('#control-command').focus();return;}
     returnFocus=document.activeElement;commands=baseCommands();cursor=0;actor=store.principal?.userId;
-    content.innerHTML='<div class="palette-head"><label class="sr-only" id="mission-control-title" for="control-command">搜索与命令</label><input id="control-command" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="control-suggestions" autocomplete="off" placeholder="搜索项目、任务、数据集或动作…"><button type="button" data-control-close aria-label="关闭命令面板">Esc</button></div><div id="control-suggestions" role="listbox" aria-label="搜索结果"></div><p id="palette-status" class="palette-footer"></p>';
+    content.innerHTML='<div class="palette-head"><label class="sr-only" id="mission-control-title" for="control-command">搜索与命令</label><input id="control-command" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="control-suggestions" autocomplete="off" placeholder="搜索项目、任务、数据集"><button type="button" class="jr-x" data-control-close aria-label="关闭命令面板">✕</button></div><div id="control-suggestions" role="listbox" aria-label="搜索结果"></div><p id="palette-status" class="palette-footer"></p>';
     dialog.showModal();render();q('#control-command').focus();
     void readCatalog();
   }

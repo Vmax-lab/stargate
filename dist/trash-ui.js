@@ -6,6 +6,7 @@ export function createTrashUI({call,getContext,changed=()=>{},toast=()=>{}}){
   const element=document.createElement('details');element.className='project-trash';
   element.innerHTML='<summary>回收站（7 天内可恢复）</summary><button type="button" class="button quiet" data-trash-refresh>刷新</button><div data-trash-items></div><p data-trash-status role="status"></p>';
   const q=s=>element.querySelector(s);let identity='',turn=0;
+  const refreshButton=q('[data-trash-refresh]');
   const status=text=>{q('[data-trash-status]').textContent=text;};
   async function load(){
     const context=getContext(),token=++turn;if(!context.machine||!context.enabled)return;
@@ -31,7 +32,7 @@ export function createTrashUI({call,getContext,changed=()=>{},toast=()=>{}}){
       status(result.items?.length?'':'回收站为空。');
     }catch(error){if(token===turn){status(error.message);toast(error.message);}}
   }
-  q('[data-trash-refresh]').addEventListener('click',()=>void load());
+  refreshButton.addEventListener('click',()=>void load());
   element.addEventListener('toggle',()=>{if(element.open)void load();});
-  return {element,load,update(){const c=getContext(),next=JSON.stringify([c.owner,c.machine,c.enabled]);if(next!==identity){identity=next;turn++;q('[data-trash-items]').replaceChildren();status('');if(element.open)void load();}q('[data-trash-refresh]').disabled=!c.enabled;}};
+  return {element,load,update(){const c=getContext(),next=JSON.stringify([c.owner,c.machine,c.enabled]);if(next!==identity){identity=next;turn++;q('[data-trash-items]').replaceChildren();status('');if(element.open)void load();}refreshButton.disabled=!c.enabled;}};
 }

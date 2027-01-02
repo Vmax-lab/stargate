@@ -17,5 +17,6 @@ export function transferBytes(value){
   if(bytes<1024)return bytes.toLocaleString('en-US')+' B';
   if(bytes<1024**2)return (bytes/1024).toFixed(1)+' KiB';
   if(bytes<1024**3)return (bytes/1024**2).toFixed(1)+' MiB';
-  return (bytes/1024**3).toFixed(2)+' GiB';
+  if(bytes<1024**4)return (bytes/1024**3).toFixed(2)+' GiB';
+  return (bytes/1024**4).toFixed(2)+' TiB';
 }

@@ -28,7 +28,7 @@ try{
     const data={machines,principal:{userId:'member-a',role},users:[{id:'member-a',role,enabled:true,limits:{'fixture-node-eight':1,'fixture-node-six':1},total:0}],jobs:[training(own,'member-a',1500),training(peer,'member-b',null)],gpuq:{stale:false,checkedAt:'2026-10-15T18:00:00Z',hosts:machines.map(host)}};
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());assert.equal(url.origin,origin);
-      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',headers:{'Content-Security-Policy':"style-src 'self'"},body:`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${['fonts.css','starbase.css','shell.css','workbench.css','maintenance-experience.css','sky.css','resources.css','portal-shell.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}</head><body class="sb"><main id="main-content"><div class="heading-actions"></div><section id="page-resources"><span id="resource-summary"></span><p id="monitor-status"></p><div id="machine-grid"></div></section></main><script type="module">
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',headers:{'Content-Security-Policy':"style-src 'self'"},body:`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${['fonts.css','starbase.css','shell.css','workbench.css','maintenance-experience.css','engine.css','resources.css','portal-shell.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}</head><body class="sb"><main id="main-content"><div class="page-heading"><div><h1 id="page-title">算力</h1></div><div class="heading-actions"></div></div><section id="page-resources"><span id="resource-summary"></span><p id="monitor-status"></p><div id="machine-grid"></div></section></main><script type="module">
         import {resourcesUI} from '/resources-ui.js';
         const fixture=${JSON.stringify(data)};let room='resources',auth;
         const store={principal:fixture.principal,users:fixture.users,jobs:fixture.jobs,production:true,data:{gpuq:fixture.gpuq},usage:()=>0,onAuthChange:callback=>{auth=callback;}};
@@ -74,7 +74,7 @@ try{
       assert.deepEqual(await counts(),admin?['8','6','1','2']:['8','6','0','2']);assert.equal(/不含|读不到）/.test(await page.locator('body').innerText()),false,'an offline server adds no caveat to the totals');
       assert.equal(await page.locator('.resource-disks .resource-disk.unknown').count(),2);assert.doesNotMatch(await page.locator('.resource-disks').innerText(),/空间不足|0\.0/);
       await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
-      const targets=await page.locator('#machine-grid button,#machine-grid summary,.resource-chrome button,.resource-chrome summary,.resource-summary summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:node.getAttribute('aria-label')||node.textContent,width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
+      const targets=await page.locator('#machine-grid button,#machine-grid summary,.resource-chrome button,.resource-chrome summary,.hero-note summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:node.getAttribute('aria-label')||node.textContent,width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
       assert.ok(targets.every(r=>r.width>=43.99&&r.height>=43.99),JSON.stringify(targets.filter(r=>r.width<43.99||r.height<43.99)));
       assert.equal(await overflow(),false);
       assert.equal(await page.locator(`${EIGHT} .resource-tower-bar.unknown`).count(),1);
@@ -109,7 +109,7 @@ try{
           assert.equal(await page.locator('#resource-detail progress').count(),0);assert.doesNotMatch(text,/预计剩余/);
           if(scenario==='unreported'||scenario==='invalid')assert.match(text,/进度未上报/);
           if(scenario==='stalled')assert.match(text,/进度停滞（训练上报超时）/);
-          if(scenario==='expired')assert.match(text,/进度快照已过期（节点核验未更新）/);
+          if(scenario==='expired')assert.match(text,/进度快照已过期（服务器核验未更新）/);
         }
         assert.equal(await overflow(),false);
       }
@@ -139,14 +139,14 @@ try{
         migSlices:[{card:5,memoryTotalMiB:42375,memoryUsedMiB:900,jobId:'own-job',state:'busy'},{card:5,memoryTotalMiB:42375,memoryUsedMiB:0,jobId:null,state:'free'}]};
         for(const host of sample.hosts)for(const gpu of host.gpus)gpu.processesAvailable=true;window.store.data.gpuq=sample;window.refresh();});
       assert.match(await detail.innerText(),/切片 1\/2 在用（每片约 41 GiB）/);
-      assert.equal(await page.locator('[data-summary-note="free"]').textContent(),'另有半卡 1 个');
+      assert.equal(await page.locator('[data-summary-note="free"]').textContent(),'最多在 fixture-node-eight，5 张 · 另有半卡 1 个');
       assert.equal(await overflow(),false);
       await page.screenshot({path:join(shots,`compute-${role}-${width}-slices.png`),animations:'disabled'});
       await page.keyboard.press('Escape');await detail.waitFor({state:'detached'});
       await page.evaluate(()=>{window.store.data.gpuq=window.fixture.gpuq;window.refresh();});
       await page.locator('[data-resource-select="fixture-node-unknown"]').click();assert.equal(await page.locator(`${UNKNOWN} .resource-tower-bar.unknown`).count(),1);assert.match(await page.locator('.resource-disks').innerText(),/未知/);
       await detail.waitFor();await page.evaluate(()=>window.leave());
-      assert.equal(await page.locator('.resource-chrome').isHidden(),true);assert.equal(await page.locator('.resource-summary').isHidden(),true);
+      assert.equal(await page.locator('.resource-chrome').isHidden(),true);assert.equal(await page.locator('.hero').isHidden(),true);
       await page.evaluate(()=>window.logout());assert.equal(await page.locator('#machine-grid').textContent(),'');
       assert.deepEqual(errors,[]);console.log(`compute ${role} ${width} PASS`);
     }finally{await context.close();}

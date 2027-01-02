@@ -118,10 +118,10 @@ try{
   if(motion==='reduce')assert.deepEqual(moves,[],'reduced motion: no transitions');
   else{assert.ok(moves.length>0,'transitions present');assert.deepEqual([...new Set(moves)].filter(name=>!['transform','scale','opacity','visibility'].includes(name)),[],'only transform/opacity move');}
   for(const target of ['#jr-command','#jr-project','#jr-output-storage','.jr-actions .jr-btn.ghost','.jr-actions .jr-btn.primary'])
-    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'6px',target);
-  // No corner over 8px (the radius tokens' cap, the v3 overlay corner; only the status dot is round) and no blur on the sheet or behind it.
+    assert.equal(await sheet.locator(target).evaluate(n=>getComputedStyle(n).borderRadius),'2px',target);
+  // No corner over 3px (the radius tokens' cap; only the status dot is round) and no blur on the sheet or behind it.
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *:not(.jr-launch-dot)')].filter(node=>{const style=getComputedStyle(node);
-    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>8);}).map(node=>node.className)),[],'radii at most 8px');
+    return ['borderTopLeftRadius','borderTopRightRadius','borderBottomLeftRadius','borderBottomRightRadius'].some(key=>parseFloat(style[key])>3);}).map(node=>node.className)),[],'radii at most 3px');
   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.jr-sheet.on,.jr-sheet.on *,.jr-scrim.on')].map(node=>getComputedStyle(node)).filter(style=>/blur/.test(style.backdropFilter+style.filter)).length),0,'no blur');
   await noSideways();
   // Picking cards sets the count; a busy card is said to queue, an unknown one may queue.
@@ -140,7 +140,10 @@ try{
   assert.equal(calls.some(call=>call.op==='jobs.submit'),false);
   assert.equal(await sheet.locator('#jr-output-storage').inputValue(),'workspace');
   await sheet.locator('#jr-output-storage').selectOption('archive');
-  await sheet.locator('[data-step="-1"]').click();await submit.click();await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));
+  await sheet.locator('[data-step="-1"]').click();await submit.click();
+  // The countdown stands for an accepted task: it comes after the submission, and not at all with reduced motion.
+  if(motion!=='reduce'){await sheet.locator('.jr-count').waitFor();assert.equal(calls.filter(call=>call.op==='jobs.submit').length,1);}
+  await page.waitForFunction(()=>!document.querySelector('.jr-sheet.on'));if(motion==='reduce')assert.equal(await page.locator('.jr-count').count(),0);
   const sent=calls.find(call=>call.op==='jobs.submit').args;
   assert.equal(sent.outputStorage,'archive');
   assert.equal(sent.dingtalk,true);assert.equal(sent.machine,'node-a');assert.equal(sent.cards,2);assert.match(JSON.stringify(sent.placement),/5.*6/);
@@ -220,7 +223,7 @@ try{
   await page.reload();await page.locator('#jobs-new').click();await cpu.waitFor();await empty();
   await cpu.scrollIntoViewIfNeeded();await noSideways();
   if(process.env.UI_SCREENSHOTS)await page.screenshot({path:join(shots,'unselected-'+width+'-'+motion+'.png'),animations:'disabled'});
-  await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();
+  await cpu.click();await submit.click();await error.filter({hasText:'提交结果未知'}).waitFor();assert.equal(await sheet.locator('.jr-count').count(),0);
   await submit.click();await sheet.waitFor({state:'hidden'});
   const attempts=calls.filter(c=>c.op==='jobs.submit').slice(-2);
   assert.deepEqual(attempts[0].args,attempts[1].args);assert.equal(attempts[0].args.dingtalk,undefined);

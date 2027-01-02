@@ -1,8 +1,10 @@
 /* Sign-in page: the same tokens as the app (starbase-tokens.css), one narrow column. */
-/* The ground is the planet every page shares (sky.css), its limb at the same height as the opening leaves it: its top at
-   half the window plus 144px. The page stands above it and pushes it down when it needs more room. */
+/* The ground is the photograph the opening shows (splash.css), at the same size and place, so signing in leads into it. The
+   page stands in the dark above the limb and pushes it down when it needs more room. */
 html{background:var(--bg)}
-.sb{min-height:100vh;min-height:100svh;margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(calc(50svh + 96px),auto) minmax(140px,1fr);overflow-x:hidden}
+.sb{min-height:100vh;min-height:100svh;margin:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(59vh,auto) 41vh;overflow-x:hidden}
+.ground{position:relative;display:block;overflow:hidden;pointer-events:none}
+.ground img{position:absolute;left:0;bottom:0;width:100%;height:100vh;object-fit:cover;object-position:50% 63.3%}
 .sb [hidden]{display:none!important}
 .wordmark{display:block;height:auto;aspect-ratio:9753/711;fill:var(--ink)}
 main{align-self:center;justify-self:center;box-sizing:border-box;width:100%;max-width:388px;padding:max(var(--s-10),env(safe-area-inset-top)) max(var(--s-6),env(safe-area-inset-right)) var(--s-8) max(var(--s-6),env(safe-area-inset-left))}

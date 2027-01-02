@@ -8,6 +8,6 @@
 .so-sites b{font-weight:var(--w-med);color:var(--ink)}
 .so-sites span{margin-left:auto;color:var(--ink-2);font-size:var(--fs-meta)}
 /* 亮着是还登录，空框是已退出，斜纹是无法确认 */
-.so-sites i{flex:none;width:4px;height:20px;background:var(--limb-1)}
+.so-sites i{flex:none;width:4px;height:20px;background:var(--ink)}
 .so-sites i[data-state=done]{background:none;box-shadow:inset 0 0 0 1px var(--line-3)}
 .so-sites i[data-state=unknown]{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}

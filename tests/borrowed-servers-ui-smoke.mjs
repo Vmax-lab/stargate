@@ -70,7 +70,7 @@ try{
   const compute=[await page.locator('.page-heading').innerText(),await page.locator('#page-resources').innerText()].join('\n');
   for(const word of [team.id,'其他团队','借用'])assert.equal(compute.includes(word),false,word+' is on the compute page');
   assert.equal(await page.locator('#page-eyebrow').innerText(),'1 台服务器');
-  assert.deepEqual([await page.locator('[data-summary="free"]').innerText(),await page.locator('[data-summary-note="free"]').innerText(),await page.locator('[data-summary-excluded]').innerText()],[String(own.cards),'','']);
+  assert.deepEqual([await page.locator('[data-summary="free"]').innerText(),await page.locator('[data-summary-note="free"]').innerText(),await page.locator('[data-summary-excluded]').innerText()],[String(own.cards),'都在 '+own.id,'']);
   await noScroll(page);await shot('compute');
   // 项目: the server picker keeps it in its own group.
   await page.locator('[data-nav=work]').click();await page.locator('#pr-name').waitFor();
@@ -130,18 +130,17 @@ try{
   // 传输: a copy to the team's server stays in the list; the form still offers that server, in its own group.
   await page.locator('#page-datasets .data-room-tabs a[href="#datasets/transfers"]').click();await page.locator('[data-transfer-id=copy-1]').waitFor();
   assert.match(await page.locator('[data-transfer-id=copy-1]').innerText(),new RegExp(own.id+' → '+team.id));
-  assert.deepEqual(await page.locator('.tr-sky .sky-names li').evaluateAll(rows=>rows.map(row=>row.dataset.key)),[own.id]);
   assert.deepEqual(await page.locator('[name=transfer-machine] optgroup[label="其他团队（借用）"] option').evaluateAll(rows=>rows.map(row=>row.value)),[team.id]);
   await noScroll(page);await shot('transfers');
   // 管理: our own servers stand there; 维护模式 still lists both.
-  await page.evaluate(()=>{location.hash='#admin/maintenance';});await page.locator('.adm-sky .sky-names li').first().waitFor();
-  assert.deepEqual(await page.locator('.adm-sky .sky-names li').evaluateAll(rows=>rows.map(row=>row.dataset.key)),[own.id]);
+  await page.evaluate(()=>{location.hash='#admin/maintenance';});await page.locator('.adm-fleet li').first().waitFor();
+  assert.deepEqual(await page.locator('.adm-fleet li').evaluateAll(rows=>rows.map(row=>row.dataset.key)),[own.id]);
   assert.equal(await page.locator(`[data-adm-scope="${team.id}"]`).count(),1);await noScroll(page);await shot('admin');
-  // 项目: the server a project runs on stands on the horizon when it is ours, and only then.
-  await page.locator('[data-nav=work]').click();await page.locator('#page-work .sky-limb').waitFor({state:'attached'});
-  for(const [machine,marks] of [[own.id,1],[team.id,0]]){
+  // 项目: the server a project runs on is drawn card by card when it is ours, and only then.
+  await page.locator('[data-nav=work]').click();await page.locator('.pr-engine').waitFor({state:'attached'});
+  for(const [machine,marks] of [[own.id,own.cards],[team.id,0]]){
    await page.evaluate(({machine,userId})=>document.dispatchEvent(new CustomEvent('gpuq-open-project',{detail:{userId,authGeneration:0,machine,project:'vision',ownerId:userId}})),{machine,userId});
-   await page.locator('#pr-srv').filter({hasText:machine}).waitFor({state:'attached'});assert.equal(await page.locator('.pr-sky .sky-arc i').count(),marks,machine);
+   await page.locator('#pr-srv').filter({hasText:machine}).waitFor({state:'attached'});assert.equal(await page.locator('.pr-engine i').count(),marks,machine);
   }
   // 只剩借用的服务器: the data page has no server to show and says so; it can still be borrowed from the other pages.
   state.machines=[{...team,borrowed:true}];await page.evaluate(()=>{location.hash='#datasets';});await page.reload();await page.locator('.dr-none').filter({hasText:'还没有开通服务器'}).waitFor();

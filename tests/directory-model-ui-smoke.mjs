@@ -126,7 +126,7 @@ try{
     assert.equal(await cmd(),'');assert.equal(await train.locator('#copy-submit-command').isDisabled(),true);
   };
   await openTraining();await noChoice();
-  const radius=process.env.AISPACE_THEME==='1'?'3px':'6px'; // The opt-in test layout supplies its own radius.
+  const radius=process.env.AISPACE_THEME==='1'?'3px':'2px'; // The opt-in test layout supplies its own radius.
   assert.deepEqual(await launch.evaluate(n=>[n.offsetHeight,getComputedStyle(n).borderRadius,getComputedStyle(n).opacity]),[44,radius,'1']);
   if(width<760)assert.ok(await cpu.evaluate(n=>n.labels[0].offsetHeight>=43.99));
   await train.locator('[name=name]').press('Enter');
@@ -411,10 +411,8 @@ try{
   assert.deepEqual(await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>[row.dataset.site,row.getAttribute('href'),row.getAttribute('aria-current')])),[['portal',identityOrigin+'/?from=amax',null],['amax','#resources','page'],['mission',identityOrigin+'/account?from=amax#mission',null]]);
   assert.ok((await page.locator('#sites a').evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height))).every(height=>height>=43.99),'every site is a full touch target');
   await page.locator('#sites [aria-current]').click();assert.equal(await page.locator('#account-menu').getAttribute('open'),null,'the current site only closes the panel');
-  await page.keyboard.press('Enter');assert.ok(await page.locator('#sites [data-site=portal]').isVisible());// Walking to another site takes a moment; Esc meanwhile stays here, with the panel open and the keyboard where it was.
-  await page.emulateMedia({reducedMotion:'no-preference'});await page.locator('#sites [data-site=portal] img').evaluate(picture=>picture.decode());await page.locator('#sites [data-site=portal]').focus();await page.evaluate(()=>{document.activeElement.click();const walking=document.querySelectorAll('.walk').length;document.querySelector('.walk')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));if(walking!==1)throw Error('no walk');});
-  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('.walk').length,document.activeElement.dataset.site,document.querySelector('#account-menu').open]),[0,'portal',true]);await page.waitForTimeout(450);assert.equal(await page.locator('#account-menu').evaluate(menu=>menu.open),true,'and nothing is opened later');
-  await page.emulateMedia({reducedMotion:'reduce'});await page.keyboard.press('Escape');assert.ok(await page.locator('#account-menu-toggle').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
+  await page.keyboard.press('Enter');assert.ok(await page.locator('#sites [data-site=portal]').isVisible());
+  await page.keyboard.press('Escape');assert.ok(await page.locator('#account-menu-toggle').evaluate(node=>node===document.activeElement&&!node.parentElement.open));
   await page.locator('#account-menu-toggle').click();
   assert.equal(await page.locator('#pass-scope').textContent(),'只退出 STARGATE，其他网站已有的登录不受影响。');
   await page.locator('#switch-account').click();await page.waitForURL(origin+'/signed-out.html');assert.equal(calls.filter(row=>row.op==='logout').length,1);

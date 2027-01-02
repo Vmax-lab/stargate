@@ -8,9 +8,9 @@ import {infoHTML} from './workbench-ui.js';
 import {patch} from './patch-ui.js';
 import {identityPortalLink,ownAccounts,accountButtons,inviteLine,accountClick} from './team-accounts-ui.js';
 import {bring} from './flow-ui.js';
-import {resourceServerView} from './resources-ui.js';
+import {resourceServerView,serverEngine,serverWord} from './resources-ui.js';
 import {maintenanceFor} from './maintenance-state.js';
-import {SKY_PLACES,showPlaces} from './sky-ui.js';
+import {placeEngines} from './engine-ui.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pending=u=>u.enabled&&u.role!=='admin'&&!u.approvedAt&&u.total===0;
 const roleLabel=u=>!u.enabled?'已停用':u.role==='admin'?'管理员':pending(u)?'待审批':'成员';
@@ -20,7 +20,7 @@ const when=value=>{const date=new Date(value);return Number.isFinite(date.getTim
 export function adminRoomUI(store,{machines,refresh}){
   // Another team's server is borrowed by administrators only; members are never granted it.
   const own=()=>machines.filter(m=>!m.borrowed);
-  let memberSheet=null,sky=null;
+  let memberSheet=null,fleet=null;
   const changed=async ctx=>{await store.call('state',{}, {signal:ctx.signal});if(!ctx.signal.aborted)await refresh();};
   const capacity=()=>own().reduce((sum,m)=>sum+(m.cards||0),0);
   const sheetHead=(eyebrow,title)=>`<div class="pr-sheet-head"><div><div class="page-eyebrow">${eyebrow}</div><div class="pr-sheet-title">${title}</div></div><button type="button" class="jr-x" data-sheet-close aria-label="关闭">✕</button></div>`;
@@ -72,7 +72,7 @@ export function adminRoomUI(store,{machines,refresh}){
       sheet.innerHTML=`<div class="pr-sheet-in">${sheetHead('服务器额度',esc(draft.name||draft.username))}
         <div class="adm-limits">${own().map(m=>`<label class="adm-limit"><input type="checkbox" data-adm-machine="${esc(m.id)}" ${draft.limits[m.id]?'checked':''}><span class="adm-name">${esc(m.id)}</span><span class="adm-sub">${m.cards} × ${esc(m.model||'')}</span><span class="adm-limit-n">最多 <input class="jr-input adm-num" type="number" min="1" max="${m.cards}" data-adm-limit="${esc(m.id)}" value="${draft.limits[m.id]||m.cards}" ${draft.limits[m.id]?'':'disabled'}> / ${m.cards} 张</span></label>`).join('')}</div>
         <label class="adm-total"><span>同时最多用卡（所有服务器加起来）</span><input class="jr-input adm-num" type="number" min="0" max="${capacity()}" data-adm-total value="${draft.total}"> / ${capacity()} 张</label>
-        <p class="adm-hint">每台上限与同时总上限一起生效。已派发到节点的任务占额度；超出额度的任务留在平台等待，不占额度。</p>
+        <p class="adm-hint">每台上限与同时总上限一起生效。已派发到服务器的任务占额度；超出额度的任务留在平台等待，不占额度。</p>
         <p class="jr-error" data-adm-error role="alert" hidden></p>
         <div class="jr-actions"><button type="button" class="jr-btn ghost" data-sheet-close>取消</button><button type="button" class="jr-btn primary" data-adm-save>${pending(user)?'批准授权':'保存'}</button></div></div>`;
       const error=sheet.querySelector('[data-adm-error]');
@@ -112,15 +112,18 @@ export function adminRoomUI(store,{machines,refresh}){
     },{signal:ctx.signal});
     const loadInvite=async()=>{invite=(await store.call('invites.list')).code;if(!ctx.signal.aborted)render();};
     if(ownAccounts())loadInvite().catch(error=>ctx.toast(error.message));
-    // What waits for an administrator, on the horizon: people without a quota at the left, then every server of ours, lit while it
-    // takes new tasks, two bars while it is under maintenance, dotted while it does not answer.
-    sky=document.createElement('div');sky.className='sky-view stands adm-sky';sky.innerHTML=SKY_PLACES;document.querySelector('#admin-frame').prepend(sky);
-    const showSky=()=>{
-      const waiting=store.users.filter(pending).length,view=machine=>resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production});
-      showPlaces(sky,[...(waiting?[{key:'pending',name:`待审批 ${waiting}`,state:'wait',count:waiting,apart:true}]:[]),...own().map(machine=>{const paused=maintenanceFor(store.data?.operationalMaintenance,machine.id),known=view(machine).fresh;return {key:machine.id,name:machine.id,state:paused?'closed':known?'station':'unknown',note:paused?'维护中':known?'':'未知',flag:paused?'维护':known?'':'未知'};})],patch,'台');
+    // What waits for an administrator: people without a quota, then every server of ours, card by card, with a word for one
+    // that is under maintenance or does not answer.
+    fleet=document.createElement('ul');fleet.className='adm-fleet rise';document.querySelector('#admin-frame').prepend(fleet);
+    const showFleet=()=>{
+      const waiting=store.users.filter(pending).length,none=new Set();
+      patch(fleet,(waiting?`<li class="adm-waiting" data-key="pending"><b>${waiting}</b><span>待审批</span></li>`:'')+own().map(machine=>{
+        const view=resourceServerView(machine,{snapshot:store.data?.gpuq,production:store.production,maintenance:store.data?.operationalMaintenance}),word=serverWord(view,none);
+        return `<li data-key="${esc(machine.id)}">${serverEngine(view,none,{size:'tile'})}<span class="adm-fleet-n" title="${esc(machine.id)}">${esc(machine.id.replace(/^amax-/,''))}</span><small${/^空闲/.test(word)?'':' class="off"'}>${esc(word.replace(/^‖ 维护$/,'维护中'))}</small></li>`;}).join(''));
+      placeEngines(fleet);
     };
-    ctx.subscribe(()=>{render();showSky();});
-  },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;sky?.remove();sky=null;}});
+    ctx.subscribe(()=>{render();showFleet();});
+  },unmount(){memberSheet?.close();memberSheet?.remove();memberSheet=null;fleet?.remove();fleet=null;}});
 
   // 维护模式
   registerAdminSection({id:'maintenance',title:'维护模式',order:20,mount(el,ctx){

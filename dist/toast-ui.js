@@ -17,7 +17,8 @@ export function toastPosition(target){
     // Already up and over nothing: it stays where it is being read, whatever opened or closed around it.
     const now=[parseFloat(target.style.left),parseFloat(target.style.top)];
     if(stay&&now.every(Number.isFinite)&&now[0]>=0&&now[0]+box.width<=innerWidth&&now[1]+box.height<=ceiling-gap&&clear(...now))return;
-    const positions=[ceiling-gap-box.height,...blockers.map(rect=>rect.top-gap-box.height)].filter(y=>y>=edge&&y+box.height<=ceiling-gap).sort((a,b)=>b-a);
+    // Whole pixels: a fraction comes back from the style rounded, and would read as touching what it stands over.
+    const positions=[ceiling-gap-box.height,...blockers.map(rect=>rect.top-gap-box.height)].map(Math.floor).filter(y=>y>=edge&&y+box.height<=ceiling-gap).sort((a,b)=>b-a);
     let point={x:innerWidth-edge-box.width,y:edge};
     // Centered first, as in the approved design; then the right and left edges.
     outer:for(const y of positions)for(const x of [(innerWidth-box.width)/2,innerWidth-edge-box.width,edge]){

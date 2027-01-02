@@ -20,8 +20,8 @@ import {patch} from './patch-ui.js';
 import {arm,bring} from './flow-ui.js';
 import {createTaskNotesUI} from './task-notes-ui.js';
 import {maintenanceFor,maintenanceTime,maintenanceInfoHTML} from './maintenance-state.js';
-import {resourceServerView} from './resources-ui.js';
-import {skyBand,skyMark} from './sky-ui.js';
+import {resourceServerView,serverEngine} from './resources-ui.js';
+import {placeEngines} from './engine-ui.js';
 const uuidPattern=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export function trainingUnavailable(snapshot,hosts=[]){
   return snapshot?.stale===false&&hosts.length>0&&hosts.every(host=>host.reachable===false||host.gpuq?.connected===false||host.gpuq?.observeOnly===true||host.gpuq?.health==='degraded');
@@ -215,7 +215,7 @@ export function executionUI(store,refresh,toast){
     for(const id of ['terminal-open'])query('#'+id).classList.remove('primary');
     const train=section.querySelector('#train-form'),panel=train.closest('details');panel.id='train-panel';panel.querySelector('summary').hidden=true;
     submitDialog=document.createElement('dialog');submitDialog.id='work-submit';submitDialog.className='work-sheet submit-sheet';submitDialog.setAttribute('aria-labelledby','submit-title');
-    submitDialog.innerHTML='<header class="sheet-header glass"><div><p id="submit-context" class="mono"></p><h2 id="submit-title">提交训练</h2></div><button class="button quiet" type="button" id="close-submit" aria-label="关闭提交抽屉">关闭</button></header>';
+    submitDialog.innerHTML='<header class="sheet-header glass"><div><p id="submit-context" class="mono"></p><h2 id="submit-title">提交训练</h2></div><button type="button" class="jr-x" id="close-submit" aria-label="关闭提交抽屉">✕</button></header>';
     submitDialog.append(panel);document.body.append(submitDialog);
     train.addEventListener('keydown',event=>{
       if(event.key==='Enter'&&!event.isComposing&&event.target.matches('input:not([type=checkbox])')&&trainingCards()===null){
@@ -241,8 +241,8 @@ export function executionUI(store,refresh,toast){
       +'<div class="pr-pane" data-pp="term"><div id="project-terminal-host"></div></div><div class="pr-pane" data-pp="files" hidden></div><div class="pr-pane" data-pp="settings" hidden></div>'
       +'<dialog class="pr-sheet" id="pr-switch-sheet" aria-labelledby="pr-switch-title"><div class="pr-sheet-in"><div class="pr-sheet-head"><div><div class="page-eyebrow">切换项目</div><div class="pr-sheet-title" id="pr-switch-title">选择服务器和项目</div></div><button type="button" class="jr-x" id="pr-switch-close" aria-label="关闭">✕</button></div><p class="pr-usable" id="pr-usable" hidden></p></div></dialog>';
     const pane=key=>room.querySelector(`[data-pp=${key}]`),sheet=room.querySelector('#pr-switch-sheet'),files=query('#workspace-files');
-    // Before a terminal is open this project's server stands on the horizon; the terminal then takes the whole pane.
-    pane('term').prepend(query('.personal-terminal'));pane('term').insertAdjacentHTML('afterbegin',`<div class="sky-view pr-sky">${skyBand()}</div>`);
+    // Before a terminal is open the pane shows the project's server, card by card; the terminal then takes all of it.
+    pane('term').prepend(query('.personal-terminal'));pane('term').querySelector('.personal-terminal').insertAdjacentHTML('afterbegin','<div class="pr-engine rise" aria-hidden="true"></div>');
     // Terminal header as in the approved design: where it runs, then plain links.
     pane('term').querySelector('#terminal-open').textContent='连接终端';pane('term').querySelector('#terminal-reconnect').textContent='重新连接';
     files.open=true;files.querySelector('summary').hidden=true;pane('files').append(files);
@@ -330,7 +330,7 @@ export function executionUI(store,refresh,toast){
     const rows=[['服务器',authorized?machine:'选择已授权服务器',authorized],['额度',quotaReadout.exempt?`不限个人额度 · 已占用 ${quotaReadout.value} 张`:Number.isFinite(quota)?`${used} / ${quota} 张`:'待更新',quotaReadout.exempt||Number.isFinite(quota)],['工作区',project||'默认项目',true],['监控',fresh?'已更新':'待更新',fresh],['数据','直接读取共享 /datasets 目录',true]];
     if(automatic)rows[0]=['训练服务器','自动选择 · 开发仍在 '+machine,authorized];
     const unavailable=trainingUnavailable(store.data?.gpuq,trainingHosts());
-    if(unavailable)rows.unshift(['等待调度','节点状态更新后继续',true]);
+    if(unavailable)rows.unshift(['等待调度','服务器状态更新后继续',true]);
     patch(query('#submit-check-list'),rows.map(([label,text])=>`<li><span class="what">${escape(label)}<small>${escape(text)}</small></span></li>`).join(''));
     const entry=maintenanceFor(store.data?.operationalMaintenance,machine);
     let maintenance=query('#submit-maintenance');if(!maintenance){maintenance=document.createElement('div');maintenance.id='submit-maintenance';query('#train-form .sheet-scroll').prepend(maintenance);}
@@ -438,7 +438,7 @@ export function executionUI(store,refresh,toast){
     const deleteOutputs=query('#workspace-delete-outputs');deleteOutputs.hidden=!output||!deletableResultJob(store,outputSelectionJob());deleteOutputs.disabled=locked||!available;
     const resultCopy=query('#workspace-pull-command');resultCopy.hidden=!output||!resultJob();resultCopy.disabled=!resultFilePath||query('[name=file-path]').value!==resultFilePath||locked||!available;
     if(!output&&query('#workspace-output-files .job-result-file'))query('#workspace-output-files').hidden=true;
-    for(const id of ['workspace-list','workspace-download'])query('#'+id).disabled=!available||locked;
+    for(const id of ['workspace-list','workspace-download','pr-upload-pick'])query('#'+id).disabled=!available||locked;
     query('#workspace-upload').textContent=project&&uploadRecovery?.scope===uploadScope()&&uploadRecovery.keys?.size?'续传原上传':'上传';
     query('#workspace-upload').disabled=!available||locked||output;query('[name=files]').disabled=!available||locked||output;
     query('#workspace-upload').hidden=!!output;query('[name=files]').hidden=!!output;
@@ -459,7 +459,8 @@ export function executionUI(store,refresh,toast){
     const usable=projectMachines(),limits=store.users.find(user=>user.id===actor)?.limits||{},list=query('#pr-usable');
     if(list){query('.pr-room').classList.toggle('pr-none',!usable.length);query('#pr-no-server').hidden=!!usable.length;list.hidden=!usable.length||store.principal.role==='admin';patch(list,'<span>可用服务器</span>'+usable.map(item=>`<span data-key="${escape(item.id)}"><span class="mono">${escape(item.id)}</span> ${escape(limits[item.id])} 张</span>`).join(''));}
     const title=query('#pr-name');if(title){title.textContent=selected?(selected.info.displayName||selected.info.project):usable.length?'选择项目':'还没有开通服务器';query('#pr-srv').textContent=selected?selected.machine.replace(/^amax-/,''):'';const where=query('#personal-terminal-title');if(where)where.textContent=selected?selected.machine.replace(/^amax-/,'')+' · '+selected.info.project:'开发终端';}
-    const arc=query('.pr-sky .sky-arc'),stands=selected&&!borrowedMachine(store,selected.machine);if(arc){const known=stands&&resourceServerView({id:selected.machine},{snapshot:store.data?.gpuq,production:store.production}).fresh;patch(arc,stands?skyMark(maintenanceFor(store.data?.operationalMaintenance,selected.machine)?'closed':known?'station':'unknown',0,'project'):'');}
+    const plot=query('.pr-engine'),server=selected&&!borrowedMachine(store,selected.machine)&&(store.data?.machines||[]).find(row=>row.id===selected.machine);
+    if(plot){patch(plot,server?serverEngine(resourceServerView(server,{snapshot:store.data?.gpuq,production:store.production,maintenance:store.data?.operationalMaintenance}),new Set((store.jobs||[]).filter(job=>job.userId===actor).map(job=>job.id)),{numbers:true}):'');placeEngines(plot);}
     query('[name=workspace-project]').innerHTML=projectSelectHTML(entries.map(entry=>({...entry.info,machine:entry.machine,selectionValue:projectDirectoryValue(entry,entries,machine)})),value,projectManagement?.includeArchived(),projectEnvironmentLabel);
     query('[name=workspace-project]').value=value;
     const info=currentProject(),environment=query('#project-environment');environment.hidden=!info;environment.textContent=info?'OCI 容器':'';
@@ -554,7 +555,7 @@ export function executionUI(store,refresh,toast){
   let listedPath='.';
   function stopFileRead({clear=true}={}){fileReadTurn++;fileReadController?.abort();fileReadController=null;resultFilePath=null;const tree=query('#workspace-output-files');if(tree){tree.removeAttribute('aria-busy');if(clear){tree.hidden=true;tree.replaceChildren();listedPath='.';}}const copy=query('#workspace-pull-command');if(copy)copy.hidden=true;const result=query('#workspace-result');if(result)result.hidden=false;}
   function codeFilesHTML(entries,directory){
-    const size=value=>Number.isSafeInteger(value)&&value>=0?(value>=1024**2?(value/1024**2).toFixed(1)+' MB':value>=1024?(value/1024).toFixed(1)+' KB':value+' B'):'未知';
+    const size=value=>Number.isSafeInteger(value)&&value>=0?(value>=1024**2?(value/1024**2).toFixed(1)+' MiB':value>=1024?(value/1024).toFixed(1)+' KiB':value+' B'):'未知';
     const rows=entries.filter(row=>['file','directory'].includes(row?.type)).map(row=>{const path=directory==='.'?row.name:directory+'/'+row.name,folder=row.type==='directory';
       return `<div class="pr-file" data-path="${escape(path)}"><button type="button" class="pr-file-name mono" data-code-path="${escape(path)}" data-code-type="${folder?'directory':'file'}">${escape(row.name)}${folder?'/':''}</button><span class="pr-file-size">${folder?'目录':size(row.size)}</span>${folder?'<span></span>':`<button type="button" class="pr-file-get" data-code-download="${escape(path)}">下载</button>`}</div>`;});
     if(directory!=='.')rows.unshift(`<div class="pr-file" data-key="up"><button type="button" class="pr-file-name mono" data-code-path="${escape(directory.includes('/')?directory.slice(0,directory.lastIndexOf('/')):'.')}" data-code-type="directory">← 上一级</button><span></span><span></span></div>`);
@@ -739,7 +740,7 @@ export function executionUI(store,refresh,toast){
   projectDialogObserver=new MutationObserver(processProjectDialogChanges);projectDialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
   if(workRoom)new MutationObserver(visibilityChanged).observe(workRoom,{attributes:true,attributeFilter:['hidden']});
   const render=()=>{
-    if(!section){section=document.createElement('section');section.id='execution-workspace';section.className='execution-workspace';document.querySelector('#execution-host').append(section);log=document.createElement('dialog');log.className='job-log-dialog';log.setAttribute('aria-labelledby','job-log-title');log.innerHTML='<div class="modal-head"><h2 id="job-log-title">训练日志 · 最近 200 行</h2><button class="button" id="close-job-log">关闭</button></div><pre></pre>';document.body.append(log);diagnostics.install();}
+    if(!section){section=document.createElement('section');section.id='execution-workspace';section.className='execution-workspace';document.querySelector('#execution-host').append(section);log=document.createElement('dialog');log.className='job-log-dialog';log.setAttribute('aria-labelledby','job-log-title');log.innerHTML='<div class="modal-head"><h2 id="job-log-title">训练日志 · 最近 200 行</h2><button type="button" class="jr-x" id="close-job-log" aria-label="关闭">✕</button></div><pre></pre>';document.body.append(log);diagnostics.install();}
     diagnostics.sync();mission.sync();renderReceipt();section.hidden=!store.principal;if(section.hidden){diagnostics.reset();submitDialog?.close();settingsDialog?.close();submitReceipt=null;parsedTarget=null;acceptedDraft=false;actor=null;machine='';project='';catalog=[];catalogError='';epoch++;section.innerHTML='';notifyContext();return;}
     if(actor!==store.principal.userId){
       diagnostics.reset();
@@ -804,6 +805,6 @@ export function nativeOwnerLabel(job){
 export function taskIdentityHTML(job){
   if(job.source==='borrowed')return `<strong>${escape(job.name)}</strong> <small>借用 · ${escape(job.submitter.name)}</small>`;
   const nativeOwner=nativeOwnerLabel(job),name=nativeOwner||job.submitter?.name||job.submitterName||job.username||'未知提交者',username=nativeOwner?null:job.submitter?.username||job.username;
-  return `<strong>${escape(job.name)}</strong><small>${escape(name)}${username&&username!==name?'（'+escape(username)+'）':''} · ${escape(job.id)}</small>
+  return `<strong>${escape(job.name)}</strong> <small>${escape(name)}${username&&username!==name?'（'+escape(username)+'）':''} · ${escape(job.id)}</small>
     <p class="task-description">${escape(job.description||'未填写描述')}</p>${job.source==='native'?'<small>未关联平台提交记录</small>':''}`;
 }

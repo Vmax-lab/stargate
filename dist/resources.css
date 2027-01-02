@@ -1,76 +1,73 @@
-/* Compute: the fleet on a horizon, then one line of card bays per server, and the chosen card's
-   readings under its server. Tokens only; fills, gauges and marks move by transform, so nothing
-   here animates layout. Hatching only ever means "unknown", and an outline only ever means "free". */
+/* Compute: every server drawn card by card under the edge of the Earth, then one line of card bays per server, and the chosen
+   card's readings under its server. Tokens only; fills and gauges move by transform. Hatching only ever means "unknown". */
 .sb #machine-grid{display:block;min-width:0}
 .sb #page-resources .section-kicker{display:none}
 
-/* The opening screen: the free cards as the one large number, three quiet readings level with its label, and under
-   them the limb of a planet carrying every card. The right half of the sky stays empty for the beams. */
-/* The planet reaches down behind the list; an open explanation still lies over it. */
+/* The opening screen: the free cards as the one large number with where most of them are, three quiet readings beside it,
+   the edge of the Earth under them, and every server drawn card by card (engine.css). */
 .sb #page-resources{position:relative;z-index:1}
+.sb:has(#page-resources:not([hidden])) .page-heading{position:relative;z-index:1;margin:0}
 .sb:has(#page-resources:not([hidden])) .page-heading:has(.resource-info[open]){z-index:2}
-.sb:has(#page-resources:not([hidden])) .page-heading{position:relative;isolation:isolate;display:block;padding:0;margin:0 0 var(--s-10)}
-/* No box of its own: a box on its way would become what the button hangs from, and drop it by the height of the title. */
-.sb:has(#page-resources:not([hidden])) .heading-actions{display:contents}
-@media (max-width:759px){.sb .resource-summary{margin-top:20px}}
-.sb:has(#page-resources:not([hidden])) #jobs-new{position:absolute;top:0;right:0}
-.sb .resource-summary{--hero:clamp(136px,13vw,208px);--rise:clamp(0px,3.4vw - 26px,40px)}
-.sb .resource-summary dl{position:relative;z-index:1;display:flex;align-items:flex-start;gap:var(--s-6) clamp(28px,4vw,72px);margin:var(--s-5) 0 0}
-.sb .resource-summary dl>div{display:flex;flex-direction:column;gap:var(--s-1);min-width:0}
-.sb .resource-summary dl>div:first-child{margin-right:auto}
-.sb .resource-summary dl>div:not(:first-child){min-width:72px;max-width:200px;padding-top:5px}
-.sb .resource-summary dl>div:not(:first-child) .resource-ro-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-/* --k is the limb's radius in widths of the page column; --rise is how far its top climbs into the readings. */
-.sb .resource-horizon{--k:1.5;--top:50px;position:relative;z-index:0;container-type:inline-size;height:calc(138px + 100cqw * .06);margin-top:calc(-1 * var(--rise))}
-.sb .resource-horizon.aimed{cursor:pointer}
-.sb .resource-horizon.empty :is(.resource-arc,.resource-switch){display:none}
-/* The outermost beam and the light on a mark may lean past the edge; cut them there instead of widening the page. */
-@media (max-width:1900px){.sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}}
-.sb .resource-limb{top:-150px}
-.sb .resource-horizon::after{top:50px}
-.sb .resource-arc{top:50px}
-/* How far a beam may reach: clear of the free count and of the readings above it. The planet and the marks are in sky.css. */
-.sb .resource-arc i:is(.free,.mine){--fall:calc(var(--drop) * 100cqw);--past:calc((var(--x) + .5) * 100cqw - var(--hero) * .52 * var(--digits,2) - 27px);
-  --beam:max(0px,min(clamp(60px,5.4vw,84px),var(--fall) + var(--hero) * .82 - var(--rise) - 48px,max(var(--fall) - var(--hero) * .19 - var(--rise) + 35px,var(--past) * 1.6 - 20px)))}
-/* Turned, the beams are all of one length, and what comes round behind the free count fades before it reaches the digits.
-   The window lies still over the turning arc: 200px of sky, both page margins, and room below for the light on the ground. */
-.sb .turns .sky-window{position:absolute;top:-150px;left:calc(50% - 50vw - 100px);width:calc(100vw + 200px);height:calc(420px + 100cqw * .09);pointer-events:none;--clear:calc(50vw + 100px - 50cqw + var(--hero) * .52 * var(--digits,2));--low:calc(150px + var(--rise) + var(--hero) * .19);-webkit-mask-image:linear-gradient(to right,transparent calc(var(--clear) + 12px),var(--void) calc(var(--clear) + 110px)),linear-gradient(transparent var(--low),var(--void) calc(var(--low) + 34px));mask-image:linear-gradient(to right,transparent calc(var(--clear) + 12px),var(--void) calc(var(--clear) + 110px)),linear-gradient(transparent var(--low),var(--void) calc(var(--low) + 34px))}
-.sb .turns .sky-window .resource-arc{top:200px;left:calc(50% - 50cqw);right:auto;width:100cqw}
-.sb .turns .resource-arc i:is(.free,.mine){--beam:clamp(60px,5.4vw,84px)}
-.sb .resource-horizon.turns{height:calc(158px + 100cqw * .06)}
-.sb .resource-horizon.turns .resource-switch button{--room:calc(var(--g) - 8px);top:0;left:50%;width:var(--g);margin-left:calc(var(--g) / -2);transform:none}
-/* Under each group, inside the planet: the server and what it offers. The target reaches up over the marks; --lean
-   lowers the name where the limb slopes, clear of the group's lowest mark. --room is how wide the name may run: its own
-   group (--c, half of it), plus whatever the servers beside it (--l and --r away, --ln and --rn letters) leave free. */
-.sb .resource-horizon .resource-switch{position:absolute;inset:0}
-.sb .resource-horizon .resource-switch button{--lean:calc(max(var(--x),-1 * var(--x)) / var(--k) * max(var(--w) * 34cqw,var(--n) * .5ch));--room:calc(2 * min(max(var(--c) * 100cqw,var(--l) * 100cqw - var(--ln) * .5ch),max(var(--c) * 100cqw,var(--r) * 100cqw - var(--rn) * .5ch)) - 8px);--drop:calc(var(--x) * var(--x) / (2 * var(--k)) + var(--x) * var(--x) * var(--x) * var(--x) / (8 * var(--k) * var(--k) * var(--k)));position:absolute;top:14px;left:calc((var(--x) + .5) * 100%);width:calc(var(--w) * 100%);min-width:0;height:100px;margin-left:calc(var(--w) * -50%);padding:50px 2px 0;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translateY(calc(var(--drop) * 100cqw + var(--lean)));font:var(--fs-small)/1.45 var(--mono);color:var(--ink-3);text-align:center;white-space:nowrap}
-.sb .resource-switch .server-id{max-width:var(--room,100%);color:var(--ink)}
-@media (min-width:1100px){.sb .resource-horizon .resource-switch button{text-shadow:0 0 6px var(--bg),0 0 14px var(--bg)}}
-.sb .resource-switch button>span:last-child{max-width:var(--room,100%);overflow:hidden;text-overflow:ellipsis;font-family:var(--sans);font-size:var(--fs-meta);color:var(--ink-2)}
-/* While one mark is pointed at, the line under the name says which card it is instead. */
-.sb .resource-switch button[data-point]>span:last-child{display:none}
-.sb .resource-switch button[data-point]::after{content:attr(data-point);font-size:var(--fs-meta);color:var(--ink)}
-.sb .resource-horizon .resource-switch button:is(:hover,[aria-current=true]),.sb .resource-switch button:is(:hover,[aria-current=true])>span:last-child{color:var(--ink)}
-.sb .resource-summary-note>span:empty{display:none}
-.sb .resource-summary-note{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-4);margin:0;font-size:var(--fs-small);color:var(--ink-3)}
-.sb .resource-summary-note .mono{margin-left:auto;font-size:var(--fs-micro)}
-.sb .resource-summary-note .resource-info{margin:-12px -14px -12px 0}
-.sb .resource-summary-note .resource-info-content{left:auto;right:0}
+/* The photograph runs to both edges of the window; a scrollbar must not make the page wider than it is. */
+.sb:has(#page-resources:not([hidden])) #main-content{overflow-x:clip}
+.sb .hero{--apex:232px;position:relative;z-index:0;margin-top:20px}
+/* The same photograph at the same size as in the opening (splash.css), moved up until the edge of the Earth stands under the numbers. */
+.sb .hero-limb{position:absolute;z-index:-1;left:calc(50% - 50vw);top:calc(var(--apex) - 63.3vh);width:100vw;height:100vh;pointer-events:none;-webkit-mask-image:linear-gradient(var(--void) 72%,transparent 88%);mask-image:linear-gradient(var(--void) 72%,transparent 88%)}
+.sb .hero-limb img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 63.3%}
+.sb .hero-counts{display:flex;align-items:flex-end;gap:clamp(36px,4.6vw,76px);margin:0}
+.sb .hero-counts>div{display:grid;grid-template-rows:auto auto minmax(20px,auto);min-width:0}
+.sb .hero-counts>div:first-child{margin-right:auto}
+.sb .hero-counts dt{font-size:15px;line-height:1.5;color:var(--ink-2)}
+.sb .hero-v{display:flex;align-items:baseline;gap:10px;margin:0}
+.sb .hero-v small{font-size:15px;color:var(--ink-2)}
+.sb .hero-n{font:400 44px/1 var(--display);font-variant-numeric:tabular-nums}
+.sb .hero-n.na{font-size:28px;color:var(--ink-3)}
+/* A total that could not be read says so in words, at reading size. */
+.sb .hero-n.hatch{align-self:center;padding:0 .4em;border:1px solid var(--line-3);font-size:24px;line-height:1.7;letter-spacing:0;color:var(--ink-2)}
+.sb .hero-n:is(.hatch,.na)+small{display:none}
+.sb .hero-t{margin:0;font-size:13px;line-height:20px;color:var(--ink-3);white-space:nowrap}
+.sb [data-count=free] .hero-n:not(.hatch,.na){margin-left:-.05em;font-size:clamp(112px,11vw,168px);line-height:.84;letter-spacing:-.01em;font-variant-numeric:proportional-nums}
+/* Nothing to count: a small dash in the room the number would take, so the picture below stays where it is. */
+.sb [data-count=free] .hero-n.na{line-height:clamp(94px,9.24vw,141px)}
+.sb [data-count=free] .hero-v small{font:400 24px/1 var(--display)}
+.sb [data-count=free] .hero-t{margin-top:6px;line-height:24px;font-size:15px;color:var(--ink)}
+.sb .hero-plots{container-type:inline-size;margin-top:clamp(82px,7vw,110px)}
+/* --per is how many stand in a row: --wide and --mid come from the number of servers (resources-ui.js). */
+.sb .plots{--per:var(--wide);--gap:24px;--size:clamp(104px,(100cqw - var(--gap) * (var(--per) - 1)) / var(--per),208px);display:grid;grid-template-columns:repeat(var(--per),minmax(0,1fr));gap:32px var(--gap)}
+.sb .plots.many{--size:clamp(88px,(100cqw - var(--gap) * (var(--per) - 1)) / var(--per),160px);row-gap:24px}
+.sb .plot{position:relative;display:grid;align-content:start;justify-items:center;gap:2px;min-width:0;padding:0 0 8px;border:0;background:none;color:var(--ink);font:inherit;text-align:center;cursor:pointer}
+.sb .plot .engine{--size:inherit;margin-bottom:12px;background:var(--void)}
+.sb .plot-name{max-width:100%;font:400 20px/1.3 var(--display)}
+.sb .plot-name .server-id{font:inherit;letter-spacing:0}
+.sb .plot-size{max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;color:var(--ink-3);white-space:nowrap}
+.sb .many .plot-name{font-size:17px}
+/* While one card is pointed at, the line under the name says which it is instead. */
+.sb .plot[data-point] .plot-size{display:none}
+.sb .plot[data-point]::after{content:attr(data-point);font-size:13px;line-height:20px;white-space:nowrap}
+.sb .plot:focus-visible{outline:2px solid var(--ring);outline-offset:6px}
+.sb .plot[aria-current=true] .plot-name{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:6px}
+/* One or two servers: the drawing stands beside what it says, and the free cards are named. */
+.sb .plots.few{grid-template-columns:repeat(var(--per),minmax(0,1fr));--size:clamp(132px,30cqw / var(--per) + 60px,240px)}
+.sb .few .plot{grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr auto auto 1fr;column-gap:clamp(20px,3cqw,40px);justify-items:start;text-align:left}
+.sb .few .plot .engine{grid-row:1/-1;margin:0}
+.sb .few .plot-name{grid-area:2/2;font-size:28px}
+.sb .few .plot-size,.sb .few .plot[data-point]::after{grid-area:3/2;font-size:15px;line-height:26px}
+.sb .few .plot-size{white-space:normal}
+.sb .few .plot-free{grid-area:4/2;align-self:start;font-size:15px;line-height:26px}
+@media (hover:hover) and (prefers-reduced-motion:no-preference){.sb .plot .engine{transition:transform .5s var(--ease-precise)}.sb .plot:hover .engine{transform:translateY(-4px)}}
+.sb .hero-note[hidden]{display:none}
+.sb .hero-note{display:flex;align-items:center;gap:16px;margin-top:8px;font-size:13px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sb .hero-note>span:empty{display:none}
+.sb .hero-note .resource-info{margin:-12px -8px -12px auto}
+.sb .hero-note .resource-info-content{left:auto;right:0}
 
 /* Readings: label, number, small unit, a line under it. */
-.sb :where(.resource-summary,#page-resources) dl dt{font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em;white-space:nowrap}
-.sb :where(.resource-summary,#page-resources) .resource-ro-v{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--s-2);margin:0;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
-.sb .resource-summary dl>div:first-child dt{font-size:var(--fs-row);letter-spacing:.04em;color:var(--ink)}
-.sb .resource-summary dl>div:first-child .resource-ro-v{gap:0 var(--s-3);font-size:var(--hero);font-weight:var(--w-light);line-height:.82;letter-spacing:-.035em;font-variant-numeric:proportional-nums}
-.sb .resource-summary dl>div:first-child .resource-ro-v small{font-size:var(--fs-row);color:var(--ink-2)}
-.sb :where(.resource-summary,#page-resources) .resource-ro-v small{font:var(--w-reg) var(--fs-small)/1.2 var(--sans);letter-spacing:0;color:var(--ink-3)}
-.sb :where(.resource-summary,#page-resources) .resource-ro-v:has(.resource-unknown) small{display:none}
-.sb :where(.resource-summary,#page-resources) .resource-ro-t{margin:0;min-height:1.5em;font-size:var(--fs-small);line-height:1.5;color:var(--ink-3)}
-.sb :where(.resource-summary,#page-resources) .resource-ro-t .mono{font-size:var(--fs-micro)}
-/* A total that could not be read keeps the hatch and says so in words, at reading size. */
-.sb .resource-summary .resource-num.hatch{align-self:center;padding:0 .4em;border:1px solid var(--line-3);font:var(--w-reg) var(--fs-h2)/1.8 var(--sans);letter-spacing:.04em}
-.sb .resource-summary .resource-num:is(.hatch,.na)+small{display:none}
-.sb .resource-summary .resource-num.na{color:var(--ink-3)}
+.sb #page-resources dl dt{font-size:var(--fs-small);color:var(--ink-3);letter-spacing:.06em;white-space:nowrap}
+.sb #page-resources .resource-ro-v{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 var(--s-2);margin:0;font:var(--w-reg) var(--num-l)/1 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.sb #page-resources .resource-ro-v small{font:var(--w-reg) var(--fs-small)/1.2 var(--sans);letter-spacing:0;color:var(--ink-3)}
+.sb #page-resources .resource-ro-v:has(.resource-unknown) small{display:none}
+.sb #page-resources .resource-ro-t{margin:0;min-height:1.5em;font-size:var(--fs-small);line-height:1.5;color:var(--ink-3)}
+.sb #page-resources .resource-ro-t .mono{font-size:var(--fs-micro)}
 .sb .resource-na{color:var(--ink-3)}
 .sb .resource-unknown{display:inline-flex;align-items:center;justify-content:center;min-width:3.2em;height:.92em;border:1px solid var(--line-3);border-radius:var(--r-2);background:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 6px);vertical-align:middle}
 .sb .resource-unknown>span{padding:0 6px;border-radius:var(--r-2);background:var(--bg);font:var(--w-reg) var(--fs-meta)/1.5 var(--sans);letter-spacing:.04em;color:var(--ink)}
@@ -97,23 +94,19 @@
 .sb .resource-tools .resource-metric-switch>button[aria-pressed=true]::after{transform:none}
 .sb .resource-tools .resource-info{margin-left:calc(-1 * var(--s-4))}
 .sb .resource-legend{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-5);margin:0 0 0 auto;padding:0;list-style:none;font-size:var(--fs-small);color:var(--ink-2)}
-.sb:has(.resource-horizon.empty) .resource-legend{display:none}
 /* Only the states on the page right now are explained. */
 .sb .resource-legend li[hidden]{display:none}
 .sb .resource-legend li{display:flex;align-items:center;gap:var(--s-2);white-space:nowrap}
-.sb .resource-swatch{display:inline-block;flex:none;width:8px;height:16px;background:no-repeat 50% 100%}
-.sb .resource-swatch:is(.mine,.used){background:radial-gradient(circle at 5px 3px,var(--ray) 1.4px,transparent 2.4px),linear-gradient(105deg,transparent 40%,color-mix(in srgb,var(--trail) 75%,transparent) 48% 54%,transparent 62%);-webkit-mask-image:linear-gradient(var(--void) 20%,transparent);mask-image:linear-gradient(var(--void) 20%,transparent)}
-.sb .resource-swatch.used{opacity:.5}
-.sb .resource-swatch.lent{background-image:linear-gradient(to top,var(--prep),transparent);background-size:3px 100%}
-.sb .resource-swatch.free{background-image:linear-gradient(to top,var(--ray),color-mix(in srgb,var(--ray-3) 70%,transparent) 55%,transparent);background-size:3px 100%}
-.sb .resource-swatch.split{background-image:linear-gradient(to top,var(--ray),transparent);background-size:3px 60%}
-.sb .resource-swatch.unknown{background-image:repeating-linear-gradient(to top,var(--ink-3) 0 2px,transparent 2px 5px);background-size:3px 100%}
-.sb .resource-swatch.closed{background-image:linear-gradient(var(--ink-3),var(--ink-3));background-size:3px 7px}
-.sb .resource-swatch.pause{height:10px;border-inline:2px solid var(--ink-2)}
-.sb :is(#page-resources,#machine-grid)>:is(.resource-arc,.resource-switch){display:none}
+.sb .resource-swatch{display:inline-block;flex:none;width:12px;height:12px;border-radius:50%;background:var(--engine-used)}
+.sb .resource-swatch.mine{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.sb .resource-swatch.free{background:var(--primary-hover)}
+.sb .resource-swatch.split{background:linear-gradient(90deg,var(--engine-used) 50%,var(--primary-hover) 0)}
+.sb .resource-swatch.lent{box-shadow:inset 0 0 0 2px var(--prep)}
+.sb .resource-swatch.unknown{border:1.5px dashed var(--ink-3);background:none}
+.sb .resource-swatch.pause{background:linear-gradient(var(--ink-3),var(--ink-3)) 36% 50%/2px 5px no-repeat,linear-gradient(var(--ink-3),var(--ink-3)) 64% 50%/2px 5px no-repeat;box-shadow:inset 0 0 0 1px var(--ink-4)}
+.sb .resource-swatch.closed{background:radial-gradient(circle,var(--ink-4) 2px,transparent 2.5px)}
 
-/* The horizon laid flat: a line under the top bar with the free count and every card, once the sky has scrolled away.
-   The ticks stand up as it arrives; nothing on it moves after that. */
+/* Once the drawings have scrolled away they stay in one line under the top bar, with the free count. */
 .sb .resource-strip{position:fixed;z-index:var(--z-sticky);top:var(--topbar-height);left:0;right:0;display:flex;align-items:stretch;height:48px;padding:0 var(--page-edge,var(--gutter));border-bottom:1px solid var(--line-2);background:var(--bg);visibility:hidden;transform:translateY(-102%);transition:transform var(--t-base) var(--ease-precise),visibility 0s var(--t-base)}
 .sb #machine-grid.flat .resource-strip{visibility:visible;transform:none;transition-delay:0s}
 .sb .resource-strip button{position:relative;display:flex;align-items:center;gap:var(--s-2);min-width:var(--h-touch);padding:0 var(--s-3);border:0;background:none;font:var(--fs-meta)/1 var(--sans);color:var(--ink-2);white-space:nowrap;cursor:pointer}
@@ -126,29 +119,14 @@
 .sb .resource-strip button::after{content:"";position:absolute;left:var(--s-3);right:var(--s-3);bottom:-1px;height:1px;background:var(--ink);opacity:0;transition:opacity var(--t-quick)}
 .sb .resource-strip [aria-current]::after{opacity:1}
 @media (hover:hover){.sb .resource-strip button:hover,.sb .resource-strip button:hover .server-id{color:var(--ink)}}
-.sb .resource-ticks{flex:none;display:flex;align-items:flex-end;gap:2px;height:16px;border-bottom:1px solid var(--limb-2)}
-.sb .resource-ticks i{position:relative;width:4px;height:5px;background:var(--line-ctl);transform-origin:50% 100%}
-.sb .resource-ticks i:is(.free,.mine){height:14px}
-.sb .resource-ticks i.mine{background:var(--ink)}
-.sb .resource-ticks i.free{border:1px solid var(--ink);border-bottom:0;background:none}
-.sb .resource-ticks i.lent{border-color:var(--prep)}
-.sb .resource-ticks i.used.lent{background:var(--prep)}
-.sb .resource-ticks i.unknown{height:9px;background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 3px)}
-.sb .resource-ticks i.pause{height:9px;background:linear-gradient(to right,var(--ink-3) 0 1px,transparent 1px 3px,var(--ink-3) 3px)}
-.sb .resource-ticks i.closed{height:3px}
-.sb .resource-ticks i::after{content:"";position:absolute;inset:-9px -7px -5px;pointer-events:none;background:radial-gradient(closest-side,color-mix(in srgb,var(--limb) 80%,transparent),transparent);opacity:0;transition:opacity var(--t-base) var(--ease-out)}
-.sb .resource-ticks i.lit::after{opacity:1;transition-duration:60ms}
-@media (prefers-reduced-motion:no-preference){
- .sb #machine-grid.flat .resource-ticks i{animation:resource-stand 360ms var(--ease-precise) backwards}
- @keyframes resource-stand{from{transform:scaleY(0)}}
-}
+.sb .resource-strip .engine.small{--size:30px;--bell:5px}
 
 /* Server rows: id 3 columns, bays 8, the free count at the right edge; the chosen card's readings span all 12. */
-.sb .resource-row{position:relative;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-2);padding:18px 0;border-bottom:1px solid var(--line);scroll-margin-top:calc(var(--topbar-height) + 48px)}
+.sb .resource-row{position:relative;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-2);padding:14px 0;border-bottom:1px solid var(--line);scroll-margin-top:calc(var(--topbar-height) + 48px)}
 .sb .resource-row:last-child{border-bottom:0}
 .sb .resource-row-id{grid-column:1/span 3;grid-row:1/span 2;align-self:center;display:flex;flex-direction:column;min-width:0}
 .sb .resource-identity{margin:0;min-width:0;font:inherit}
-.sb .resource-select{display:inline-flex;align-items:baseline;gap:10px;max-width:100%;min-height:var(--h-touch);padding:0;border:0;background:none;font:var(--w-reg) 26px/var(--h-touch) var(--display);letter-spacing:.01em;color:var(--ink);text-align:left;cursor:pointer}
+.sb .resource-select{display:inline-flex;align-items:center;gap:14px;max-width:100%;min-height:var(--h-touch);padding:0;border:0;background:none;font:var(--w-reg) 24px/var(--h-touch) var(--display);letter-spacing:.01em;color:var(--ink);text-align:left;cursor:pointer}
 .sb :is(.resource-select,.resource-detail-head) .server-id{font-family:inherit;letter-spacing:inherit}
 .sb .resource-row:is(.closed,.unread) .resource-select{color:var(--ink-2)}
 .sb .resource-swap-arrow{flex:none;font:var(--fs-meta) var(--mono);color:var(--ink-3);transition:transform var(--t-quick) var(--ease-out)}
@@ -157,6 +135,8 @@
 .sb #page-resources .resource-spec{display:flex;align-items:center;gap:10px;margin:0;font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere}
 .sb .resource-state{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:0;font-size:var(--fs-small);color:var(--ink-3)}
 .sb .resource-state>.mono{font-size:var(--fs-micro);color:var(--ink-3)}
+/* Under the name, past the small drawing. */
+.sb .resource-row-id :is(.resource-spec,.resource-state){padding-left:54px}
 .sb .resource-status{display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--s-2)}
 .sb .resource-closed{display:inline-flex;align-items:center;height:22px;padding:0 var(--s-2);border:1px dashed var(--line-ctl);border-radius:var(--r-2);font-size:var(--fs-small);color:var(--ink-2);white-space:nowrap}
 .sb .resource-live{position:relative;flex:none;width:6px;height:6px;border-radius:50%;background:var(--run)}
@@ -164,7 +144,7 @@
 .sb .resource-band{overflow-wrap:anywhere;grid-column:4/span 8;grid-row:1;align-self:end;display:flex;align-items:flex-start;gap:10px;line-height:22px;margin:0;font-size:var(--fs-small);color:var(--ink-2)}
 .sb .resource-row-stats{grid-column:12/-1;grid-row:1/span 2;align-self:center;display:flex;flex-direction:column;align-items:flex-end;gap:var(--s-2);margin:0;text-align:right}
 .sb .resource-row-stats>div{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
-.sb #page-resources .resource-row-stats .resource-ro-v{justify-content:flex-end;font-size:32px}
+.sb #page-resources .resource-row-stats .resource-ro-v{justify-content:flex-end;font-size:30px}
 .sb #page-resources .resource-row-stats .resource-ro-t{min-height:0}
 .sb .resource-row-stats .resource-unknown{height:26px;min-width:64px}
 .sb #page-resources .resource-row-stats>div+div{flex-flow:row wrap;justify-content:flex-end;align-items:baseline;gap:0 var(--s-2)}
@@ -176,48 +156,44 @@
 .sb .resource-loans[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
 .sb .resource-loans[open]{padding-bottom:var(--s-2)}
 
-/* Bays. Each is one mark of the horizon seen from close by: the same slot, filled to its level, with its figures
-   beside it. A free one is a docking port: four bright corners around an empty slot, so the eye goes to where work can
-   start. Mine is the only solid white. Every server has at least eight columns, so a card is the same size everywhere. */
+/* Bays: the slot is filled to its level, with its figures beside it. A free one has no level to show: a frame and a white
+   dot, as in the drawings, so the eye goes to where work can start. Every server has at least eight columns, so a card is
+   the same size everywhere. */
 .sb .resource-towers{grid-column:4/span 8;grid-row:2;align-self:center;display:grid;grid-template-columns:repeat(var(--gpu-count,8),minmax(0,1fr));gap:var(--s-2);min-width:0}
 .sb .resource-row:not(:has(.resource-band)) .resource-towers{grid-row:1/span 2}
-.sb .resource-tower{position:relative;isolation:isolate;display:grid;grid-template:auto auto 1fr/9px minmax(0,1fr);column-gap:10px;min-width:0;height:76px;padding:9px 6px 9px 10px;border:1px solid transparent;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.sb .resource-tower{position:relative;isolation:isolate;display:grid;grid-template:auto auto 1fr/9px minmax(0,1fr);column-gap:10px;min-width:0;height:76px;padding:9px 6px 9px 10px;border:1px solid transparent;border-radius:var(--r-xs);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.sb .resource-tower.free{border-color:var(--ink-3)}
 .sb .resource-tower::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--ink);opacity:0;transition:opacity var(--t-quick) var(--ease-out)}
 .sb .resource-tower.lit::after{opacity:.08;transition-duration:60ms}
-.sb .resource-tower.free::before{content:"";--c:var(--ink);--a:linear-gradient(var(--c),var(--c));position:absolute;inset:-1px;pointer-events:none;background:var(--a) 0 0/10px 1px,var(--a) 0 0/1px 10px,var(--a) 100% 0/10px 1px,var(--a) 100% 0/1px 10px,var(--a) 0 100%/10px 1px,var(--a) 0 100%/1px 10px,var(--a) 100% 100%/10px 1px,var(--a) 100% 100%/1px 10px;background-repeat:no-repeat;transition:transform var(--t-base) var(--ease-precise)}
-.sb .resource-tower.free.lit::before{transform:scale(.95,.93)}
-.sb .resource-tower.free.lent::before{--c:var(--prep)}
-/* Paused or not opened: empty, but nothing to aim at, so the corners fall back. */
-.sb .resource-row.maintenance .resource-tower.free::before{--c:var(--line-ctl)}
+/* Paused or not opened: empty, but nothing to aim at, so the frame falls back. */
+.sb .resource-row:is(.maintenance,.closed) .resource-tower.free{border-color:transparent}
 .sb .resource-row:is(.maintenance,.closed) .resource-tower.free :is(.resource-bay-label,.resource-bay-word){color:var(--ink-3)}
-.sb .resource-row.closed .resource-tower.free::before{content:none}
-.sb .resource-tower[aria-pressed=true]{background:var(--bg-2)}
+.sb .resource-tower[aria-pressed=true]{background:var(--bg-3)}
 /* The frame around the open card closes in on it, and lets go outwards. */
-.sb .resource-ring{position:absolute;inset:-1px;border:1px solid var(--ink);pointer-events:none;opacity:0;transform:scale(1.14,1.22);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out}
+.sb .resource-ring{position:absolute;inset:-1px;border:1px solid var(--ink);border-radius:var(--r-xs);pointer-events:none;opacity:0;transform:scale(1.14,1.22);transition:transform var(--t-base) var(--ease-precise),opacity var(--t-quick) ease-out}
 .sb .resource-tower[aria-pressed=true] .resource-ring{opacity:1;transform:none}
-.sb .resource-tower[aria-pressed=true]::before{opacity:0}
 .sb .resource-row.closed .resource-tower{border-top:1px dashed var(--line-ctl)}
 .sb .resource-tower>:not(.resource-tower-bar,.resource-ring){grid-column:2;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sb .resource-bay-label{font:var(--w-reg) var(--fs-small)/16px var(--display);letter-spacing:.06em;font-variant-numeric:tabular-nums;color:var(--ink-3)}
 .sb .resource-tower.free .resource-bay-label{color:var(--ink)}
 /* The slot: open at the top like the mark, its floor drawn. */
 .sb .resource-tower-bar{position:relative;grid-column:1;grid-row:1/-1;display:block;overflow:hidden;background:linear-gradient(var(--line-ctl),var(--line-ctl)) 0 100%/100% 1px no-repeat,var(--bg-3)}
-.sb .resource-tower-bar.free{border:1px solid var(--ink-3);background:none}
+.sb .resource-tower-bar.free{align-self:start;width:9px;height:9px;margin-top:4px;border-radius:50%;background:var(--primary-hover)}
 .sb .resource-fill{position:absolute;inset:0;display:block;background:var(--line-ctl);transform-origin:bottom center;transform:scaleY(var(--m,0));transition:transform var(--t-slow) var(--ease-precise)}
 .sb .resource-fill>svg{position:absolute;inset:0;width:100%;height:100%}
-.sb .resource-fill-own{fill:var(--fill-mine);stroke:none}
+.sb .resource-fill-own{fill:var(--ink-2);stroke:none}
 .sb .resource-tower-bar.free .resource-fill{display:none}
 .sb .resource-tower.lent .resource-bay-word{color:var(--prep)}
 .sb .resource-tower-bar.lent{background:var(--prep-bg)}
 .sb .resource-tower-bar.lent .resource-fill{background:var(--prep)}
-.sb .resource-tower-bar.free.lent{border-color:var(--prep)}
+.sb .resource-tower-bar.free.lent{background:var(--prep)}
 /* Half a card: the slot has a wall down its middle. */
 .sb .resource-tower-bar.split::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;margin-left:-.5px;background:var(--bg)}
 /* With a half still free, only the half in use fills. */
 .sb .resource-tower-bar.half .resource-fill{right:50%}
 .sb .resource-tower-bar.unknown{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 4px)}
 /* A free card on a server under maintenance is paused, not free: it carries the pause mark. */
-.sb .resource-row.maintenance .resource-tower-bar.free{border:0}
+.sb .resource-row.maintenance .resource-tower-bar.free{height:14px;border-radius:0;background:none}
 .sb .resource-row.maintenance .resource-tower-bar.free::before{content:"";position:absolute;inset:0;border-inline:2px solid var(--ink-3)}
 .sb .resource-previous{position:absolute;left:0;right:0;height:1px;background:var(--ink-4);pointer-events:none}
 .sb .resource-delta,.sb .resource-sample-edge{position:absolute;left:0;right:0;opacity:0;background:var(--ink);pointer-events:none}
@@ -239,7 +215,7 @@
 .sb .resource-detail{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:var(--col-gap);row-gap:var(--s-6);min-width:0;margin-top:var(--s-3);padding-top:var(--s-6);border-top:1px solid var(--line-2)}
 .sb .resource-detail>*{grid-column:4/-1;min-width:0}
 .sb .resource-detail>.resource-detail-head{grid-column:1/span 3;grid-row:1/span 3;align-self:start;display:flex;flex-direction:column;align-items:flex-start;gap:var(--s-1)}
-.sb .resource-detail-head>p:first-child{margin:0;font-size:var(--fs-small);letter-spacing:.06em;color:var(--ink-3)}
+.sb .resource-detail-head .engine{margin:0 0 18px}
 .sb .resource-detail-head h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;max-width:100%;margin:0;font:var(--w-reg) var(--fs-h2)/1.3 var(--display);color:var(--ink)}
 .sb .resource-gpu-number{flex:none;color:var(--ink)}
 .sb .resource-gpu-model{margin:0;font-size:var(--fs-meta);color:var(--ink-2)}
@@ -260,8 +236,10 @@
 .sb .resource-detail .process-content{max-height:440px;overflow:auto;min-width:0;border-color:var(--line)}
 .sb .resource-detail .process-table{min-width:500px;color:var(--ink-2)}
 .sb .resource-detail .resource-redacted-processes{min-width:0;width:100%}
-.sb .resource-detail .process-table :is(th,td){border-color:var(--line);background:transparent;font-size:var(--fs-small);color:var(--ink-2)}
-.sb .resource-detail .process-table :is(small,th){font-size:var(--fs-micro);color:var(--ink-3)}
+/* A heading stands over its own column. */
+.sb .resource-detail .process-table :is(th,td){padding:9px 20px 9px 0;border-color:var(--line);background:transparent;font-size:13px;text-align:left;color:var(--ink-2)}
+.sb .resource-detail .process-table :is(th,td):nth-last-child(2){padding-right:36px;text-align:right}
+.sb .resource-detail .process-table :is(small,th){font-size:13px;font-weight:400;color:var(--ink-3)}
 .sb .resource-process-progress{margin-top:6px}
 .sb .resource-process-progress progress{display:block;width:100%;height:3px;accent-color:var(--ink-2)}
 .sb .resource-process-progress small{display:block}
@@ -288,14 +266,15 @@
 
 /* ⓘ notes: a 44px target that opens a small card. */
 .sb .resource-info{position:relative;display:inline-block;flex:none;margin:0;padding:0;border:0;vertical-align:middle}
-.sb .resource-info>summary{display:flex;align-items:center;justify-content:center;min-width:var(--h-touch);min-height:var(--h-touch);list-style:none;color:var(--ink-3);cursor:pointer}
+.sb .resource-info>summary{display:flex;align-items:center;justify-content:center;width:var(--h-touch);height:var(--h-touch);list-style:none;color:var(--ink-3);cursor:pointer}
 .sb .resource-info>summary::-webkit-details-marker{display:none}
 .sb .resource-info>summary:hover{color:var(--ink)}
-.sb .resource-info>summary svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.sb .resource-info>summary svg{width:16px;height:16px}
 .sb .resource-info-content{position:absolute;z-index:var(--z-popover);left:0;top:calc(100% + 4px);width:min(330px,calc(100vw - 48px));padding:14px 16px;border:1px solid var(--line-3);border-radius:var(--r-xs);background:var(--bg-2);font:var(--fs-meta)/1.7 var(--sans);color:var(--ink-2);white-space:normal}
 
 /* Below 1100 a row is two lines: who and how many, then the bays over the full width. */
 @media (max-width:1099px){
+ .sb .plots{--per:var(--mid)}
  .sb .resource-row{grid-template-columns:minmax(0,1fr) auto;column-gap:var(--s-4)}
  .sb .resource-row-id{grid-column:1;grid-row:1}
  .sb .resource-row-stats{grid-column:2;grid-row:1;gap:0;min-width:104px}
@@ -317,34 +296,26 @@
  .sb .resource-bay-value small{display:none}
 }
 @media (max-width:759px){
- .sb:has(#page-resources:not([hidden])) .page-heading{margin-bottom:var(--s-6)}
- .sb .resource-summary{--hero:128px}
- .sb .resource-summary dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-3);margin-top:var(--s-3)}
- .sb .resource-summary dl>div:first-child{grid-column:1/-1}
- .sb .resource-summary dl>div:not(:first-child){min-width:0;padding:0}
- .sb .resource-horizon{--k:.92;--top:60px;height:auto;margin-top:var(--s-2);padding-top:calc(76px + 100cqw * .14)}
- .sb .resource-limb{top:-140px}
- .sb .resource-horizon::after{top:60px}
- .sb .resource-arc{top:60px}
- /* Shorter towards the sides, where they lean: the outermost still ends on the screen. */
- .sb .resource-arc i:is(.free,.mine){--beam:calc(42px - var(--x) * var(--x) * 110px)}
- /* The strip to swipe; it runs to both edges of the screen. */
- .sb .resource-horizon .resource-switch{position:static;display:flex;gap:6px;overflow-x:auto;margin:0 calc(-1 * var(--gutter));padding:4px var(--gutter) 8px;scrollbar-width:none}
- .sb .resource-switch::-webkit-scrollbar{display:none}
- .sb .resource-switch :is(.server-id,button>span:last-child){max-width:none}
- .sb .resource-horizon .resource-switch button{position:static;flex:none;flex-direction:row;gap:var(--s-2);width:auto;height:var(--h-touch);margin:0;padding:0 var(--s-3);transform:none;border:1px solid var(--line-3);border-radius:var(--r-s);background:var(--bg);color:var(--ink-2)}
- .sb .resource-horizon .resource-switch [aria-current=true]{border-color:var(--ink);color:var(--ink)}
- /* Turned, the names stand under their servers instead, and the arrows under the names. */
- .sb .resource-horizon.turns{height:calc(228px + 100cqw * .05);padding:0}
- .sb .turns .sky-window{top:-140px;-webkit-mask-image:none;mask-image:none}
- .sb .turns .resource-arc i.free{--beam:42px}.sb .turns .resource-arc i.mine{--beam:32px}
- .sb .resource-horizon.turns .resource-switch{position:absolute;display:block;margin:0;padding:0;overflow:visible}
- .sb .resource-horizon.turns .resource-switch button{position:absolute;top:10px;flex-direction:column;gap:2px;width:var(--g);height:98px;margin-left:calc(var(--g) / -2);padding:50px 2px 0;border:0;background:none;color:var(--ink-3)}
- .sb .turns .resource-switch :is(.server-id,button>span:last-child){max-width:var(--room)}
- /* The ⓘ ends the 「未计入」 line, however long that line gets; the sample time goes under it. */
- .sb .resource-summary-note>[data-summary-excluded]{flex:1 1 0;min-width:0}.sb .resource-summary-note .resource-info{order:1}.sb .resource-summary-note>.mono{order:2;flex-basis:100%;margin-left:0}
- /* With nothing left out, the sample time and the ⓘ share the line. */
- .sb .resource-summary-note:has(>[data-summary-excluded]:empty)>.mono{order:0;flex:1}
+ .sb .hero{--apex:212px;margin-top:12px}
+  .sb .hero-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
+  .sb .hero-counts>div:first-child{grid-column:1/-1;margin-bottom:84px}
+  .sb .hero-n{font-size:32px}
+  .sb [data-count=free] .hero-n:not(.hatch,.na){font-size:112px}
+  .sb .hero-counts dt{font-size:14px}
+  .sb .hero-t{overflow:hidden;text-overflow:ellipsis}
+  .sb .hero-plots{margin-top:24px}
+  /* The ⓘ ends the first line, however long that gets; the sample time goes under it. */
+  .sb .hero-note{flex-wrap:wrap;gap:2px 16px}
+  .sb .hero-note>[data-summary-excluded]{flex:1 1 0;min-width:0}
+  .sb .hero-note:has(>[data-summary-excluded]:not(:empty))>[data-summary-sample]{order:1;flex-basis:100%}
+  .sb .plots{--gap:12px;row-gap:24px}
+  .sb .plots{--per:2}.sb .plots.few{--per:1;--size:min(40cqw,160px)}.sb .plots.many{--per:3}
+  .sb .few .plot-name{font-size:22px}
+  .sb .plots:not(.few) .plot-name{font-size:17px}
+  .sb .many .plot-name{font-size:15px}
+  .sb .many .engine-centre small{font-size:12px}
+  .sb .engine>i{font-size:12px}
+  .sb .resource-row-id :is(.resource-spec,.resource-state){padding-left:0}
  .sb .resource-chrome{gap:0}
  .sb .resource-rule{width:100%}
  .sb .resource-legend{width:100%;margin-left:0;gap:6px 14px}
@@ -364,8 +335,6 @@
  .sb .resource-strip .resource-strip-top{padding-right:var(--s-3)}
  .sb .resource-strip button:not(.resource-strip-top){flex:1 0 auto;padding:0 4px}
  .sb .resource-strip button::after{left:5px;right:5px}
- .sb .resource-ticks i{width:3px}
- .sb .resource-ticks{gap:1.5px}
  .sb .resource-detail{grid-template-columns:minmax(0,1fr)}
  .sb .resource-card-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
  .sb .resource-below{grid-template-columns:minmax(0,1fr)}
@@ -373,8 +342,8 @@
 }
 @media (prefers-reduced-motion:reduce){
  .sb .resource-ring{transition:none;transform:none}
- .sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow,.resource-tower,.resource-tower-bar,.resource-metric-switch>button,.resource-strip button,.resource-ticks i,.resource-arc i)::after,.sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow),.sb .resource-tower::before{transition:none}
- .sb .resource-select:hover .resource-swap-arrow,.sb .resource-tower.free.lit::before{transform:none}
+ .sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow,.resource-tower,.resource-metric-switch>button,.resource-strip button)::after,.sb :is(.resource-tape i,.resource-fill,.resource-swap-arrow){transition:none}
+ .sb .resource-select:hover .resource-swap-arrow{transform:none}
  .sb .resource-strip{transform:none;transition:none}
 }
 
@@ -391,4 +360,3 @@
 :where(.sb) .process-table :is(td,th){padding:8px 6px;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 :where(.sb) .gpu-processes .process-table td:is(:first-child,:nth-last-child(2)){white-space:nowrap}
 :where(.sb) .task-description{white-space:pre-wrap;overflow-wrap:anywhere;max-width:420px;font-size:12px;line-height:1.7;color:var(--ink-3);margin-top:7px}
-@media(max-width:700px){:where(.sb) .resource-summary{font-size:12px}}

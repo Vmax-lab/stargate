@@ -78,12 +78,10 @@
 .sb .community-dialog .modal-head .copy-caption{min-width:0;gap:8px;justify-content:flex-start}
 .sb .community-dialog .modal-head .copy-caption h2{min-width:0;margin:0}
 .sb .community-dialog h2{font-size:24px;font-weight:500;line-height:1.4;text-wrap:balance;margin:8px 0 0}
-.sb .community-dialog .icon-button{flex:none;min-width:var(--h-lg);min-height:var(--h-lg);background:none;color:var(--ink-2);border:0;border-radius:var(--r-ctl);font-size:24px}
-@media (hover:hover){.sb .community-dialog .icon-button:hover{color:var(--ink);background:var(--ov-hover)}}
 .sb .community-dialog label{display:block;font-size:13px;color:var(--ink-2);line-height:1.65}
 .sb .community-dialog .field{display:grid;gap:8px;margin-bottom:20px}
 .sb .community-dialog .field :is(input,select,textarea){width:100%;margin:0}
-.sb .community-dialog .community-pin{display:flex;align-items:center;gap:10px}
+.sb .community-dialog .community-pin{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .sb .community-dialog .community-pin input{width:18px;height:18px;min-height:18px;margin:0;accent-color:var(--ink)}
 .sb .community-dialog .community-compose-note{font-size:12px;color:var(--ink-2);margin:18px 0}
 .sb .community-dialog .modal-actions{display:flex;justify-content:flex-end;gap:12px;margin:20px 0 0;flex:none}
@@ -140,7 +138,3 @@
 .sb #page-community .community-post:not(.is-focal) .community-sync{grid-column:1/-1;grid-row:3}
 .sb .community-dialog #community-dingtalk{min-height:44px;cursor:pointer}
 .sb .community-dialog #community-dingtalk-note:empty{display:none}
-/* Collaboration: whose words are on this page, and who answered whom. */
-@media (max-width:759px){.sb .sky-view.cm-sky{--top:34px;height:calc(var(--top) + 38px + 100cqw * .078);margin-bottom:0}}
-/* With the chat alone on the screen the messages get the room: the limb draws back behind the tabs. */
-@container community (max-width:55.999rem){.sb #page-community .cm-sky:has(~.community-layout>#community-chat:not([hidden])){--top:-8px;height:0;margin:0}.sb .cm-sky:has(~.community-layout>#community-chat:not([hidden])) :is(.sky-names,.sky-links,.sky-arc,.sky-turns){display:none}}

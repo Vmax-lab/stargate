@@ -15,7 +15,7 @@ export function uploadFields(){
     <small data-upload-estimate></small>
   </div>
   <input name="upload-files" type="file" multiple hidden><input name="upload-folder" type="file" webkitdirectory multiple hidden>
-  <label>数据集名字<input class="mono" name="upload-dataset" required placeholder="新名字，或已有数据集的名字" spellcheck="false" autocomplete="off"></label>
+  <label>数据集名称<input class="mono" name="upload-dataset" required placeholder="新名字，或已有数据集的名字" spellcheck="false" autocomplete="off"></label>
   <details class="dr-more"><summary>放到数据集里的子目录（可选）</summary><label>子目录<input class="mono" name="upload-directory" value="." spellcheck="false"></label>
     <label class="dr-keep" hidden><input type="checkbox" name="upload-root">保留最外层文件夹</label>
   </details>
@@ -160,7 +160,7 @@ export function datasetUploadUI(form,{store,machine,exists,run,status,showDatase
     void run(async current=>{
       const dataset=name.value.trim(),targetMachine=machine();
       if(!selection.length)throw Error('请选择文件或文件夹。');
-      if(!dataset)throw Error('请填写数据集名字。');
+      if(!dataset)throw Error('请填写数据集名称。');
       const cacheKey=cache(),scope=[store.principal.userId,targetMachine,dataset],ids=[],route={};
       let legacy={};
       try{legacy=JSON.parse(localStorage.getItem(cacheKey)||'{}');}catch{}

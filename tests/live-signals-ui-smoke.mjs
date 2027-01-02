@@ -53,7 +53,7 @@ try{
     const label=String(width),still=()=>page.evaluate(()=>document.getAnimations().filter(motion=>motion.playState==='running').length),reset=()=>page.evaluate(()=>{window.played=[];}),played=()=>page.evaluate(()=>window.played);
     await calm(1600);assert.equal(await still(),0,label+' the page is still when nothing happens');
 
-    // A freed card rises where it stands; a card that was taken settles; nothing else on the horizon moves.
+    // A freed card rises where it stands; a card that was taken settles; nothing else in the drawings moves.
     await reset();await page.evaluate(()=>{window.cards={alpha:'bbffffbb',beta:'bfffbbbb',gamma:'bbbbbbbb'};window.sample();});
     let motions=await played();
     assert.deepEqual([...new Set(motions.filter(motion=>motion.card&&motion.moves).map(motion=>motion.card))].sort(),['alpha:4','alpha:5','beta:0'],label+' exactly the cards that changed move');
@@ -66,7 +66,7 @@ try{
     await reset();await page.evaluate(()=>{window.cards={...window.cards,beta:null};window.sample();});
     motions=(await played()).filter(motion=>motion.card?.startsWith('beta:'));
     assert.equal(motions.length,8);assert.equal(motions.some(motion=>motion.moves),false,label+' a lost reading does not move');
-    assert.equal(await page.locator('.resource-arc i.unknown').count(),8);
+    assert.equal(await page.locator('.plots i.unknown').count(),8);
 
     // Hidden: nothing plays. Back in front: what happened meanwhile plays once.
     await page.evaluate(()=>window.away(true));await reset();
@@ -82,18 +82,19 @@ try{
     await page.evaluate(()=>{window.more=4000;window.sample();});const passes=await restyles()-had;assert.ok(passes<=12,label+' one sample restyled the page '+passes+' times');
     await page.waitForTimeout(700);
 
-    // One card, all its places. A mouse aims at the thin mark; a click opens the server on that card.
+    // One card, all its places. A mouse aims at one circle; a click opens the server on that card.
     if(width===1440){
-      const mark=await page.locator('.resource-arc i[data-card="alpha:3"]').boundingBox();
+      const mark=await page.locator('.plots i[data-card="alpha:3"]').boundingBox();
       await page.mouse.move(mark.x+mark.width/2,mark.y+mark.height/2);
-      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.lit')].map(node=>node.dataset.card||node.dataset.resourceServer+':'+node.dataset.resourceCard)),['alpha:3','alpha:3','alpha:3'],'mark, tick and bay light together');
+      assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.lit')].map(node=>node.dataset.card||node.dataset.resourceServer+':'+node.dataset.resourceCard)),['alpha:3','alpha:3','alpha:3','alpha:3'],'the circle, its copies on the line and in the row, and the bay light together');
       assert.match(await page.locator('[data-resource-jump=alpha]').getAttribute('data-point'),/^GPU 3 · 空闲/);
       await page.mouse.down();await page.mouse.up();
       assert.equal(await page.locator('[data-resource-server=alpha][data-resource-card="3"]').getAttribute('aria-pressed')??await page.locator('[data-resource-server=alpha][data-resource-card="3"]').getAttribute('aria-expanded'),'true');
       await page.locator('[data-resource-collapse]').click();
     }
 
-    // Past the horizon the number stays in sight as one line, and leads to every server.
+    // Past the drawings the number stays in sight as one line, and leads to every server.
+    await waitForMotion(page);
     await page.evaluate(()=>{document.querySelector('#main-content').style.paddingBottom='900px';scrollTo(0,document.querySelector('.resource-row').getBoundingClientRect().top+scrollY-120);});
     const strip=page.locator('.resource-strip');await page.locator('#machine-grid.flat').waitFor();assert.equal(await strip.isVisible(),true,label+' strip');
     assert.equal(await strip.locator('[data-strip-free]').innerText(),'5');
@@ -125,6 +126,7 @@ try{
     assert.ok(await drawer.locator('.jr-why').evaluate(node=>parseFloat(getComputedStyle(node).fontSize))>=14,label+' in a size to read');
     await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('.jr-drawer.on'));
     // A short message stays where it is being read while things open and close around it, and only moves off a control.
+    await waitForMotion(page);
     const message=await page.evaluate(async()=>{
       const {toastPosition}=await import('/toast-ui.js'),node=document.createElement('div'),at=()=>{const box=node.getBoundingClientRect();return [Math.round(box.left),Math.round(box.top)].join();},settle=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(done))));
       node.id='toast';node.className='toast visible';node.innerHTML='<span>已提交，正在排队</span>';const low=document.createElement('button'),wide={position:'fixed',left:'0',top:innerHeight-60+'px',width:innerWidth+'px',height:'44px'};Object.assign(low.style,wide);document.body.append(low,node);toastPosition(node)();await settle();

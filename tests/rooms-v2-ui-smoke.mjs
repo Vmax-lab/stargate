@@ -1,6 +1,6 @@
 // Visual v2 on the remaining pages (V2-F): 数据 (with 传输 and the import dialog), 项目 and its terminal,
 // 协作 (posts and chat), 管理 (every section), the announcement dialog, a job's diagnostics and the guide.
-// At 1440/390/320 and 1024 with a coarse pointer with reduced motion on and off: no corner is over 8px (the radius tokens' cap, the v3 overlay corner), nothing blurs, only transform and
+// At 1440/390/320 and 1024 with a coarse pointer with reduced motion on and off: no corner is over 3px (the radius tokens' cap; circles that stand for cards are round), nothing blurs, only transform and
 // opacity move (and nothing moves under reduced motion), nothing scrolls sideways, every control is at least
 // 44×44 on phones and the keyboard focus ring shows. Since the old light layer is
 // gone (V2-F2) it also checks that nothing falls back to browser defaults, on these rooms and on 算力 and 任务. Fixture data only.
@@ -23,7 +23,7 @@ const issues=({roots,still})=>{
     const radius=Math.max(...[s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>v.endsWith('%')?parseFloat(v)/100*Math.min(r.width,r.height):parseFloat(v)||0));
     // The one exception is a round dot: 50% on something no bigger than 12px.
     // The avatar is round, and the panel of pictures behind it shares its own token (--r-panel) with the command panel.
-    if(radius>8.01&&!el.matches('.acct,.av,.account-popover,#mission-control')&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
+    if(radius>3.01&&!el.matches('.engine,.engine i,.resource-swatch,.jr-dot,.plan b,.acct,.av,.account-popover,#mission-control')&&!(Math.max(r.width,r.height)<=12))out.push(name+' radius '+radius);
     if(el.matches('dialog[open]')&&getComputedStyle(el,'::backdrop').backdropFilter!=='none')out.push(name+' backdrop blur');
     for(const style of [s,getComputedStyle(el,'::before'),getComputedStyle(el,'::after')]){
       if(style!==s&&['none','normal'].includes(style.content))continue;
@@ -161,7 +161,7 @@ try{
     assert.equal(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),width===1024);
     if(width===1024)assert.ok(await page.locator('.jr-row').first().evaluate(n=>n.getBoundingClientRect().height>=76),'wide task row '+label);
     for(const selector of ['#jobs-new','.jr-search'])assert.deepEqual(await page.locator(selector).evaluate(n=>
-      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',44],selector+' '+label);
+      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['2px',44],selector+' '+label);
     await page.locator('#jobs-new').click();await page.locator('.jr-sheet.on form').waitFor();await check(['.jr-sheet.on'],'new task');
     await page.keyboard.press('Escape');await page.locator('.jr-sheet.on').waitFor({state:'detached'}).catch(()=>{});
     // 数据, the local import dialog, 传输.
@@ -169,7 +169,7 @@ try{
     await check(['#page-datasets'],'data');await ring('#page-datasets','data');
     await page.locator(`[data-storage-machine=${machine}] [data-storage-local-import]`).click();const importDialog=page.locator('dialog[open]').last();await importDialog.waitFor();
     const refresh=importDialog.locator('#local-import-refresh');await refresh.waitFor();await settled();
-    assert.deepEqual(await refresh.evaluate(n=>[getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',44],label);
+    assert.deepEqual(await refresh.evaluate(n=>[getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['2px',44],label);
     await check(['dialog[open]'],'import dialog');await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
     await page.evaluate(()=>{location.hash='#datasets/transfers';});await page.locator('#page-transfers:not([hidden])').waitFor();
     await check(['#page-transfers'],'transfers');await ring('#page-transfers','transfers');
@@ -202,13 +202,13 @@ try{
     await page.locator('[data-nav=community]').click();await page.locator('#page-community:not([hidden])').waitFor();await said('周末示例服务器维护');
     if(width>=900)await said('我 9 点后跑两张卡');
     assert.deepEqual(await page.locator('#community-create').evaluate(n=>
-      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['6px',touch?44:36],'post action '+label);
+      [getComputedStyle(n).borderRadius,n.getBoundingClientRect().height]),['2px',44],'post action '+label);
     await check(['#page-community'],'posts');await checkPressed('#community-create');await ring('#page-community','posts');
     if(width<900){await page.getByRole('tab',{name:'聊天',exact:true}).click();await said('我 9 点后跑两张卡');await check(['#page-community'],'chat');}
     await page.locator('#community-chat-body').focus();
     assert.deepEqual(await page.locator('.chat-compose-box').evaluate(node=>{
       const s=getComputedStyle(node);return [s.borderRadius,s.outlineWidth,s.outlineStyle,s.outlineColor];
-    }),['6px','2px','solid','rgb(237, 238, 240)'],'chat focus '+label);
+    }),['2px','2px','solid','rgb(237, 238, 240)'],'chat focus '+label);
     // 管理: every section.
     for(const section of ['members','maintenance','cloud','server-display']){
       await page.evaluate(section=>{location.hash='#admin/'+section;},section);await page.locator('#page-admin:not([hidden])').waitFor();await page.waitForTimeout(100);

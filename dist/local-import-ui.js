@@ -173,7 +173,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     const check=()=>{if(expected!==context())throw Error('账号或服务器已改变。');};
     const call=async(op,args={})=>{check();const result=await store.call(op,args);check();return result;};
     try{await fn(call,check);}
-    catch(error){if(expected===context()){report(error.message);toast(error.message);}}
+    catch(error){if(expected===context())report(error.message);}
     finally{if(expected===context()){busy=false;controls();}}
   }
 
@@ -189,7 +189,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     $('[data-copy-inbox]').hidden=!inbox.available||!inbox.path;
     const inboxBox=$('[data-local-inbox-list]');
     if(!inbox.available){
-      patch(inboxBox,`<p class="dr-local-unavailable" data-local-inbox-reason>${esc(inbox.reason||'本节点暂不提供数据集入口。')}</p>`);
+      patch(inboxBox,`<p class="dr-local-unavailable" data-local-inbox-reason>${esc(inbox.reason||'本服务器暂不提供数据集入口。')}</p>`);
     }else if(!inbox.items?.length){
       patch(inboxBox,'<p class="storage-empty">入口里暂无文件夹。把数据集目录放进桌面「数据集入口」后点刷新。</p>');
     }else{
@@ -382,7 +382,7 @@ export function localImportUI(store,section,{getMachine,getDatasets,onImported,t
     picked=null;$('#local-import-form').hidden=true;
     if(activeStates.includes(result.state)){
       const message=args.sourceKind==='usb'?'已开始后台复制。可关闭弹窗，请勿拔盘。':'正在导入，请查看下方记录。';
-      report(message);toast(message);
+      report(message);
     }
     observe(args.machine,{...args,operationId:args.key,...result},true);save();schedule();
     if(success(result))await loadAll(call,{keepStatus:true});

@@ -101,7 +101,7 @@ export function createAdminUI(store,{getPage,navigate,toast},sections=registry){
     if(requested&&!sections.get(requested))history.replaceState(null,'','#admin/'+id);
     if(!root.hidden&&scrolledRoute!==location.hash){
       scrolledRoute=location.hash;
-      if(!targetMember)bring(mounted.get(id)?.el,{block:'start',behavior:'instant'});
+      if(requested&&!targetMember)bring(mounted.get(id)?.el,{block:'start',behavior:'instant'});
     }
   }
   const unsubscribe=sections.subscribe(update),authCleanup=store.onAuthChange?.(()=>{stopAll();frame.hidden=true;denied.hidden=false;});

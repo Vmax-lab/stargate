@@ -7,7 +7,6 @@ import {readFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import {resolve,join,extname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
-import {toTheEnd} from './horizon-geometry.mjs';
 import {waitForMotion} from './layout-geometry.mjs';
 
 const root=resolve(import.meta.dirname,'../dist'),origin='https://resources-v2-fixture.test';
@@ -37,7 +36,7 @@ try{
     page.on('console',message=>{if(message.text().startsWith('sg-new-job '))events.push(message.text().slice(11));});
     await page.route('**/*',async route=>{
       const url=new URL(route.request().url());assert.equal(url.origin,origin);
-      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',headers:{'Content-Security-Policy':"style-src 'self'"},body:`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${['fonts.css','starbase.css','shell.css','workbench.css','maintenance-experience.css','sky.css','resources.css','portal-shell.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}</head><body class="sb"><main id="main-content"><div class="page-heading"><div><h1 id="page-title">算力</h1></div><div class="heading-actions"></div></div><section id="page-resources"><span id="resource-summary"></span><p id="monitor-status"></p><div id="machine-grid"></div></section></main><script type="module">
+      if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',headers:{'Content-Security-Policy':"style-src 'self'"},body:`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${['fonts.css','starbase.css','shell.css','workbench.css','maintenance-experience.css','engine.css','resources.css','portal-shell.css'].map(name=>'<link rel="stylesheet" href="/'+name+'">').join('')}</head><body class="sb"><main id="main-content"><div class="page-heading"><div><h1 id="page-title">算力</h1></div><div class="heading-actions"></div></div><section id="page-resources"><span id="resource-summary"></span><p id="monitor-status"></p><div id="machine-grid"></div></section></main><script type="module">
         import {resourcesUI} from '/resources-ui.js';
         const fixture=${JSON.stringify(data)};let room='resources';
         const store={principal:fixture.principal,users:fixture.users,jobs:fixture.jobs,production:true,data:{gpuq:fixture.gpuq,operationalMaintenance:fixture.maintenance},usage:()=>0,onAuthChange:()=>{}};
@@ -58,16 +57,14 @@ try{
       assert.equal(await page.locator('[data-summary-note="busy"]').textContent(),'含我的 1 张');
       assert.equal(await page.locator('[data-summary-note="unknown"]').textContent(),'node-open GPU 3 · node-silent 整台');
       assert.equal(await overflow(),0,label);
-      // The horizon: one mark per card, in the rows' order and with the bays' states; a paused, closed or unread card
-      // never carries the light of a free one, and every mark stands inside the page column.
-      const marks=await page.locator('.resource-arc i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,border:getComputedStyle(node).borderTopStyle,beam:getComputedStyle(node,'::before').content,pad:getComputedStyle(node,'::after').content})));
-      assert.deepEqual(marks.map(mark=>mark.state),['mine','free','free','unknown','pause','used','closed used','closed used','unknown','unknown'],label);
-      assert.deepEqual(marks.map(mark=>mark.beam!=='none'),marks.map(mark=>mark.state==='free'),'only free cards carry a light');
-      assert.ok(marks.every(mark=>!mark.state.startsWith('closed')||mark.pad==='none'),'nothing is lit on a server that is not open');
-      // Four servers are more than a phone has room for: there the horizon is turned until the last one has come by.
-      const passed=new Set();await toTheEnd(page,'.resource-horizon',({seen,feet})=>{const places=seen.flatMap(key=>feet[key].map(({x})=>x));assert.ok(places.every((x,index)=>x>=0&&x<width&&(!index||x>places[index-1])),label+' marks run left to right');for(const key of seen)passed.add(key);});
-      assert.deepEqual([...passed],machines.map(({id})=>id),label+' every server comes by');
-      assert.equal(await page.locator('.resource-arc').getAttribute('aria-hidden'),'true','the marks repeat what the rows and buttons say');
+      // The drawings: one circle per card, in the rows' order and with the bays' states. Only a free card is solid white, and
+      // where to look first is said in words.
+      assert.equal(await page.locator('[data-summary-note="free"]').textContent(),'都在 node-open');
+      const marks=await page.locator('.plots .engine>i').evaluateAll(nodes=>nodes.map(node=>({state:node.className,white:getComputedStyle(node).backgroundColor==='rgb(255, 255, 255)',dashed:getComputedStyle(node).borderTopStyle==='dashed'})));
+      assert.deepEqual(marks.map(mark=>mark.state),['mine','free','free','unknown','pause','used','closed','closed','unknown','unknown'],label);
+      assert.deepEqual(marks.map(mark=>mark.white),marks.map(mark=>mark.state==='free'),'only free cards are white');
+      assert.deepEqual(marks.map(mark=>mark.dashed),marks.map(mark=>mark.state==='unknown'),'dashes only ever mean unknown');
+      assert.ok((await page.locator('.plots .engine').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-hidden')))).every(hidden=>hidden==='true'),'the circles repeat what the rows say');
       // Card labels follow the metric and carry the unit.
       assert.match(await page.locator('[data-resource-rule-meta]').textContent(),/显存 GiB/);
       assert.match(await page.locator(`${row('node-open')} [data-resource-card="0"] .resource-bay-value`).textContent(),/^8\.0GiB$/);
@@ -87,17 +84,17 @@ try{
       assert.deepEqual(await page.locator(`${row('node-closed')} .resource-tower`).evaluateAll(nodes=>nodes.map(node=>[node.classList.contains('used'),getComputedStyle(node).borderTopStyle])),[[true,'dashed'],[true,'dashed']]);
       assert.doesNotMatch(await page.locator(row('node-closed')).innerText(),/空闲/);
       assert.match(await page.locator(`${row('node-closed')} .resource-band`).textContent(),/不计入页头合计/);
-      // Every width jumps to a server from the horizon: under its marks on a wide screen, a strip to swipe on a phone.
-      const strip=page.locator('.resource-switch');assert.equal(await strip.isVisible(),true);assert.equal(await strip.count(),1);
+      // Every width jumps to a server from its drawing, which says in the middle what it offers.
+      const strip=page.locator('.plots');assert.equal(await strip.isVisible(),true);assert.equal(await strip.count(),1);
       {
-        assert.deepEqual(await strip.locator('button>span:last-child').allTextContents(),['空闲 2 · 24 GiB','‖ 维护 · 24 GiB','未开通','未知 · 24 GiB']);
-        await strip.locator('[data-resource-jump="node-silent"]').click();await detail.waitFor();
+        assert.deepEqual(await strip.locator('.engine-centre').allTextContents(),['2空闲','‖ 维护','未开通','未知']);
+        await strip.locator('[data-resource-jump="node-silent"] .plot-name').click();await detail.waitFor();
         assert.equal(await page.evaluate(()=>document.activeElement?.dataset.resourceSelect),'node-silent');
         await page.locator('[data-resource-collapse]').click();await detail.waitFor({state:'detached'});
         assert.equal(await page.evaluate(()=>document.activeElement?.dataset.resourceSelect),'node-silent','收起 returns to the server that was opened');
       }
       // Key controls are at least 44px.
-      const targets=await page.locator('.resource-chrome button,.resource-chrome summary,.resource-summary button,.resource-summary summary,#machine-grid button,#machine-grid summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:(node.getAttribute('aria-label')||node.textContent).slice(0,30),width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
+      const targets=await page.locator('.resource-chrome button,.resource-chrome summary,.hero button,.hero-note summary,#machine-grid button,#machine-grid summary').evaluateAll(nodes=>nodes.filter(node=>node.getClientRects().length).map(node=>({label:(node.getAttribute('aria-label')||node.textContent).slice(0,30),width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));
       assert.ok(targets.length>14&&targets.every(r=>r.width>=43.99&&r.height>=43.99),JSON.stringify(targets.filter(r=>r.width<43.99||r.height<43.99)));
       // Keyboard: Tab from the server name lands on its first card with a visible ring.
       await page.locator('[data-resource-select="node-open"]').focus();await page.keyboard.press('Tab');

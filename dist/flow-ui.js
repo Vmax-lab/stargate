@@ -11,7 +11,7 @@ const curve=(x1,y1,x2,y2)=>{
 };
 // MOVE sets off gently and settles slowly; GLIDE takes over from a movement that is already under way.
 const MOVE=curve(.4,.05,.12,1),GLIDE=curve(.32,.72,0,1),OUT='cubic-bezier(.2,.7,.2,1)',EXIT=120;
-const ROOTS='#main-content,dialog[open],.jr-drawer,.jr-sheet',SKIP='svg,script,style,template,.xterm,.resource-arc,.resource-strip,.roll,.ghosts,[data-still]';
+const ROOTS='#main-content,dialog[open],.jr-drawer,.jr-sheet',SKIP='svg,script,style,template,.xterm,.resource-strip,.roll,.ghosts,[data-still]';
 const flights=new Map(),folding=new Map(),exits=new Set(),NONE={x:0,y:0};
 let armed=null,quietUntil=0;
 const still=()=>reducedMotion()||document.hidden||performance.now()<quietUntil;

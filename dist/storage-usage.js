@@ -13,7 +13,7 @@ export function filesLimitText(row){
   if(!applied)text+=row.enforced==null?' · 上限状态未知':' · 上限未生效';
   const expected=row.graceUntil?row.effectiveLimitBytes:row.desiredLimitBytes;
   if(expected!=null&&(!applied||Math.ceil(expected/(row.limitBlockBytes||1024))*(row.limitBlockBytes||1024)!==applied))text+=' · 待生效';
-  if(row.requestedLimitBytes!=null&&row.desiredLimitBytes!=null&&row.requestedLimitBytes!==row.desiredLimitBytes)text+=' · 已按节点范围调整（申请 '+storageBytes(row.requestedLimitBytes)+'）';
+  if(row.requestedLimitBytes!=null&&row.desiredLimitBytes!=null&&row.requestedLimitBytes!==row.desiredLimitBytes)text+=' · 已按服务器范围调整（申请 '+storageBytes(row.requestedLimitBytes)+'）';
   if(row.graceUntil&&row.size>row.desiredLimitBytes)text+=' · 超限，宽限至 '+new Date(row.graceUntil*1000).toLocaleDateString('zh-CN');
   else if(applied&&row.size>=applied)text+=' · 超限';
   else if(applied&&row.size>=applied*0.9)text+=' · 已用 ≥90%';
