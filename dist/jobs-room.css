@@ -48,7 +48,6 @@
 .sb .plan-name{position:absolute;left:calc(var(--a) * 100%);top:0;padding-right:8px;max-width:calc((1 - var(--a)) * 100%);overflow:hidden;text-overflow:ellipsis;background:var(--bg);font-size:13px;line-height:19px;white-space:nowrap}
 .sb .plan-name.before{max-width:calc(var(--a) * 100%);padding:0 4px 0 0;transform:translateX(-100%)}
 .sb .plan-job:is(.queue,.run) .plan-name.before{padding-right:8px}
-.sb .plan-job.queue .plan-name.before{top:12px;padding-right:14px}
 .sb .plan-name.past{padding-left:12px;background:none}
 .sb .plan-job.queue .plan-name.past{top:12px;padding-left:14px}
 .sb .plan-name small{font-size:13px;color:var(--queue)}
